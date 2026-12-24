@@ -47,18 +47,18 @@ window is in a kit.
 - [x] **B1.5 The runtime that ships, in CI.** *After: B1.2.* The parity test and the speed run on ONNX Runtime 1.24.4's
   DirectML build, with the processor. CI has only used 1.32.
   - Done when: parity passes on Windows with that DLL.
-- [ ] **B1.6 Two graphs instead of one.** *After: B1.2. Does not wait for O2.* A start graph and a step graph with every
+- [x] **B1.6 Two graphs instead of one.** *After: B1.2. Does not wait for O2.* A start graph and a step graph with every
   shape fixed: cache of 512, 1024 or 2048 places, a write position, a mask; opset 17 to 20, standard operators only.
   Nothing that changes from step to step is a parameter of Slice, Range, Expand, Reshape, Tile, ConstantOfShape,
   Trilu or Unsqueeze.
   - Files: `tools/sovits_arch.py`, `tools/export_sovits_onnx.py`, its test.
   - Done when: `--verify` gives the same greedy tokens as PyTorch on the six lines, and refuses a step graph with a free
     shape or with a changing value in one of those places.
-- [ ] **B1.7 The engine's loop for it.** *After: B1.6.* Two sets of cache buffers on the device, bound once and swapped.
+- [x] **B1.7 The engine's loop for it.** *After: B1.6.* Two sets of cache buffers on the device, bound once and swapped.
   A longer line takes a longer cache or is split. Old exports still work.
   - Files: `app/sovits/src/{gpt,config}.rs`, `app/sovits/tests/parity.rs`.
   - Done when: parity passes with both layouts on Linux and Windows, and the time for a token is reported for both.
-- [ ] **B1.8 Half precision.** *After: B1.6.* `--fp16`, logits in full precision, a drift check like the int8 one; the
+- [x] **B1.8 Half precision.** *After: B1.6.* `--fp16`, logits in full precision, a drift check like the int8 one; the
   engine takes the cache's type from the graph.
   - Done when: the drift is inside a written limit, and the engine loads it. The owner's second test proves the sound.
 - [ ] **B1.9 Ready for live use.** *After: B1.2.* Stop at any token, a length limit from the text, a warm-up line, a

@@ -94,7 +94,7 @@ pub struct EngineOptions {
     /// GPT-SoVITS only: the `*_fp16.onnx` graphs (half precision), for graphics cards. It goes before `int8`.
     pub fp16: bool,
     /// GPT-SoVITS only: the GPT's graphs with caches of a fixed length (`true`) or the one that grows (`false`). `None`:
-    /// what suits the device.
+    /// what suits the device. `fp16` has only the first, `int8` only the second.
     pub fixed_cache: Option<bool>,
     /// Clause streaming in [`LuxEngine::say_streaming`] (`LuxStream`, as the Python worker): on by default.
     pub stream: bool,

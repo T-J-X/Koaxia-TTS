@@ -37,7 +37,7 @@ GPL code.
 | Piece | Where | What it does |
 | :-- | :-- | :-- |
 | Networks | `tools/sovits_arch.py` | The GPT, the SoVITS decoder and the reference encoders in plain PyTorch, written for this repository. They load a checkpoint only if every tensor fits: none missing, none left over |
-| Export | `tools/export_sovits_onnx.py` | The weights to ONNX, the clips to `voice.json`, the English data files; `--int8`, `--verify`, `--fixtures`, `--reference`. It reads GPT-SoVITS's data files and runs none of its code |
+| Export | `tools/export_sovits_onnx.py` | The weights to ONNX, the clips to `voice.json`, the English data files; `--int8`, `--two-graphs`, `--fp16`, `--verify`, `--fixtures`, `--reference`. It reads GPT-SoVITS's data files and runs none of its code |
 | Engine | `app/sovits` (crate `kafka_sovits`) | Text to phonemes, the GPT's loop, the decoder; ONNX Runtime is loaded by R4's loader (`app/lux`), not a second one |
 | CLI | `sovits-say` | Lines to WAV files, with first audio, real-time factor, each stage's time, loudness and pauses |
 | Checks | `tools/tests/test_export_sovits_onnx.py`, `app/sovits/tests/parity.rs`, `app/sovits/tests/packages.rs`, `.github/workflows/sovits.yml` | Export against PyTorch, Rust against PyTorch, the front end against the Python packages it replaces; the numbers on Linux and Windows |
@@ -56,6 +56,28 @@ GPL code.
 What the reference clips come to is worked out once, by the export, and kept in `voice.json` (22 KB): the first clip's
 tokens and transcript, and the voice embedding averaged over all the clips. So the HuBERT and speaker models (another
 660 MB) are never needed to speak. `--voice-graphs` exports them too, for an app that takes a new clip by itself.
+
+### The GPT for graphics cards: two graphs of fixed shapes
+
+DirectML builds a graph again whenever a shape changes, or a value it reads in the processor's memory. `t2s.onnx` has a
+cache that is longer at every token, so that is every token. `--two-graphs` writes the same GPT a second way, and the
+engine takes it on a card when the folder has it (the processor keeps `t2s.onnx`, which is faster there):
+
+- `t2s_start.onnx` reads the clip and the line once and fills caches of 512, 1024 or 2048 places. On DirectML the
+  phonemes are filled up to a multiple of 128, so most lines find a start graph that is built already.
+- `t2s_step.onnx` makes one token. Its shapes never change; where the token goes is a number that only ScatterElements
+  reads, and which places count is a mask. The engine keeps two sets of caches on the device and swaps them.
+- `--verify` says the six lines with both graphs and compares every token with PyTorch (888 tokens, none differs). It
+  also reads the step graph itself and refuses one with a free shape, or with a changing value where a shape is made
+  (Slice, Range, Expand, Reshape and the like).
+
+A line whose clip, phonemes and longest answer do not fit in 1024 places takes the longer cache by itself. Old exports
+work as before.
+
+**Half precision** (`--fp16`) writes those two and the decoder again at half the size, for cards. The caches are half
+precision too, the logits stay full. Held to PyTorch at full precision on the public weights, on a processor: the GPT's
+numbers are 0.1 % off (the limit is 1 %) and it would pick another token at 1.7 % of the steps (limit 10 %); the
+decoder's error is 2 % of the audio's loudness (limit 5 %). `sovits-say --fp16` speaks with them.
 
 ## Does it say the same as GPT-SoVITS
 
@@ -143,7 +165,10 @@ depending on what else its host was doing; int8 on two threads, 0.46 in a quiet 
 - **CPUs without VNNI** (the int8 instructions Ryzen 5000 and most Intel desktops before the 12th generation lack) still
   gain: on the Windows runner the int8 GPT took 8.6 ms a token against 17.1.
 - **There is room left.** In a profile of the int8 GPT only about 28 % of a step was the matrix products; the rest was
-  joining caches and small operations. A graph with fixed caches is the next thing to try if the CPU matters.
+  joining caches and small operations.
+- **Caches of a fixed length do not help a processor.** In this session's container, one line, two rounds: 8.5 and 9.0 ms a
+  token with the cache that grows, 10.6 and 10.7 with the two graphs; with int8 5.1 and 5.2 against 7.2 and 5.9. So the
+  export makes no int8 version of them.
 - Encoding a new clip in Rust (only with `--voice-graphs`) took 2.8 s and 1.0 GB at its peak.
 
 GPT-SoVITS's own Python on this container, five of the lines, greedy, and Rust saying the same lines within the same ten
@@ -230,7 +255,7 @@ that Python):
 python -I tools\export_sovits_onnx.py --gpt-sovits <GPT-SoVITS> --out <a folder outside this repository> ^
     --gpt <GPT-SoVITS>\GPT_weights_v2Pro\<yours>.ckpt --sovits <GPT-SoVITS>\SoVITS_weights_v2Pro\<yours>.pth ^
     --ref-wav <main clip, 3 to 10 s> --ref-text <its exact words, a text file> --aux-wav <clip> --aux-wav <clip> ^
-    --int8 --verify
+    --int8 --two-graphs --fp16 --verify
 ```
 
 The export runs for about two minutes. It is for v2 Pro weights; v2 Pro Plus differs only in sizes the checkpoint gives

@@ -73,7 +73,7 @@ jobs:
         run: |
           python tools/fetch_sovits_weights.py ~/gpt-sovits
           python -I tools/export_sovits_onnx.py --gpt-sovits ~/gpt-sovits --out "$RUNNER_TEMP/sovits-onnx" --voice-graphs \
-            --int8 --verify --fixtures "$RUNNER_TEMP/sovits-fixtures" | tee "$RUNNER_TEMP/export.txt"
+            --int8 --two-graphs --fp16 --verify --fixtures "$RUNNER_TEMP/sovits-fixtures" | tee "$RUNNER_TEMP/export.txt"
           ls -l "$RUNNER_TEMP/sovits-onnx"
       - name: Rust held to PyTorch on the real weights, and the front end to its packages
         working-directory: app
@@ -88,9 +88,11 @@ jobs:
           say() { app/target/release/sovits-say --model "$RUNNER_TEMP/sovits-onnx" --provider cpu --seed 1234 --bench 1 --out "$S/$1" --json "$S/$1.json" "${@:2}" --lines app/sovits/tests/data/lines.txt; }
           say linux-fp32
           say linux-int8 --int8
+          say linux-fixed --cache fixed
           {
             echo "### GPT-SoVITS v2 Pro in Rust, CPU: $(lscpu | sed -n 's/^Model name: *//p'), $(nproc) vCPUs, VNNI $(grep -qE 'avx512_vnni|avx_vnni' /proc/cpuinfo && echo yes || echo no)"
-            python tools/sovits_table.py "Linux, fp32=$S/linux-fp32.json" "Linux, int8 GPT=$S/linux-int8.json"
+            python tools/sovits_table.py "Linux, fp32=$S/linux-fp32.json" "Linux, int8 GPT=$S/linux-int8.json" \
+              "Linux, fp32, caches of a fixed length=$S/linux-fixed.json"
             echo '```'; grep -E 'ok  |FAIL' "$RUNNER_TEMP/export.txt"; grep -E '^clip:|^line |^of ' "$RUNNER_TEMP/parity.txt"
             echo "sovits-say (Linux): $(stat -c %s app/target/release/sovits-say) bytes"; echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -156,8 +158,9 @@ jobs:
           }
           Say 'windows-fp32' @()
           Say 'windows-int8' @('--int8')
+          Say 'windows-fixed' @('--cache', 'fixed')
           $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
-          $table = python tools/sovits_table.py "Windows, fp32=$S/windows-fp32.json" "Windows, int8 GPT=$S/windows-int8.json"
+          $table = python tools/sovits_table.py "Windows, fp32=$S/windows-fp32.json" "Windows, int8 GPT=$S/windows-int8.json" "Windows, fp32, caches of a fixed length=$S/windows-fixed.json"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           @("### GPT-SoVITS v2 Pro in Rust, CPU: $cpu, $env:NUMBER_OF_PROCESSORS logical") + $table + @('', ('sovits-say.exe (MSVC): {0} bytes' -f (Get-Item $exe).Length)) |
             Tee-Object -Variable summary | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
@@ -170,12 +173,15 @@ jobs:
         timeout-minutes: 15
         run: |
           $exe = (Resolve-Path app/target/release/sovits-say.exe).Path
-          $tokens = foreach ($provider in 'cpu', 'directml-software') {
-            $json = "$env:RUNNER_TEMP/$provider.json"
-            & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider $provider --top-k 1 --for 600 --json $json 'Keep your voice down.' | Out-Host
+          $ways = @('cpu', 'growing'), @('directml-software', 'growing'), @('directml-software', 'fixed'), @('directml-software', 'fixed', '--fp16')
+          $tokens = foreach ($way in $ways) {
+            $provider, $cache = $way
+            $more = @($way | Select-Object -Skip 2)
+            $json = "$env:RUNNER_TEMP/dml.json"
+            & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider $provider --cache $cache @more --top-k 1 --for 600 --json $json 'Keep your voice down.' | Out-Host
             if ($LASTEXITCODE -ne 0) { throw "sovits-say on $provider ended with $LASTEXITCODE" }
             $report = Get-Content $json -Raw | ConvertFrom-Json
-            "$($report.device), $($report.card), driver $($report.driver), ONNX Runtime $($report.runtime_version): $($report.warm_up.token_ms.median) ms a token, card memory $($report.peak_card_mb) MB" | Out-Host
+            "$($report.device), caches: $cache $more, $($report.card), driver $($report.driver), ONNX Runtime $($report.runtime_version): $($report.warm_up.token_ms.median) ms a token, card memory $($report.peak_card_mb) MB" | Out-Host
             if ($report.lines.Count -ne 1) { throw "$provider said nothing in its time" }
             $report.lines[0].fragments[0].tokens -join ' '
           }
@@ -183,7 +189,8 @@ jobs:
           & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider directml-software --for 12 --json $json 'Keep your voice down.' | Out-Host
           $report = Get-Content $json -Raw | ConvertFrom-Json
           if (-not $report.out_of_time -or $report.unfinished.tokens -lt 1 -or -not $report.unfinished.token_ms.median) { throw "nothing about the line that was stopped: $($report | ConvertTo-Json -Compress -Depth 5)" }
-          if ($tokens[0] -ne $tokens[1]) { throw "other tokens on DirectML:`n$($tokens -join "`n")" }
+          # Half precision may pick another token now and then; the export's check has its limits.
+          if ($tokens[0] -ne $tokens[1] -or $tokens[0] -ne $tokens[2]) { throw "other tokens on DirectML:`n$($tokens -join "`n")" }
       - name: The owner's speed test, packed
         run: |
           pip download --no-deps --only-binary=:all: -d "$env:RUNNER_TEMP/wheels" onnxruntime-directml==1.24.4 onnxruntime-gpu==1.26.0
