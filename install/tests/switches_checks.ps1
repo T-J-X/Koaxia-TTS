@@ -225,14 +225,20 @@ try {
     Write-Stub (Join-Path $home1 'kit-version.txt') 'kit-v0.13.3 (abc1234)'
     Confirm-Key $SettingsKey
     Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $home1
-    # The graphics card install.ps1 asks the driver for
-    $driver = Join-Path $root 'driver\NVIDIA Corporation\NVSMI'
+    # The graphics card install.ps1 asks the driver for. Since 0.13.6 the installer takes Windows' folders from Windows and
+    # not from variables, so the stand-in is where a driver has its own, for as long as that installer runs
+    $nvidia = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'NVIDIA Corporation'
+    $driver = Join-Path $nvidia 'NVSMI'
+    if (Test-Path -LiteralPath (Join-Path $driver 'nvidia-smi.exe')) { throw "$driver has an nvidia-smi.exe: this test needs a PC without an NVIDIA driver" }
+    $madeForIt = $nvidia, $driver | Where-Object { -not (Test-Path -LiteralPath $_) } | Select-Object -First 1
     New-Item -ItemType Directory -Force -Path $driver | Out-Null
     Add-Type -TypeDefinition 'public static class Smi { public static void Main() { System.Console.WriteLine("NVIDIA GeForce RTX 4070, 581.57, 12282"); } }' -OutputAssembly (Join-Path $driver 'nvidia-smi.exe') -OutputType ConsoleApplication
-    $programW6432 = $env:ProgramW6432
-    $env:ProgramW6432 = Join-Path $root 'driver'
-    $r = Invoke-Exe 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $earlier 'install\install.ps1'), '-Yes', '-SkipPython')
-    $env:ProgramW6432 = $programW6432
+    try {
+        $r = Invoke-Exe 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $earlier 'install\install.ps1'), '-Yes', '-SkipPython')
+    } finally {
+        Remove-Item -LiteralPath (Join-Path $driver 'nvidia-smi.exe') -Force -ErrorAction SilentlyContinue
+        if ($madeForIt) { Remove-Folder $madeForIt }
+    }
     Write-Host (($r.Said -split "`n" | ForEach-Object { "  | $_" }) -join "`n")
     Check "$Published installs" ($r.Code -eq 0 -and "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt'))" -like "$Published*") "exit $($r.Code)"
     Check 'its app runs, and its server is ready' (Wait-Until { @(Get-App).Count -eq 1 -and (Test-Ready) } 120) (Format-Processes (Get-Ours))
