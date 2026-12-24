@@ -181,10 +181,11 @@ impl SovitsEngine {
         let transcript_ids = transcript.ids;
         let env = runtime(opts.runtime.as_deref())?;
         let given = voice.prompt.len() + transcript_ids.len();
+        let decoder = model_dir.join(if opts.fp16 { "vits_fp16.onnx" } else { "vits.onnx" });
         let ((gpt, vits), device) = on_a_device(opts, |device| {
             Ok((
                 Gpt::load(model_dir, &env, device, opts, &cfg, given)?,
-                session(&env, &model_dir.join("vits.onnx"), device, opts.threads)?,
+                session(&env, &decoder, device, opts.threads)?,
             ))
         })?;
         Ok(SovitsEngine {
@@ -208,6 +209,11 @@ impl SovitsEngine {
     /// Whether the GPT's caches have a fixed length ([`crate::gpt`]).
     pub fn fixed_cache(&self) -> bool {
         self.gpt.is_fixed()
+    }
+
+    /// What the GPT took of a line that was stopped: its first call, and each token after it.
+    pub fn unfinished(&self) -> (Duration, &[Duration]) {
+        (self.gpt.pace.0, &self.gpt.pace.1)
     }
 
     pub fn config(&self) -> &SovitsConfig {
