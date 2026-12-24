@@ -179,7 +179,7 @@ def test_a_folder_goes_whole_only_when_nothing_in_it_is_the_players():
     parts, whole = UNINSTALL.index("@(Get-PlayersThings $installDir).Count) {"), UNINSTALL.index("Remove-KitTree $installDir")
     assert parts < UNINSTALL.index("Remove-KitParts $installDir") < whole < UNINSTALL.index("foreach ($earlierDir in")
     loop = UNINSTALL[UNINSTALL.index("foreach ($earlierDir in"):]
-    ask = loop.index("-not @(Get-PlayersThings $earlierDir).Count) {")
+    ask = loop.index("-not @(Get-PlayersThings $earlierDir).Count -and -not (Test-TheirVenv $earlierDir)) {")
     assert ask < loop.index("Remove-KitTree $earlierDir") < loop.index("Remove-KitParts $earlierDir")
     # a model in one that an update had to leave stays by any name, and nothing goes where others could swap the folder
     assert "$models = $movedFrom -contains $earlierDir" in loop[:ask] and "-Keep $(if ($models) { 'models' })" in loop
@@ -380,9 +380,9 @@ def test_whose_a_venv_is():
     # (one without a pyvenv.cfg is what was left of the kit's, or was made by conda or an old virtualenv: those have a Python in them)
     left = "if (-not (& $has 'pyvenv.cfg')) { return ((& $has 'Scripts', 'Lib') -and -not (& $has 'python.exe', 'conda-meta', 'Lib\\os.py')) }"
     assert kits.index("if (& $has '.kafka-ok') { return $true }") < kits.index(left)
-    # one that is not finished is the kit's when it was made from the Python beside it, where the kit is installed or nothing else is
-    own = kits.index("if ((Get-VenvHome $venv).TrimEnd('\\') -ine (Join-Path $Folder 'python')) { return $false }")
-    assert own < kits.index("\"$(Get-RegValue $SettingsKey 'InstallDir')\".TrimEnd('\\') -ieq $Folder.TrimEnd('\\') -or -not @(Get-OthersInside $Folder")
+    # one that is not finished is the kit's when it was made from the installed kit's Python, or from the one beside it and nothing else is there
+    own = kits.index('if ($installed -and $python -ieq "$installed\\python") { return $true }')
+    assert own < kits.index("return ($python -ieq (Join-Path $Folder 'python') -and -not @(Get-OthersInside $Folder")
     # any other may be another program's beside other things, or where the kit has been: it is set aside, never deleted
     theirs = function(COMMON, "Test-TheirVenv")
     assert "-or (Test-KitsVenv $Folder)) { return $false }" in theirs

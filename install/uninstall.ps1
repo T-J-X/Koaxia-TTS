@@ -116,7 +116,7 @@ foreach ($earlierDir in @(@(Get-LegacyDefaultInstallDir) + $movedFrom | Select-O
     Write-Step "Removing Koaxia TTS from $earlierDir (where an earlier one was)"
     # (a voice model in one that an update left may be the reason why: it stays, by the kit's name too)
     $models = $movedFrom -contains $earlierDir -and @(Get-ChildItem -LiteralPath (Join-Path $earlierDir 'models') -Force -ErrorAction SilentlyContinue).Count
-    if (-not $models -and -not @(Get-PlayersThings $earlierDir).Count) {
+    if (-not $models -and -not @(Get-PlayersThings $earlierDir).Count -and -not (Test-TheirVenv $earlierDir)) {
         try { Remove-KitTree $earlierDir } catch { Write-Warning "could not remove $($earlierDir): $($_.Exception.Message)" }
         continue
     }
