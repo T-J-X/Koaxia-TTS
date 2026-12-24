@@ -6,6 +6,7 @@
 
 mod commands;
 mod host;
+mod own_voice;
 mod rest;
 #[cfg(windows)]
 mod setup;
@@ -40,7 +41,7 @@ fn main() {
             .skip(2)
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        std::process::exit(kafka_app_core::server::run::main(rest));
+        std::process::exit(kafka_app_core::server::run::main(rest, own_voice::whole));
     }
     // `--voice-worker ...`: the process that speaks for the server, so far only in a test build and with a voice that
     // hums. Before anything starts a thread.

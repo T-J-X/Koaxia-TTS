@@ -5,7 +5,8 @@
 use std::fs;
 use std::path::Path;
 
-use kafka_app_core::models::{self, Answer, HfSearch, IDLE_CHIPS, STABILITY_PRESETS};
+use kafka_app_core::models::{self, Answer, HfSearch, IDLE_CHIPS, ModelsPanel, STABILITY_PRESETS};
+use kafka_app_core::server::models::{ModelSpec, VOICE_NOT_WHOLE};
 use kafka_app_core::sysstats::{self, GpuReading};
 use serde_json::{Map, Value, json};
 
@@ -213,6 +214,33 @@ fn answers(server: &Value, health: Option<&Value>, last_list: &Value) -> Value {
     Value::Object(out)
 }
 
+/// The cards with a voice of the player's own, as the Rust server lists it (`ModelSpec::own_voice`), and the hint
+/// while the Python one runs (`index.html?own=...`).
+fn own_voice(list: &Value) -> Value {
+    let with = |installed: bool, active: bool, state: &str| {
+        let mut l = list.clone();
+        let rows = l.as_array_mut().unwrap();
+        for m in rows.iter_mut().filter(|_| active) {
+            m["active"] = json!(false);
+        }
+        let spec = ModelSpec::own_voice(Path::new("My Kafka"), "sovits-v2pro:0a1b2c3d4e5f");
+        rows.push(
+            json!({"id": spec.id, "name": spec.label(), "badge": spec.badge, "tagline": spec.tagline,
+            "repo": spec.repo, "backend": spec.backend, "size_gb": spec.size_gb, "vram_gb": spec.vram_gb,
+            "speed_hint": spec.speed_hint, "installed": installed, "active": active, "downloading": false,
+            "download_pct": 0, "download_status": "",
+            "download_error": if installed { "" } else { VOICE_NOT_WHOLE }, "can_delete": false}),
+        );
+        to(models::models_panel_in(Some(&l), state))
+    };
+    let python = ModelsPanel {
+        hint: models::own_voice_hint(Some(list), true),
+        ..models::models_panel_in(Some(list), "ready")
+    };
+    json!({"offered": with(true, false, "ready"), "active": with(true, true, "ready"),
+        "incomplete": with(false, false, "ready"), "python": to(python)})
+}
+
 #[test]
 fn mock_models_answers_are_what_core_computes() {
     let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/dev");
@@ -229,11 +257,17 @@ fn mock_models_answers_are_what_core_computes() {
         );
     }
     let want = Value::Object(want);
+    let own = own_voice(&data["server"]["ready"]["models"]["models"]);
     if std::env::var_os("KAFKA_UPDATE_MOCK").is_some() {
         data["answers"] = want;
+        data["own_voice"] = own;
         fs::write(&path, write(&data)).unwrap();
         return;
     }
+    assert!(
+        data["own_voice"] == own,
+        "ui/dev/models.json's own_voice: KAFKA_UPDATE_MOCK=1, as below"
+    );
     for state in STATES {
         assert!(
             data["answers"][state] == want[state],
@@ -266,5 +300,13 @@ fn write(data: &Value) -> String {
         })
         .collect();
     out += &answers.join(",\n");
+    out += "\n },\n \"own_voice\": {\n";
+    let own: Vec<String> = data["own_voice"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| format!("  \"{k}\": {}", line(v)))
+        .collect();
+    out += &own.join(",\n");
     out + "\n }\n}\n"
 }

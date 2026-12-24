@@ -224,8 +224,9 @@ The contract, field by field, is in `docs/skills/kafka-voice-worker/SKILL.md`. I
 - **Say which device speaks, and why.** No API change: `backend` becomes "GPT-SoVITS v2 Pro (DirectML)" or "(CPU)", and
   the reason for a fallback is in `worker.status` (B2 passes it on). Never in `error`, which means "did not load". Today
   the Health tab would name the graphics card while the processor does the work.
-- **A voice folder is a card.** `%LOCALAPPDATA%\KafkaTTS\voices\<name>\` holds one whole exported voice. It appears as
-  one more card on that PC only. It cannot be removed from the app, and updates and uninstalls leave it alone. Data
+- **A voice folder is a card.** `%USERPROFILE%\Koaxia voices\<name>\` holds one whole exported voice. The starter pack
+  puts it there, so nothing is copied. A folder without `sovits-onnx.json` is no voice, or not a finished one. It appears
+  as one more card on that PC only, under the folder's name; logs, `/health` and Kafka Doctor get an id instead. It cannot be removed from the app, and updates and uninstalls leave it alone. Data
   files only: no DLL is ever loaded from there. This is how the owner's trained voice comes in, and in phase 2 it is the
   only way SoVITS shows up at all.
 - **The default changes in phase 3:** the kit's own SoVITS voice is the first card, and a saved Qwen, LuxTTS or

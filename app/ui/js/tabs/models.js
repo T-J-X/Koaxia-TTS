@@ -445,6 +445,7 @@ function drawCards(panel) {
   // Only the kit's models fit the window by design; with more, or with the search, the tab scrolls.
   el.panel.classList.toggle('is-long', !panel.hf_locked || panel.cards.length > 3);
   if (failedOn !== null && failedOn !== activeId) failedOn = null;
+  setText(el.sub, panel.hint || SUB_TEXT);
   if (!inflight.has('card-act') && !confirming.size && failedOn === null) setNote(panel.note);
   // What each model holds in VRAM is the VRAM meter's hint; the meter takes the keyboard for it.
   setTip(el.meters.vram.row, panel.vram_note);

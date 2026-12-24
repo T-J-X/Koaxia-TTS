@@ -23,6 +23,7 @@ use super::hardware::{disk_free_bytes, existing_ancestor};
 use super::hf_http::{self, HttpError};
 use super::hooks::{self, HF_SITE};
 use super::pyjson::{Json, py_round};
+use super::voices::OwnVoices;
 
 /// The file name endings that count as model weights.
 pub const WEIGHT_EXTENSIONS: &[&str] = &[".safetensors", ".bin", ".pt", ".pth", ".onnx"];
@@ -185,17 +186,17 @@ pub struct ModelSpec {
 }
 
 impl ModelSpec {
-    /// GPT-SoVITS v2 Pro with the voice in `folder`. Only this server lists it: the Python one could not start it.
-    pub fn own_voice(folder: &Path) -> ModelSpec {
-        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    /// GPT-SoVITS v2 Pro with the player's voice in `folder` ([`super::voices`]). Only this server lists it: the
+    /// Python one could not start it.
+    pub fn own_voice(folder: &Path, id: &str) -> ModelSpec {
         ModelSpec {
-            id: SOVITS.into(),
+            id: id.into(),
             name: "GPT-SoVITS v2 Pro".into(),
-            badge: String::new(),
-            tagline: String::new(),
-            repo: format!("voices/{name}"),
+            badge: "YOUR VOICE".into(),
+            tagline: "Your own trained voice (GPT-SoVITS v2 Pro). It is on this PC only.".into(),
+            repo: format!("voices/{id}"),
             backend: SOVITS.into(),
-            folder_name: format!("voices--{name}"),
+            folder_name: format!("voices--{}", id.replace(':', "-")),
             size_gb: 0.0,
             vram_gb: 0.0,
             speed_hint: String::new(),
@@ -207,6 +208,26 @@ impl ModelSpec {
         }
     }
 
+    /// What its card is called: the name, but for a voice of the player's own its folder's. That one is for the page
+    /// only, never for a log or `/health`.
+    pub fn label(&self) -> String {
+        match &self.engine {
+            Some(folder) if self.backend == SOVITS => {
+                folder.file_name().unwrap_or_default().to_string_lossy().into_owned()
+            }
+            _ => self.name.clone(),
+        }
+    }
+
+    /// Where it is, for a log.
+    pub fn place(&self, folder: &Path) -> String {
+        if self.backend == SOVITS {
+            "a voice of the player's own".into()
+        } else {
+            folder.display().to_string()
+        }
+    }
+
     /// The SHA-256 `rel` must have, or `None` when it is not pinned (`pinned_sha256` in models.py).
     pub fn pinned_sha256(&self, rel: &str) -> Option<&str> {
         self.sha256
@@ -215,6 +236,10 @@ impl ModelSpec {
             .map(|(_, h)| h.as_str())
     }
 }
+
+/// What a voice of the player's own says that this build cannot speak with.
+pub const VOICE_NOT_WHOLE: &str =
+    "This voice is not complete, or another version made it. Make it again with the starter pack.";
 
 /// One row of [`CATALOG_TABLE`].
 pub struct CatalogEntry {
@@ -1195,8 +1220,8 @@ pub struct ModelManager {
     /// `<server>/engines` (the engines added by hand) and the log their warnings go to
     /// ([`ModelManager::with_engines`]).
     engines: Option<EngineSource>,
-    /// Finds the voices this exe speaks itself from the state folder ([`ModelManager::with_voices`]).
-    voices: fn(&Path) -> Vec<ModelSpec>,
+    /// The voices this exe speaks itself ([`ModelManager::with_voices`]).
+    voices: OwnVoices,
     shared: Arc<Shared>,
 }
 
@@ -1307,7 +1332,7 @@ impl ModelManager {
             bundled_checkpoint,
             bundled_models_dir,
             engines: None,
-            voices: |_| Vec::new(),
+            voices: OwnVoices::none(),
             shared: Arc::default(),
         };
         let active = mm.load_active_id();
@@ -1327,9 +1352,9 @@ impl ModelManager {
         self
     }
 
-    /// Lists the voices this exe speaks itself after everything else: `voices` finds them from the state folder, on
-    /// every call. The active model is read again, since it may be one of them.
-    pub fn with_voices(mut self, voices: fn(&Path) -> Vec<ModelSpec>) -> Self {
+    /// Lists the voices this exe speaks itself after everything else, looked up on every call. The active model is
+    /// read again, since it may be one of them.
+    pub fn with_voices(mut self, voices: OwnVoices) -> Self {
         self.voices = voices;
         let active = self.load_active_id();
         self.lock().active_id = active;
@@ -1385,7 +1410,7 @@ impl ModelManager {
     /// What is not in the catalog.
     fn added_specs(&self) -> Vec<ModelSpec> {
         let mut added = self.engine_specs();
-        added.extend((self.voices)(&self.state_dir));
+        added.extend(self.voices.specs());
         added
     }
 
@@ -1535,7 +1560,10 @@ impl ModelManager {
         let Some(local) = self.resolve_path(spec) else {
             return (false, format!("model {} is not installed yet", spec.id));
         };
-        if spec.backend == "luxtts" || spec.backend == SOVITS || spec.engine.is_some() {
+        if spec.backend == SOVITS && !self.voices.is_whole(spec) {
+            return (false, VOICE_NOT_WHOLE.trim_end_matches('.').into());
+        }
+        if spec.backend == "luxtts" || spec.engine.is_some() {
             return (true, String::new());
         }
         let Some(cfg) = read_config_json(&local) else {
@@ -1719,11 +1747,16 @@ impl ModelManager {
         self.listed()
             .iter()
             .map(|spec| {
-                let installed = self.resolve_path(spec).is_some();
+                let own = spec.backend == SOVITS;
+                let installed = if own {
+                    self.voices.is_whole(spec)
+                } else {
+                    self.resolve_path(spec).is_some()
+                };
                 let is_dl = dl_id.as_deref() == Some(spec.id.as_str());
                 Json::obj()
                     .with("id", spec.id.as_str())
-                    .with("name", spec.name.as_str())
+                    .with("name", spec.label())
                     .with("badge", spec.badge.as_str())
                     .with("tagline", spec.tagline.as_str())
                     .with("repo", spec.repo.as_str())
@@ -1747,7 +1780,9 @@ impl ModelManager {
                     .with("download_status", if is_dl { dl_status.as_str() } else { "" })
                     .with(
                         "download_error",
-                        if spec.id == err_id && !is_dl && !installed {
+                        if own && !installed {
+                            VOICE_NOT_WHOLE
+                        } else if spec.id == err_id && !is_dl && !installed {
                             dl_err.as_str()
                         } else {
                             ""
