@@ -65,9 +65,20 @@ impl KitProgress {
             updated_ms,
         }
     }
+
+    /// An update that runs and has written nothing about how far it is.
+    pub fn at_work(updated_ms: u64) -> KitProgress {
+        KitProgress {
+            failed: false,
+            label: AT_WORK.into(),
+            error: None,
+            ..KitProgress::stopped("", updated_ms)
+        }
+    }
 }
 
 const STOPPED: &str = "Download stopped";
+const AT_WORK: &str = "Working";
 /// The banner promised a fast update, and the new kit needs all of it (`js/update.js` says why on the card).
 const FULL_KIT: &str = "Full kit";
 
@@ -220,6 +231,16 @@ pub fn progress_from(value: &Value, partial_len: Option<u64>, updated_ms: u64) -
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_update_at_work_is_neither_over_nor_silent() {
+        let p = KitProgress::at_work(42);
+        assert!(!p.failed && !p.done && !p.closed && !p.current && p.error.is_none());
+        assert_eq!((p.stage, p.label.as_str(), p.updated_ms), (1, "Working", 42));
+        // The newest word wins: a stop said after it ends the update on the page
+        let stop = KitProgress::stopped("No was clicked", 43);
+        assert_eq!(newest([Some(p), Some(stop.clone())]), Some(stop));
+    }
 
     #[test]
     fn the_file_is_in_the_kit_folder() {
