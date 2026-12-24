@@ -8,12 +8,19 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-    PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+    ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, SetPriorityClass, TerminateProcess, WaitForSingleObject,
 };
 
 use super::OwnedHandle;
 use crate::{launch, wow};
+
+/// Gives this process a little more of the processor than a game gets, so that the small steps it hands to the graphics
+/// card do not wait (`boost_worker_priority` in `kafka_server.py`). Not for one that computes on the processor.
+pub fn go_before_the_game() {
+    // SAFETY: plain calls on this process's own handle, which needs no closing.
+    unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) };
+}
 
 /// A running process: its id and image name (`python.exe`).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -57,6 +57,9 @@ pub trait Voice: Send {
     /// Whether it holds memory of a graphics card, which games want back after a while without a line.
     fn on_card(&self) -> bool;
 
+    /// Why it runs on the processor when a graphics card was tried first, for people.
+    fn device_reason(&self) -> Option<String>;
+
     /// Everything its sound depends on besides the line: which model file runs, its settings (speed, pause, seed), what
     /// is in its files ([`content_of`](super::phrase_cache::content_of); one that cannot be read fails the load), and
     /// something that changes when an update changes the engine's sound. A line said before is played again only while
@@ -97,6 +100,7 @@ struct Status {
     state: State,
     error: Option<String>,
     device: Option<String>,
+    device_reason: Option<String>,
     on_card: Option<bool>,
     loading_since: Instant,
     /// How long the last good load took, this process's or an earlier one's.
@@ -197,6 +201,7 @@ impl Service {
                 state: State::Loading,
                 error: None,
                 device: None,
+                device_reason: None,
                 on_card: None,
                 loading_since: Instant::now(),
                 last_load_s: tries.as_ref().and_then(LoadTries::last_load),
@@ -270,7 +275,11 @@ impl Service {
         }
         match (self.load)(&self.options) {
             Ok(voice) => {
-                let (device, on_card) = (voice.device(), voice.on_card());
+                let (device, on_card, reason) = (voice.device(), voice.on_card(), voice.device_reason());
+                #[cfg(windows)]
+                if on_card {
+                    crate::win::process::go_before_the_game();
+                }
                 self.cache.set_voice(voice.identity());
                 *lock(&self.voice) = Some(voice);
                 let took = since.elapsed();
@@ -283,9 +292,14 @@ impl Service {
                 st.state = State::Ready;
                 st.device = Some(device.clone());
                 st.on_card = Some(on_card);
+                st.device_reason = reason.clone();
                 st.last_load_s = Some(took.as_secs_f64());
                 st.last_used = Instant::now();
                 drop(st);
+                if let Some(why) = reason {
+                    self.log
+                        .warning(&format!("{} does not run on a graphics card: {why}", self.model()));
+                }
                 self.log.info(&format!(
                     "{} is ready on {device} after {:.1} s",
                     self.model(),
@@ -362,7 +376,7 @@ impl Service {
         let (cached_lines, cache_hits) = self.cache.counts();
         let seconds = |s: f64| s.round() as i64;
         let loading = (st.state == State::Loading).then(|| seconds(st.loading_since.elapsed().as_secs_f64()));
-        Json::obj()
+        let mut health = Json::obj()
             .with("state", st.state.name())
             .with("error", st.error.clone())
             .with("backend", backend)
@@ -375,7 +389,12 @@ impl Service {
             .with("cache_hits", cache_hits as i64)
             .with("consistency", self.consistency())
             .with("seed", self.seed())
-            .with("idle_unload_minutes", Json::Float(py_round(st.rest_minutes(), 2)))
+            .with("idle_unload_minutes", Json::Float(py_round(st.rest_minutes(), 2)));
+        // For the server, which shows it as `worker.status`: no key of the public /health.
+        if let Some(why) = &st.device_reason {
+            health.set("device_reason", why.as_str().into());
+        }
+        health
     }
 
     /// These two mean nothing to this voice. The server put them on the command line, and asks for them back.
@@ -751,7 +770,7 @@ pub fn main(args: &[String], load: Load) -> i32 {
 
 /// A stand-in for the voice: a hummed tone shaped like speech, `--stub-speed` times as fast as it plays
 /// (`StubBackend` in backends.py). `--stub-load-s` and `--stub-fail` say how it loads, `--device`, unless
-/// it is `cpu`, that it holds a graphics card.
+/// it is `cpu`, that it holds a graphics card, `--stub-device-reason` why it does not.
 pub fn hum(options: &Options) -> Result<Box<dyn Voice>, String> {
     std::thread::sleep(seconds(options.number("--stub-load-s").unwrap_or(0.0)));
     if options.has("--stub-fail") {
@@ -760,6 +779,7 @@ pub fn hum(options: &Options) -> Result<Box<dyn Voice>, String> {
     Ok(Box::new(Hum {
         speed: options.number("--stub-speed").unwrap_or(4.0),
         on_card: options.get("--device").is_some_and(|d| d != "cpu"),
+        device_reason: options.get("--stub-device-reason").map(String::from),
         files: options
             .get("--checkpoint")
             .and_then(|dir| content_of(&[Path::new(dir).join("voice.json")]).ok())
@@ -774,6 +794,7 @@ fn seconds(s: f64) -> Duration {
 struct Hum {
     speed: f64,
     on_card: bool,
+    device_reason: Option<String>,
     /// What is in its `voice.json`, when it has one.
     files: String,
 }
@@ -785,6 +806,10 @@ impl Voice for Hum {
 
     fn on_card(&self) -> bool {
         self.on_card
+    }
+
+    fn device_reason(&self) -> Option<String> {
+        self.device_reason.clone()
     }
 
     fn identity(&self) -> String {
