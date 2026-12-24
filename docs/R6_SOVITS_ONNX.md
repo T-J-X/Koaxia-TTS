@@ -232,16 +232,25 @@ same lines with it and with the public voice, and measures how fast each way to 
 2. When it is in Downloads, paste the line of `tools/sovits_pack_paste.txt` into PowerShell. It unpacks the download
    beside itself and starts `tools/sovits_pack.ps1`.
 3. **Own voice.** It asks for the GPT-SoVITS folder and lists the epochs in `GPT_weights_v2Pro` and
-   `SoVITS_weights_v2Pro`, or for the two files themselves if they are elsewhere or renamed; then for the main clip, its words, and more clips. The export makes the voice, checked with
-   `--verify`, in "Koaxia voices" in the user's folder, one folder for each choice of epochs and clips. If the int8 or the
-   half precision model is over its limit, the voice is made again without it.
+   `SoVITS_weights_v2Pro`, or for the two files themselves if they are elsewhere or renamed; then for the main clip, its
+   words, and more clips. The export makes the voice, checked with `--verify`, in "Koaxia voices" in the user's folder,
+   some 1.6 GB, one folder for each choice of epochs and clips. A voice that works is never written over. If the int8 or
+   the half precision model is over its limit, the voice is made again without it.
 4. **Listen.** Both voices say the six lines on the processor, into "Koaxia voices\Listen".
 5. **Measure** (`tools/sovits_speed_test.ps1`): about 9 minutes alone, then twice 5 while the game runs, with the own
    voice. The report is on the clipboard at the end, and in `report.txt` in the pack's folder. It names the card, its
    driver and the Windows version, and nothing else about the PC; of the voices it says "public voice" and "own voice".
+   What was said for it is in "Koaxia voices\Measured".
 
-The same line pasted again comes back to a menu: another epoch, other clips, the last voice again, or the measurement.
-The choices are in "Koaxia voices", so a newer pack makes the last voice again with one key.
+The same line pasted again comes back to a menu: another epoch, other clips, the same voice again, or the measurement.
+The choices are in "Koaxia voices", so a newer pack makes the same voice again with one key, beside the old one.
+
+`--verify` says its line after the kit's clip, whatever clip the voice is made of (`--verify-with`): the weights are what
+it is to judge. With the words of the kit's clip and the tokens of another, the GPT rambled, and good weights came out
+at up to 0.086 for int8, over the limit of 0.05. Now they are at 0.031 with the kit's clip and with another.
+
+Every program and library in the pack is checked for the libraries it asks for: each has to be in the pack or belong to
+Windows. A build machine has Microsoft's C++ runtime and would never miss it; a player's PC may.
 
 **GPT-SoVITS's own Python is not used.** The pack brings the versions CI exports with, so it makes no difference whether
 GPT-SoVITS is the Windows package or a conda install, and nothing in its folder is run or changed: two weight files are
@@ -259,8 +268,8 @@ is, only the owner's PC can show.
 
 - **On a graphics card**: speed, memory, and what DirectML's building its program again for every token costs (the cache
   grows). The caches are bound on the device, so they should not cross main memory; that is untested.
-- **The owner's trained weights**: the export takes them (the starter pack, or by hand as below); only they have them. Its test loads a checkpoint
-  saved the way GPT-SoVITS saves trained ones.
+- **The owner's trained weights**: the export takes them (the starter pack, or by hand as below); only they have them.
+  Its test loads a checkpoint saved the way GPT-SoVITS saves trained ones.
 - **With the game running.** It was not, for any number here.
 - **v2 Pro Plus.**
 

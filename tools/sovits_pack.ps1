@@ -17,6 +17,8 @@ $listen = Join-Path $voicesFolder 'Listen'
 # What an export writes, in this order: how far it is.
 $steps = 'voice.json', 't2s.onnx', 't2s_start.onnx', 't2s_step.onnx', 'vits.onnx', 't2s_start_fp16.onnx', 't2s_step_fp16.onnx', 'vits_fp16.onnx', 't2s_int8.onnx'
 $stepNames = 'reading your files', 'the model, 1 of 8', 'the model, 2 of 8', 'the model, 3 of 8', 'the model, 4 of 8', 'the model, 5 of 8', 'the model, 6 of 8', 'the model, 7 of 8', 'the model, 8 of 8', 'checking it against the original'
+# How much of the whole time has gone when each step begins: from there comes how long is left.
+$stepShare = 0, 0.12, 0.14, 0.16, 0.19, 0.21, 0.23, 0.26, 0.47, 0.51
 $answers = New-Object System.Collections.Queue
 if (-not $attended) { foreach ($a in (Get-Content -LiteralPath $env:KOAXIA_ANSWERS -Raw -Encoding UTF8 | ConvertFrom-Json)) { $answers.Enqueue($a) } }
 
@@ -158,10 +160,13 @@ function Start-Quiet([string]$File, [string[]]$Arguments, [scriptblock]$Progress
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
+    $info.RedirectStandardInput = $true   # it ends with this window, and the export ends when it does (--until-closed)
     # Both programs write UTF-8. Read as anything else, a folder's name is not known again, and so not hidden.
     $info.StandardOutputEncoding = $info.StandardErrorEncoding = New-Object System.Text.UTF8Encoding $false
-    # The caches of its packages stay in the pack, and none of them looks on the internet.
-    foreach ($setting in 'NUMBA_CACHE_DIR', 'HF_HOME', 'TORCH_HOME') { $info.EnvironmentVariables[$setting] = Join-Path $here 'cache' }
+    # What its packages keep stays in the pack, and none of them looks on the internet.
+    $cache = Join-Path $here 'cache'
+    [void](New-Item -ItemType Directory -Force -Path $cache)
+    foreach ($setting in 'NUMBA_CACHE_DIR', 'HF_HOME', 'TORCH_HOME', 'TORCHINDUCTOR_CACHE_DIR', 'TEMP', 'TMP') { $info.EnvironmentVariables[$setting] = $cache }
     foreach ($setting in 'HF_HUB_OFFLINE', 'TRANSFORMERS_OFFLINE') { $info.EnvironmentVariables[$setting] = '1' }
     $process = [System.Diagnostics.Process]::Start($info)
     $said = $process.StandardOutput.ReadToEndAsync()
@@ -179,11 +184,13 @@ function Start-Quiet([string]$File, [string[]]$Arguments, [scriptblock]$Progress
     return @{ Code = $process.ExitCode; Said = $said.Result; Errors = $errors.Result; Seconds = $clock.Elapsed.TotalSeconds }
 }
 
-# Why a program ended (what it said of a weight file, else its last line), for the screen: without folders and without the names of the player's files.
+# Why a program ended, for the screen: what it said of a weight file, else of a check that failed, else its last line.
+# Without folders and without the names of the player's files.
 function Get-Reason($Result) {
     $lines = @("$($Result.Said)`n$($Result.Errors)" -split "`r?`n" | Where-Object { $_.Trim() })
-    $about = @($lines | Where-Object { $_ -match '^the (GPT''s|SoVITS) file, ' }) + @($lines | Select-Object -Last 1)
-    $reason = Hide-Private "$($about[0])"
+    $about = @($lines | Where-Object { $_ -match '^the (GPT''s|SoVITS) file, ' }) + @($lines | Where-Object { $_ -match '^FAILED, ' }) +
+        @($lines | Select-Object -Last 1) + @('it ended with code 0x{0:X8} and said nothing' -f $Result.Code)
+    $reason = (Hide-Private "$($about[0])") -replace '^FAILED, .*?: ', 'it came out too different from your files: '
     return $reason.Substring(0, [Math]::Min(300, $reason.Length))
 }
 
@@ -206,16 +213,21 @@ function Export-Voice($Choice) {
     $words = Join-Path $out 'words.txt'
     [System.IO.File]::WriteAllText($words, $Choice.words)
     $small = '--int8'; $half = '--fp16'
-    Say "  Making the voice `"$($Choice.name)`". It takes some minutes, and the PC is busy meanwhile."
+    Say "  Making the voice `"$($Choice.name)`". It takes some minutes and 1.6 GB, and the PC is busy meanwhile."
     while ($true) {
         foreach ($file in @('sovits-onnx.json') + $steps) { if (Test-Path -LiteralPath (Join-Path $out $file)) { Remove-Item -LiteralPath (Join-Path $out $file) } }
         $arguments = @('-I', '-X', 'utf8', (Join-Path $here 'export\export_sovits_onnx.py'), '--gpt-sovits', (Join-Path $here 'public'),
-            '--gpt', $Choice.gpt, '--sovits', $Choice.sovits, '--ref-wav', $Choice.clip, '--ref-text', $words, '--out', $out, '--two-graphs', '--verify')
+            '--gpt', $Choice.gpt, '--sovits', $Choice.sovits, '--ref-wav', $Choice.clip, '--ref-text', $words, '--out', $out, '--two-graphs',
+            '--verify', '--verify-with', (Join-Path $here 'voice\voice.json'), '--until-closed')
         foreach ($file in $Choice.extra) { $arguments += '--aux-wav', $file }
         $arguments += @($small, $half | Where-Object { $_ })
+        $guess = @{ Step = 0; Total = 0 }
         $result = Start-Quiet (Join-Path $here 'python\python.exe') $arguments {
             $done = @($steps | Where-Object { Test-Path -LiteralPath (Join-Path $out $_) }).Count
-            "Step $($done + 1) of $($steps.Count + 1): $($stepNames[$done])"
+            $gone = $clock.Elapsed.TotalSeconds
+            if ($done -ne $guess.Step) { $guess.Step = $done; $guess.Total = $gone / $stepShare[$done] }
+            $left = if ($guess.Total) { ', about {0} min left' -f [Math]::Max(1, [Math]::Ceiling(($guess.Total - $gone) / 60)) } else { '' }
+            "Step $($done + 1) of $($steps.Count + 1): $($stepNames[$done])$left"
         }
         # Kept with the voice, on this PC, for when something is asked later.
         [System.IO.File]::WriteAllText((Join-Path $out 'made.log'), "$($result.Said)`r`n$($result.Errors)")
@@ -246,7 +258,10 @@ function Say-Lines([string]$Name, [string]$Folder) {
     return $true
 }
 
-function Open-Listen { if ($attended) { Start-Process explorer.exe -ArgumentList "`"$listen`"" } }
+function Open-Listen {
+    if (-not (Test-Path -LiteralPath $listen)) { Say '  She has not said anything yet.' 'Yellow'; return }
+    if ($attended) { Start-Process explorer.exe -ArgumentList "`"$listen`"" }
+}
 
 # The epoch of a weight file, or the start of its name when GPT-SoVITS did not name it.
 function Get-ShortName([string]$File, [string]$Pattern) {
@@ -256,21 +271,30 @@ function Get-ShortName([string]$File, [string]$Pattern) {
     return $base.Substring(0, [Math]::Min(24, $base.Length)).Trim(' ', '.')
 }
 
-# A name that says which epochs it is; the same choice keeps its name, and other files get another.
+# A name that says which epochs it is, and what is new when there is such a voice already. A voice that works is never
+# written over, so an old and a new one can be compared by ear; one that did not get ready is made again under its name.
 function Get-VoiceName($Choice, $Made) {
+    $weights = { param($C) "$($C.gpt)|$($C.sovits)" }
     $key = { param($C) @($C.gpt; $C.sovits; $C.clip; $C.words; $C.extra) -join '|' }
     $same = @($Made | Where-Object { (& $key $_) -eq (& $key $Choice) })
-    if ($same.Count) { return $same[0].name }
+    $broken = @($same | Where-Object { -not (Test-Voice $_.name) })
+    if ($broken.Count) { return $broken[-1].name }
+    $Made = @($Made | Where-Object { Test-Voice $_.name })
     $name = "GPT $(Get-ShortName $Choice.gpt $gptPattern), SoVITS $(Get-ShortName $Choice.sovits $sovitsPattern)"
+    $taken = @($Made | ForEach-Object { $_.name })
+    if ($taken -notcontains $name) { return $name }
+    if ($same.Count) { $name += ', made again' }
+    elseif (@($Made | Where-Object { (& $weights $_) -eq (& $weights $Choice) }).Count) { $name += ', other clips' }
+    else { $name += ', other files' }
     $free = $name; $n = 1
-    while (@($Made | Where-Object { $_.name -eq $free }).Count) { $n++; $free = "$name ($n)" }
+    while ($taken -contains $free) { $n++; $free = "$name $n" }
     return $free
 }
 
 # From the choices to a voice that has said its lines. Remembers the choices before the long part.
 function Add-Voice($Choice) {
     $made = @(Read-Choices)
-    if (-not $Choice.name) { $Choice.name = Get-VoiceName $Choice $made }
+    $Choice.name = Get-VoiceName $Choice $made
     [void](New-Item -ItemType Directory -Force -Path $voicesFolder)
     Save-Choices (@($made | Where-Object { $_.name -ne $Choice.name }) + @([pscustomobject]$Choice))
     Set-OwnFiles $Choice
@@ -289,7 +313,7 @@ function Add-Voice($Choice) {
 # $Keep: 'clips' asks only for the epochs, 'epochs' only for the clips.
 function New-Voice([string]$Keep) {
     $last = @(Read-Choices)[-1]
-    $choice = @{ name = '' }
+    $choice = @{}
     if ($Keep -eq 'epochs') { $choice.install = $last.install; $choice.gpt = $last.gpt; $choice.sovits = $last.sovits }
     else {
         $weights = Ask-Weights "$($last.install)"
@@ -313,10 +337,15 @@ Say 'Your weights, your clips, what she says and every name and folder stay on t
 Say 'Your GPT-SoVITS folder is only read. The voices go to the folder "Koaxia voices" in your user folder.'
 if (-not (Test-Whole $here)) { exit 1 }
 
+# One thing that goes wrong (a file that something holds, a full disk) does not close the window.
+function Invoke-Safely([scriptblock]$Do) {
+    try { & $Do } catch { Say "  That did not work: $(Hide-Private $_.Exception.Message)" 'Red' }
+}
+
 if (-not @(Read-Choices).Count) {
     Say ''
     Say 'First, your own voice.' 'White'
-    New-Voice ''
+    Invoke-Safely { New-Voice '' }
 }
 while ($true) {
     $last = @(Read-Choices)[-1]
@@ -327,21 +356,23 @@ while ($true) {
     if ($last) {
         Say '  2  Try another epoch or other files, with the same clips'
         Say '  3  Try other clips, with the same epochs'
-        Say '  4  Make the last voice again (after a new pack)'
+        Say '  4  Make the same voice again (with a newer pack); the one you have stays'
         Say '  5  Open the folder with what she said'
     } else { Say '  2  Put my own voice in' }
     $answer = Ask-Line 'A number and Enter, or only Enter to close'
     if ($answer -eq '') { break }
     if ($answer -eq '1') {
-        if ($last) { Set-OwnFiles $last }
-        & (Join-Path $here 'speed-test.ps1') -Own $(if ($ready) { Join-Path $voicesFolder $last.name } else { '' })
+        Invoke-Safely {
+            if ($last) { Set-OwnFiles $last }
+            & (Join-Path $here 'speed-test.ps1') -Own $(if ($ready) { Join-Path $voicesFolder $last.name } else { '' })
+        }
     }
-    elseif ($answer -eq '2') { New-Voice $(if ($last) { 'clips' } else { '' }) }
-    elseif ($answer -eq '3' -and $last) { New-Voice 'epochs' }
+    elseif ($answer -eq '2') { Invoke-Safely { New-Voice $(if ($last) { 'clips' } else { '' }) } }
+    elseif ($answer -eq '3' -and $last) { Invoke-Safely { New-Voice 'epochs' } }
     elseif ($answer -eq '4' -and $last) {
-        Add-Voice @{ name = $last.name; install = $last.install; gpt = $last.gpt; sovits = $last.sovits; clip = $last.clip; words = $last.words; extra = @($last.extra) }
+        Invoke-Safely { Add-Voice @{ install = $last.install; gpt = $last.gpt; sovits = $last.sovits; clip = $last.clip; words = $last.words; extra = @($last.extra) } }
     }
-    elseif ($answer -eq '5' -and $last) { Open-Listen }
+    elseif ($answer -eq '5' -and $last) { Invoke-Safely { Open-Listen } }
 }
 Say ''
 Say 'To come back later, open "start.cmd" in the pack''s folder, or paste the same line again.'

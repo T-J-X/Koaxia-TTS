@@ -4,7 +4,7 @@
 # run the voice by name, never "auto": the graphics card through DirectML, the graphics card through CUDA (with the CUDA
 # files of the installed kit's own PyTorch) and the processor. First with nothing else running, then twice while the
 # player plays. It installs nothing, changes no setting, needs no administrator rights, sends nothing anywhere and writes
-# only into the pack's own folder.
+# only into the pack's own folder and, what she said, into "Koaxia voices".
 #
 # The report names the graphics card, its driver and the Windows version, and nothing else about the PC. Of the voices it
 # says only "public voice" and "own voice".
@@ -104,7 +104,7 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
     $info.Arguments = '--model "{0}" --runtime "{1}" {2} --seed 1234 --bench {3} --for {4} --json "{5}" --lines "{6}"' -f `
         $Voice.Folder, (Join-Path $here "$($Way.Runtime)\onnxruntime.dll"), $options, $takes, $Seconds, $json,
         (Join-Path $here 'lines.txt')
-    if ($State -eq 'idle') { $info.Arguments += ' --out "{0}"' -f (Join-Path $here "takes\$($Voice.Name), $($Way.Id)") }
+    if ($State -eq 'idle') { $info.Arguments += ' --out "{0}"' -f (Join-Path $env:USERPROFILE "Koaxia voices\Measured\$($Voice.Name), $($Way.Id)") }
     $info.WorkingDirectory = $here
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
@@ -358,7 +358,7 @@ Say ''
 Say 'Done. Thank you!' 'White'
 if ($attended) {
     try { Set-Clipboard -Value (Get-Content -LiteralPath (Join-Path $here 'report.txt') -Raw); Say 'The report is copied: paste it into the chat with Ctrl+V.' 'White' } catch { }
-    Say 'It is also the file report.txt in the folder that opens now. The folder "takes" beside it has what she said.'
+    Say 'It is also the file report.txt in the folder that opens now. What she said is in "Koaxia voices", in the folder "Measured".'
     Say 'You can set the frame limit back and start Koaxia TTS again.'
     Start-Process explorer.exe -ArgumentList ('/select,"{0}"' -f (Join-Path $here 'report.txt'))
 } else {

@@ -44,10 +44,11 @@ more): hubert.onnx (wav16k (1, T) -> ssl (1, 768, F)), vq_encode.onnx (ssl -> co
 
 --int8 also writes t2s_int8.onnx (dynamic int8 weights in the GPT), for processors.
 
---verify runs every graph written against PyTorch on the clip and one line, and holds each error to a limit: greedy
-tokens must be the same. The two graphs say all six lines, and the step graph may have no free shape and nothing that
-changes from token to token among the parameters DirectML builds its program with. One over its limit ends the export with exit code 1 and no sovits-onnx.json, without which the
-engine does not load the folder.
+--verify runs every graph written against PyTorch and holds each error to a limit: greedy tokens must be the same. It says
+one line after the kit's clip, whatever clip the voice is made of, so that only the weights differ from one voice to the
+next. The two graphs say all six lines, and the step graph may have no free shape and nothing that changes from token to
+token among the parameters DirectML builds its program with. One over its limit ends the export with exit code 1 and no
+sovits-onnx.json, without which the engine does not load the folder.
 
 --fixtures writes what these networks make of the clip and the line, for the Rust engine's parity test
 (`app/sovits/tests/parity.rs`). --reference takes a folder of the same layout from `tools/sovits_reference.py --top-k 1`
@@ -60,10 +61,12 @@ import argparse
 import ast
 import json
 import math
+import os
 import pickle
 import shutil
 import struct
 import sys
+import threading
 import time
 from importlib.util import find_spec
 from itertools import zip_longest
@@ -270,9 +273,15 @@ def quantize(out: Path, seven_bits: bool = False) -> None:
     the public weights stay clear of that (3 % off with and without VNNI) and lose more to the missing bit (5 %)."""
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
-    dst = out / "t2s_int8.onnx"
-    quantize_dynamic(str(out / "t2s.onnx"), str(dst), weight_type=QuantType.QInt8, op_types_to_quantize=["MatMul"],
-                     reduce_range=seven_bits)
+    dst, back = out / "t2s_int8.onnx", Path.cwd()
+    # By their names alone: on Windows onnx writes one file on the way through an interface that knows no other letters
+    # than the ones of the PC's language.
+    os.chdir(out)
+    try:
+        quantize_dynamic("t2s.onnx", dst.name, weight_type=QuantType.QInt8, op_types_to_quantize=["MatMul"],
+                         reduce_range=seven_bits)
+    finally:
+        os.chdir(back)
     print(f"{dst.name}: {dst.stat().st_size / 1e6:.0f} MB")
 
 
@@ -578,7 +587,8 @@ def spoken(symbols: list[str]) -> tuple[list[int], list[int]]:
 
 
 def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, symbols: list[str], out: Path) -> Report:
-    """Every graph in `names` and the int8 GPT if it is there, against PyTorch."""
+    """Every graph in `names` and the int8 GPT if it is there, against PyTorch. `voice` holds the tokens of a clip that says
+    `TRANSCRIPT`: with those of other words the GPT rambles, and what it says then measures nothing."""
     import onnxruntime as ort
 
     def session(name):
@@ -615,9 +625,9 @@ def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, sym
         graphs = TwoGraphs(session("t2s_start"), session("t2s_step"), len(nets.gpt.layers), ROOMS[1])
         ids, apart_, other, made = {s: i for i, s in enumerate(symbols)}, 0.0, 0, 0
         for text in LINES:
-            said = (voice["prompt"], transcript + [ids[p] for p in text.split()], nets.gpt.eos, LONGEST)
-            theirs, logits = greedy(TorchT2s(nets.gpt), *said)
-            ours, logits_onnx = greedy(graphs, *said)
+            other_line = (voice["prompt"], transcript + [ids[p] for p in text.split()], nets.gpt.eos, LONGEST)
+            theirs, logits = greedy(TorchT2s(nets.gpt), *other_line)
+            ours, logits_onnx = greedy(graphs, *other_line)
             apart_, other = max(apart_, apart(logits, logits_onnx)), other + differing(theirs, ours)
             made += len(theirs)
         report.check("the start graph's logits", apart_, 1e-2)
@@ -743,6 +753,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fp16", action="store_true", help="with --two-graphs: those and the decoder in half precision too")
     ap.add_argument("--int8", action="store_true", help="also write the GPT with int8 weights")
     ap.add_argument("--verify", action="store_true", help="hold every graph to PyTorch; exit code 1 if one is off")
+    ap.add_argument("--verify-with", type=Path, metavar="VOICE", help="a voice.json made of the kit's clip, for --verify with "
+                    "another clip (default: that clip is read as well)")
+    ap.add_argument("--until-closed", action="store_true", help="end when the standard input does: with who started it")
     ap.add_argument("--fixtures", type=Path, help="write the Rust parity test's fixtures there")
     ap.add_argument("--reference", type=Path, help="hold these networks to a run of tools/sovits_reference.py")
     args = ap.parse_args(argv)
@@ -754,6 +767,14 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--fp16 needs --two-graphs")
     if args.fixtures and (args.aux_wav or args.ref_wav != KIT_CLIP or args.ref_text != KIT_WORDS):
         raise SystemExit("--fixtures is for the kit's own clip: the Rust parity test knows no other")
+
+    if args.until_closed:
+        def wait() -> None:
+            while os.read(0, 4096):  # not through sys.stdin: Python cannot end while a thread holds that
+                pass
+            os._exit(3)
+
+        threading.Thread(target=wait, daemon=True).start()
 
     torch.set_grad_enabled(False)
     weights = args.weights or args.gpt_sovits / "GPT_SoVITS" / "pretrained_models"
@@ -772,6 +793,12 @@ def main(argv: list[str] | None = None) -> int:
     clips = [read_clip(p, data["sampling_rate"], data["filter_length"], data["hop_length"])
              for p in [args.ref_wav, *args.aux_wav]]
     voice = encode_voice(nets, clips, args.ref_text.read_text(encoding="utf-8").strip())
+    checked = voice
+    if args.verify and args.verify_with:
+        checked = {**voice, "prompt": json.loads(args.verify_with.read_text(encoding="utf-8"))["prompt"]}
+    elif args.verify and args.ref_wav != KIT_CLIP:
+        kit = read_clip(KIT_CLIP, data["sampling_rate"], data["filter_length"], data["hop_length"])
+        checked = {**voice, "prompt": encode_voice(nets, [kit], "")["prompt"]}
     for package in TEXT_PACKAGES:
         package_folder(package)
 
@@ -794,7 +821,7 @@ def main(argv: list[str] | None = None) -> int:
         write_fixtures(nets, clips[0], voice, symbols, args.fixtures)
     failed = []
     if args.verify:
-        failed += verify(nets, names, clips[0], voice, symbols, args.out).failed
+        failed += verify(nets, names, clips[0], checked, symbols, args.out).failed
     if args.reference:
         failed += against_reference(nets, clips[0], voice, args.reference).failed
     if failed:

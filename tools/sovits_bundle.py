@@ -34,19 +34,24 @@ RUNTIMES = {
 # What makes the player's own voice: the export with its own Python, and what it reads that is public.
 SCRIPTS = {"sovits_pack.ps1": "start.ps1", "sovits_speed_test.ps1": "speed-test.ps1", "sovits_pack_common.ps1": "common.ps1",
            "export_sovits_onnx.py": "export/export_sovits_onnx.py", "sovits_arch.py": "export/sovits_arch.py"}
-START = '@powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start.ps1"\r\n'
+START = '@powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start.ps1"\r\n@if errorlevel 1 pause\r\n'
 PUBLIC = ("GPT_SoVITS/text", "GPT_SoVITS/pretrained_models/chinese-hubert-base", "GPT_SoVITS/pretrained_models/sv")
-# Nothing of these is needed to run it: names with a dot in front (an artifact leaves them out by itself), headers, link libraries, the packages' own tests, what installs packages.
+# Nothing of these is needed to run it: names with a dot in front (an artifact leaves them out by itself), headers, link
+# libraries, the packages' own tests, what installs packages, and numba's threads on a library that is not here.
 UNUSED = (".*", "*.lib", "*.pyi", "__pycache__", "include", "tests", "test", "testing_data", "pip", "pip-*", "setuptools*", "Scripts", "Doc",
-          "libs", "tcl", "idlelib", "ensurepip", "tkinter", "turtledemo")
+          "libs", "tbbpool*", "tcl", "idlelib", "ensurepip", "tkinter", "turtledemo")
 # Where the player's download is unpacked, a path may be about 90 long already, and Windows stops at 260.
 LONGEST_PATH = 165
-# Microsoft's C++ runtime, beside each ONNX Runtime and the pack's Python: a library that is loaded by its path finds
-# its own folder first, and not the exe's. Windows may have an older one, which these builds crash with; the exe itself
-# needs none.
-VC_RUNTIME = ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")
-# A DLL of these belongs to Windows or is in the bundle; any other has to come from PyTorch.
-KNOWN = {"kernel32.dll", "advapi32.dll", "dbghelp.dll", "setupapi.dll", "dxgi.dll", "onnxruntime_providers_shared.dll", *VC_RUNTIME}
+# Microsoft's C++ runtime, beside the exe, each ONNX Runtime and the pack's Python: a library that is loaded by its path
+# finds its own folder first, and not the exe's. Windows may have none, or an older one, which these builds crash with.
+VC_RUNTIME = ("msvcp140.dll", "msvcp140_1.dll", "msvcp140_atomic_wait.dll", "vcruntime140.dll", "vcruntime140_1.dll",
+              "vcruntime140_threads.dll")
+# What every Windows 10 and 11 has. Any other library that something in the pack asks for has to be in the pack.
+WINDOWS = {f"{name}.dll" for name in (
+    "advapi32 bcrypt bcryptprimitives cabinet cfgmgr32 combase comctl32 crypt32 d3d12 dbghelp dnsapi dwmapi dxgi gdi32 "
+    "imagehlp iphlpapi kernel32 kernelbase msi mswsock ncrypt netapi32 ntdll ole32 oleaut32 pdh powrprof propsys psapi "
+    "rpcrt4 secur32 setupapi shell32 shlwapi ucrtbase user32 userenv uxtheme version winhttp winmm wintrust ws2_32").split()}
+CUDA_PROVIDER = "onnxruntime_providers_cuda.dll"
 TORCH_LIB = "torch/lib/"
 
 NOTICE = """What is in this folder, and whose it is
@@ -66,7 +71,7 @@ msvcp140*.dll, vcruntime140*.dll too   Microsoft Visual C++ runtime, redistribut
 
 
 def imports(dll: bytes) -> list[str]:
-    """The DLLs a 64-bit DLL names in its import table, in small letters."""
+    """The DLLs a 64-bit DLL or exe names in its import table, in small letters."""
     pe = struct.unpack_from("<I", dll, 0x3C)[0]
     if dll[:2] != b"MZ" or dll[pe:pe + 4] != b"PE\0\0" or struct.unpack_from("<H", dll, pe + 24)[0] != 0x20B:
         raise ValueError("not a 64-bit Windows library")
@@ -79,7 +84,10 @@ def imports(dll: bytes) -> list[str]:
                 return rva - start + raw
         raise ValueError("a broken import table")
 
-    entry, names = at(struct.unpack_from("<I", dll, pe + 24 + 112 + 8)[0]), []
+    first, names = struct.unpack_from("<I", dll, pe + 24 + 112 + 8)[0], []
+    if not first:
+        return names
+    entry = at(first)
     while (name := struct.unpack_from("<5I", dll, entry)[3]) != 0:
         start = at(name)
         names.append(dll[start:dll.index(b"\0", start)].decode("ascii").lower())
@@ -174,7 +182,7 @@ def build(args: argparse.Namespace) -> list[str]:
     print("Python:", copy_python(args.python, out / "python"))
     for folder in PUBLIC:
         shutil.copytree(args.public / folder, out / "public" / folder)
-    for folder in (*RUNTIMES, "python"):
+    for folder in (".", *RUNTIMES, "python"):
         for name in VC_RUNTIME:
             shutil.copyfile(args.vc_runtime / name, out / folder / name)
     shutil.copyfile(args.exe, out / "sovits-say.exe")
@@ -191,17 +199,24 @@ def build(args: argparse.Namespace) -> list[str]:
 
     long = max((p.relative_to(out).as_posix() for p in files), key=len)
     problems = [f"a path of {len(long)}: {long}"] if len(long) > LONGEST_PATH else []
-    for folder, names in RUNTIMES.items():
-        for dll in (out / folder / name for name in names):
-            others = [n for n in imports(dll.read_bytes()) if n not in KNOWN and not n.startswith("api-ms-win-")]
-            # DirectML.dll names what Windows has; the CUDA provider is the one that needs files from elsewhere.
-            if dll.name == "onnxruntime_providers_cuda.dll":
-                if args.torch_files:
-                    absent = torch_has(args.torch_files, others)
-                    print(f"CUDA files asked for: {', '.join(others)}; PyTorch lacks: {', '.join(absent) or 'none'}")
-                    problems += [f"the kit's PyTorch has no {n}" for n in absent]
-            elif dll.name == "onnxruntime.dll" and others:
-                problems.append(f"{folder}/{dll.name} needs {', '.join(others)}")
+    programs = [p for p in files if p.suffix.lower() in (".dll", ".pyd", ".exe")]
+    there = {p.name.lower() for p in programs} | WINDOWS
+    for program in programs:
+        try:
+            asks = imports(program.read_bytes())
+        except (ValueError, struct.error) as e:
+            problems.append(f"{program.relative_to(out).as_posix()}: {e}")
+            continue
+        others = [n for n in asks if n not in there and not n.startswith(("api-ms-win-", "ext-ms-"))]
+        # The CUDA provider is the one that takes files from elsewhere: the installed kit's PyTorch.
+        if program.name == CUDA_PROVIDER:
+            if args.torch_files:
+                absent = torch_has(args.torch_files, others)
+                print(f"CUDA files asked for: {', '.join(others)}; PyTorch lacks: {', '.join(absent) or 'none'}")
+                problems += [f"the kit's PyTorch has no {n}" for n in absent]
+        elif others:
+            problems.append(f"{program.relative_to(out).as_posix()} needs {', '.join(others)}")
+    print(f"{len(programs)} programs and libraries, and what each asks for")
     return problems
 
 
