@@ -74,8 +74,8 @@ $sovitsPattern = '^(.+?)_e(\d+)_s\d+(?:_l\d+)?\.pth$'
 function Find-Weights([string]$Folder) {
     $places = @($Folder; Split-Path $Folder -Parent; Get-ChildItem -LiteralPath $Folder -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
     foreach ($place in $places | Where-Object { $_ }) {
-        $gpt = Get-Epochs (Join-Path $place 'GPT_weights_v2Pro') $gptPattern
-        $sovits = Get-Epochs (Join-Path $place 'SoVITS_weights_v2Pro') $sovitsPattern
+        $gpt = @(Get-Epochs (Join-Path $place 'GPT_weights_v2Pro') $gptPattern)
+        $sovits = @(Get-Epochs (Join-Path $place 'SoVITS_weights_v2Pro') $sovitsPattern)
         if ($gpt.Count -and $sovits.Count) { return @{ Folder = $place; Gpt = $gpt; Sovits = $sovits } }
     }
     return $null
@@ -164,7 +164,10 @@ function Get-Reason($Result) {
 
 function Set-OwnFiles($Choice) {
     $ownFiles.Clear()
-    foreach ($file in @($Choice.gpt, $Choice.sovits, $Choice.clip; $Choice.extra) | Where-Object { $_ }) { [void]$ownFiles.Add((Split-Path $file -Leaf)) }
+    foreach ($file in @($Choice.gpt, $Choice.sovits, $Choice.clip; $Choice.extra) | Where-Object { $_ }) {
+        # With its folder, as Python quotes it, and alone.
+        foreach ($name in $file, $file.Replace('\', '\\'), (Split-Path $file -Leaf)) { [void]$ownFiles.Add($name) }
+    }
 }
 
 function Export-Voice($Choice) {
@@ -179,7 +182,7 @@ function Export-Voice($Choice) {
     $small = '--int8'; $half = '--fp16'
     Say "  Making the voice `"$($Choice.name)`". It takes some minutes, and the PC is busy meanwhile."
     while ($true) {
-        foreach ($file in $steps) { if (Test-Path -LiteralPath (Join-Path $out $file)) { Remove-Item -LiteralPath (Join-Path $out $file) } }
+        foreach ($file in @('sovits-onnx.json') + $steps) { if (Test-Path -LiteralPath (Join-Path $out $file)) { Remove-Item -LiteralPath (Join-Path $out $file) } }
         $arguments = @('-I', '-X', 'utf8', (Join-Path $here 'export\export_sovits_onnx.py'), '--gpt-sovits', (Join-Path $here 'public'),
             '--gpt', $Choice.gpt, '--sovits', $Choice.sovits, '--ref-wav', $Choice.clip, '--ref-text', $words, '--out', $out, '--two-graphs', '--verify')
         foreach ($file in $Choice.extra) { $arguments += '--aux-wav', $file }
@@ -192,7 +195,7 @@ function Export-Voice($Choice) {
         [System.IO.File]::WriteAllText((Join-Path $out 'made.log'), "$($result.Said)`r`n$($result.Errors)")
         if ($result.Code -eq 0) { Say ('  Done in {0:0} min.' -f [Math]::Max(1, $result.Seconds / 60)); return $true }
         # The smaller versions are checked against the original. One that is too far off is left out; the full one stays.
-        $failed = [regex]::Match($result.Said, '(?m)^FAILED, .*?: (?!\\)([^\r\n]*)$').Groups[1].Value
+        $failed = [regex]::Match($result.Said, '(?m)^FAILED, .*?: (?!\\)([^\r\n]*)\r?$').Groups[1].Value
         $left = @($failed -split '; ' | Where-Object { $_ })
         $badSmall = $small -and "$failed" -match 'int8: '; $badHalf = $half -and "$failed" -match 'half precision: '
         if ($left.Count -and ($badSmall -or $badHalf) -and -not @($left | Where-Object { $_ -notmatch 'int8: |half precision: ' }).Count) {
