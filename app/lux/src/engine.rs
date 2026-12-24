@@ -91,6 +91,9 @@ pub struct EngineOptions {
     /// The ONNX Runtime library (`onnxruntime.dll` / `libonnxruntime.so`). `None`: `ORT_DYLIB_PATH`, then
     /// the file beside the running exe.
     pub runtime: Option<PathBuf>,
+    /// GPT-SoVITS only: the GPT's graphs with caches of a fixed length (`true`) or the one that grows (`false`). `None`:
+    /// what suits the device.
+    pub fixed_cache: Option<bool>,
     /// Clause streaming in [`LuxEngine::say_streaming`] (`LuxStream`, as the Python worker): on by default.
     pub stream: bool,
 }
@@ -103,6 +106,7 @@ impl Default for EngineOptions {
             int8: false,
             seed: Some(1234),
             runtime: None,
+            fixed_cache: None,
             stream: true,
         }
     }
@@ -329,6 +333,17 @@ fn on_software(_: SessionBuilder) -> Result<SessionBuilder> {
 /// One graph on one device, with the options every engine here uses (all graph optimisations; DirectML's
 /// memory pattern off).
 pub fn session(env: &Environment, path: &Path, device: Device, threads: usize) -> Result<Session> {
+    session_with(env, path, device, threads, &[])
+}
+
+/// [`session`] with some of the graph's free dimensions set, by name. DirectML then builds its program while loading.
+pub fn session_with(
+    env: &Environment,
+    path: &Path,
+    device: Device,
+    threads: usize,
+    sizes: &[(&str, i64)],
+) -> Result<Session> {
     if !path.is_file() {
         return Err(Error::Format(format!("missing {}", path.display())));
     }
@@ -337,6 +352,9 @@ pub fn session(env: &Environment, path: &Path, device: Device, threads: usize) -
         .map_err(rt)?;
     if threads > 0 {
         b = b.with_intra_threads(threads).map_err(rt)?;
+    }
+    for &(name, size) in sizes {
+        b = b.with_dimension_override(name, size).map_err(rt)?;
     }
     b = match device {
         Device::Cpu => b,

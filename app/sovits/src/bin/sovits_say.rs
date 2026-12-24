@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! sovits-say --model <onnx folder> [--voice <voice.json>] [--provider auto|cpu|cuda|directml] [--threads N]
-//!            [--int8] [--runtime <onnxruntime library>] [--seed N] [--top-k N] [--top-p F] [--temperature F]
+//!            [--int8] [--cache fixed|growing] [--runtime <onnxruntime library>] [--seed N] [--top-k N] [--top-p F] [--temperature F]
 //!            [--speed F] [--split cut0|cut3|cut4] [--interval S] [--bench N] [--for SECONDS] [--json <file>]
 //!            [--out <folder>] [--lines <file>] "<text>" ["<text>" ...]
 //! sovits-say --model <onnx folder> --ref <clip> --ref-text <file> [--aux <clip>]... [--save-voice <file>] ...
@@ -55,7 +55,7 @@ struct Args {
 }
 
 const USAGE: &str = "usage: sovits-say --model <folder> [--voice file | --ref clip --ref-text file [--aux clip]... \
-                     [--save-voice file]] [--provider auto|cpu|cuda|directml] [--threads N] [--int8] \
+                     [--save-voice file]] [--provider auto|cpu|cuda|directml] [--threads N] [--int8] [--cache fixed|growing] \
                      [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--speed F] \
                      [--split cut0|cut3|cut4] [--interval S] [--bench N] [--for seconds] [--json file] \
                      [--out folder] [--phones] [--lines file] \"text\" [\"text\" ...]";
@@ -113,6 +113,13 @@ fn parse() -> Result<Args, String> {
             "--provider" => a.opts.provider = value()?.parse()?,
             "--threads" => a.opts.threads = number(name, value()?)?,
             "--int8" => a.opts.int8 = true,
+            "--cache" => {
+                a.opts.fixed_cache = Some(match value()?.as_str() {
+                    "fixed" => true,
+                    "growing" => false,
+                    other => return Err(format!("--cache is fixed or growing, not {other:?}")),
+                })
+            }
             "--runtime" => a.opts.runtime = Some(value()?.into()),
             "--seed" => a.opts.seed = Some(number(name, value()?)?),
             "--top-k" => sampling.top_k = number(name, value()?)?,
