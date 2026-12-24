@@ -718,6 +718,29 @@ try {
     Check 'a remembered folder with nothing of the kit in it is asked like any other' ($why -like 'has other things in it (models, server, venv)*') "[$why]"
     Set-MovedFrom $earlier $false
     Remove-KitTree $earlier
+    # An environment that a game has made beside the kit gives way where the kit's goes, also when others could change the folder until now
+    foreach ($open in $false, $true) {
+        New-Kit $earlier
+        Remove-KitTree (Join-Path $earlier 'venv')
+        foreach ($rel in 'Game.dat', 'venv\Scripts\python.exe', 'venv\Lib\site-packages\flask\app.py') { Write-Stub (Join-Path $earlier $rel) 'of the game' }
+        Write-Stub (Join-Path $earlier 'venv\pyvenv.cfg') "home = $env:SystemDrive\Python312`r`n"
+        if ($open) { Open-Folder $earlier }
+        Reset-Known $earlier
+        $said = @(Protect-InstallFolder $earlier 3>&1 6>&1 | ForEach-Object { "$_" }) -join "`n"
+        $early = Test-Path -LiteralPath (Join-Path $earlier "$SetAsideName\venv")
+        $said += "`n" + (@(Remove-KitCode $earlier 3>&1 6>&1 | ForEach-Object { "$_" }) -join "`n")
+        Check "an environment of a game's beside the kit is set aside $(if ($open) { 'when the folder is locked' } else { 'where the kit''s own goes' }), not deleted" ($early -eq $open -and -not (Test-Path -LiteralPath (Join-Path $earlier 'venv')) -and
+            (Get-Text (Join-Path $earlier "$SetAsideName\venv\Lib\site-packages\flask\app.py")) -eq 'of the game' -and $said -match "may be another program's") $said
+        Remove-KitTree $earlier
+    }
+    # Half of what an old kit made from a Python of the PC's, with nothing else in the folder, is the kit's and goes
+    New-Kit $earlier
+    Remove-Item -LiteralPath (Join-Path $earlier 'venv\.kafka-ok') -Force
+    Write-Stub (Join-Path $earlier 'venv\pyvenv.cfg') "home = $env:SystemDrive\Python312`r`n"
+    Reset-Known $earlier
+    $said = @(Remove-KitCode $earlier 3>&1 6>&1 | ForEach-Object { "$_" }) -join "`n"
+    Check "half an environment that an old kit made goes" (-not (Test-Path -LiteralPath (Join-Path $earlier 'venv')) -and -not (Test-Path -LiteralPath (Join-Path $earlier $SetAsideName))) $said
+    Remove-KitTree $earlier
     # An environment that is not finished: made from the Python beside it, with nothing else in the folder, it is what a stopped install left
     foreach ($rel in 'venv\Scripts\python.exe', 'python\python.exe') { Write-Stub (Join-Path $earlier $rel) 'x' }
     Write-Stub (Join-Path $earlier 'venv\pyvenv.cfg') "home = $earlier\python`r`n"
@@ -860,6 +883,19 @@ try {
     Invoke-Move $old $new
     Check 'and when the folder with the Python is renamed as a whole' ($whole -and (Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and
         (Test-Path -LiteralPath (Join-Path $new 'venv\.kafka-ok')) -and -not (Test-Path -LiteralPath $old)) "whole: $whole; $(Get-VenvHome (Join-Path $new 'venv'))"
+    Remove-KitTree $new
+    # ... and when the new folder has a Python by now, but no environment
+    New-Kit $earlier
+    New-Kit $old
+    Remove-KitTree (Join-Path $old 'python')
+    Remove-KitTree (Join-Path $earlier 'venv')
+    Write-Stub (Join-Path $old 'venv\pyvenv.cfg') "home = $earlier\python`r`n"
+    foreach ($rel in 'kit-version.txt', 'python\python.exe') { Write-Stub (Join-Path $new $rel) 'of a run that stopped' }
+    Reset-Known $earlier
+    Set-MovedFrom $old $true
+    foreach ($folder in $earlier, $old) { Invoke-Move $folder $new }
+    Check 'also when the new folder has a Python already: the environment gets the one it was made from' ((Test-WholeVenv (Join-Path $new 'venv')) -and (Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and
+        (Get-Text (Join-Path $new 'python\python.exe')) -eq "the kit's python\python.exe" -and -not (Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $earlier)) "$(Get-VenvHome (Join-Path $new 'venv')): $(Get-Text (Join-Path $new 'python\python.exe'))"
     Remove-KitTree $new
     # One with a Python of its own is not touched, also in a folder that has the name of the one that moves and more
     $longer = "$earlier too"
