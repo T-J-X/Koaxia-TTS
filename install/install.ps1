@@ -151,20 +151,13 @@ $checkInstallDir = {
     # drive without permissions) is refused before anything is removed or changed (common.ps1)
     $folderProblem = Get-InstallFolderProblem $InstallDir
     if ($folderProblem) { throw "The install folder $InstallDir $folderProblem" }
-    $drive = [IO.Path]::GetPathRoot($InstallDir)
-    $freeGB = [Math]::Floor((New-Object IO.DriveInfo $drive).AvailableFreeSpace / 1GB)
-    $hasModels = Test-Path -LiteralPath (Join-Path $InstallDir 'models')
-    foreach ($earlier in @(Get-EarlierKitFolders $InstallDir)) {
-        # An earlier install folder on the same drive moves here with its models (step 2)
-        if ([IO.Path]::GetPathRoot($earlier) -ieq $drive -and (Test-Path -LiteralPath (Join-Path $earlier 'models'))) { $hasModels = $true }
-    }
-    $needGB = if ($hasModels) { 7 } else { 13 }
-    if ($freeGB -lt $needGB) {
-        throw ("Kafka needs about $needGB GB free on $drive and there is $freeGB GB. Empty the Recycle Bin and delete the " +
+    $room = Get-RoomFor $InstallDir (Test-SmallKit $Kit)
+    if ($room.Free -lt $room.Needs) {
+        throw ("Kafka needs about $($room.Needs) GB free on $($room.Drive) and there is $($room.Free) GB. Empty the Recycle Bin and delete the " +
                "downloaded zip (the unzipped folder is enough), then run Install Kafka again.")
     }
-    Write-Host "  disk: $freeGB GB free on $drive"
-    return [string]$drive
+    Write-Host "  disk: $($room.Free) GB free on $($room.Drive)"
+    return [string]$room.Drive
 }
 $defaultInstallDir = $InstallDir
 $drive = & $checkInstallDir
@@ -264,7 +257,9 @@ $fullKitHow = "Get the full kit, which makes it again: in PowerShell, run `$env:
 $smallKit = Test-SmallKit $Kit
 if ($smallKit) { $SkipPython = $true }
 if ($SkipPython) {
-    $keptVenv = @(@($InstallDir) + $moveFrom | ForEach-Object { Join-Path $_ 'venv' } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'Scripts\python.exe') }) | Select-Object -First 1
+    # (a whole one before what is left of another, which gives way to it: common.ps1 Clear-VenvPlaces)
+    $venvs = @(@($InstallDir) + $moveFrom | ForEach-Object { Join-Path $_ 'venv' } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'Scripts\python.exe') })
+    $keptVenv = @(@($venvs | Where-Object { Test-WholeVenv $_ }) + $venvs) | Select-Object -First 1
     $why = ''
     if ($keptVenv -and (-not (Test-OnlyAdminsChange (Split-Path $keptVenv)) -or -not (Test-TrustedVenv $keptVenv))) {
         $why = "Programs without administrator rights could change the Python environment in $keptVenv, and the installer runs it as administrator."

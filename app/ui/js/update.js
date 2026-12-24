@@ -36,7 +36,7 @@ let timer = 0;
 let awake = document.visibilityState === 'visible';
 
 let pendingWrite = 0;    // the frame that writes a just-shown banner's words
-let progress = null;     // { words, percent } while a download runs: the pill shows them
+let progress = null;     // { words, percent, of } while a download runs: the pill shows them; `of` is what they come from
 
 // What a page made again must still know (the host lets the page go after five minutes in the tray): the update whose
 // card was put away, for the rest of the day, and when an update in a window of its own was started.
@@ -181,7 +181,11 @@ function apply(view, manual) {
     showVersion();
     $('btn-update').title = view.tooltip;
   }
-  if ((downloading || ended) && !manual) return;
+  if ((downloading || ended) && !manual) {
+    // An update that is followed again may have shown its card before GitHub named its version.
+    if (progress) showProgress(progress.of);
+    return;
+  }
   if (view.banner && !hushed) {
     ended = false;
     // A banner from a new check offers Download again (an update that failed can be started once more).
@@ -349,7 +353,7 @@ function showProgress(p) {
   else if (p.done) say('Update downloaded', `Its installer opens now.${ownWindow ? ' Click Yes when Windows asks.' : ''} This app closes while it installs.`);
   else if (p.stage >= 1) say(p.stage >= 2 ? `Downloading ${versionOf(available)}`.trim() : 'Update starting', `${p.label === 'Full kit' ? 'This version needs the full kit. ' : ''}${MEANWHILE}`);
   box.classList.toggle('is-done', Boolean(p.done));
-  progress = { words: waits ? 'Ready: close WoW' : p.done ? p.label : `${p.label} ${whole}`, percent };
+  progress = { words: waits ? 'Ready: close WoW' : p.done ? p.label : `${p.label} ${whole}`, percent, of: p };
   showControl();
 }
 

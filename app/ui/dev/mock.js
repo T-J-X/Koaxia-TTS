@@ -314,7 +314,9 @@ const ANSWERS = {
     updateChannel = channel === 'stable' ? 'stable' : 'alpha';
     return updateInfo();
   },
-  check_updates({ manual, dismissed }) {
+  // &check=held: the first check answers once window.__kafkaMock.letCheck() is called (tools/shot_app.js), as GitHub may be slow.
+  async check_updates({ manual, dismissed }) {
+    if (params.get('check') === 'held' && !log.letCheck) await new Promise((resolve) => { log.letCheck = resolve; });
     const mode = params.get('update') || 'current';
     const ch = updateChannel;
     const tooltip = `Check for updates (${ch} channel)`;
