@@ -162,12 +162,16 @@ impl SovitsEngine {
         if opts.int8 && !model_dir.join("t2s_int8.onnx").is_file() {
             return Err(Error::Format(format!(
                 "{} has no t2s_int8.onnx: export the model again with --int8",
-                model_dir.display()
+                crate::name_of(model_dir)
             )));
         }
         voice.check(&cfg)?;
         let front = FrontEnd::load(model_dir)?;
-        let transcript_ids = front.phones(&with_stop(voice.transcript.trim())).ids;
+        let transcript = front.phones(&with_stop(voice.transcript.trim()));
+        if !transcript.has_sound() {
+            return Err(Error::Format("the voice's transcript has no English word in it".into()));
+        }
+        let transcript_ids = transcript.ids;
         let (sessions, device) = open(model_dir, &LINE_GRAPHS, opts)?;
         let [t2s, vits] =
             <[Session; 2]>::try_from(sessions).map_err(|_| Error::Runtime("not two line graphs".into()))?;
