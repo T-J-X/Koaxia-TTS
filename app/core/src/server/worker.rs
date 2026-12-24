@@ -686,6 +686,11 @@ impl Worker {
             }
             Some(snap) => {
                 let mut out = snap.clone();
+                // Why it speaks on the processor. The child's own key: it does not go out.
+                let info = match out.remove("device_reason") {
+                    Some(why @ Json::Str(_)) => info.with("status", why),
+                    _ => info,
+                };
                 out.set("worker", info);
                 out
             }

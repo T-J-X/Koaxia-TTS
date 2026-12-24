@@ -55,6 +55,8 @@ pub struct Fragment {
     pub audio: Vec<f32>,
     pub phones: Phones,
     pub tokens: Vec<i64>,
+    /// The voice did not end it: it stops at the most tokens it may take.
+    pub cut: bool,
     pub text_time: Duration,
     pub prefill_time: Duration,
     /// Every token after the first, one each.
@@ -276,6 +278,7 @@ impl SovitsEngine {
                 audio,
                 phones,
                 tokens: made.tokens,
+                cut: made.cut,
                 text_time,
                 prefill_time: made.prefill,
                 step_times: made.steps,

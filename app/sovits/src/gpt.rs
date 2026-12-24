@@ -40,6 +40,8 @@ pub(crate) fn token_limit(phones: usize) -> usize {
 #[derive(Debug, Clone)]
 pub struct Generated {
     pub tokens: Vec<i64>,
+    /// The voice did not end the line: it took all the tokens a line may take.
+    pub cut: bool,
     /// The first call, over the clip's and the line's phonemes and the clip's tokens.
     pub prefill: Duration,
     /// Every token after it, one call each.
@@ -450,7 +452,7 @@ impl Gpt {
         self.pace.0 = t.elapsed();
 
         let mut step = 0;
-        loop {
+        let cut = loop {
             let t = Instant::now();
             // The end token is the last of the vocabulary: out of reach for the first steps.
             let live = if step < MIN_STEPS { eos } else { self.vocab };
@@ -459,13 +461,13 @@ impl Gpt {
             // Upstream stops when the end token leads after the repetition penalty, drawn or not.
             let leads = (0..live).fold(0, |best, i| if logits_now[i] > logits_now[best] { i } else { best });
             if token == eos || leads == eos {
-                break;
+                break false;
             }
             tokens.push(token as i64);
             if tokens.len() - prompt.len() > longest || step + 1 == MAX_STEPS {
                 // Upstream keeps the last `step` tokens of a line that never ended: all but the first.
                 tokens.remove(prompt.len());
-                break;
+                break true;
             }
             stop.check()?;
             step += 1;
@@ -476,13 +478,18 @@ impl Gpt {
             };
             logits = self.sized(made)?;
             self.pace.1.push(t.elapsed());
-        }
+        };
         let tokens = tokens.split_off(prompt.len());
         if tokens.is_empty() {
             return Err(Error::Runtime("the model said nothing for this line".into()));
         }
         let (prefill, steps) = std::mem::take(&mut self.pace);
-        Ok(Generated { tokens, prefill, steps })
+        Ok(Generated {
+            tokens,
+            cut,
+            prefill,
+            steps,
+        })
     }
 }
 
