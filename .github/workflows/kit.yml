@@ -3,13 +3,14 @@ name: Build the full kit
 # Builds the full Kafka kit from public downloads (Python, every wheel, the voice model, the VC++
 # runtime) on a GitHub runner, checks it, cuts it into parts under 2 GB and attaches them to a
 # release. Started by hand: Actions > "Build the full kit" > Run workflow.
+# The first job, app, builds the Rust app (cargo's true_kafka_tts.exe) on Windows the way app.yml does, without
+# the test hooks; the kit job carries it as app\Koaxia TTS.exe, in the kit and in the update zip.
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version as 0.MINOR.PATCH, e.g. 0.12.0 (every 0.x.y reads as Alpha 0.x.y): the release is kit-v0.12.0, the kit folder KafkaTTS_v0.12.0. The first kits, kit-v1 to kit-v11, count as 0.1.0 to 0.11.0"
-        default: "0.12.0"
+        description: "The new version as 0.MINOR.PATCH, e.g. 0.14.0 (every 0.x.y reads as Alpha 0.x.y): the release is kit-v0.14.0, the kit folder KafkaTTS_v0.14.0. A version that is already published is overwritten"
         required: true
       channel:
         description: "Release channel (alpha publishes as a GitHub pre-release; stable publishes as Latest)"
@@ -35,7 +36,54 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: kit-app-windows-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: kit-app-windows-
+      - name: Release build (MSVC, static CRT; no test hooks)
+        working-directory: app
+        run: cargo build --release -p true_kafka_tts --locked
+      - name: The exe needs no Visual C++ runtime DLL
+        shell: powershell
+        run: |
+          $exe = 'app\target\release\true_kafka_tts.exe'
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $exe)))
+          foreach ($dll in 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140.dll') {
+            if ($text.IndexOf($dll, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "the exe imports $dll" }
+          }
+          '{0:N1} MB, no VC runtime DLL' -f ((Get-Item $exe).Length / 1MB)
+      - name: The exe players get has no test hooks
+        shell: powershell
+        run: |
+          $exe = 'app\target\release\true_kafka_tts.exe'
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $exe)))
+          foreach ($name in 'KAFKA_APP_TEST_', 'KAFKA_TTS_TEST_', 'remote-debugging') {
+            if ($text.IndexOf($name, [StringComparison]::Ordinal) -ge 0) { throw "the release exe contains $name" }
+          }
+          'no KAFKA_APP_TEST_ or KAFKA_TTS_TEST_ variables and no remote debugging in the release exe'
+      - name: Name the exe
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\app-exe" | Out-Null
+          Copy-Item 'app\target\release\true_kafka_tts.exe' "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: true-kafka-tts-exe-kit
+          path: ${{ runner.temp }}/app-exe/Koaxia TTS.exe
+          retention-days: 3
+
   kit:
+    needs: app
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
@@ -56,6 +104,7 @@ jobs:
         # GitHub refuses (403) a GITHUB_TOKEN that creates a ref whose .github/workflows differ from main's. Tagged
         # at the end of a two-hour build, that broke a publish after main moved on; tagged now, it cannot, and the
         # release step below only attaches to this tag (--verify-tag). A re-run moves the tag to the commit it built.
+        # It runs once the app job has built the exe: still early, long before the kit's two hours.
         if: ${{ !inputs.dry_run }}
         run: |
           tag="kit-${VERSION}"
@@ -78,6 +127,10 @@ jobs:
         run: |
           pip install pytest "uv==0.13.13"
           python -m pytest -q tools/tests
+      - uses: actions/download-artifact@v7
+        with:
+          name: true-kafka-tts-exe-kit
+          path: ${{ runner.temp }}/app-exe
       - name: Download and check the inputs
         env:
           MODEL_REVISION: ${{ inputs.model_revision }}
@@ -85,7 +138,8 @@ jobs:
       - name: Build the kit
         run: |
           KIT_NAME="KafkaTTS_${VERSION}" KIT_VERSION="${VERSION} ($(git rev-parse --short HEAD))" \
-            bash tools/make_kit.sh --with-model "$WORK/inputs/model" --offline "$WORK/inputs" "$WORK/KafkaTTS_${VERSION}.zip"
+            bash tools/make_kit.sh --with-model "$WORK/inputs/model" --offline "$WORK/inputs" \
+              --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" "$WORK/KafkaTTS_${VERSION}.zip"
           # The inputs are in the zip now: free their room for the parts.
           rm -rf "$WORK/inputs"
           df -h /mnt
@@ -94,11 +148,12 @@ jobs:
       - name: Cut it into parts
         run: |
           python tools/kit.py split "$WORK/KafkaTTS_${VERSION}.zip" --out "$WORK/release" --version "$VERSION" --remove-zip
-          # Lightweight fast-update archive (~10 MB) for PCs that already have Python, PyTorch, Piper & Qwen 1.7B installed.
+          # Lightweight fast-update archive (~10 MB plus the app) for PCs that already have Python, PyTorch, Piper & Qwen3-TTS 1.7B installed.
           UPD="$WORK/upd/KafkaTTS_update"
-          mkdir -p "$UPD/bridge/dist"
+          mkdir -p "$UPD/bridge/dist" "$UPD/app"
           cp -r install server refs "$UPD/"
           cp bridge/dist/kafka_sapi.dll bridge/dist/kafka_sapi.dll.sha256 "$UPD/bridge/dist/"
+          cp "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" "$UPD/app/"
           rm -rf "$UPD/install/tests" "$UPD/server/tests"
           find "$UPD" -type d -name "__pycache__" -exec rm -rf {} +
           printf '%s\n' "kit-${VERSION} ($(git rev-parse --short HEAD))" > "$UPD/kit-version.txt"
@@ -118,10 +173,10 @@ jobs:
           tag="kit-${VERSION}"
           cd "$WORK/release"
           if [ "$CHANNEL" = "alpha" ]; then
-            title="True Kafka TTS Alpha ${VERSION#v}"
+            title="Koaxia TTS Alpha ${VERSION#v}"
             pre_flag="--prerelease"
           else
-            title="True Kafka TTS ${VERSION#v}"
+            title="Koaxia TTS ${VERSION#v}"
             pre_flag="--prerelease=false"
           fi
           if gh release view "$tag" >/dev/null 2>&1; then

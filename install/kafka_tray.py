@@ -1,4 +1,4 @@
-"""True Kafka TTS by TJX - system tray icon & desktop helper.
+"""Koaxia TTS by TJX - system tray icon & desktop helper.
 
 Run by the install's pythonw.exe (no console window), at logon for the user who plays (the scheduled
 task "KafkaTTS Tray"; the Start menu's "Kafka voice tray" starts it again after Quit).
@@ -38,7 +38,7 @@ from typing import Optional
 
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE / "assets"
-PROJECT_NAME = "True Kafka TTS"
+PROJECT_NAME = "Koaxia TTS"
 PROJECT_AUTHOR = "TJX"
 PROJECT_GITHUB = "https://github.com/T-J-X/True-Kafka-TTS"
 GITHUB_RELEASES_API = "https://api.github.com/repos/T-J-X/True-Kafka-TTS/releases?per_page=15"
@@ -252,9 +252,9 @@ def eta_minutes_text(health: Optional[dict]) -> str:
     return "a few minutes"
 
 
-def louie_status_message(health: Optional[dict], name: str = "Louie") -> str:
-    """Friendly status line for the player (default Louie) matching test-voice.ps1."""
-    who = (name or "Louie").strip() or "Louie"
+def louie_status_message(health: Optional[dict], name: str = "") -> str:
+    """Friendly status line for the player ("Hi there" with no name) matching test-voice.ps1."""
+    who = (name or "").strip() or "there"
     if health is None:
         return f"Hi {who}, the TTS server is not running yet. It needs a quick start from the Kafka tray icon or a check with Kafka Doctor."
     state = health.get("state")
@@ -355,7 +355,7 @@ class Notices:
                 self.problems = names
         if last and last["who"] == "windows" and last["at"] != self.last_at and self.last_at is not None \
                 and clock - self.windows_told > 900:
-            out.append(("Kafka voice", "A line was spoken by the Windows backup voice: the Kafka server was not running."))
+            out.append(("Kafka voice", "A line was spoken by the Windows backup voice: the TTS server was not running."))
             self.windows_told = clock
         if last:
             self.last_at = last["at"]
@@ -372,7 +372,7 @@ class Notices:
 # ---- Windows: settings, the server, the checks ------------------------------------------------------
 
 def read_player_name() -> str:
-    """The player's greeting name (user-editable in HKCU, or installer default in HKLM, fallback Louie)."""
+    """The player's greeting name (user-editable in HKCU, or installer default in HKLM; empty when none is saved)."""
     try:
         import winreg
         for hive, flags in ((winreg.HKEY_CURRENT_USER, winreg.KEY_READ),
@@ -386,7 +386,7 @@ def read_player_name() -> str:
                 continue
     except ImportError:
         pass
-    return "Louie"
+    return ""
 
 
 def read_settings() -> tuple[str, int]:
@@ -467,11 +467,11 @@ def console_window() -> bool:
     return bool(ctypes.windll.kernel32.GetConsoleWindow())
 
 
-APP_MUTEX = "Local\\KafkaTTS-App"   # common.ps1 $AppMutexName: True Kafka TTS (helper-ui.ps1) with its own tray icon
+APP_MUTEX = "Local\\KafkaTTS-App"   # common.ps1 $AppMutexName: Koaxia TTS (helper-ui.ps1) with its own tray icon
 
 
 def app_running() -> bool:
-    """True Kafka TTS is one app with its tray icon built in (Alpha 0.13 on): this icon would be a second one."""
+    """Koaxia TTS is one app with its tray icon built in (Alpha 0.12.3 on): this icon would be a second one."""
     if sys.platform != "win32":
         return False
     import ctypes
@@ -758,7 +758,7 @@ class Tray:
                         log.info("update ready on GitHub: %s", tag)
                         name = format_kit_version(tag) or tag
                         self.notify(
-                            "True Kafka TTS update ready",
+                            "Koaxia TTS update ready",
                             f"{name} is ready on GitHub. Right-click Kafka's tray icon -> Download update ({name}).",
                         )
             finally:
@@ -981,7 +981,7 @@ class Tray:
 
 
 def show_tutorial_window(port: int) -> int:
-    """True Kafka TTS by TJX - launches the native WPF desktop helper on Windows (Tk fallback)."""
+    """Koaxia TTS by TJX - launches the native WPF desktop helper on Windows (Tk fallback)."""
     wpf = HERE / "helper-ui.ps1"
     if sys.platform == "win32" and wpf.is_file():
         try:
@@ -1075,7 +1075,7 @@ def show_tutorial_window(port: int) -> int:
     hdr_left = tk.Frame(hdr, bg=SLATE)
     hdr_left.pack(side="left", fill="both", expand=True)
 
-    title_lbl = tk.Label(hdr_left, text="TRUE KAFKA TTS", fg=WHITE, bg=SLATE,
+    title_lbl = tk.Label(hdr_left, text="KOAXIA TTS", fg=WHITE, bg=SLATE,
                          font=("Exo 2", 18, "bold"), anchor="w")
     title_lbl.pack(fill="x")
     tk.Label(hdr_left, text="BY TJX  //  RUST SAPI-5 BRIDGE  +  QWEN3-TTS 1.7B GPU  +  PIPER CPU",
@@ -1109,13 +1109,13 @@ def show_tutorial_window(port: int) -> int:
         else:
             if logo_lbl and logo_photos:
                 logo_lbl.config(image=logo_photos[0])
-            title_lbl.config(text="TRUE KAFKA TTS", fg=WHITE)
+            title_lbl.config(text="KOAXIA TTS", fg=WHITE)
             root.after(3800, tick_glitch)
 
     tick_clock()
     root.after(1800, tick_glitch)
 
-    # Live Telemetry HUD Card (Avatar + Status + Louie Quote + Progress Bar)
+    # Live Telemetry HUD Card (Avatar + Status + Greeting + Progress Bar)
     hud = tk.Frame(root, bg=SLATE_CARD, padx=16, pady=12, highlightbackground=CYAN, highlightthickness=1)
     hud.pack(fill="x", padx=14, pady=(10, 8))
 
@@ -1166,7 +1166,7 @@ def show_tutorial_window(port: int) -> int:
     # -- Tab 1: WoW + Spoken Players --
     t_wow = tk.Frame(content, bg=SLATE)
     tab_frames["wow"] = t_wow
-    tk.Label(t_wow, text="USING TRUE KAFKA TTS WITH SPOKEN PLAYERS - CHAT TTS",
+    tk.Label(t_wow, text="USING KOAXIA TTS WITH SPOKEN PLAYERS - CHAT TTS",
              fg=CYAN, bg=SLATE, font=("Exo 2", 11, "bold"), anchor="w").pack(fill="x", pady=(0, 8))
     wow_text = (
         "01. Install 'Spoken Players - Chat TTS' from CurseForge (and optional Voicepack).\n"
@@ -1226,7 +1226,7 @@ def show_tutorial_window(port: int) -> int:
              fg=CYAN, bg=SLATE, font=("Exo 2", 11, "bold"), anchor="w").pack(fill="x", pady=(0, 8))
     tools_text = (
         "• Fix any name pronunciation live (no restart): edit server\\lexicon.txt\n"
-        "  Example:  Louis = Louie   |   brb = be right back   |   ilvl = item level\n\n"
+        "  Example:  <YourName> = <how it sounds>   |   brb = be right back   |   ilvl = item level\n\n"
         "• Kafka Doctor checks SAPI registration, Authenticode trust, Wine key removal,\n"
         "  NVIDIA GPU/PyTorch, and saves KafkaDoctor.txt on your Desktop.\n\n"
         "• Logs live in %LOCALAPPDATA%\\KafkaTTS (server.log, qwen.log, bridge.log, tray.log)."
@@ -1315,7 +1315,7 @@ def show_tutorial_window(port: int) -> int:
     def restart_srv() -> None:
         action = "Restart" if get_health(port) is not None else "Start"
         run_helper(action, token_key, wait=False)
-        status_title.config(text=f"●  {action}ing True Kafka TTS server...", fg=AMBER_HEX)
+        status_title.config(text=f"●  {action}ing Koaxia TTS server...", fg=AMBER_HEX)
 
     tk.Button(dock, text="TEST VOICE NOW", command=run_test, bg=MAGENTA, fg=WHITE,
               activebackground=MAGENTA_HI, activeforeground=WHITE, relief="flat", padx=14, pady=8,
@@ -1367,7 +1367,7 @@ def main(argv=None) -> int:
         tray.write_status()
         return 0
     if app_running():
-        log.info("True Kafka TTS is running with its own tray icon: this one is not needed")
+        log.info("Koaxia TTS is running with its own tray icon: this one is not needed")
         return 0
     if not one_instance():
         log.info("the tray icon is already running")

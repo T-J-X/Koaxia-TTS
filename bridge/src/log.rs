@@ -32,7 +32,10 @@ fn lock() -> &'static Mutex<()> {
 }
 
 fn timestamp() -> String {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let (h, m, s) = ((secs / 3600) % 24, (secs / 60) % 60, secs % 60);
     format!("{h:02}:{m:02}:{s:02}Z")
 }
@@ -46,7 +49,10 @@ pub fn write(message: &str) {
     {
         // Keep the newer half, from a line start (bytes, so a cut never splits a character).
         let half = bytes.len() / 2;
-        let cut = bytes[half..].iter().position(|&b| b == b'\n').map_or(half, |i| half + i + 1);
+        let cut = bytes[half..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(half, |i| half + i + 1);
         let _ = std::fs::write(&path, &bytes[cut..]);
     }
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
@@ -68,7 +74,19 @@ mod tests {
         }
         let text = std::fs::read_to_string(dir.join("bridge.log")).unwrap();
         assert!(text.len() as u64 <= super::MAX_BYTES + 2 * line.len() as u64 + 200);
-        assert!(text.lines().all(|l| l.ends_with(line.as_str())));
+        // Only this test's lines: other tests in this binary run at the same time and log their own lines into the
+        // same file. A cut that split a line would leave a line without its whole message, or a first line that
+        // does not start with a timestamp.
+        assert!(
+            text.lines()
+                .filter(|l| l.contains("Kafka sagt"))
+                .all(|l| l.ends_with(line.as_str()))
+        );
+        assert!(
+            text.lines()
+                .next()
+                .is_some_and(|l| l.as_bytes().first().is_some_and(u8::is_ascii_digit) && l.contains("Z ["))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -47,7 +47,8 @@ $quoted = @(Get-ChildItem -Path $install -Filter *.ps1 -Recurse | Where-Object {
 Check 'no python -c code with a double quote in the scripts' ($quoted.Count -eq 0) ($quoted -join ', ')
 # PowerShell names ignore case: Doctor's '$clsid = <registry value>' overwrote common.ps1's $Clsid, so
 # it compared the value with itself and always said the voice was ours.
-$settings = 'Clsid', 'TaskName', 'TrayTaskName', 'VoicesTokens', 'SettingsKey', 'BackupRoot', 'PythonProbe', 'TorchProbe', 'PackagesProbe', 'GpuLinePattern'
+$settings = 'Clsid', 'TaskName', 'TrayTaskName', 'VoicesTokens', 'SettingsKey', 'BackupRoot', 'PythonProbe', 'TorchProbe', 'PackagesProbe', 'VenvPins', 'GpuLinePattern',
+    'AppOtherModes', 'AppServerModes', 'VoiceTestTaskName', 'TrustedSids', 'ChangeRights'
 $clashes = @(Get-ChildItem -Path $install -Filter *.ps1 | Where-Object { $_.Name -ne 'common.ps1' } | ForEach-Object {
     $file = $_
     foreach ($name in $settings) {
@@ -223,7 +224,51 @@ Check 'installer refuses a kit unzipped into the install folder' ($out -match 'U
 $out = (cmd.exe /d /c "echo.| `"$(Join-Path $kit2 'install\Install.cmd')`"" 2>&1) -join "`n"
 Check 'Install.cmd catches a half-extracted kit' ($out -match 'not unzipped') ($out | Out-String)
 
+# Get-AdminDataFolder (C:\ProgramData\KafkaTTS: the installer's log, the Wine key's backup): a folder it makes has
+# administrators-only permissions, and one with them stays. A junction or a folder with others (any program could have put
+# one there first, one of this account's too) goes aside with what it points at or holds, and a new folder is made.
+$adminBase = Join-Path ([IO.Path]::GetTempPath()) "kafka_admin_data_$PID"
+New-Item -ItemType Directory -Force -Path $adminBase | Out-Null
+$madeDir = Join-Path $adminBase 'made'
+Check 'Get-AdminDataFolder: makes a missing folder administrators-only' ((Get-AdminDataFolder $madeDir) -and (Test-AdminOnlyAcl $madeDir))
+$plainDir = Join-Path $adminBase 'plain'
+New-Item -ItemType Directory -Force -Path $plainDir | Out-Null
+[IO.File]::WriteAllText((Join-Path $plainDir 'mine.txt'), 'x')
+$plainWasOpen = -not (Test-AdminOnlyAcl $plainDir)
+Check "Get-AdminDataFolder: a folder of this account's that others could change goes aside whole, and a new one is made" ($plainWasOpen -and (Get-AdminDataFolder $plainDir) -and (Test-AdminOnlyAcl $plainDir) -and
+    -not (Test-Path -LiteralPath (Join-Path $plainDir 'mine.txt')) -and @(Get-ChildItem -LiteralPath $adminBase -Filter 'plain.untrusted-*' -Force).Count -eq 1)
+[IO.File]::WriteAllText((Join-Path $plainDir 'kept.txt'), 'x')
+Check 'Get-AdminDataFolder: one with the right permissions stays as it is' ((Get-AdminDataFolder $plainDir) -and (Test-Path -LiteralPath (Join-Path $plainDir 'kept.txt')) -and
+    @(Get-ChildItem -LiteralPath $adminBase -Filter 'plain.untrusted-*' -Force).Count -eq 1)
+$linkDir = Join-Path $adminBase 'link'
+$linkTarget = Join-Path $adminBase 'target'
+New-Item -ItemType Directory -Force -Path $linkTarget | Out-Null
+& cmd.exe /d /c mklink /J "$linkDir" "$linkTarget" | Out-Null
+[IO.File]::WriteAllText((Join-Path $linkTarget 'kept.txt'), 'x')
+$wasLink = Test-LinkPath $linkDir
+Check 'Get-AdminDataFolder: a junction goes aside, its target left as it is, and a new folder is made' ($wasLink -and (Get-AdminDataFolder $linkDir) -and -not (Test-LinkPath $linkDir) -and
+    (Test-AdminOnlyAcl $linkDir) -and -not (Test-AdminOnlyAcl $linkTarget) -and (Test-Path -LiteralPath (Join-Path $linkTarget 'kept.txt')))
+$theirsDir = Join-Path $adminBase 'theirs'
+New-Item -ItemType Directory -Force -Path $theirsDir | Out-Null
+[IO.File]::WriteAllText((Join-Path $theirsDir 'install-live.log'), 'theirs')
+Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\icacls.exe') $theirsDir /setowner '*S-1-5-32-545' /T /Q } | Out-Null
+Check "Get-AdminDataFolder: another account's folder goes aside whole, and a new one is made" ((Get-AdminDataFolder $theirsDir) -and (Test-AdminOnlyAcl $theirsDir) -and
+    -not (Test-Path -LiteralPath (Join-Path $theirsDir 'install-live.log')) -and @(Get-ChildItem -LiteralPath $adminBase -Filter 'theirs.untrusted-*' -Force).Count -eq 1)
+foreach ($link in @(Get-ChildItem -LiteralPath $adminBase -Force | Where-Object { Test-LinkPath $_.FullName })) { [IO.Directory]::Delete($link.FullName, $false) }
+Remove-Item -Recurse -Force $adminBase -ErrorAction SilentlyContinue
+
 Remove-Item -Recurse -Force $kit, $kit2 -ErrorAction SilentlyContinue
+
+# What the installer runs as administrator, and what it keeps (not where Koaxia TTS is installed: they take away the
+# certificate that voice is signed with, and change its settings), then the installer whole (into the real Program Files, so
+# on CI only): each in a PowerShell of its own
+$moreChecks = @(if ($env:CI -eq 'true' -or -not (Get-RegValue $SettingsKey 'InstallDir')) { 'elevated_checks.ps1', 'keep_files_checks.ps1' }) + @(if ($env:CI -eq 'true') { 'whole_install_checks.ps1' })
+if (-not $moreChecks.Count) { Write-Host 'note: Koaxia TTS is installed here, so elevated_checks.ps1 and keep_files_checks.ps1 were not run' }
+foreach ($more in $moreChecks) {
+    Write-Host "==== $more"
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $more)
+    Check "$more passes" ($LASTEXITCODE -eq 0) "(exit code $($LASTEXITCODE): its own FAIL lines are above)"
+}
 if ($failed) { Write-Host "$failed check(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'all installer checks passed'
 exit 0

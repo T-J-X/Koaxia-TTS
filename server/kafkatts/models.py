@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import hashlib
 import re
 import shutil
 import threading
@@ -21,11 +22,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from . import engines
+
 log = logging.getLogger("kafkatts")
 
 HF_REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 WEIGHT_EXTENSIONS = (".safetensors", ".bin", ".pt", ".pth", ".onnx")
 DISK_HEADROOM_BYTES = 512 * 1024 * 1024  # 512 MB safety buffer before downloading
+# Where search, model details and files come from (the tests point it at a stand-in server).
+HF_ENDPOINT = "https://huggingface.co"
 
 
 class DownloadCancelled(RuntimeError):
@@ -72,6 +77,15 @@ class ModelSpec:
     speed_hint: str
     files: tuple[str, ...]          # empty tuple = download whole HuggingFace repo
     required_files: tuple[str, ...] # files that prove the local folder is complete
+    engine: Optional[str] = None    # an engine added by hand (server/engines/<folder>, kafkatts/engines.py)
+    # A curated model from a repository the kit does not control is fetched at one commit, and each file must
+    # have its SHA-256 (checked before it takes its place): a push to the repository cannot change what runs.
+    revision: str = "main"
+    sha256: tuple[tuple[str, str], ...] = ()
+
+    def pinned_sha256(self, rel: str) -> Optional[str]:
+        """The SHA-256 `rel` must have (lowercase hex), or None when it is not pinned."""
+        return next((h for name, h in self.sha256 if name == rel), None)
 
 
 CATALOG: tuple[ModelSpec, ...] = (
@@ -88,6 +102,21 @@ CATALOG: tuple[ModelSpec, ...] = (
         speed_hint="1.7x RT",
         files=(),
         required_files=("config.json", "model.safetensors"),
+        # The repository's head on 23 Jan 2026: the same files and hashes as the kit's own (tools/kit-inputs).
+        revision="fd4b254389122332181a7c3db7f27e918eec64e3",
+        sha256=(
+            ("config.json", "b4f01752d15a488abde3e1ab44723ae4f4b9e68a4037257b098b3737893cc1f9"),
+            ("generation_config.json", "f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa"),
+            ("merges.txt", "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3"),
+            ("model.safetensors", "38fc7fc51c5e776e840414b6fd443962e9411b9654888fd7913e4da643cb857c"),
+            ("preprocessor_config.json", "efdde1022ea9d76928bf7a9cd53139138f5ba2e466e837f08f6105ab1af1c119"),
+            ("speech_tokenizer/config.json", "ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167"),
+            ("speech_tokenizer/configuration.json", "6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd"),
+            ("speech_tokenizer/model.safetensors", "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"),
+            ("speech_tokenizer/preprocessor_config.json", "fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb"),
+            ("tokenizer_config.json", "dc3c31c3bdaedd5016382bb3cbe07323026775ad51f5a4fb564505992ae4a670"),
+            ("vocab.json", "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"),
+        ),
     ),
     ModelSpec(
         id="qwen-0.6b",
@@ -102,12 +131,27 @@ CATALOG: tuple[ModelSpec, ...] = (
         speed_hint="1.7x RT",
         files=(),
         required_files=("config.json", "model.safetensors"),
+        # The repository's head on 29 Jan 2026 (Hugging Face's LFS hashes, and the small files' as downloaded).
+        revision="5d83992436eae1d760afd27aff78a71d676296fc",
+        sha256=(
+            ("config.json", "2e714c787c8edb98b05432685cddb634add2de4d4e645f653d68251ef72ba011"),
+            ("generation_config.json", "f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa"),
+            ("merges.txt", "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3"),
+            ("model.safetensors", "180b3b10eb1c9f1b4db7806d5475bae3071c0243c299d49926bab1da3b6946f6"),
+            ("preprocessor_config.json", "efdde1022ea9d76928bf7a9cd53139138f5ba2e466e837f08f6105ab1af1c119"),
+            ("speech_tokenizer/config.json", "ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167"),
+            ("speech_tokenizer/configuration.json", "6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd"),
+            ("speech_tokenizer/model.safetensors", "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"),
+            ("speech_tokenizer/preprocessor_config.json", "fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb"),
+            ("tokenizer_config.json", "dc3c31c3bdaedd5016382bb3cbe07323026775ad51f5a4fb564505992ae4a670"),
+            ("vocab.json", "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"),
+        ),
     ),
     ModelSpec(
         id="luxtts",
         name="LuxTTS Turbo",
         badge="ULTRA FAST",
-        tagline="Instant 4-step Kafka (~300 ms, tiny VRAM, zero WoW stutter).",
+        tagline="The fastest Kafka (~300 ms), and the kindest to WoW on small cards.",
         repo="YatharthS/LuxTTS",
         backend="luxtts",
         folder_name="YatharthS--LuxTTS",
@@ -116,6 +160,15 @@ CATALOG: tuple[ModelSpec, ...] = (
         speed_hint="6-9x RT",
         files=("config.json", "tokens.txt", "model.pt", "vocoder/vocos.bin"),
         required_files=("config.json", "tokens.txt", "model.pt", "vocoder/vocos.bin"),
+        # The repository's head on 23 Jan 2026; the hashes are those Hugging Face lists for its LFS files and
+        # those of config.json and tokens.txt as downloaded at that commit (the same in server/models.rs).
+        revision="527f245a276a0eb42ea103a7a512bcfd771eb9b6",
+        sha256=(
+            ("config.json", "6aa1712ffa270a6f01885bdb51b2f466cf758e9489f62146faeb4113fc27dfaf"),
+            ("tokens.txt", "ce98c1afc5f7a20c2484dffdd68a1fff0a4a2cc707328833750c4476c37cdbda"),
+            ("model.pt", "745855037478eb888cfa7a3603c1aa9f663f22a72d94cc1c37787228ff422095"),
+            ("vocoder/vocos.bin", "116b9875a0369d6a0156d752b4548121fe75fdc81d39943e81c46ac9bfa72d11"),
+        ),
     ),
 )
 
@@ -123,8 +176,24 @@ CATALOG_BY_ID: dict[str, ModelSpec] = {m.id: m for m in CATALOG}
 CATALOG_BY_REPO: dict[str, ModelSpec] = {m.repo.lower(): m for m in CATALOG}
 
 
+def engine_specs() -> tuple[ModelSpec, ...]:
+    """The enabled engines added by hand (docs/ADD_AN_ENGINE.md), as models; read again on every call."""
+    return tuple(
+        ModelSpec(id=e.id, name=e.name, badge=e.badge, tagline=e.tagline, repo=f"engines/{e.folder.name}",
+                  backend=e.id, folder_name=f"engines--{e.folder.name}", size_gb=e.size_gb, vram_gb=e.vram_gb,
+                  speed_hint=e.speed_hint, files=(), required_files=e.required_files, engine=e.id)
+        for e in engines.enabled_engines()
+    )
+
+
+def catalog() -> tuple[ModelSpec, ...]:
+    """What GET /models lists, in order: the curated models, then the enabled engines added by hand."""
+    return CATALOG + engine_specs()
+
+
 def get_spec(model_id: str) -> Optional[ModelSpec]:
-    return CATALOG_BY_ID.get(str(model_id or "").strip().lower())
+    raw = str(model_id or "").strip().lower()
+    return CATALOG_BY_ID.get(raw) or next((m for m in engine_specs() if m.id == raw), None)
 
 
 def validate_hf_repo(repo: str) -> str:
@@ -140,6 +209,20 @@ def validate_hf_repo(repo: str) -> str:
 def hf_folder_name(repo: str) -> str:
     owner, name = validate_hf_repo(repo).split("/", 1)
     return f"{owner}--{name}"
+
+
+def revision_path(spec: ModelSpec) -> str:
+    """The model-details API's path for the spec's commit: "" for the repository's head."""
+    return "" if spec.revision == "main" else f"/revision/{spec.revision}"
+
+
+def file_sha256(path: Path) -> str:
+    """The SHA-256 of a file on disk (lowercase hex), read 1 MB at a time."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def safe_dest_path(dest_dir: Path, rfilename: str) -> Path:
@@ -452,7 +535,7 @@ def search_hf_models(
     if clean_q:
         params.append(("search", clean_q))
     params.append(("full", "true"))
-    url = "https://huggingface.co/api/models?" + urllib.parse.urlencode(params)
+    url = HF_ENDPOINT + "/api/models?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"User-Agent": "True-Kafka-TTS"})
     with urllib.request.urlopen(req, timeout=10) as resp:
         payload = json.loads(resp.read().decode("utf-8", "replace"))
@@ -525,6 +608,7 @@ class ModelManager:
         self._download_pct: int = 0
         self._download_status: str = ""
         self._download_error: str = ""
+        self._download_error_id: str = ""     # the model it is about: only that one's row in /models has it
         self._download_error_kind: str = ""   # NEEDS_HF_LOGIN, or "" for any other error
         self.active_id: str = self._load_active_id()
 
@@ -546,6 +630,8 @@ class ModelManager:
             speed_hint="HF",
             files=CATALOG_BY_ID["luxtts"].files if backend == "luxtts" else (),
             required_files=req_files,
+            revision=CATALOG_BY_ID["luxtts"].revision if backend == "luxtts" else "main",
+            sha256=CATALOG_BY_ID["luxtts"].sha256 if backend == "luxtts" else (),
         )
 
     def resolve_spec_by_id(self, model_id: str) -> Optional[ModelSpec]:
@@ -595,6 +681,8 @@ class ModelManager:
         return self.models_dir / spec.folder_name
 
     def _folder_complete(self, folder: Path, spec: ModelSpec) -> bool:
+        if spec.engine:
+            return False  # an engine's model sits in its own folder (resolve_path), never in a models folder
         if spec.id.startswith("hf:"):
             if spec.backend == "luxtts":
                 return is_complete(folder, CATALOG_BY_ID["luxtts"])
@@ -603,6 +691,9 @@ class ModelManager:
 
     def resolve_path(self, spec: ModelSpec) -> Optional[Path]:
         """Return the local directory for `spec` if completely installed, else None."""
+        if spec.engine:
+            engine = engines.find_engine(spec.engine)
+            return engine.weights if engine is not None and engines.is_installed(engine) else None
         # 1. Exact bundled checkpoint if this is the default 1.7B model
         if spec.id == "qwen-1.7b" and self.bundled_checkpoint is not None:
             if self._folder_complete(self.bundled_checkpoint, spec):
@@ -623,7 +714,7 @@ class ModelManager:
         local = self.resolve_path(spec)
         if local is None:
             return False, f"model {spec.id} is not installed yet"
-        if spec.backend == "luxtts":
+        if spec.backend == "luxtts" or spec.engine:
             return True, ""
         cfg = _read_config_json(local)
         if cfg is None:
@@ -746,9 +837,10 @@ class ModelManager:
             dl_pct = self._download_pct
             dl_status = self._download_status
             dl_err = self._download_error
+            err_id = self._download_error_id
             active = self.active_id
         out = []
-        for spec in CATALOG:
+        for spec in catalog():
             local = self.resolve_path(spec)
             is_dl = dl_id == spec.id
             out.append({
@@ -766,8 +858,8 @@ class ModelManager:
                 "downloading": is_dl,
                 "download_pct": dl_pct if is_dl else (100 if local is not None else 0),
                 "download_status": dl_status if is_dl else "",
-                "download_error": dl_err if (not is_dl and dl_err and not local) else "",
-                "can_delete": (spec.id != active) and self.user_folder(spec).is_dir(),
+                "download_error": dl_err if (spec.id == err_id and not is_dl and not local) else "",
+                "can_delete": (spec.id != active) and not spec.engine and self.user_folder(spec).is_dir(),
             })
         return out
 
@@ -775,6 +867,8 @@ class ModelManager:
         spec = self.resolve_spec_by_id(model_id)
         if spec is None:
             return False, f"unknown model '{model_id}'"
+        if spec.engine:
+            return False, f"{spec.name} is an engine added by hand: remove its folder (server/engines) yourself"
         with self.lock:
             if self.active_id.lower() == spec.id.lower():
                 return False, f"switch away from {spec.name} before deleting it"
@@ -799,7 +893,7 @@ class ModelManager:
             return True
 
     def _fetch_repo_plan(self, spec: ModelSpec) -> tuple[list[str], dict[str, int]]:
-        api_url = f"https://huggingface.co/api/models/{spec.repo}?blobs=true"
+        api_url = f"{HF_ENDPOINT}/api/models/{spec.repo}{revision_path(spec)}?blobs=true"
         req = urllib.request.Request(api_url, headers={"User-Agent": "True-Kafka-TTS"})
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
@@ -818,7 +912,10 @@ class ModelManager:
             for s in (meta.get("siblings") or [])
             if isinstance(s, dict) and "rfilename" in s
         }
-        if spec.files:
+        if spec.sha256:
+            # A pinned model: exactly its pinned files, whatever else the listing names.
+            wanted = [name for name, _ in spec.sha256]
+        elif spec.files:
             wanted = list(spec.files)
         else:
             wanted = [name for name in siblings.keys() if not name.startswith(".") and name != "README.md"]
@@ -843,6 +940,9 @@ class ModelManager:
             )
 
     def start_download(self, spec: ModelSpec, on_ready: Optional[Callable[[ModelSpec], None]] = None) -> tuple[bool, str]:
+        if spec.engine:
+            return False, (f"{spec.name} is an engine added by hand: put its model files in its folder "
+                           "(docs/ADD_AN_ENGINE.md); nothing is downloaded")
         with self.lock:
             if self._downloading_id is not None:
                 if self._downloading_id.lower() == spec.id.lower():
@@ -854,6 +954,7 @@ class ModelManager:
             self._download_pct = 1
             self._download_status = f"Connecting to Hugging Face ({spec.repo})..."
             self._download_error = ""
+            self._download_error_id = spec.id
             self._download_error_kind = ""
 
         self._spawn_download_thread(spec, on_ready=on_ready)
@@ -879,6 +980,7 @@ class ModelManager:
             self._download_pct = 1
             self._download_status = f"Checking {spec.repo} on Hugging Face..."
             self._download_error = ""
+            self._download_error_id = spec.id
             self._download_error_kind = ""
 
         try:
@@ -1010,7 +1112,9 @@ class ModelManager:
                 target = safe_dest_path(dst, rel)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 want_sz = siblings.get(rel, 0)
-                if target.is_file() and want_sz > 0 and target.stat().st_size == want_sz:
+                pinned = spec.pinned_sha256(rel)
+                if (target.is_file() and want_sz > 0 and target.stat().st_size == want_sz
+                        and (pinned is None or file_sha256(target) == pinned)):
                     done_bytes += want_sz
                     pct = max(2, min(98, int(done_bytes * 100 / max(1, total_bytes))))
                     with self.lock:
@@ -1018,11 +1122,12 @@ class ModelManager:
                         self._download_status = f"Verified {rel} ({idx}/{len(wanted)})"
                     continue
 
-                url = f"https://huggingface.co/{spec.repo}/resolve/main/{urllib.parse.quote(rel, safe='/')}"
+                url = f"{HF_ENDPOINT}/{spec.repo}/resolve/{spec.revision}/{urllib.parse.quote(rel, safe='/')}"
                 tmp = target.with_name(target.name + ".part")
                 with self.lock:
                     self._download_status = f"Downloading {rel} ({idx}/{len(wanted)})"
                 file_req = urllib.request.Request(url, headers={"User-Agent": "True-Kafka-TTS"})
+                digest = hashlib.sha256()
                 try:
                     with urllib.request.urlopen(file_req, timeout=60) as resp, open(tmp, "wb") as out:
                         while True:
@@ -1034,6 +1139,7 @@ class ModelManager:
                             if self._cancel_event.is_set():
                                 raise DownloadCancelled("cancelled")
                             out.write(chunk)
+                            digest.update(chunk)
                             done_bytes += len(chunk)
                             pct = max(2, min(98, int(done_bytes * 100 / max(1, total_bytes))))
                             mb_done = done_bytes / (1024 * 1024)
@@ -1043,6 +1149,9 @@ class ModelManager:
                                 self._download_status = f"Downloading {rel} ({mb_done:.0f} / {mb_tot:.0f} MB)"
                     if self._cancel_event.is_set():
                         raise DownloadCancelled("cancelled")
+                    if pinned is not None and digest.hexdigest() != pinned:
+                        raise ValueError(f"{rel} from Hugging Face is not the file this kit was made for "
+                                         f"(SHA-256 mismatch): not used")
                     os.replace(tmp, target)
                 except urllib.error.HTTPError as exc:
                     tmp.unlink(missing_ok=True)

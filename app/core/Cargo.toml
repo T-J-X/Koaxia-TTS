@@ -1,0 +1,82 @@
+[package]
+name = "kafka_app_core"
+description = "Koaxia TTS app logic: no Tauri, builds and tests on Linux and Windows"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "kafka_app_core"
+
+[features]
+# Only for the server tests: shorter times and stand-ins for Hugging Face, the hardware and the disk, read from
+# KAFKA_TTS_TEST_* (never in the exe players get).
+test-hooks = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+fancy-regex = { version = "0.14", default-features = false, features = ["std", "unicode", "perf"] }
+# SHA-256 of a pinned model file (models.rs: a curated model from a repository the kit does not control). Already in
+# the build through Tauri (the same version), so it adds no crate to the exe.
+sha2 = { version = "0.11", default-features = false }
+
+# The Windows calls in core/src/win. `windows`: SAPI for the speak mode and the voice list, the audio peak
+# meter, the registry (settings.rs), the engine's signature and certificate (WinVerifyTrust, the certificate
+# stores), and the live readout's CPU times, GPU counters (PDH) and adapters (DXGI). `windows-sys` (already in the
+# build through the tray library, so it costs no new crate): the host's mutex and events, the Job Object, processes and
+# command lines, the tray balloon, HTTPS through WinHTTP (the update check, the supervisor's Hugging Face downloads),
+# the supervisor's memory, cores and free disk space, and R2's named pipe (pipes, overlapped I/O, its security
+# descriptor, and the table of connections with their processes).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Dxgi",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Media_Speech",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
+    "Win32_Security_WinTrust",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Performance",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
+    "Win32_System_TaskScheduler",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# The WebView2 controller Tauri hands out, to suspend and resume the hidden window's page (win/webview.rs): the
+# version Tauri itself uses.
+webview2-com = "0.39"
+windows-sys = { version = "0.61", features = [
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinHttp",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

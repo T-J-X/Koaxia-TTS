@@ -31,12 +31,18 @@ impl IClassFactory_Impl for Factory_Impl {
     }
 }
 
-/// Logs once which program loaded the engine (not in DllMain: the loader lock is held there).
+/// This build, by the fingerprint of the source it was built from (build.rs). Not the crate's version, which is never
+/// raised and would be taken for the kit's. `tools/bridge_dll.py` finds it in the shipped DLL by this text.
+const BUILD: &str = concat!("Kafka voice engine (source ", env!("KAFKA_SAPI_SOURCE"), ")");
+
+/// Logs once which build was loaded, and by which program (not in DllMain: the loader lock is held there).
 fn announce() {
     static DONE: OnceLock<()> = OnceLock::new();
     DONE.get_or_init(|| {
-        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
-        log::write(&format!("Kafka voice {} loaded into {exe}", env!("CARGO_PKG_VERSION")));
+        let exe = std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        log::write(&format!("{BUILD} loaded into {exe}"));
     });
 }
 
@@ -52,7 +58,11 @@ pub extern "system" fn DllMain(_module: *mut c_void, reason: u32, _reserved: *mu
 /// # Safety
 /// Called by COM with valid pointers or null.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const GUID, object: *mut *mut c_void) -> HRESULT {
+pub unsafe extern "system" fn DllGetClassObject(
+    clsid: *const GUID,
+    iid: *const GUID,
+    object: *mut *mut c_void,
+) -> HRESULT {
     if clsid.is_null() || iid.is_null() || object.is_null() {
         return E_POINTER;
     }

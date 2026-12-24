@@ -6,6 +6,9 @@
 //!   FirstAudioMs (DWORD, default 6000): no audio by then and the line goes to the fallback,
 //!   StartCommand: run (hidden) when the server is down, at most once every 30 s,
 //!   FallbackToken: the full registry id of the voice token that speaks when the server cannot.
+//! and, like the app, `Transport` and `ServerEngine` under HKCU then HKLM `SOFTWARE\KafkaTTS` (R2):
+//! unless the first says `http` or the second `python`, every run goes over the TTS server's named
+//! pipe (pipe.rs).
 //!
 //! WoW creates an engine and sets its token for every line, so SetObjectToken only reads those
 //! values; nothing touches the network until Speak.
@@ -23,7 +26,12 @@ use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree};
 use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW};
 use windows::core::{GUID, PCWSTR, PWSTR, Ref, Result, implement, w};
 
-use crate::client::{self, AudioSink, Outcome, SAMPLE_RATE, ServerConfig};
+use windows::Win32::Foundation::ERROR_MORE_DATA;
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW,
+};
+
+use crate::client::{self, AudioSink, Outcome, SAMPLE_RATE, ServerConfig, Transport};
 use crate::fallback;
 use crate::log;
 use crate::parts::{self, Frag, Group, Part, Plan};
@@ -37,6 +45,9 @@ pub const SPDFID_WAVEFORMATEX: GUID = GUID::from_u128(0xc31adbae_527f_4ff5_a230_
 pub struct Settings {
     pub name: String,
     pub server: ServerConfig,
+    /// The server is the Rust one (`ServerEngine` does not say python): should it fail, the Python one
+    /// takes its place.
+    pub rust_server: bool,
     pub start_command: Option<String>,
     pub fallback_token: Option<String>,
 }
@@ -61,18 +72,69 @@ fn settings(token: &ISpObjectToken) -> Settings {
     if let Some(host) = token_string(token, w!("ServerHost")) {
         server.host = host;
     }
-    if let Some(port) = token_dword(token, w!("ServerPort")).and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0) {
+    if let Some(port) = token_dword(token, w!("ServerPort"))
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|p| *p > 0)
+    {
         server.port = port;
     }
     if let Some(ms) = token_dword(token, w!("FirstAudioMs")).filter(|ms| *ms >= 500) {
         server.first_audio_timeout = Duration::from_millis(ms as u64);
     }
+    let (transport, rust_server) = switches();
+    server.transport = transport;
     Settings {
         name: token_string(token, PCWSTR::null()).unwrap_or_else(|| "Kafka".into()),
         server,
+        rust_server,
         start_command: token_string(token, w!("StartCommand")),
         fallback_token: token_string(token, w!("FallbackToken")),
     }
+}
+
+/// A string value under `SOFTWARE\KafkaTTS` in `root`, read as the app reads it (any length,
+/// `REG_SZ` or `REG_EXPAND_SZ`).
+fn setting(root: HKEY, name: PCWSTR) -> Option<String> {
+    let kinds = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
+    // SAFETY: the first call asks the size; the second writes at most `size` bytes into a buffer of
+    // that many. The value can grow in between: then it is asked again.
+    unsafe {
+        for _ in 0..3 {
+            let mut size = 0u32;
+            RegGetValueW(root, w!("SOFTWARE\\KafkaTTS"), name, kinds, None, None, Some(&mut size))
+                .ok()
+                .ok()?;
+            let mut buf = vec![0u16; (size as usize).div_ceil(2).max(1)];
+            let status = RegGetValueW(
+                root,
+                w!("SOFTWARE\\KafkaTTS"),
+                name,
+                kinds,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut size),
+            );
+            if status == ERROR_MORE_DATA {
+                continue;
+            }
+            status.ok().ok()?;
+            let len = (size as usize / 2).min(buf.len());
+            let text = String::from_utf16_lossy(&buf[..len]);
+            return Some(text.trim_end_matches('\0').trim().to_string());
+        }
+        None
+    }
+}
+
+/// The two switches as they are now: how the lines go to the server, and whether that is the Rust one.
+fn switches() -> (Transport, bool) {
+    let read = |name| (setting(HKEY_CURRENT_USER, name), setting(HKEY_LOCAL_MACHINE, name));
+    let (transport, engine) = (read(w!("Transport")), read(w!("ServerEngine")));
+    let engine = (engine.0.as_deref(), engine.1.as_deref());
+    (
+        client::transport_for((transport.0.as_deref(), transport.1.as_deref()), engine),
+        client::engine_is_rust(engine),
+    )
 }
 
 /// The addon's group map, shared by every engine instance (one per line) in the process.
@@ -86,38 +148,76 @@ fn group() -> &'static Mutex<Group> {
 /// most once every 30 s. Returns at once; the check runs on a thread of its own.
 pub fn wake_server(settings: &Settings) {
     static LAST: AtomicU64 = AtomicU64::new(0);
-    let Some(command) = settings.start_command.clone() else { return };
+    let Some(command) = settings.start_command.clone() else {
+        return;
+    };
     let now = log::start().elapsed().as_millis() as u64 + 1;
     let last = LAST.load(Ordering::Relaxed);
     if last != 0 && now.saturating_sub(last) < 30_000 {
         return;
     }
-    if LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+    if LAST
+        .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
         return;
     }
-    let server = settings.server.clone();
-    let _ = std::thread::Builder::new().name("kafka server start".into()).spawn(move || {
-        if client::reachable(&server) {
+    let (server, rust) = (settings.server.clone(), settings.rust_server);
+    let _ = std::thread::Builder::new()
+        .name("kafka server start".into())
+        .spawn(move || start_unless_running(&server, &command, if rust { HAND_OVER } else { Duration::ZERO }));
+}
+
+/// How long the Python server may take to be there after a Rust one that failed. Whichever started that one (the app,
+/// or `kafka_server.py` for the voice and the task) sees it end and starts the other in its place. StartCommand would
+/// end the one that is just coming up, since it ends the task's server first, and start the Rust one again.
+const HAND_OVER: Duration = Duration::from_secs(3);
+
+/// Runs `command` when no server answers, nor one within `patience`.
+fn start_unless_running(server: &ServerConfig, command: &str, patience: Duration) {
+    let until = Instant::now() + patience;
+    loop {
+        if client::reachable(server) {
             return;
         }
-        let mut line: Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
-        let startup = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
-        let mut info = PROCESS_INFORMATION::default();
-        let started = unsafe {
-            CreateProcessW(PCWSTR::null(), Some(PWSTR(line.as_mut_ptr())), None, None, false, CREATE_NO_WINDOW, None,
-                           PCWSTR::null(), &startup, &mut info)
-        };
-        match started {
-            Ok(()) => {
-                log::write(&format!("server not running: started it ({command})"));
-                unsafe {
-                    let _ = CloseHandle(info.hThread);
-                    let _ = CloseHandle(info.hProcess);
-                }
-            }
-            Err(e) => log::write(&format!("server not running, and could not start it ({command}): {e}")),
+        if Instant::now() >= until {
+            break;
         }
-    });
+        std::thread::sleep(Duration::from_millis(500).min(patience));
+    }
+    let mut line: Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        ..Default::default()
+    };
+    let mut info = PROCESS_INFORMATION::default();
+    let started = unsafe {
+        CreateProcessW(
+            PCWSTR::null(),
+            Some(PWSTR(line.as_mut_ptr())),
+            None,
+            None,
+            false,
+            CREATE_NO_WINDOW,
+            None,
+            PCWSTR::null(),
+            &startup,
+            &mut info,
+        )
+    };
+    match started {
+        Ok(()) => {
+            // start-server.cmd may refuse (after Quit nothing starts the server but the app)
+            log::write(&format!(
+                "server not running: asked for it to be started ({command}); start.log says what happened"
+            ));
+            unsafe {
+                let _ = CloseHandle(info.hThread);
+                let _ = CloseHandle(info.hProcess);
+            }
+        }
+        Err(e) => log::write(&format!("server not running, and could not start it ({command}): {e}")),
+    }
 }
 
 /// SAPI's site as the client's audio sink, with the line's volume applied.
@@ -153,7 +253,11 @@ impl AudioSink for SiteSink<'_> {
             return write_samples(self.site, samples);
         }
         self.scratch.clear();
-        self.scratch.extend(samples.iter().map(|&s| (s as f32 * self.gain).round().clamp(-32768.0, 32767.0) as i16));
+        self.scratch.extend(
+            samples
+                .iter()
+                .map(|&s| (s as f32 * self.gain).round().clamp(-32768.0, 32767.0) as i16),
+        );
         let scratch = std::mem::take(&mut self.scratch);
         let ok = write_samples(self.site, &scratch);
         self.scratch = scratch;
@@ -169,7 +273,10 @@ pub struct Engine {
 
 impl Engine {
     pub fn new() -> Self {
-        Engine { token: Mutex::new(None), settings: Mutex::new(None) }
+        Engine {
+            token: Mutex::new(None),
+            settings: Mutex::new(None),
+        }
     }
 }
 
@@ -187,7 +294,11 @@ impl ISpObjectWithToken_Impl for Engine_Impl {
     }
 
     fn GetObjectToken(&self) -> Result<ISpObjectToken> {
-        self.token.lock().map_err(|_| E_FAIL)?.clone().ok_or_else(|| E_POINTER.into())
+        self.token
+            .lock()
+            .map_err(|_| E_FAIL)?
+            .clone()
+            .ok_or_else(|| E_POINTER.into())
     }
 }
 
@@ -204,15 +315,22 @@ unsafe fn fragments(mut fragment: *const SPVTEXTFRAG) -> Vec<Frag> {
             String::from_utf16_lossy(units)
         };
         let action = state.eAction;
-        out.push(if action == SPVA_Speak || action == SPVA_SpellOut || action == SPVA_Pronounce {
-            Frag::Speak { text: text(), rate: state.RateAdj, volume: state.Volume.min(100), pitch: state.PitchAdj.MiddleAdj }
-        } else if action == SPVA_Silence {
-            Frag::Silence(state.SilenceMSecs)
-        } else if action == SPVA_Bookmark {
-            Frag::Bookmark(text())
-        } else {
-            Frag::Other
-        });
+        out.push(
+            if action == SPVA_Speak || action == SPVA_SpellOut || action == SPVA_Pronounce {
+                Frag::Speak {
+                    text: text(),
+                    rate: state.RateAdj,
+                    volume: state.Volume.min(100),
+                    pitch: state.PitchAdj.MiddleAdj,
+                }
+            } else if action == SPVA_Silence {
+                Frag::Silence(state.SilenceMSecs)
+            } else if action == SPVA_Bookmark {
+                Frag::Bookmark(text())
+            } else {
+                Frag::Other
+            },
+        );
         fragment = frag.pNext;
     }
     out
@@ -220,7 +338,11 @@ unsafe fn fragments(mut fragment: *const SPVTEXTFRAG) -> Vec<Frag> {
 
 fn preview(text: &str) -> String {
     let short: String = text.chars().take(60).collect();
-    if short.len() < text.len() { format!("{short:?}...") } else { format!("{short:?}") }
+    if short.len() < text.len() {
+        format!("{short:?}...")
+    } else {
+        format!("{short:?}")
+    }
 }
 
 impl Engine_Impl {
@@ -234,8 +356,18 @@ impl Engine_Impl {
                 wake_server(&settings);
                 Ok(())
             }
-            Plan::Delegate { voice, speaker, pitch, volume, parts } => {
-                let options = fallback::Options { prefix: Some(format!("{{sp:{speaker}}} ")), pitch, volume };
+            Plan::Delegate {
+                voice,
+                speaker,
+                pitch,
+                volume,
+                parts,
+            } => {
+                let options = fallback::Options {
+                    prefix: Some(format!("{{sp:{speaker}}} ")),
+                    pitch,
+                    volume,
+                };
                 match fallback::find_voice(&voice) {
                     Some(token_id) => {
                         let attempt = fallback::speak(&token_id, &parts, &options, site);
@@ -246,10 +378,14 @@ impl Engine_Impl {
                                 log::write(&format!("{voice:?} broke off a hidden line: {e}"));
                                 return Ok(());
                             }
-                            Some(e) => log::write(&format!("could not hand a line to {voice:?}: {e}; saying it as Kafka")),
+                            Some(e) => {
+                                log::write(&format!("could not hand a line to {voice:?}: {e}; saying it as Kafka"))
+                            }
                         }
                     }
-                    None => log::write(&format!("no voice named {voice:?} for a hidden line; saying it as Kafka")),
+                    None => log::write(&format!(
+                        "no voice named {voice:?} for a hidden line; saying it as Kafka"
+                    )),
                 }
                 self.say(&settings, &parts, volume, base_rate, base_volume, site);
                 Ok(())
@@ -263,7 +399,15 @@ impl Engine_Impl {
 
     /// Says the parts through the server; from the first run it cannot reach on, through the
     /// fallback voice.
-    fn say(&self, settings: &Settings, parts: &[Part], volume: u32, base_rate: i32, base_volume: u32, site: &ISpTTSEngineSite) {
+    fn say(
+        &self,
+        settings: &Settings,
+        parts: &[Part],
+        volume: u32,
+        base_rate: i32,
+        base_volume: u32,
+        site: &ISpTTSEngineSite,
+    ) {
         for (index, part) in parts.iter().enumerate() {
             if aborted(site) {
                 return;
@@ -280,13 +424,22 @@ impl Engine_Impl {
                     if run.text.trim().is_empty() {
                         continue;
                     }
-                    let gain = base_volume as f32 / 100.0 * run.volume.min(100) as f32 / 100.0 * volume.min(100) as f32 / 100.0;
-                    let mut sink = SiteSink { site, gain, scratch: Vec::new() };
+                    let gain = base_volume as f32 / 100.0 * run.volume.min(100) as f32 / 100.0 * volume.min(100) as f32
+                        / 100.0;
+                    let mut sink = SiteSink {
+                        site,
+                        gain,
+                        scratch: Vec::new(),
+                    };
                     let started = Instant::now();
                     match client::speak(&settings.server, &run.text, base_rate + run.rate, &mut sink) {
                         Outcome::Completed { samples, first_audio } => log::write(&format!(
                             "said {} in {:.0?} (first audio after {:.0?}, {:.1} s of speech)",
-                            preview(&run.text), started.elapsed(), first_audio, samples as f32 / SAMPLE_RATE as f32)),
+                            preview(&run.text),
+                            started.elapsed(),
+                            first_audio,
+                            samples as f32 / SAMPLE_RATE as f32
+                        )),
                         Outcome::Aborted => return,
                         Outcome::Failed(why) => {
                             log::write(&format!("{} broke off: {why}", preview(&run.text)));
@@ -296,14 +449,27 @@ impl Engine_Impl {
                             wake_server(settings);
                             let rest: Vec<Part> = parts[index..].to_vec();
                             let Some(token_id) = settings.fallback_token.as_deref() else {
-                                log::write(&format!("server unavailable ({why}); no fallback voice set: {} not said", preview(&run.text)));
+                                log::write(&format!(
+                                    "server unavailable ({why}); no fallback voice set: {} not said",
+                                    preview(&run.text)
+                                ));
                                 return;
                             };
-                            let options = fallback::Options { prefix: None, pitch: 0, volume };
+                            let options = fallback::Options {
+                                prefix: None,
+                                pitch: 0,
+                                volume,
+                            };
                             let attempt = fallback::speak(token_id, &rest, &options, site);
                             match attempt.error {
-                                None => log::write(&format!("server unavailable ({why}): said {} with the fallback voice", preview(&run.text))),
-                                Some(e) => log::write(&format!("server unavailable ({why}), and the fallback voice failed after {} bytes: {e}", attempt.written)),
+                                None => log::write(&format!(
+                                    "server unavailable ({why}): said {} with the fallback voice",
+                                    preview(&run.text)
+                                )),
+                                Some(e) => log::write(&format!(
+                                    "server unavailable ({why}), and the fallback voice failed after {} bytes: {e}",
+                                    attempt.written
+                                )),
                             }
                             return;
                         }
@@ -315,8 +481,14 @@ impl Engine_Impl {
 }
 
 impl ISpTTSEngine_Impl for Engine_Impl {
-    fn Speak(&self, _flags: u32, _format: *const GUID, _wave: *const WAVEFORMATEX, fragments_list: *const SPVTEXTFRAG,
-             site: Ref<ISpTTSEngineSite>) -> Result<()> {
+    fn Speak(
+        &self,
+        _flags: u32,
+        _format: *const GUID,
+        _wave: *const WAVEFORMATEX,
+        fragments_list: *const SPVTEXTFRAG,
+        site: Ref<ISpTTSEngineSite>,
+    ) -> Result<()> {
         let site = site.ok()?.clone();
         match catch_unwind(AssertUnwindSafe(|| {
             let frags = unsafe { fragments(fragments_list) };
@@ -330,8 +502,13 @@ impl ISpTTSEngine_Impl for Engine_Impl {
         }
     }
 
-    fn GetOutputFormat(&self, _target_format: *const GUID, _target_wave: *const WAVEFORMATEX, output_format: *mut GUID,
-                       output_wave: *mut *mut WAVEFORMATEX) -> Result<()> {
+    fn GetOutputFormat(
+        &self,
+        _target_format: *const GUID,
+        _target_wave: *const WAVEFORMATEX,
+        output_format: *mut GUID,
+        output_wave: *mut *mut WAVEFORMATEX,
+    ) -> Result<()> {
         if output_format.is_null() || output_wave.is_null() {
             return Err(E_POINTER.into());
         }
@@ -358,5 +535,69 @@ pub fn pcm_format(rate: u32) -> WAVEFORMATEX {
         nBlockAlign: 2,
         wBitsPerSample: 16,
         cbSize: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// A server on the port of `listener`, and a command that leaves a file when it is run.
+    fn on(listener: &TcpListener, tag: &str) -> (ServerConfig, String, std::path::PathBuf) {
+        let mark = std::env::temp_dir().join(format!("kafka-start-{tag}-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&mark);
+        let cfg = ServerConfig {
+            port: listener.local_addr().unwrap().port(),
+            ..ServerConfig::default()
+        };
+        (cfg, format!("cmd.exe /d /c echo started> \"{}\"", mark.display()), mark)
+    }
+
+    fn comes(mark: &std::path::Path, within: Duration) -> bool {
+        let until = Instant::now() + within;
+        while Instant::now() < until {
+            if mark.exists() {
+                let _ = std::fs::remove_file(mark);
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn a_server_that_is_just_taking_over_is_not_started_again() {
+        // The Rust server has died, and its port is closed. The Python one takes the port 1.5 s later.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (cfg, command, mark) = on(&listener, "over");
+        let port = cfg.port;
+        drop(listener);
+        let python = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            TcpListener::bind(("127.0.0.1", port)).unwrap()
+        });
+        start_unless_running(&cfg, &command, Duration::from_secs(20));
+        let _listens = python.join().unwrap();
+        assert!(
+            !comes(&mark, Duration::from_secs(1)),
+            "it would have ended the Python server"
+        );
+    }
+
+    #[test]
+    fn a_server_that_is_down_is_started() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (cfg, command, mark) = on(&listener, "down");
+        start_unless_running(&cfg, &command, Duration::ZERO);
+        assert!(!comes(&mark, Duration::from_millis(500)), "one runs");
+        drop(listener);
+        // With the Python server at once; with the Rust one after the time another may need to follow it
+        for patience in [Duration::ZERO, Duration::from_secs(1)] {
+            let started = Instant::now();
+            start_unless_running(&cfg, &command, patience);
+            assert!(started.elapsed() >= patience);
+            assert!(comes(&mark, Duration::from_secs(20)), "nobody else starts it");
+        }
     }
 }

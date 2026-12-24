@@ -13,6 +13,10 @@ pub mod resample;
 #[cfg(windows)]
 mod engine;
 #[cfg(windows)]
+mod exports;
+#[cfg(windows)]
 mod fallback;
 #[cfg(windows)]
-mod exports;
+mod owner;
+#[cfg(windows)]
+mod pipe;

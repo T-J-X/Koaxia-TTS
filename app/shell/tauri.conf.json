@@ -1,0 +1,56 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Koaxia TTS",
+  "mainBinaryName": "Koaxia TTS",
+  "identifier": "TJX.TrueKafkaTTS.VoiceStudio",
+  "build": {
+    "frontendDist": "ui-dist",
+    "windows": {
+      "staticVCRuntime": true
+    }
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Koaxia TTS by TJX",
+        "url": "index.html",
+        "width": 1224,
+        "height": 700,
+        "resizable": false,
+        "maximizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "center": true,
+        "visible": false,
+        "focus": true,
+        "backgroundColor": "#00000000",
+        "dragDropEnabled": false,
+        "browserAcceleratorKeys": false
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self'",
+        "img-src": "'self' data: blob:",
+        "font-src": "'self'",
+        "media-src": "'self'",
+        "connect-src": "'self' ipc: http://ipc.localhost",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'",
+        "frame-ancestors": "'none'"
+      },
+      "freezePrototype": true
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../../install/assets/kafka_app.ico"]
+  }
+}

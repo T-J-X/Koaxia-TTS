@@ -27,6 +27,54 @@ def test_script_is_ascii_without_a_byte_order_mark(path):
     assert not bad, f"{len(bad)} non-ASCII bytes, the first at byte {bad[0]}"
 
 
+def _checked_parameters(code):
+    """The script's own parameters that have a Validate... attribute (its first param block, before any function)."""
+    head = re.split(r"(?im)^\s*function\s", code)[0]
+    m = re.search(r"(?im)^\s*param\s*\(", head)
+    if not m:
+        return set()
+    depth, end = 1, m.end()
+    while depth and end < len(head):
+        depth += {"(": 1, ")": -1}.get(head[end], 0)
+        end += 1
+    return {n.lower() for n in re.findall(r"(?i)\[Validate\w+\([^\]]*\)\]\s*(?:\[[^\]]+\]\s*)*\$(\w+)", head[m.end():end])}
+
+
+@pytest.mark.parametrize("path", SCRIPTS, ids=lambda p: str(p.relative_to(ROOT)))
+def test_no_script_reuses_the_name_of_a_checked_parameter(path):
+    """PowerShell names ignore case and a parameter keeps its checks: in a script with [ValidateSet('ps', 'rust')]$Engine,
+    $engine = <a folder> stops the script. Only a run shows it, and the Windows checks run only in CI."""
+    code = "\n".join(line.split(" #", 1)[0] for line in path.read_bytes().decode("ascii", "replace").splitlines()
+                     if not line.lstrip().startswith("#"))
+    names = _checked_parameters(re.sub(r"(?s)<#.*?#>", "", code))
+    for name in names:
+        # at the script's own level: in a function the same name is a variable of its own
+        body = re.sub(r"(?ims)^function\s.*?^\}", "", code)
+        reused = re.findall(rf"(?im)^\s*\${name}\s*=[^=].*$|foreach\s*\(\s*\${name}\s+in\b.*$", body)
+        assert not reused, f"${name}: {reused[:3]}"
+
+
+def test_the_name_check_sees_one():
+    code = "param(\n    [ValidateSet('ps', 'rust')][string]$Engine = 'ps',\n    [string]$Exe\n)\n"
+    assert _checked_parameters(code) == {"engine"}
+
+
+FILE_COMMAND = re.compile(r"(?<![\w-])(Test-Path|Get-Content|Set-Content|Add-Content|Get-ChildItem|Get-Item|Remove-Item|Copy-Item|Move-Item|Rename-Item|"
+                          r"Resolve-Path|Get-FileHash|Get-Acl|Set-Acl|Unblock-File)\b([^|;{}\n]*)")
+# Registry keys, variables and certificates (this kit's names, no player's), and a command that gets its files from a pipe
+NOT_A_FILE = re.compile(r"""\s*(?:-Path\s+)?["']?(?:-(?!Path\b)\w|HKLM:|HKCU:|Env:|\$(?:SettingsKey|UserSettingsKey|VoicesTokens|token|store)\b)|\s*$""")
+
+
+@pytest.mark.parametrize("path", [p for p in SCRIPTS if p.parent in (ROOT, ROOT / "install")], ids=lambda p: str(p.relative_to(ROOT)))
+def test_no_file_command_reads_a_folders_name_as_a_pattern(path):
+    """Without -LiteralPath, [ and ] in a folder's name are a pattern: the command finds nothing there, and says nothing."""
+    code = "\n".join(line.split(" #", 1)[0] for line in path.read_bytes().decode("ascii").replace("\r\n", "\n").splitlines()
+                     if not line.lstrip().startswith("#"))
+    code = re.sub(r"(?ms)^function (?:Confirm-Key|Get-RegValue)\b.*?^}", "", re.sub(r"(?s)<#.*?#>", "", code))   # registry keys
+    plain = [m.group(0).strip() for m in FILE_COMMAND.finditer(code) if "-LiteralPath" not in m.group(2) and not NOT_A_FILE.match(m.group(2))]
+    assert not plain, plain
+
+
 def _array_functions(texts):
     """Script functions that return an array: return @(...), or a body that is one @(...) or ,(...)."""
     found = set()
@@ -72,3 +120,37 @@ def test_count_is_read_only_from_an_array():
                 if c.group(1).lower() in arrays or re.match(MANY, c.group(1)):
                     bad.append(f"{name}:{i + 1}: ({c.group(1)} ...).Count: write @({c.group(1)} ...).Count")
     assert not bad, "\n".join(bad)
+
+
+SHOWN = [ROOT / "get-kafka.ps1"] + sorted((ROOT / "install").glob("*.ps1"))
+
+
+@pytest.mark.parametrize("path", SHOWN, ids=lambda p: str(p.relative_to(ROOT)))
+def test_what_the_player_sees_never_says_voice_studio(path):
+    """The app is True Kafka TTS. "Voice Studio" may stay in comments, function names and the names of old
+    shortcuts the installer removes, but never in a string or a XAML value a player can see."""
+    found = []
+    for n, line in enumerate(path.read_text(encoding="ascii").splitlines(), 1):
+        code = line.split("#", 1)[0] if not line.lstrip().startswith("<") else line
+        if line.lstrip().startswith(("#", "<!--")):
+            continue
+        for text in re.findall(r"""'([^']*)'|"([^"]*)\"""", code):
+            shown = "".join(text)
+            if "Voice Studio" in shown and not shown.endswith(".lnk"):
+                found.append(f"line {n}: {shown.strip()[:80]}")
+    assert not found, "\n".join(found)
+
+
+def test_the_installer_never_waits_for_an_answer_nobody_can_give():
+    """The installer window runs install.ps1 with no console: a Read-Host there would wait for ever. (It did, when World
+    of Warcraft was open.) Each one is behind Test-InteractiveConsole, itself or through $interactiveInstall."""
+    src = (ROOT / "install" / "install.ps1").read_bytes().decode("ascii").replace("\r\n", "\n")
+    assert "$interactiveInstall = (Test-InteractiveConsole) -and (-not $Yes)" in src
+    asks = [m.start() for m in re.finditer(r"Read-(Host|GlitchChoice)\b", src)]
+    wow = src.index("while (Test-WowRunning) {")
+    guard = src.index("if (-not (Test-InteractiveConsole)) { throw 'World of Warcraft is running", wow)
+    assert wow < guard < asks[0]
+    blocks = []   # each "if ($interactiveInstall) {" up to the line that closes it
+    for m in re.finditer(r"^( *)if \(\$interactiveInstall\) \{$", src, re.M):
+        blocks.append((m.start(), src.index(f"\n{m.group(1)}}}\n", m.end())))
+    assert blocks and all(any(a < at < b for a, b in blocks) for at in asks[1:])

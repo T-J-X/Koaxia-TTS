@@ -19,3 +19,24 @@ bridge/target/
 
 # Local UI screenshots (tools/ui_shots.py, tools/shot_tutorial.js)
 .ui-shots/
+
+# The Rust app (app/): build output, the UI staged by app/shell/build.rs, and Tauri's generated schemas
+app/target/
+app/shell/ui-dist/
+app/shell/gen/
+
+# Voice models and voices: someone's own trained voice is private and this repository is public. The kit's Piper voice
+# is the one exception. tools/hygiene.py, tools/make_kit.sh and tools/kit.py check the same names.
+*.onnx
+*.onnx.data*
+*.onnx_data*
+*.pth
+*.pt
+*.bin
+*.ckpt
+*.safetensors
+*.gguf
+*.npz
+*.f32
+voice.json
+!piper/en_US-kafka-medium.onnx

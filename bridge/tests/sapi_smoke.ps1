@@ -18,20 +18,9 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $Dll = (Resolve-Path $Dll).Path
 . (Join-Path $Root 'install\common.ps1')   # the installer's signing, tried here too
-$Clsid = '{fb2427b7-6214-4ca4-8b52-aaf531bd0ae1}'
-$ClassKey = "HKLM:\SOFTWARE\Classes\CLSID\$Clsid"
-$TokenKey = 'HKLM:\SOFTWARE\Microsoft\Speech\Voices\Tokens\KafkaTTS_Smoke'
-$VoiceName = 'Kafka Smoke Test'
 $Work = Join-Path ([IO.Path]::GetTempPath()) "kafka_smoke_$PID"
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
-$env:KAFKA_TTS_LOG_DIR = $Work   # the DLL logs here (it runs in this process)
-$failures = @()
-
-function Check([string]$name, [bool]$ok, [string]$detail) {
-    $mark = if ($ok) { 'ok  ' } else { 'FAIL' }
-    Write-Host ("[{0}] {1}: {2}" -f $mark, $name, $detail)
-    if (-not $ok) { $script:failures += $name }
-}
+. (Join-Path $PSScriptRoot 'sapi_common.ps1')   # the test voice, Check and Speak-ToFile
 
 function Start-Stub {
     $log = Join-Path $Work 'server.log'
@@ -44,38 +33,6 @@ function Start-Stub {
     throw "the stub server did not start (log: $log)"
 }
 
-# Speaks $text into a 24 kHz WAV; returns @(seconds of audio, milliseconds taken).
-function Speak-ToFile([string]$text, [int]$flags = 0, [int]$rate = 0, [int]$volume = 100) {
-    $wav = Join-Path $Work ("line_{0}.wav" -f [guid]::NewGuid().ToString('N'))
-    $voice = New-Object -ComObject SAPI.SpVoice
-    $token = $null
-    foreach ($t in $voice.GetVoices()) { if ($t.GetDescription() -eq $VoiceName) { $token = $t } }
-    if (-not $token) { throw "SAPI does not list the voice '$VoiceName'" }
-    $voice.Voice = $token
-    $voice.Rate = $rate
-    $voice.Volume = $volume
-    $format = New-Object -ComObject SAPI.SpAudioFormat
-    $format.Type = 26  # SAFT24kHz16BitMono
-    $stream = New-Object -ComObject SAPI.SpFileStream
-    $stream.Format = $format
-    $stream.Open($wav, 3)
-    $voice.AudioOutputStream = $stream
-    $started = Get-Date
-    try {
-        [void]$voice.Speak($text, $flags)
-    } finally {
-        $stream.Close()
-    }
-    $ms = [int]((Get-Date) - $started).TotalMilliseconds
-    $seconds = ((Get-Item $wav).Length - 44) / 48000.0
-    return @($seconds, $ms)
-}
-
-# Runs one check; an exception fails that check (with its message) instead of the whole run.
-function Try-Check([string]$name, [scriptblock]$body) {
-    try { & $body } catch { Check $name $false "threw: $($_.Exception.Message)" }
-}
-
 $fallback = $null
 foreach ($key in 'TTS_MS_EN-US_ZIRA_11.0', 'TTS_MS_EN-US_DAVID_11.0', 'TTS_MS_EN-GB_HAZEL_11.0') {
     if (Test-Path "HKLM:\SOFTWARE\Microsoft\Speech\Voices\Tokens\$key") {
@@ -84,6 +41,12 @@ foreach ($key in 'TTS_MS_EN-US_ZIRA_11.0', 'TTS_MS_EN-US_DAVID_11.0', 'TTS_MS_EN
 }
 
 $server = $null
+$beforeTransport = Get-Setting 'Transport'
+$beforeServerEngine = Get-Setting 'ServerEngine'
+# This run uses the Python stub.  Make that explicit so the bridge reads HTTP, even if a
+# developer or earlier test left a Rust/pipe setting in the registry.
+Set-Setting 'ServerEngine' 'python'
+Set-Setting 'Transport' 'http'
 # Sign a copy of the DLL and a helper script as the installer does (WoW loads only signed engines).
 $signedDll = Join-Path $Work 'kafka_sapi.dll'
 $signedScript = Join-Path $Work 'test-voice.ps1'
@@ -92,24 +55,19 @@ Copy-Item -LiteralPath (Join-Path $Root 'install\test-voice.ps1') -Destination $
 $thumbprint = Protect-BridgeDll -Path $signedDll -AdditionalPaths @($signedScript)
 $unsignedDll = $Dll
 Check 'signed and trusted (DLL + script)' ((Get-AuthenticodeSignature -LiteralPath $signedDll).Status -eq 'Valid' -and (Get-AuthenticodeSignature -LiteralPath $signedScript).Status -eq 'Valid') "certificate $thumbprint"
-$keyLeft = @(Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Thumbprint -eq $thumbprint }).Count
+$keyLeft = @(Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My | Where-Object { $_.Thumbprint -eq $thumbprint }).Count
 Check 'signing key deleted' ($keyLeft -eq 0) 'no private key left to sign anything else with'
 $Dll = $signedDll
-$installedDll = (Get-ItemProperty "$ClassKey\InprocServer32" -ErrorAction SilentlyContinue).'(default)'
+# This run explicitly uses the Python server and HTTP transport, so each line stays on the port. All the while
+# there is a pipe with the name the TTS server's would have, which takes a caller and never answers: no line may
+# go near it.
+$decoy = $null
 try {
-    if (-not (Test-Path "$ClassKey\InprocServer32")) { New-Item "$ClassKey\InprocServer32" -Force | Out-Null }
-    Set-ItemProperty "$ClassKey\InprocServer32" -Name '(default)' -Value $Dll
-    Set-ItemProperty "$ClassKey\InprocServer32" -Name 'ThreadingModel' -Value 'Both'
-    New-Item "$TokenKey\Attributes" -Force | Out-Null
-    Set-ItemProperty $TokenKey -Name '(default)' -Value $VoiceName
-    Set-ItemProperty $TokenKey -Name 'CLSID' -Value $Clsid
-    Set-ItemProperty $TokenKey -Name 'ServerPort' -Value $Port -Type DWord
-    Set-ItemProperty $TokenKey -Name 'FirstAudioMs' -Value 3000 -Type DWord
-    Set-ItemProperty "$TokenKey\Attributes" -Name 'Name' -Value $VoiceName
-    Set-ItemProperty "$TokenKey\Attributes" -Name 'Language' -Value '409'
-    foreach ($pair in @(@('Gender', 'Female'), @('Age', 'Adult'), @('Vendor', 'Spoken Players'))) {   # as install.ps1 sets them
-        Set-ItemProperty "$TokenKey\Attributes" -Name $pair[0] -Value $pair[1]
-    }
+    $decoy = New-Object IO.Pipes.NamedPipeServerStream($PipeName, [IO.Pipes.PipeDirection]::InOut, 1, [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::Asynchronous)
+    $decoyMet = $decoy.BeginWaitForConnection($null, $null)
+} catch { Write-Host "[skip] the pipe's name is taken on this PC (a TTS server in pipe mode?): $($_.Exception.Message)" }
+try {
+    Register-TestVoice $Dll
 
     # What the installer, Kafka Doctor and the tray check (common.ps1): all pass for this voice ...
     $checks = @(Get-VoiceChecks -TokenKey 'KafkaTTS_Smoke' -WineKey 'HKCU:\Software\KafkaTTS_SmokeWine')
@@ -131,8 +89,8 @@ try {
     Check "tray-helper.ps1 gives the tray the same checks" ($fromHelper.Count -eq $checks.Count -and @($fromHelper | Where-Object { $_.level -ne 'ok' }).Count -le 1) $json
 
     $server = Start-Stub
-    $text = 'Hello Louis, this is the Kafka voice through SAPI.'
-    $expected = ('Hello Louie, this is the Kafka voice through SAPI.').Length / 14.0
+    $text = 'Hello there, this is the Kafka voice through SAPI.'
+    $expected = ($text).Length / 14.0
 
     Try-Check 'speaks' {
         $s, $ms = Speak-ToFile $text
@@ -295,7 +253,7 @@ try {
     Try-Check 'Test Kafka Voice with the server up' {
         $ErrorActionPreference = 'Continue'
         $tv = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'install\test-voice.ps1') `
-            -Voice $VoiceName -NoPlay -Text 'Hello Louis, this is really Kafka.' 2>&1 | ForEach-Object { "$_" }) -join ' '
+            -Voice $VoiceName -NoPlay -Text 'Hello there, this is really Kafka.' 2>&1 | ForEach-Object { "$_" }) -join ' '
         Check 'Test Kafka Voice with the server up' ($tv -match 'RESULT: KAFKA spoke' -and $tv -match 'Installed\s+OK' -and $tv -match 'first audio after' -and $tv -notmatch 'BACKUP voice') $tv
     }
     & (Join-Path $Root 'install\simulate-wow.ps1') -Voice $VoiceName -Port $Port -NoPlay -OutDir (Join-Path $Work 'sim') `
@@ -339,19 +297,19 @@ try {
         $h = Invoke-RestMethod "http://127.0.0.1:$Port/health" -TimeoutSec 3
         Check 'Piper speaks while Qwen loads' ($s -gt 1.0 -and $h.voice -eq 'piper' -and $h.lines_by_voice.piper -ge 1) ("{0:N2} s in {1} ms; state {2}, voice {3}" -f $s, $ms, $h.state, $h.voice)
         $code, $out = Invoke-TestVoice @()
-        Check 'Test Kafka Voice: the Piper fallback is named (exit 2)' ($code -eq 2 -and $out -match 'PIPER FALLBACK') "exit $code : $out"
-        # Without -Text: speaks Louie's dynamic loading message ("take your time, relax...").
+        Check 'Test Kafka Voice: her Piper voice is named (exit 2)' ($code -eq 2 -and $out -match 'RESULT: Her PIPER VOICE spoke') "exit $code : $out"
+        # Without -Text and with no name saved: speaks the dynamic loading message to "there" ("take your time, relax...").
         $ErrorActionPreference = 'Continue'
         $dynOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'install\test-voice.ps1') -Voice $VoiceName -NoPlay 2>&1 | ForEach-Object { "$_" }) -join ' '
         $dynCode = $LASTEXITCODE
-        Check 'Test Kafka Voice default line while loading uses Louie relax message' ($dynCode -eq 2 -and $dynOut -match 'Hi Louie, take your time, relax, and the TTS server will be on in') "exit $dynCode : $dynOut"
+        Check 'Test Kafka Voice default line while loading greets Hi there (no built-in name)' ($dynCode -eq 2 -and $dynOut -match 'Hi there, take your time, relax, and the TTS server will be on in') "exit $dynCode : $dynOut"
         Stop-Process -Id $script:server.Id -Force; $script:server = $null; Stop-PortOwner
     }
     Try-Check 'a failed load: Piper speaks, the test says why' {
         $script:server = Start-Supervisor @('--stub-fail')
         Start-Sleep -Seconds 3
         $code, $out = Invoke-TestVoice @()
-        Check 'a failed load: Piper speaks, the test says why (exit 2)' ($code -eq 2 -and $out -match 'PIPER FALLBACK' -and $out -match 'told to fail') "exit $code : $out"
+        Check 'a failed load: Piper speaks, the test says why (exit 2)' ($code -eq 2 -and $out -match 'RESULT: Her PIPER VOICE spoke' -and $out -match 'told to fail') "exit $code : $out"
         Stop-Process -Id $script:server.Id -Force; $script:server = $null; Stop-PortOwner
     }
     # The test that starts the server: the server is down, the test starts it with the voice's own
@@ -363,7 +321,7 @@ try {
     Try-Check 'Test Kafka Voice -StartServer starts the server, waits, and Kafka speaks' {
         $code, $out = Invoke-TestVoice @('-StartServer', '-WaitSeconds', '120')
         # Piper says the line at once while the stub loads, then Kafka says it again once warm.
-        Check 'Test Kafka Voice -StartServer: Piper at once, then Kafka once warm (exit 0)' ($code -eq 0 -and $out -match 'PIPER FALLBACK' -and $out -match 'RESULT: KAFKA spoke' -and $out -match 'loaded and warm') "exit $code : $out"
+        Check 'Test Kafka Voice -StartServer: Piper at once, then Kafka once warm (exit 0)' ($code -eq 0 -and $out -match 'RESULT: Her PIPER VOICE spoke' -and $out -match 'RESULT: KAFKA spoke' -and $out -match 'loaded and warm') "exit $code : $out"
     }
     # The tray icon for real: pythonw (no console), the icon shown, the server green, then it quits.
     Try-Check 'tray icon runs under pythonw' {
@@ -401,7 +359,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     $log = Get-Content (Join-Path $Work 'bridge.log') -Raw -ErrorAction SilentlyContinue
     Check 'bridge log written' ([bool]($log -match 'loaded into')) 'bridge.log'
+    if ($decoy) { Check 'by default no line goes near a pipe' (-not $decoyMet.IsCompleted) "one with the TTS server's pipe name was there all the time" }
 } finally {
+    if ($decoy) { $decoy.Dispose() }
+    Set-Setting 'Transport' $beforeTransport
+    Set-Setting 'ServerEngine' $beforeServerEngine
     Remove-BridgeCertificates
     Unregister-ScheduledTask -TaskName 'KafkaTTS_Smoke' -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName 'KafkaTTS_SmokeTray' -Confirm:$false -ErrorAction SilentlyContinue
@@ -416,12 +378,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     Write-Host '--- server.log ---'
     Get-Content (Join-Path $Work 'server.log') -ErrorAction SilentlyContinue | Select-Object -Last 30 | Write-Host
     if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
-    if ($installedDll) {
-        Set-ItemProperty "$ClassKey\InprocServer32" -Name '(default)' -Value $installedDll
-    } else {
-        Remove-Item $ClassKey -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    Remove-Item $TokenKey -Recurse -Force -ErrorAction SilentlyContinue
+    Unregister-TestVoice
 }
 
 if ($failures.Count) { Write-Host "FAILED: $($failures -join ', ')"; exit 1 }

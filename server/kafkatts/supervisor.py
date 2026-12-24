@@ -25,6 +25,7 @@ import json
 import select
 import logging
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -48,9 +49,10 @@ from .backends import (
     default_idle_unload_minutes,
     save_voice_settings,
 )
+from .clauses import clause_splits, split_at
 from .guard import from_browser, health_for_page, refusal, refusal_to_log
 from .hardware import detect_hardware
-from .httpd import END, MAX_BODY, Server, Writer, frame, to_pcm16
+from .httpd import END, MAX_BODY, Server, Writer, frames, to_pcm16
 from .launch import direct_python
 from .pacing import SAMPLE_RATE, Cancelled
 from .stretch import rate_to_speed
@@ -112,6 +114,30 @@ def resample(samples: np.ndarray, rate_in: int, rate_out: int = SAMPLE_RATE) -> 
         return np.interp(x, np.arange(len(samples)), samples).astype(np.float32)
 
 
+# A line taken over from a model that gave no audio in time (FIRST_AUDIO_S) has about a second left before the bridge
+# gives up. Piper makes a whole sentence before any of it plays: 0.5 s for a full chat line on a free CPU, several
+# times that beside a busy game. So the first part of such a line is kept to this many characters.
+HURRY_CHARS = 90
+# Where Piper (espeak-ng) ends a sentence: at ! and ?, at a full stop only before a capital or a number, and never at an
+# ellipsis. In doubt it is no end: the line then gets a cut it did not need, not a first part that takes too long.
+_SENTENCE_END = re.compile(r"(?:[!?]|(?<!\.)\.(?=[\"')\]]*\s+[\"'(\[]*[A-Z0-9À-ÖØ-Þ]))[\"')\]]*\s")
+_BEFORE_A_JOINER = re.compile(r"\s(?=(?:and|but|or|so|then|because|while|when|if|until|before|after|which|who|that)\s)", re.I)
+
+
+def in_a_hurry(text: str, most: int = HURRY_CHARS) -> list[str]:
+    """`text` as it is when its first sentence is short enough, else in two parts, the first at most `most` characters:
+    cut where a reader pauses (clauses.py), else before a word that joins two halves, else between two words."""
+    end = _SENTENCE_END.search(text)
+    if (end.start() if end else len(text)) < most:
+        return [text]
+    cut = max((i for i in clause_splits(text) if i <= most), default=0) \
+        or max((m.start() for m in _BEFORE_A_JOINER.finditer(text, most // 3, most)), default=0) \
+        or text.rfind(" ", 0, most)
+    if cut <= 0 or not re.search(r"\w", text[cut:]):  # Piper reads a "!" that stands alone out by its name
+        return [text]
+    return list(split_at(text, cut))
+
+
 class PiperFallback:
     """Kafka's Piper voice: loads in about half a second, runs on the CPU, many times real time."""
 
@@ -144,20 +170,22 @@ class PiperFallback:
             self.state, self.error = "error", f"{type(exc).__name__}: {exc}"
 
     def say(self, text: str, speed: float, write: Callable[[bytes], None],
-            alive: Optional[Callable[[], bool]] = None) -> int:
-        """Speaks cleaned text, a sentence at a time, as 24 kHz frames through `write`. Returns samples sent."""
+            alive: Optional[Callable[[], bool]] = None, hurry: bool = False) -> int:
+        """Speaks cleaned text, a sentence at a time, as 24 kHz frames through `write`. Returns samples sent.
+        `hurry`: the bridge has waited long already, so a long first sentence is said in two parts (`in_a_hurry`)."""
         voice = self.voice
         base = voice.config.length_scale or 1.0
         cfg = self.config_cls(length_scale=base / max(0.4, speed))
         sent = 0
         with self.lock:
-            for chunk in voice.synthesize(text, syn_config=cfg):
-                if alive is not None and not alive():
-                    raise Cancelled()
-                samples = resample(chunk.audio_float_array.astype(np.float32), chunk.sample_rate)
-                if len(samples):
-                    write(frame(to_pcm16(samples)))
-                    sent += len(samples)
+            for part in in_a_hurry(text) if hurry else [text]:
+                for chunk in voice.synthesize(part, syn_config=cfg):
+                    if alive is not None and not alive():
+                        raise Cancelled()
+                    samples = resample(chunk.audio_float_array.astype(np.float32), chunk.sample_rate)
+                    if len(samples):
+                        write(frames(to_pcm16(samples)))
+                        sent += len(samples)
         return sent
 
 
@@ -429,7 +457,7 @@ class Worker:
                 else:
                     wait = RESTART_AGAIN_S
                 why = (self.snapshot or {}).get("error") or self.last_cause
-                self.last_error = (f"{why}; " if why else "") + f"the Qwen3-TTS process stopped (exit code {code})"
+                self.last_error = (f"{why}; " if why else "") + f"the voice model's process stopped (exit code {code})"
                 log.warning("%s after %.0f s: starting it again in %.0f s", self.last_error, lived, wait)
                 self.proc, self.snapshot = None, None
                 self.next_start = now + wait
@@ -530,6 +558,7 @@ class Supervisor:
         self.started = time.time()
         self.lines_by_voice = {"qwen": 0, "piper": 0}
         self.last_line: Optional[dict] = None
+        self.tells_last_line = True  # in /health; not where the pipe was to keep it from the PC's other accounts
         self.lock = threading.Lock()
 
     def start(self) -> None:
@@ -553,7 +582,8 @@ class Supervisor:
             }
         return {**qwen, **extra, "sample_rate": SAMPLE_RATE, "voice": self.voice(),
                 "piper": {"state": self.piper.state, "error": self.piper.error},
-                "lines_by_voice": dict(self.lines_by_voice), "last_line": self.last_line,
+                "lines_by_voice": dict(self.lines_by_voice),
+                "last_line": self.last_line if self.tells_last_line else None,
                 "supervisor": {"pid": os.getpid(), "since": int(self.started)},
                 "consistency": qwen.get("consistency", self.consistency),
                 "seed": qwen.get("seed", self.seed),
@@ -770,8 +800,22 @@ class SupervisorHandler(BaseHTTPRequestHandler):
         if held is not None:
             log.warning("refused %s %s (Host %r, Origin %r): %s%s", method, route, self.headers.get("Host"),
                         self.headers.get("Origin"), reason, f" ({held} more refused since the last note)" if held else "")
+        self._skip_body()
         self._json(status, {"ok": False, "error": reason})
         return True
+
+    def _skip_body(self, limit: int = 64 * 1024) -> None:
+        # Read what the refused request sent before answering it: closing a socket with unread data makes
+        # Windows reset the connection, and the caller then never sees the refusal.
+        try:
+            length = min(max(int(self.headers.get("Content-Length", "0")), 0), limit)
+            while length > 0:
+                chunk = self.rfile.read(min(length, 8192))
+                if not chunk:
+                    break
+                length -= len(chunk)
+        except (ValueError, OSError):
+            pass
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -918,6 +962,11 @@ class SupervisorHandler(BaseHTTPRequestHandler):
             self._json(400, {"error": "bad JSON"})
             return
         sup = self.sup
+        # One lexicon for every voice: the line is cleaned here, once (WoW markup, then lexicon.txt), and the same
+        # text goes to whichever voice says it: the worker (Qwen3-TTS, LuxTTS or an engine added by hand), which
+        # is told not to clean it again, or Piper.
+        clean = normalize(text, sup.lexicon.get())
+        said_as = f", said as {clean[:80]!r}" if clean != text else ""
         sup.wake_for_line()
         voice = sup.voice()
         if voice == "none":
@@ -926,9 +975,9 @@ class SupervisorHandler(BaseHTTPRequestHandler):
         started = time.perf_counter()
         headers_sent = False
         if voice == "qwen":
-            outcome, headers_sent = self._relay(body, time.monotonic(), lambda: sup.said("qwen", text))
+            outcome, headers_sent = self._relay(speak_body(clean, rate), time.monotonic(), lambda: sup.said("qwen", text))
             if outcome == "said":
-                log.info("line %r: qwen, %.0f ms", text[:80], (time.perf_counter() - started) * 1000)
+                log.info("line %r: qwen, %.0f ms%s", text[:80], (time.perf_counter() - started) * 1000, said_as)
                 return
             if outcome in ("stopped", "broken"):
                 # Nothing more will be written: close, so a caller still listening is never left waiting
@@ -943,15 +992,15 @@ class SupervisorHandler(BaseHTTPRequestHandler):
             self._audio_headers("piper")
         writer = Writer(self.wfile, self.connection)
         try:
-            clean = normalize(text, sup.lexicon.get())
             seconds = 0.0
             if clean:
-                seconds = sup.piper.say(clean, rate_to_speed(rate), writer.write, writer.alive) / SAMPLE_RATE
+                seconds = sup.piper.say(clean, rate_to_speed(rate), writer.write, writer.alive,
+                                        hurry=voice == "qwen") / SAMPLE_RATE
             # Counted before the end frame goes out: once the bridge has it, /health already names the line
             sup.said("piper", text)
             writer.write(END)
-            log.info("line %r: piper, %.1f s of speech in %.0f ms", text[:80], seconds,
-                     (time.perf_counter() - started) * 1000)
+            log.info("line %r: piper, %.1f s of speech in %.0f ms%s", text[:80], seconds,
+                     (time.perf_counter() - started) * 1000, said_as)
         except (Cancelled, BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             log.info("line %r stopped by the client", text[:80])
         except Exception:  # noqa: BLE001 - the client sees a line without its end frame
@@ -1080,6 +1129,11 @@ def watch_parent(pid: int, on_gone: Callable[[], None], interval: float = 2.0) -
                 return
 
     threading.Thread(target=loop, name="kafkatts-parent", daemon=True).start()
+
+
+def speak_body(clean: str, rate: int) -> bytes:
+    """The worker's /speak request for a line the supervisor has already cleaned with the lexicon."""
+    return json.dumps({"text": clean, "rate": rate, "clean": True}).encode()
 
 
 def worker_command(argv: list[str], script: str, python: str) -> list[str]:

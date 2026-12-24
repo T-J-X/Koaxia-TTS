@@ -1,177 +1,203 @@
-# True Kafka TTS: what still needs finishing (Alpha, after 0.12.2)
+# Koaxia TTS: what is left (Alpha)
 
-## Start here (for whoever picks this up)
+As of 2026-12-24, after Alpha 0.13.7 (published that day). The owner's dated decisions in `PHASE2_DECISIONS.md` win
+over this file.
 
-- Branch: the Alpha work is merged into `main` (from `fe8886b`, kit `0.12.2`), on the owner's call once every CI check passed.
-  The three live checks in section 10 (Quit, tray highlight, VRAM drop) need a Windows PC and are still open: run them on an
-  alpha kit before the next release. `main` is live for the one-line installer (`get-kafka.ps1` fetches `download-ui.ps1` and its
-  art from it); the kit itself only changes for players when `kit.yml` is run.
-- Status (latest pass): sections 1 to 7 are written and covered by tests on Linux. What is left needs a Windows PC (the live checks in
-  section 10) or the tester's log zip (section 9). The new hero art is in (section 7).
-- Work order that unblocks the most: section 3 (one app, clean Quit) -> section 2 (tray highlight) -> section 4 and 5 (Models tab UI over the
-  endpoints that already exist) -> section 1 check -> section 7 (sheen, art) -> sections 8 and 9 (writing, log analysis).
-- Tests (the torch-dependent ones need the installed venv; Program Files is read-only, so put pytest on `PYTHONPATH`):
-  `uv pip install pytest --target <scratch dir> --python "<install dir>\venv\Scripts\python.exe"`, then with `PYTHONPATH=<scratch dir>` and
-  `NUMBA_CACHE_DIR=%LOCALAPPDATA%\KafkaTTS\numba_cache` run `python -m pytest server\tests install\tests -q`. Last result on this branch: **412 passed, 7 skipped** (Linux, with `tools\tests`).
-  UI renders: `powershell -File install\tests\ui_checks.ps1`. Installer and one-liner: `install\tests\installer_checks.ps1`, `tools\tests\get_kafka_test.ps1`.
-- Repo rules: commit as `TJX <TJX@Ngage.com>`, never add a `Co-Authored-By` trailer, no real names or `C:\Users\<name>` paths and no AI tool names in
-  committed files. `.ps1` files stay pure ASCII with LF endings, and the `KIT:BEGIN..KIT:END` block must stay identical in all three screens
-  (`install/tests/test_ui_design.py` enforces this).
-- Machine notes: scratch files go outside the repo; the model worker needs `NUMBA_CACHE_DIR` set or it hangs importing `librosa`.
-- Release flow when ready: `gh workflow run kit.yml -f version=v0.X.Y -f channel=alpha` (release tag `kit-v0.X.Y`, shown as Alpha 0.X.Y).
+## Start here
 
-Snapshot of the unfinished redesign. Base is `kit-v0.12.2` (`fe8886b`). This work was started by a
-multi-agent run that stopped on a quota error part way through, so the **server side is largely
-written but never wired to the UI**, and the **UI/tray side was not started on top of 0.12.2**.
+- **Where things are.** `main` is the last release. Work for the next one goes into the phase branch by PR. The
+  one-line installer reads `get-kafka.ps1`, its download screen and its art straight from `main`, so a push there
+  reaches players at once. Everything else reaches them with a kit.
+- **Rules, layout and commands** are in `AGENTS.md`, reviews in `SKILLS.md`, versions and releasing in
+  `VERSIONING.md`.
+- **On an installed PC**, the tests that need PyTorch use the installed Python. Program Files is read-only, so put
+  pytest on `PYTHONPATH`:
+  `uv pip install pytest --target <scratch dir> --python "<install dir>\venv\Scripts\python.exe"`, then, with
+  `PYTHONPATH=<scratch dir>` and `NUMBA_CACHE_DIR=%LOCALAPPDATA%\KafkaTTS\numba_cache`, run
+  `python -m pytest server\tests install\tests -q`.
+- **Windows-only checks** (CI runs them all):
+  - `install\tests\ui_checks.ps1`: the PowerShell screens, rendered.
+  - `install\tests\installer_checks.ps1` and `tools\tests\get_kafka_test.ps1`: the installer and the one-liner.
+  - `install\tests\reinstall_checks.ps1 -Exe "<path>\Koaxia TTS.exe"`: a clean reinstall (administrator).
+  - `install\tests\migration_checks.ps1 -Exe "<path>\Koaxia TTS.exe"`: the move from `Program Files\KafkaTTS`
+    (administrator). Both take `-Engine ps` or `-Engine rust`.
+  - `bridge\tests\sapi_smoke.ps1 -Dll <kafka_sapi.dll>`: Windows speaking through the voice (administrator).
 
-Legend: DONE = written and covered by tests, PARTIAL = code exists but is not wired or not verified,
-TODO = not started.
+## 1. The next Alpha: what it has so far
 
-## 0. Where things stand
+- **The installer in the exe has its own window** (#116), and tells what is the kit's, another program's or the player's
+  as the PowerShell one does (#139). It stays switched off, so a player sees nothing of it.
+- **Voice models and voices stay out of this repository and its kits** (#124). A pull request that adds one fails, and
+  the kit tools refuse it. Someone's own trained voice is private.
+- **The PowerShell installer: what the review of #122 found** (#141), all rare:
+  - An uninstall also keeps the player's own weights in the kit's model folder under a name like
+    `model.safetensors.bak`.
+  - In a folder shared with another program, that program's `venv` stays or is set aside.
+  - An uninstall while something still runs the kit's Python takes all the rest and names what was in use. A Python
+    environment without `pythonw.exe` is made again by a full install.
+  - An uninstall whose drive is not there finishes, and names the folder. With the install's drive unplugged, the
+    one-line installer asks before it gets the full kit.
+  - A small update asks for 1 GB of free space, not 7, and half copies count as free. A move to another drive asks for
+    what it copies there, the player's own voice models too, before anything changes.
+  - After a Download update that stopped, the player is told which button to click, or gets the line to paste.
+- **The update bar** says how far a download is from its first moment on (#142).
 
-| Area | State | Where |
-| :-- | :-- | :-- |
-| Hardware probe (GPU, VRAM, CPU, RAM) | DONE (tests) | `server/kafkatts/hardware.py`, `server/tests/test_hardware_hf.py` |
-| Hugging Face TTS search + compatibility + download | DONE (tests), live check pending: Models tab "Find more voices", gated repos say they need a login | `helper-ui.ps1`, `install/tests/test_models_tab.py`, `models.py` |
-| Qwen consistency presets and seed | DONE (tests): "Voice stability" Steady / Balanced / Expressive; the phrase cache is keyed by preset and seed | `helper-ui.ps1`, `backends.py`, `server/tests/test_consistency.py` |
-| Manual unload of VRAM | DONE (tests): **Free VRAM now** ends the worker process (0 VRAM, 0 RAM); the next line or a model pick starts it, Piper says that line | `supervisor.py` (`Worker.park`), `server/tests/test_supervisor.py` |
-| Idle auto-unload | DONE (tests): default 10 min for Qwen on a GPU, off for LuxTTS; an idle worker is ended too | `backends.py`, `supervisor.py`, `server/tests/test_memory.py` |
-| Version display `Alpha 0.x.y` and stale-`installed.txt` bug | DONE (tests): one rule checked across the tray, `common.ps1` and `get-kafka.ps1` | `install/tests/test_version_rule.py`, `install/tests/version_checks.ps1` |
-| Unified single app (the window is the app, the tray is its icon) | DONE (tests), live check pending | `helper-ui.ps1` (`APP:` block), `install/tests/test_app_lifecycle.py`; `kafka_tray.py` steps aside |
-| Tray right-click highlight | DONE (option b, a kit WPF menu), live dark/light check pending | `helper-ui.ps1` `New-TrayMenu` |
-| Quit shuts the server down fully | DONE (tests), live check pending: Quit stops the server, and `app-quit.flag` keeps WoW or a task from starting it until the app opens | `helper-ui.ps1`, `common.ps1`, `server/kafkatts/launch.py` |
-| Duplicate processes in Task Manager | DONE (tests), live check pending: the base interpreter is started with `__PYVENV_LAUNCHER__` | `server/kafkatts/launch.py`, `common.ps1` `Start-KafkaServerDirect` |
-| Web pages could drive the local server | DONE (tests): loopback Host only, browsers may only read `/health`, POST bodies must be JSON | `server/kafkatts/guard.py`, `server/tests/test_guard.py` |
-| Hero sheen consistency | DONE (tests): one `KSheen*` definition in the `KIT:` block, timers stop when hidden | `helper-ui.ps1`, `installer-ui.ps1`, `download-ui.ps1` |
-| Concept art (penthouse, balcony) as hero scenes | DONE: all seven scenes replaced with the new rainy art; threads, focus and the exam heartbeat placed and tested | `install/assets/`, `HeroSpec` in the three screens |
-| Rust-first transport (named pipe / shared memory) | Spec written (`docs/RUST_PLAN.md` section 3), code **TODO** | `bridge/src/client.rs` uses TCP today |
-| Pinned-RAM fast VRAM swap | Plan written (`docs/RUST_PLAN.md` section 6, measure first), code **TODO** | `models.py`, `backends.py` |
-| A tester's RTX 5060 Ti 16 GB latency logs (about 4 s) | **TODO** (zip was never analysed; likely cause and method in `docs/RUST_PLAN.md` section 4) | the tester's log zip (not in the repo) |
-| PowerShell version / wrapper-replacement plan | DONE (writing) | `docs/RUST_PLAN.md` |
+It needs the owner's OK for that release, and every check green on the exact commit released. What Alpha 0.13.7 brought
+is in this file's history (e6047cc) and in the pull requests #115 and #117 to #123.
 
-## 1. Version numbering and updater (finish and verify)
+## 2. Next: the full Rust build
 
-- A release tag `kit-v0.12.2` must show as **Alpha 0.12.2**. Legacy tags `kit-v9`..`kit-v11` must still sort below it.
-- The "installed version" must come from the install folder's `kit-version.txt` first. `%LOCALAPPDATA%\KafkaKit\installed.txt`
-  is only a download-cache note and went stale (UI showed V9 with v11 installed). Confirm `Get-InstalledKitTag`-style logic
-  in `common.ps1` and `installed_kit_version()` in `kafka_tray.py` agree (the tray already prefers `kit-version.txt`).
-- Both Voice Studio and the tray must call the same rule. Add a test that feeds `kit-v0.12.2`, `kit-v11`, `v0.12.0 (abc1234)`.
-- Alpha number policy: DONE, written down in `docs/VERSIONING.md` (`0.MINOR.PATCH`, minor bumps for features, patch for fixes).
+Three settings under `SOFTWARE\KafkaTTS` choose what runs. An audit of 0.13.4 found none of the three ready to change.
+Each one needs its findings fixed, green Windows CI with all three on, the owner's live check and the owner's OK.
 
-## 2. Tray: right-click highlight
+| Setting | Default | The Rust value | What is in the way |
+| :-- | :-- | :-- | :-- |
+| `ServerEngine` | `python` | `rust` | Never tried on a real PC with WoW: the owner's check in section 10. The audit's findings are fixed in 0.13.6 |
+| `Transport` | `http` | `pipe` | The same. Only from 0.13.6 on: the bridge up to 0.13.4 has no pipe, and with 0.13.5 a Rust server that cannot run leaves only the backup voice |
+| `InstallerEngine` | `ps` | `rust` | Since 0.13.7 it keeps what is not the kit's, as `ps` does. From the next kit on it has a window of its own (`R3_INSTALLER.md`). Never tried on a real PC: the owner's check there |
 
-- Cause: pystray draws the native Win32 popup menu. `enable_windows_menu_theme()` calls the undocumented
-  `uxtheme` ordinal 135 (`SetPreferredAppMode`), which can leave items with no visible hover state when the app is not the
-  foreground window at the moment of the click.
-- Fix options (pick one): (a) call `SetForegroundWindow` on the tray's hidden window before `TrackPopupMenu`
-  (the documented fix for menus that do not track hover), then re-test dark and light mode;
-  (b) replace the native menu with a small custom WPF popup that uses the Kafka Glass kit (hover brush, press brush, focus ring).
-- Option (b) also matches the "one app" decision, because the tray becomes part of the same WPF process.
+`get-kafka.ps1` on `main` changes its default only after a kit with that window is out.
 
-## 3. One app, one process tree
+**SoVITS is Beta 0.1.0** (owner, 23 December): GPT-SoVITS v2 Pro inside the app, with no Python and no second server.
+`BETA_PLAN.md` and `BETA_TASKS.md` say what is built, in which order, and what the owner is asked. Until then
+`SOVITS_V2PRO.md` is how to add it by hand.
 
-User decision: **True Kafka TTS is one app**. Voice Studio is its main window; the tray is the ordinary Windows tray icon.
+## 3. The rest of the look
 
-- `X` hides to tray. Tray **Quit** exits the app.
-- **Quit must stop everything it started**: supervisor, model worker, Piper, and (if enabled) the logon scheduled task must not
-  respawn it until the next launch. Target: zero `pythonw.exe` left in Task Manager, 0 MB RAM and VRAM.
-- Reopening the app starts the server if it is not running.
-- Task Manager showed four entries: supervisor + worker, each with a 0.6 MB `venv\Scripts\pythonw.exe` launcher stub in front
-  (a venv `pythonw.exe` re-launches the base interpreter). Fix by launching the base `python\pythonw.exe` with `PYTHONHOME`/`pyvenv.cfg`
-  semantics, or by starting with the venv interpreter but killing the whole tree (`taskkill /T`) and using a Windows Job Object
-  (`KillWithMe` in `supervisor.py` already does this for the worker; extend it to the supervisor).
-- Single instance: one named mutex for the whole app (today there is one for the helper and one for the tray). Remove the
-  separate tray scheduled task once the tray lives inside the app, or keep a tiny launcher task that only starts the app.
-- Decide: does closing the app while WoW is running warn the user that Kafka will go silent? (Suggested: one confirm, with "don't ask again".)
+- What waits for the owner in `REDESIGN.md` section 15: how mature art reaches players, a streamer mode, and whether
+  players see the engine switch.
+- The Setup Guide has no `<main>` landmark for screen readers.
 
-## 4. Models tab: Hugging Face search with detected hardware
+## 4. Smaller things
 
-Server is ready; the UI is missing.
+- Two update windows left open while WoW runs both go on when it closes. The second install is refused while the first
+  works, but Windows asks twice.
+- Pipe mode: with two accounts signed in, one on `pipe` and one on `http`, the second gets the backup voice. A server
+  that runs without the port, because another account has it, is not seen by Kafka Doctor and Test Kafka Voice. A Python
+  server started as administrator is not used over the port.
+- The PowerShell installer does not know the mark `.kafka-made` of the one in the exe. An environment that this one has
+  begun beside another program's things is set aside then, not taken away. One word in `Test-KitsVenv`.
+- LuxTTS on ONNX (`R4_LUXTTS_ONNX.md`) is built and tested, but nothing in the app uses it yet.
+- Ideas with a plan and no date: a faster reload from RAM (`RUST_PLAN.md` section 6), and suggesting LuxTTS when the
+  graphics card cannot keep up with Qwen3-TTS (section 4).
 
-- Add a "Find more voices" panel: shows detected GPU, VRAM, CPU, RAM (from `GET /hardware`), a search box (`GET /hf/search?q=`),
-  result rows with a fit badge (Runs great / Runs / Too big), size on disk, VRAM estimate, license, and a Download button
-  (`POST /hf/download`, progress from `GET /hf/status`, `POST /hf/cancel`).
-- Only models the engine can actually run should say "Use". Everything else should say "Download only" or be hidden. State
-  which backends exist (Qwen3-TTS, LuxTTS today) and what adding a new backend takes.
-- Gated repos must show a clear "needs a Hugging Face login" message, not a failed download.
-- Remember every model must clone from `refs/kafka_ref_clean.wav` (+ transcript). A model with no cloning is useless here.
+## 5. Waiting for the owner
 
-## 5. Memory behaviour
+- Release signing: a certificate costs money. The alternative is a key built into the app.
+- A trademark search for "Koaxia" (UK, EU and US).
+- A licence for this repo. Without one, nobody else may copy or change the code.
+- The mature art pack: yes or no, and how it reaches players. It never goes into the repo or the public kit.
+- The Rust CLI Skills plugin and rust-analyzer, switched on for the account.
+- A log zip from the tester whose RTX 5060 Ti took about 4 seconds a line (`RUST_PLAN.md` section 4 says how to read
+  it).
 
-- Only one model resident at a time (worker is a separate process, so switching frees RAM and VRAM). Add a test that asserts the
-  old worker PID is gone after a swap and that no inactive model is cached in the supervisor process.
-- Add **Free VRAM now** button (calls `/unload`) and an **Unload after N idle minutes** setting (default decision needed;
-  suggested 10 min when a GPU model is active, off for LuxTTS).
-- First line after unload: Piper covers it while the model reloads (already how swaps work).
-- Fast reload: keep weights in pinned host RAM only when the user opts in ("Quick wake", costs RAM). Otherwise cold reload from disk.
-  Measure first: LuxTTS cold load was 1.6 s, Qwen 0.6B about 14 s (mostly CUDA graph capture, not disk).
-- VRAM reality for the docs: Rust bridge 0, Piper 0, LuxTTS about 0.5 GB, Qwen 0.6B about 2.2 GB, Qwen 1.7B about 4.2 GB.
-  A bare PyTorch CUDA context is already 400 to 500 MB.
+Sections 1 to 9 of this file used to be the work list of the 0.12 redesign. What is still open from it is above; the
+rest is in this file's history before 2026-12-22.
 
-## 6. Voice consistency (1.7B vs 0.6B)
+## 10. Checks for a release
 
-You are not imagining it. Reasons (all measured or documented in code):
+### Automated: green on the phase branch first
 
-1. Different model sizes read the same reference clip differently, so timbre and pacing differ between 1.7B and 0.6B.
-2. Sampling is random (temperature, top-k, top-p). The server already reseeds each sentence (`--seed`, default 1234), but a
-   line is split into sentences, so the second sentence starts from a different point of the voice.
-3. Streaming chunk size and the pacing margin change when audio starts, which changes how the first words sound.
-4. Phrase-cache hits replay stored audio, so a repeated line sounds identical while a new line is freshly sampled.
+- `app`: the Rust tests and lints on Linux and Windows, every screen without an error, the exe starting, speaking and
+  quitting cleanly, a clean reinstall and the move from the old folder with both installers, and the server tests
+  against both servers.
+- `bridge and server`: the bridge, Windows speaking through it, the Python server, the installer's checks.
+- `ui screens`: the PowerShell screens. `kit tools`: the kit builder, the joiner, the one-liner.
+- `hygiene`, on every PR: who made each commit, no trailers, no personal paths.
 
-Remaining work: expose the presets that exist in `backends.py` (`DEFAULT_CONSISTENCY`, `DEFAULT_SEED`) in a "Voice stability" control
-(Steady / Balanced / Expressive), include the preset and seed in the cache fingerprint (check `test_consistency.py` covers this),
-and show the active preset in the UI.
+### The owner's live checks
 
-## 7. UI polish and art
+Only the owner can run these: they need a Windows PC with an RTX card and WoW. They run on the published Alpha, and
+what they find goes into the next one.
 
-- One sheen definition in the shared `KIT:BEGIN..KIT:END` block, used by every screen (hero, buttons, cards): same angle, speed,
-  and intensity. Today each screen tunes its own. Update the identical-kit test if the block changes.
-- Animations from 0.12.x (3D depth, spirit threads, parallax, speech meter) stay. Cap GPU cost when the window is hidden or minimised
-  (stop timers on hide). Verify idle CPU is about 0 when minimised to tray.
-- DONE: the owner's new rainy art replaces all seven hero scenes (mic is the rainy penthouse window, balcony the rainy
-  balcony). Each scene is the art at 1920x1080, `_mask.png` (Kafka's outline, cut out with an anime-trained matting model) and
-  `_clean.jpg` (Kafka painted out where she is solid, the untouched art elsewhere). `HeroSpec` has new focus points and threads fitted to
-  each pose (rings sized to her width and lean, small quick ones round the microphone, a raised hand or the arm she leans on,
-  a different count and speed per scene), and the exam scene now uses the heartbeat spot: a light runs down the stethoscope tube and beats on the chestpiece.
-  Still optional: depth maps for parallax.
-- Check the 21+ gate and text in the installer, guide and README are consistent. Found: there is no 21+ gate anywhere today;
-  whether to add one is the owner's decision.
+**On Alpha 0.13.7, with the normal settings**
 
-## 8. Rust-first plan and PowerShell question (writing)
+- [ ] 1. First of all: WoW speaks a chat line with Spoken Players Kafka (`/sp` shows the voice). The bridge came with
+  0.13.6, and nobody has reported yet that it speaks in WoW. (The one before it passed on 23 December.)
+- [ ] 2. The update downloaded no voice model again. The models, the edits to `lexicon.txt`, the saved name and a voice
+  engine added by hand in `server\engines` are still there.
+- [ ] 3. Task Manager, the Start menu (Koaxia TTS > Koaxia TTS), the window and the tray all say Koaxia TTS, and the
+  icon is the K everywhere: desktop, Start menu, taskbar, tray.
+- [ ] 4. The old names are gone: no "Kafka voice" folder in the Start menu, no `True Kafka TTS.exe`, and no
+  `C:\Program Files\KafkaTTS`, unless the install said that something of yours is still in it. There is one tray icon,
+  and Task Scheduler has two KafkaTTS tasks ("KafkaTTS Server" with no trigger, "KafkaTTS Tray" at logon).
+- [ ] 5. Sign out and in: one tray icon, the window stays hidden, the TTS server starts. The icon has an amber dot while
+  her real voice loads and no dot when it is ready.
+- [ ] 6. Quit from the tray: no `Koaxia TTS.exe` and no Python left in Task Manager. A WoW line uses the backup voice.
+  Opening the app brings Kafka back.
+- [ ] 7. The Health tab says "All 6 checks passed".
+- [ ] 8. WoW tab, **Edit lexicon**: Windows asks in front of the app, Notepad opens, and a saved line counts from the
+  next chat line. Click No once: the app says why the file did not open.
+- [ ] 9. Start an update while a line is being spoken: the line stops, and the app does not hold up the install. (With
+  the newest version installed the app offers none. Then paste the install line from the Guide into PowerShell, and type
+  `y` when it asks to install again. The same goes for the update with WoW open, below.)
+- [ ] 10. Right-click the tray icon: the menu highlights what the mouse is on, in dark and in light Windows mode.
+- [ ] 11. The window's rounded edge and the glow along it look clean on the desktop, and clicks just outside the window
+  do nothing in the app.
+- [ ] 12. Voice tab: the bars in the Stop button follow her voice. Stop, Esc, X and Alt+F4 each stop the line.
+- [ ] 13. Kafka moves smoothly while she speaks and gently at rest. Minimised or in the tray, Task Manager shows next to
+  no GPU or CPU use. Note the GPU use with the window open and Kafka at rest: it has not been measured on a real
+  graphics card yet.
+- [ ] 14. After five minutes in the tray the window opens within about a second. After five minutes minimised it comes
+  back from the taskbar.
+- [ ] 15. With LuxTTS, a line with commas starts sooner and never stops in the middle of a sentence.
 
-DONE: expanded into a decision doc, `docs/RUST_PLAN.md`. The notes below are the original brief.
+**New in Alpha 0.13.7**
 
+- [ ] The Voice tab's penthouse: Kafka has two arms.
+- [ ] Kafka Doctor's report (`KafkaDoctor.txt`) says where to send it, and Simulate WoW says which voice spoke.
+- [ ] Only with a voice model of your own in the kit's model folder (`models\Qwen--Qwen3-TTS-12Hz-1.7B-Base`): after the
+  update it is still there, or the end of the install says that it was set aside, and where.
 
-- Latest PowerShell: **7.x** (cross-platform, .NET). The app uses **Windows PowerShell 5.1** because it ships with every Windows 10/11
-  and needs no install. WPF windows work in both, but 7.x is not preinstalled, so the one-line installer cannot assume it.
-- Better wrapper options, in order of effort: (1) keep PowerShell only as the installer, move the window and tray to one compiled
-  app (Rust with `windows` crate + a small UI layer, or .NET/WinUI if Rust UI is too slow to build); (2) keep Python for the model
-  worker only, with the supervisor, tray, transport and updater in Rust; (3) later, run ONNX models in-process in Rust (`ort`)
-  so Python is optional for LuxTTS/Piper-class models.
-- Transport: today `bridge/src/client.rs` opens a TCP connection per line (measured 3 to 6 ms overhead, so not the main cost).
-  A persistent Windows named pipe or shared-memory PCM ring buffer removes connection setup and can get under 0.5 ms. Worth doing
-  after the first-audio latency below, because model time dominates.
-- Where the time really goes (from a tester's earlier logs): bridge + HTTP 3 to 6 ms; Qwen first audio 174 to 224 ms uncontended;
-  WoW uncapped frames starve the GPU and drop Qwen to 0.56x to 0.63x realtime. Fixes that matter more than the protocol:
-  cap WoW foreground FPS, higher-priority CUDA stream (done), smaller `chunk_frames` (done), a lighter model (LuxTTS).
-- Piper-class speed for a cloned voice: LuxTTS gets to about 300 ms a line on an RTX 3070 Ti today. Next candidates to evaluate
-  with the same reference clip: ONNX int8 paths (CPU, 0 VRAM), distilled flow-matching models, anything that exposes ONNX.
+**From Alpha 0.13.6, where it has not been tried yet**
 
-## 9. Open items from your chat that were never actioned
+- [ ] At the end of an install, **Show log** has "Test: KAFKA spoke the test line" near its end: the test now runs as the
+  player.
+- [ ] A resting voice (ten quiet minutes, or Free VRAM now) is normal everywhere: Test Kafka Voice says that Piper says
+  the line, and Simulate WoW does not call it a failure.
+- [ ] Start an update while WoW is open: its window asks to close the game, and goes on by itself once it is closed.
+- [ ] The Voice tab shows the penthouse, and half an hour later the microphone. The footer says "WoW: voice loaded" while
+  WoW is open, and gives the time of the last line by your own clock.
 
-- Analyse the tester's RTX 5060 Ti 16 GB log zip (about 4 s latency) and report numbers per stage (method: `docs/RUST_PLAN.md` section 4).
-- Add player-name pronunciation and name editing checks to the new True Kafka TTS window (greeting uses the saved name).
-- DONE (README, Setup Guide, READ ME FIRST): unify "Alpha" wording: channel name is **Alpha**, version is **0.x.y**, release tag stays `kit-v0.x.y`.
-- DONE (as the design): Tutorial / Setup Guide and README updated for the single-app model, Models tab and HF search.
+**The Rust server and the pipe, about ten minutes** (#99; every line is for a normal PowerShell, not as administrator)
 
-## 10. Verification checklist before the next release
+- [ ] 1. Right-click the tray icon and choose **Quit Koaxia TTS**.
+- [ ] 2. Paste:
 
-Status: the automated items pass in CI on Linux and Windows. The three Live items are still to do on a Windows PC.
+  ```powershell
+  reg add HKCU\SOFTWARE\KafkaTTS /v ServerEngine /d rust /f
+  reg add HKCU\SOFTWARE\KafkaTTS /v Transport /d pipe /f
+  ```
 
-- `pytest server/tests install/tests` green (needs `torch` for `test_consistency.py`, so run in the install venv).
-- `install/tests/ui_checks.ps1` renders every screen with zero `ui-warn:*`.
-- `install/tests/installer_checks.ps1`, `tools/tests/get_kafka_test.ps1`, bridge `cargo test`.
-- Live: start app, Quit, confirm no Kafka/Python process remains; start again, confirm one tray icon, one window, one server.
-- Live: right-click tray shows hover highlight in dark and light Windows mode.
-- Live: swap 1.7B -> 0.6B -> LuxTTS, confirm only one worker PID and VRAM drops to that model's size.
-- Hygiene: pure ASCII `.ps1`, LF endings, no personal paths, author `TJX <TJX@Ngage.com>`, no co-author trailer.
+- [ ] 3. Open Koaxia TTS from the Start menu and wait until its icon by the clock has no dot.
+- [ ] 4. Paste this. It shows a line from just now that ends with "TCP answers only GET /health":
+
+  ```powershell
+  Select-String "$env:LOCALAPPDATA\KafkaTTS\server.log" -Pattern 'serving .*pipe' | Select-Object -Last 1
+  ```
+
+- [ ] 5. Start WoW and let her read some lines. Also switch the voice model once, and use Free VRAM once.
+- [ ] 6. Paste this. It shows Wow.exe and, under it, "runs go over it":
+
+  ```powershell
+  Select-String "$env:LOCALAPPDATA\KafkaTTS\bridge.log" -Pattern 'loaded into .*Wow|runs go over it' | Select-Object -Last 4
+  ```
+
+- [ ] 7. To go back, paste this, then quit Koaxia TTS from its icon and open it again:
+
+  ```powershell
+  reg add HKCU\SOFTWARE\KafkaTTS /v ServerEngine /d python /f
+  reg add HKCU\SOFTWARE\KafkaTTS /v Transport /d http /f
+  ```
+
+**Once, when it suits**
+
+- [ ] 16. Uninstall removes the app, its Start menu folder and both tasks. The Voicepack's own Kafka is back, unless an
+  earlier kit had lost it (the end of the install says so). What is yours in the install folder stays, and is named.
+- [ ] 17. (Optional) On a PC without WebView2, the installer downloads it by itself, and the app opens afterwards.
+
+**Not yet:** `InstallerEngine` `rust`. Its window (#116) comes with the kit after 0.13.7. Then it is the owner's to try.
+
+**Passed on 0.13.1 (15 December):** the update check and the channel button; Free VRAM and switching between the three
+voices; the CPU and GPU numbers against Task Manager; the tray's Check for updates after a logon; browser shortcuts
+off; the WoW tab's addon check and Copy /sp; the six Health checks and their tools; LuxTTS with its short clip.

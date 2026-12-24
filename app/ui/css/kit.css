@@ -1,0 +1,309 @@
+/* The glass kit: tokens, the window's shell, the card, buttons, chips, fields. Taken from install/tutorial.html,
+   which matches the KIT:BEGIN..KIT:END block of the WPF screens. Every tab's CSS builds on these; nothing here
+   knows a tab. */
+
+/* Koaxia TTS (docs/REDESIGN.md, section 3): Sora for display, Geist for the UI, Geist Mono for numbers. OFL. */
+@font-face { font-family: 'Sora'; src: url("../assets/fonts/Sora-SemiBold.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: block; }
+@font-face { font-family: 'Geist'; src: url("../assets/fonts/Geist-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Geist'; src: url("../assets/fonts/Geist-Medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: block; }
+@font-face { font-family: 'Geist'; src: url("../assets/fonts/Geist-SemiBold.woff2") format("woff2"); font-weight: 600 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'Geist Mono'; src: url("../assets/fonts/GeistMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Geist Mono'; src: url("../assets/fonts/GeistMono-Medium.woff2") format("woff2"); font-weight: 500 700; font-style: normal; font-display: block; }
+
+:root {
+  color-scheme: dark;
+
+  --void: #080A1A;
+  --shell: #080A1A;
+  --white: #FFFFFF;
+  --text: #EEF0FF;
+  --muted: #ADB3D9;
+  --faint: #8C93C2;
+  --cyan: #4FB2FF;     /* information and focus: Koaxia's electric blue (the old cyan's role) */
+  --blue: #3D7BFF;     /* data fills */
+  --violet: #8B5CF6;   /* ambient light only, never text */
+  --violet-hi: #A98BFF;
+  --magenta: #F0509F;  /* Kafka: her voice level and the logo's K; never a button */
+  --green: #4FD8A0;
+  --amber: #FFB84D;
+  --red: #FF5C77;
+  --red-soft: #FF8FA3;
+
+  /* The state colours: blue-violet ready, amber Piper or resting, red offline, grey checking. */
+  --state-ready: var(--cyan);   /* ThemeAccent: the same cyan wherever a state is named */
+  --state-amber: var(--amber);
+  --state-red: var(--red);
+  --state-grey: var(--muted);
+
+  /* radii: containers are rounded rectangles, anything pressed is a pill */
+  --r-2: 12px;
+  --r-3: 16px;
+  --r-pill: 999px;
+  --s-2: 8px;
+
+  /* the glass fills (KGlass) */
+  --fill-a: rgba(14, 16, 40, 0.62);
+  --fill-b: rgba(10, 12, 32, 0.66);
+  --chip: rgba(10, 12, 30, 0.62);
+  --well-bg: rgba(5, 6, 15, 0.6);
+
+  --display: "Sora", "Geist", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --sans: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --sheet: #0D1028;
+  --spring: linear(0, .009, .035 2.1%, .141, .281 6.7%, .723 12.9%, .938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, .991, .977 51%, .974 53.8%, .975 57.1%, .997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
+  --mono: "Geist Mono", "Cascadia Code", Consolas, monospace;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+/* The kit's 8px bar (the WPF ScrollBar, Width 8). Chromium, and so WebView2, ignores ::-webkit-scrollbar on any
+   element where scrollbar-color (inherited) or scrollbar-width is set, and drew a wide default bar instead: the
+   standard properties are only for an engine without the pseudo-elements. */
+@supports not selector(::-webkit-scrollbar) {
+  html { scrollbar-color: rgba(139, 168, 224, 0.42) transparent; scrollbar-width: thin; }
+}
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(139, 168, 224, 0.36); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(62, 230, 255, 0.67); }
+::selection { background: rgba(155, 77, 255, 0.55); color: #fff; }
+
+/* Every window is transparent round its .shell (owner, 2026-12-14: rounded like the WPF app). */
+html, body { background: transparent; }
+body {
+  margin: 0;
+  color: var(--text);
+  font: 400 14px/1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, p, ol, ul, dl, dd { margin: 0; }
+ol, ul { padding: 0; list-style: none; }
+a { color: var(--cyan); }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+strong { color: var(--white); font-weight: 700; }
+img { -webkit-user-drag: none; user-select: none; }
+[hidden] { display: none !important; }
+
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+
+/* ---- The window's shell: a rounded glass pane inside a transparent margin (the WPF window's Border:
+   Margin 12, CornerRadius 20, a #483EE6FF hairline, a soft drop shadow). Everything in it is clipped to its
+   corners. The native window is transparent and has no shadow of its own (tauri.conf.json). ---- */
+:root { --shell-margin: 12px; --shell-radius: 20px; }
+.shell {
+  position: absolute; inset: var(--shell-margin);
+  overflow: hidden; isolation: isolate;
+  border-radius: var(--shell-radius);
+  background: var(--shell);
+  /* As close to the WPF shadow (blur 28, depth 6, 78%) as the 12px margin allows: its blur and drop sum to
+     12, so the window's edge never cuts it off. */
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.78);
+}
+/* The hairline, over everything in the shell. */
+.shell::after {
+  content: ""; position: absolute; inset: 0; z-index: 50; pointer-events: none;
+  border-radius: inherit;
+  /* No outline round the window (owner, 2026-12-15): a hairline of light only, brightest at the top. */
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(173, 179, 217, 0.08);
+}
+@media (forced-colors: active) { .shell::after { border-color: CanvasText; } }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+
+/* ---- Text styles (KTextTitle, KTextLabel, KTextMeta) ---- */
+.k-title { color: var(--white); font: 600 34px/1.1 var(--display); letter-spacing: -0.02em; }
+.k-label { color: var(--muted); font: 600 13px/1.4 var(--sans); letter-spacing: 0; }
+.k-meta { color: var(--muted); font: 400 12.5px/1.45 var(--sans); }
+/* ---- Text tones: the state colours as words (ThemeAccent, ThemeOk, ThemeWarn, ThemeBad, ThemeInkMuted) ---- */
+.tone-accent { color: var(--cyan); }
+.tone-ok { color: var(--green); }
+.tone-warn { color: var(--amber); }
+.tone-bad { color: var(--red); }
+.tone-muted { color: var(--muted); }
+
+/* A card on the glass column (KCard): the column is already a blurred lens, so no second blur; the kit's
+   translucent fill, its light top edge, radius 18. */
+.card {
+  position: relative;
+  border: 1px solid transparent;
+  border-radius: var(--r-3);
+  background: linear-gradient(180deg, var(--fill-a), var(--fill-b)) padding-box;
+}
+/* The KEdge: light at the top, fading down. A ring of its own, so it never shows through the fill. */
+.card::before {
+  content: ""; position: absolute; inset: -1px; padding: 1px; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0.12) 40%, rgba(255, 255, 255, 0.08));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+@media (forced-colors: active) { .card { border-color: CanvasText; } .card::before { display: none; } }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --fill-a: rgba(24, 34, 66, 0.94); --fill-b: rgba(12, 18, 38, 0.96); }
+}
+
+/* ---- Controls (owner, 2026-12-11: the glass stays, the controls are modern) ----
+   One set for every tab: capsule buttons, icon buttons, chips and fields. The sizes and colours are the KIT
+   block's (36/28 high, 18/14 radius, brand fill for the one main action); the states are the same on all:
+   hover lifts the fill and edge, press sinks 1px, focus shows a 2px cyan ring 2px out, disabled fades to 45%.
+   Transitions are short and eased (--t-fast), with no bounce. Text on every fill is at least 4.5:1. */
+:root {
+  --t-fast: 0.14s;
+  --ring: 0 0 0 3px var(--void), 0 0 0 5px var(--cyan);   /* the focus ring, also round pill shapes */
+}
+.btn, .icon-btn, .field, .composer {
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), transform var(--t-fast) var(--ease),
+    opacity var(--t-fast) var(--ease);
+}
+.btn:focus-visible, .icon-btn:focus-visible, .tab:focus-visible { outline: none; box-shadow: var(--ring); }
+/* Contrast themes drop box-shadow: the focus ring is a real outline there. */
+@media (forced-colors: active) {
+  .btn:focus-visible, .icon-btn:focus-visible, .tab:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+}
+
+/* ---- Shape rule (owner, 2026-12-15): anything you click is a pill (buttons, segmented options, chips, tags,
+   single-line fields); an icon-only button is a circle; anything that holds content (window, panels, cards,
+   rows) is a rounded rectangle. ---- */
+
+/* Liquid Glass buttons (docs/REDESIGN.md, section 5; docs/design/recipes/stage.css). Each one bends the scene
+   behind it through a capsule lens (js/lens.js sets --lens per size), then a light blur, saturation and lift;
+   a thin two-tone specular rim. Primary is a light violet-to-blue tint, ghost is clear, quiet is bare words.
+   --tb is the dark base that keeps white text at 4.5:1 or more over the brightest backdrop pixel. */
+.btn {
+  position: relative; isolation: isolate;
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
+  height: 36px; padding: 0 16px;
+  border: 0; border-radius: var(--r-pill);
+  background: transparent;
+  font: 600 14px/1 var(--sans); letter-spacing: -0.01em;
+  text-decoration: none; white-space: nowrap;
+  transition: transform 0.6s var(--spring), filter 0.2s var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.btn:disabled { cursor: default; opacity: 0.45; }
+.btn-sm { height: 32px; padding: 0 13px; font-size: 13.5px; }
+.btn-primary, .btn-ghost, .btn-accent {
+  --ta: 0; --tb: 0.3; --mx: 50%; --my: -10%;
+  color: #FFFFFF;
+  text-shadow: 0 0 1px rgba(4, 4, 22, 0.95), 0 1px 2px rgba(0, 0, 10, 0.7), 0 0 10px rgba(0, 0, 20, 0.45);
+  /* Glass reads as glass even over a dark backdrop: a curved specular sheen over the top half, a light catch
+     along the bottom (the thickness), a soft pointer glint, the tint, and a dark base for the text. */
+  background:
+    radial-gradient(90% 60% at var(--mx) var(--my), rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 70%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.08) 46%, rgba(255, 255, 255, 0.015) 52%, rgba(255, 255, 255, 0.04) 100%),
+    radial-gradient(70% 55% at 50% 118%, rgba(180, 215, 255, 0.34), rgba(180, 215, 255, 0) 70%),
+    linear-gradient(120deg, rgb(150 96 255 / var(--ta)), rgb(82 112 250 / var(--ta))),
+    rgb(10 12 32 / var(--tb));
+  -webkit-backdrop-filter: var(--lens,) blur(2.2px) saturate(1.8) brightness(1.04);
+  backdrop-filter: var(--lens,) blur(2.2px) saturate(1.8) brightness(1.04);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 1.5px 1.5px 1px -1px rgba(255, 255, 255, 0.9),
+    inset -1.5px -1.5px 1px -1px rgba(255, 255, 255, 0.5),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    inset 0 0 14px rgba(255, 255, 255, 0.08),
+    inset 0 -8px 14px -10px rgba(170, 210, 255, 0.55),
+    0 1px 1px rgba(0, 0, 0, 0.3), 0 14px 28px -14px rgba(0, 0, 0, 0.75);
+}
+.btn-primary {
+  --ta: 0.5; padding: 0 20px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 1.5px 1.5px 1px -1px rgba(255, 255, 255, 0.95),
+    inset -1.5px -1.5px 1px -1px rgba(255, 255, 255, 0.55),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.2),
+    inset 0 0 16px rgba(255, 255, 255, 0.08),
+    inset 0 -8px 14px -10px rgba(170, 210, 255, 0.6),
+    0 1px 1px rgba(0, 0, 0, 0.3), 0 10px 26px -10px rgba(110, 96, 255, 0.65), 0 16px 30px -16px rgba(0, 0, 0, 0.7);
+}
+.btn-ghost, .btn-accent { --tb: 0.4; --ta: 0.08; }
+/* The rim: a thin ring of light that splits like a prism at the sides (white top-left, warm left, cool right). */
+.btn-primary::before, .btn-ghost::before, .btn-accent::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.3px; pointer-events: none; z-index: 1;
+  background: conic-gradient(from 210deg at 50% 50%, #fff, rgba(255, 180, 230, 0.55) 10%, rgba(255, 255, 255, 0.06) 26%,
+    rgba(150, 200, 255, 0.85) 48%, rgba(120, 170, 255, 0.35) 56%, rgba(255, 255, 255, 0.05) 72%, rgba(255, 190, 235, 0.4) 88%, #fff);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0.9; transition: opacity 0.2s var(--ease);
+}
+.btn-ghost::before, .btn-accent::before { opacity: 0.7; }
+.btn-primary > *, .btn-ghost > *, .btn-accent > * { position: relative; z-index: 2; }
+.btn-primary:hover:not(:disabled), .btn-ghost:hover:not(:disabled), .btn-accent:hover:not(:disabled) { filter: brightness(1.1) saturate(1.1); }
+.btn-primary:hover:not(:disabled)::before, .btn-ghost:hover:not(:disabled)::before, .btn-accent:hover:not(:disabled)::before { opacity: 1; }
+.btn-primary:active:not(:disabled), .btn-ghost:active:not(:disabled), .btn-accent:active:not(:disabled) {
+  filter: brightness(1.16); transform: scale(0.96); transition: transform 0.09s ease-out, filter 0.09s;
+}
+.btn-quiet { color: var(--text); }
+.btn-quiet:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(173, 179, 217, 0.12); }
+.btn-quiet:active:not(:disabled) { background-color: rgba(173, 179, 217, 0.07); }
+/* Quick presets: pills set in the UI face. */
+.btn-chip {
+  height: 32px; padding: 0 13px;
+  background-color: var(--chip); color: var(--muted);
+  font: 500 13.5px/1 var(--sans); letter-spacing: 0;
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.14);
+}
+.btn-chip:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(150, 160, 255, 0.13); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.14); }
+.btn-chip:active:not(:disabled) { background-color: rgba(150, 160, 255, 0.08); }
+/* Software rendering, no GPU compositing (hero stage sets html.fg-lite): tinted glass, no lens, no blur. */
+html.fg-lite .btn-primary, html.fg-lite .btn-ghost, html.fg-lite .btn-accent { --lens: ; -webkit-backdrop-filter: none; backdrop-filter: none; --tb: 0.86; }
+/* Windows high contrast takes the glass and its rim away: a plain edge says where a button is. */
+@media (forced-colors: active) { .btn:not(.btn-quiet) { border: 1px solid ButtonBorder; } }
+
+/* ---- Icon-only buttons: bare icons (owner: no circles round icons). Hover and focus light the icon itself
+   with a soft glow; the keyboard also gets the focus ring. ---- */
+.icon-btn {
+  display: inline-grid; place-items: center;
+  width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: 10px;
+  background: transparent; box-shadow: none;
+  color: var(--muted);
+  transition: color 0.14s var(--ease), filter 0.14s var(--ease), transform 0.14s var(--ease);
+}
+.icon-btn svg { width: 13px; height: 13px; display: block; }
+.icon-btn:hover:not(:disabled) { color: #FFFFFF; filter: drop-shadow(0 0 6px rgba(150, 190, 255, 0.85)); }
+.icon-btn:active:not(:disabled) { transform: scale(0.9); }
+.icon-btn-close:hover:not(:disabled) { color: #FF8FA3; filter: drop-shadow(0 0 6px rgba(255, 92, 119, 0.9)); }
+.icon-btn:disabled { cursor: default; opacity: 0.45; }
+.icon-btn-quiet { background: transparent; }
+
+/* ---- Chips and tags: pills, sentence case ---- */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 24px; padding: 0 10px;
+  border: 0; border-radius: var(--r-pill);
+  background: rgba(150, 160, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16);
+  color: var(--text);
+  font: 600 12px/1 var(--sans); letter-spacing: 0; text-transform: none;
+  white-space: nowrap;
+}
+.chip.is-on, .chip[aria-pressed="true"] { color: var(--white); background: rgba(79, 178, 255, 0.14); box-shadow: inset 0 0 0 1px rgba(79, 178, 255, 0.5); }
+.chip.ok { color: #7FE6BC; background: rgba(79, 216, 160, 0.1); box-shadow: inset 0 0 0 1px rgba(79, 216, 160, 0.4); }
+.chip.warn { color: var(--amber); background: rgba(255, 184, 77, 0.1); box-shadow: inset 0 0 0 1px rgba(255, 184, 77, 0.42); }
+.chip.bad { color: var(--red-soft); background: rgba(255, 92, 119, 0.12); box-shadow: inset 0 0 0 1px rgba(255, 92, 119, 0.45); }
+
+/* ---- Fields: pills, a dark well, a blue caret and focus edge (3:1 against the glass) ---- */
+.field {
+  height: 36px; padding: 0 14px;
+  border: 1px solid rgba(173, 179, 217, 0.34); border-radius: var(--r-pill);
+  background: var(--well-bg);
+  color: var(--white);
+  caret-color: var(--cyan);
+  font: 400 14px/1 var(--sans);
+}
+.field::placeholder { color: var(--muted); opacity: 1; }
+.field:hover { border-color: rgba(173, 179, 217, 0.5); }
+.field:focus-visible { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); background: rgba(5, 6, 15, 0.75); }
+@media (forced-colors: active) { .field:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; } }
+
+/* ---- Motion: nothing moves for prefers-reduced-motion, or while the window is hidden ---- */
+body.is-asleep *, body.is-asleep *::before, body.is-asleep *::after { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

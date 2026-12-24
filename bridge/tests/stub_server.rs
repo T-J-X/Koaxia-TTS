@@ -18,9 +18,18 @@ impl Drop for Server {
 }
 
 fn python() -> Option<String> {
-    let candidates = std::env::var("KAFKA_TTS_PYTHON").ok().into_iter().chain(["python3".into(), "python".into()]);
+    let candidates = std::env::var("KAFKA_TTS_PYTHON")
+        .ok()
+        .into_iter()
+        .chain(["python3".into(), "python".into()]);
     candidates.into_iter().find(|exe| {
-        Command::new(exe).arg("-c").arg("import numpy").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+        Command::new(exe)
+            .arg("-c")
+            .arg("import numpy")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
     })
 }
 
@@ -29,7 +38,10 @@ fn python() -> Option<String> {
 /// failure, with the server's log.
 fn start() -> Option<(Server, ServerConfig)> {
     let Some(python) = python() else {
-        assert!(std::env::var_os("KAFKA_TTS_REQUIRE_STUB").is_none(), "KAFKA_TTS_REQUIRE_STUB is set but no Python with numpy was found");
+        assert!(
+            std::env::var_os("KAFKA_TTS_REQUIRE_STUB").is_none(),
+            "KAFKA_TTS_REQUIRE_STUB is set but no Python with numpy was found"
+        );
         return None;
     };
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
@@ -44,7 +56,10 @@ fn start() -> Option<(Server, ServerConfig)> {
         .spawn()
         .expect("starting the stub server");
     let mut server = Server(child);
-    let cfg = ServerConfig { port, ..ServerConfig::default() };
+    let cfg = ServerConfig {
+        port,
+        ..ServerConfig::default()
+    };
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
         if client::reachable(&cfg) {
@@ -55,12 +70,17 @@ fn start() -> Option<(Server, ServerConfig)> {
             if let Some(mut pipe) = server.0.stderr.take() {
                 let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
             }
-            panic!("the stub server exited ({status}) with {python}:\n{stderr}\n{}",
-                   std::fs::read_to_string(&log).unwrap_or_default());
+            panic!(
+                "the stub server exited ({status}) with {python}:\n{stderr}\n{}",
+                std::fs::read_to_string(&log).unwrap_or_default()
+            );
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    panic!("the stub server did not answer in 20 s; log:\n{}", std::fs::read_to_string(&log).unwrap_or_default());
+    panic!(
+        "the stub server did not answer in 20 s; log:\n{}",
+        std::fs::read_to_string(&log).unwrap_or_default()
+    );
 }
 
 struct Collect(Vec<i16>, Option<usize>);
@@ -83,13 +103,16 @@ fn speaks_through_the_stub_server() {
     };
     // The stub loads at once, but give it a moment to report ready.
     let mut outcome = Outcome::Aborted;
-    let text = "Hi Louis, this is the stub voice speaking.";
+    let text = "Hi Yourname, this is the stub voice speaking.";
     for _ in 0..20 {
         let mut sink = Collect(Vec::new(), None);
         outcome = client::speak(&cfg, text, 0, &mut sink);
         if let Outcome::Completed { samples, first_audio } = outcome {
-            let expected = 24000.0 * "Hi Louie, this is the stub voice speaking.".len() as f64 / 14.0;
-            assert!((samples as f64 - expected).abs() < expected * 0.2, "{samples} samples, expected ~{expected}");
+            let expected = 24000.0 * "Hi Yourname, this is the stub voice speaking.".len() as f64 / 14.0;
+            assert!(
+                (samples as f64 - expected).abs() < expected * 0.2,
+                "{samples} samples, expected ~{expected}"
+            );
             assert!(first_audio < Duration::from_secs(2));
             assert!(sink.0.iter().any(|&s| s.abs() > 1000), "it is silent");
             break;
@@ -100,18 +123,35 @@ fn speaks_through_the_stub_server() {
 
     // Faster rate: shorter audio.
     let mut fast = Collect(Vec::new(), None);
-    let Outcome::Completed { samples: fast_samples, .. } = client::speak(&cfg, text, 10, &mut fast) else { panic!() };
+    let Outcome::Completed {
+        samples: fast_samples, ..
+    } = client::speak(&cfg, text, 10, &mut fast)
+    else {
+        panic!()
+    };
     let mut normal = Collect(Vec::new(), None);
-    let Outcome::Completed { samples: normal_samples, .. } = client::speak(&cfg, text, 0, &mut normal) else { panic!() };
+    let Outcome::Completed {
+        samples: normal_samples,
+        ..
+    } = client::speak(&cfg, text, 0, &mut normal)
+    else {
+        panic!()
+    };
     assert!((fast_samples as f64 / normal_samples as f64 - 0.4).abs() < 0.03);
 
     // Stopping a line part way, then the next line still works.
     let mut stopped = Collect(Vec::new(), Some(5000));
     assert_eq!(client::speak(&cfg, text, 0, &mut stopped), Outcome::Aborted);
     let mut again = Collect(Vec::new(), None);
-    assert!(matches!(client::speak(&cfg, "And again.", 0, &mut again), Outcome::Completed { .. }));
+    assert!(matches!(
+        client::speak(&cfg, "And again.", 0, &mut again),
+        Outcome::Completed { .. }
+    ));
 
     // Nothing sayable: an empty, complete line.
     let mut empty = Collect(Vec::new(), None);
-    assert!(matches!(client::speak(&cfg, ":) !!!", 0, &mut empty), Outcome::Completed { samples: 0, .. }));
+    assert!(matches!(
+        client::speak(&cfg, ":) !!!", 0, &mut empty),
+        Outcome::Completed { samples: 0, .. }
+    ));
 }

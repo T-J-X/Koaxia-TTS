@@ -1,0 +1,116 @@
+/* Koaxia TTS, Stage design: the reference CSS for the build (copied from the final mock-up).
+   Selectors are the mock-up's; map them to the app's own classes. Tokens are in docs/REDESIGN.md, section 3.
+   Every value here was reviewed with the owner; change look only through a new owner decision. */
+
+:root {
+  /* Press spring for Liquid Glass buttons (scale .96 on press, overshoots ~16% on release) */
+  --spring:linear(0,.009,.035 2.1%,.141,.281 6.7%,.723 12.9%,.938 16.7%,1.017,1.077,1.121,1.149 24.3%,1.159,1.163,1.161,1.154 29.9%,1.129 32.8%,1.051 39.6%,1.017 43.1%,.991,.977 51%,.974 53.8%,.975 57.1%,.997 69.8%,1.003 76.9%,1.004 83.8%,1);
+}
+
+/* ---------- Window edge light (static; never animated) ---------- */
+.edge{position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 6px 0 150px -46px rgba(240,80,159,.8),inset -6px 0 150px -46px rgba(79,178,255,.75),inset 0 -6px 130px -50px rgba(139,92,246,.75),inset 0 6px 90px -60px rgba(169,139,255,.3),inset 0 0 60px 8px rgba(4,5,14,.55);background:radial-gradient(260px 200px at 0 0,rgba(240,80,159,.22),transparent 70%),radial-gradient(300px 260px at 0 100%,rgba(200,70,210,.22),transparent 70%),radial-gradient(200px 130px at 100% 0,rgba(79,178,255,.16),transparent 70%),radial-gradient(320px 260px at 100% 100%,rgba(110,100,255,.24),transparent 70%)}
+.edge:before{content:"";position:absolute;left:6%;right:6%;top:0;height:1px;background:linear-gradient(90deg,transparent,rgba(240,80,159,.75) 20%,rgba(169,139,255,.6) 50%,rgba(79,178,255,.75) 80%,transparent)}
+
+/* ---------- Glass panels (rail, toast, popovers, tray, installer card) ---------- */
+.glass{position:relative;isolation:isolate;background:linear-gradient(150deg,rgba(255,255,255,.12),rgba(255,255,255,.035) 38%,rgba(120,140,255,.06)),rgba(10,12,32,.5);-webkit-backdrop-filter:blur(12px) saturate(1.6);backdrop-filter:blur(12px) saturate(1.6);box-shadow:inset 0 1px 1px rgba(255,255,255,.28),inset 0 -1px 1px rgba(255,255,255,.05),inset 0 0 22px rgba(255,255,255,.035),0 14px 34px -8px rgba(0,0,0,.6)}
+.glass:before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.2px;background:linear-gradient(140deg,rgba(255,255,255,.85),rgba(240,80,159,.6) 22%,rgba(255,255,255,.06) 48%,rgba(79,178,255,.12) 62%,rgba(79,178,255,.65) 88%,rgba(255,255,255,.45));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none;z-index:2}
+/* Software rendering, Windows 10 without GPU compositing, or "Glass: Solid": html.fg-lite */
+html.fg-lite .glass,html.fg-lite .toast,html.fg-lite .rb:after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background-color:rgb(14 19 38/.86)!important}
+
+/* ---------- Liquid Glass buttons (Speak, primary, secondary, the update pill's Restart state) ----------
+   Real refraction through --lens (set per button size by lens.js). --ta = tint alpha (0 = clear secondary),
+   --tb = dark base alpha, --tl = backdrop lift. The --tb floors keep white text at 4.5:1 or more over the
+   brightest backdrop pixel (98th percentile) measured behind each button: 4.7-7.8. */
+.btn.p,button.speak,button.big,.upill[data-u=restart],.btn.q{position:relative;isolation:isolate;border:0;border-radius:999px;color:#fff!important;
+  font-weight:600;letter-spacing:-.01em;--ta:0;--mx:30%;--my:-30%;
+  text-shadow:0 0 1px rgba(4,4,22,.95),0 1px 2px rgba(0,0,10,.7),0 0 10px rgba(0,0,20,.45);
+  background:radial-gradient(120% 140% at var(--mx) var(--my),rgba(255,255,255,.22),rgba(255,255,255,0) 55%),
+    linear-gradient(120deg,rgb(140 86 246/var(--ta)),rgb(82 112 250/var(--ta))),
+    linear-gradient(rgba(255,255,255,.06),rgba(255,255,255,.06)),rgba(10,12,32,var(--tb,.3))!important;
+  -webkit-backdrop-filter:var(--lens,) blur(2.2px) saturate(1.8) brightness(var(--tl,1.04));backdrop-filter:var(--lens,) blur(2.2px) saturate(1.8) brightness(var(--tl,1.04));
+  box-shadow:inset 0 0 0 .5px rgba(255,255,255,.45),inset 1.5px 1.5px 1px -1px rgba(255,255,255,.9),inset -1.5px -1.5px 1px -1px rgba(255,255,255,.55),
+    inset 0 -14px 20px -16px rgba(255,255,255,.35),inset 0 10px 22px -18px rgba(255,255,255,.5),0 1px 1px rgba(0,0,0,.25),0 12px 26px -14px rgba(0,0,0,.65)!important;
+  transition:transform .6s var(--spring,cubic-bezier(.2,1.4,.3,1)),filter .2s}
+.btn.p,button.speak,button.big,.upill[data-u=restart]{--ta:.46}
+/* AA floor: white text keeps 4.5:1 over the brightest backdrop pixel (98th percentile) wherever a button can sit */
+.upill[data-u=restart]{--tb:.42}.btn.q{--tb:.44}
+.btn.p:before,button.speak:before,button.big:before,.upill[data-u=restart]:before,.btn.q:before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.2px;pointer-events:none;z-index:1;
+  background:conic-gradient(from 215deg at 50% 50%,#fff,rgba(255,255,255,.2) 16%,rgba(255,255,255,.04) 30%,rgba(190,215,255,.75) 50%,rgba(255,255,255,.06) 70%,rgba(255,255,255,.2) 84%,#fff);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:.8;transition:opacity .2s}
+.btn.q:before{opacity:.6}
+.btn.p:after,button.speak:after,button.big:after,.upill[data-u=restart]:after{content:none!important}
+.btn.p>*,button.speak>*,button.big>*{position:relative;z-index:2}
+.btn.p:hover,button.speak:hover:not([disabled]),button.big:hover,.upill[data-u=restart]:hover,.btn.q:hover{filter:brightness(1.08)}
+.btn.p:hover:before,button.speak:hover:before,button.big:hover:before,.upill[data-u=restart]:hover:before,.btn.q:hover:before{opacity:1}
+.btn.q:hover{transform:scale(1.03)}
+.btn.p:active,button.speak:active:not([disabled]),button.big:active,.btn.q:active{filter:brightness(1.14);transform:scale(.96)!important;transition:transform .09s ease-out,filter .09s}
+button.speak[disabled]{filter:saturate(.3) brightness(.8);opacity:.6}
+.btn.p:focus-visible,button.speak:focus-visible,button.big:focus-visible,.btn.q:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+/* the message dock is tinted, not blurred, so Speak inside it can refract the scene itself */
+.dock{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,.02)),rgba(12,13,34,.6)!important}
+html.fg-lite .btn.p,html.fg-lite button.speak,html.fg-lite button.big,html.fg-lite .btn.q{--lens: ;}
+@media (prefers-reduced-motion:reduce){.btn.p,button.speak,button.big,.btn.q{transition:filter .2s}}
+
+/* ---------- Holographic version badge ---------- */
+.holo{position:relative;display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:10px;font:500 12px/1 var(--mono);color:#140A26;background:linear-gradient(110deg,#FF8AD0,#B99BFF 32%,#7CC4FF 58%,#7FF5E4 78%,#FFB3E2);box-shadow:inset 0 1px 0 rgba(255,255,255,.65),inset 0 -1px 0 rgba(60,20,90,.25),0 0 12px rgba(169,139,255,.35);overflow:hidden}
+/* Version badge: holographic foil with a slow colour drift and diffraction lines (no light passes over it: owner, 2026-12-15) */
+.holo{background:linear-gradient(115deg,#FF8AD0,#C7A6FF 14%,#7CC4FF 28%,#7FF5E4 42%,#FFE3A8 52%,#FF9AD6 64%,#A98BFF 78%,#7CC4FF 90%,#FF8AD0) 0 50%/300% 100%!important;
+  animation:holo-drift 9s linear infinite;isolation:isolate}
+.holo:before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;mix-blend-mode:soft-light;
+  background:repeating-linear-gradient(115deg,rgba(255,255,255,0) 0 2px,rgba(255,255,255,.55) 2px 3px,rgba(60,20,120,.25) 3px 4px)}
+@keyframes holo-drift{to{background-position:300% 50%}}
+html.kx-paused .holo{animation-play-state:paused}
+@media (prefers-reduced-motion:reduce){.holo{animation:none}}
+
+/* ---------- Liquid fill for every download progress (title pill, toast bar, installer bar) ---------- */
+/* Liquid fill: every download progress (title pill, update toast bar, installer bar) fills like water: a glossy
+   surface line, a deep violet-blue body, and a leading edge made of two waves moving at different speeds,
+   so the front keeps morphing. Paused when hidden; still under reduced motion. */
+.upill .fill,.t-bar i,.pbar i{--wv:16px;--wh1:40px;--wh2:28px;border-radius:inherit;
+  background:linear-gradient(180deg,rgba(200,232,255,.95) 0 1.5px,rgba(150,205,255,.55) 2.5px,rgba(96,150,255,.58) 40%,rgba(112,96,250,.66) 75%,rgba(139,92,246,.74))!important;
+  -webkit-mask:linear-gradient(#000 0 0) left/calc(100% - var(--wv)) 100% no-repeat,url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 40' preserveAspectRatio='none'%3E%3Cpath d='M0 0H9C15 5 15 15 9 20C3 25 3 35 9 40H0Z'/%3E%3C/svg%3E") right 0/var(--wv) var(--wh1) repeat-y,url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 28' preserveAspectRatio='none'%3E%3Cpath d='M0 0H11C16 3.5 16 10.5 11 14C6 17.5 6 24.5 11 28H0Z'/%3E%3C/svg%3E") right 0/var(--wv) var(--wh2) repeat-y;
+  mask:linear-gradient(#000 0 0) left/calc(100% - var(--wv)) 100% no-repeat,url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 40' preserveAspectRatio='none'%3E%3Cpath d='M0 0H9C15 5 15 15 9 20C3 25 3 35 9 40H0Z'/%3E%3C/svg%3E") right 0/var(--wv) var(--wh1) repeat-y,url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 28' preserveAspectRatio='none'%3E%3Cpath d='M0 0H11C16 3.5 16 10.5 11 14C6 17.5 6 24.5 11 28H0Z'/%3E%3C/svg%3E") right 0/var(--wv) var(--wh2) repeat-y;
+  box-shadow:inset 0 -6px 10px -6px rgba(20,10,80,.6),0 0 14px rgba(96,150,255,.45)!important;
+  animation:liq-edge 2.4s linear infinite}
+.t-bar i{--wv:6px;--wh1:12px;--wh2:9px}.upill .fill{--wv:10px;--wh1:24px;--wh2:17px}
+.t-bar{height:10px;border-radius:5px}.t-bar:after{display:none}
+@keyframes liq-edge{to{-webkit-mask-position:left 0,right calc(var(--wh1)*2),right calc(var(--wh2)*-3);mask-position:left 0,right calc(var(--wh1)*2),right calc(var(--wh2)*-3)}}
+.pbar i:after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:radial-gradient(2px 2px at 18% 80%,rgba(255,255,255,.7),transparent),radial-gradient(1.5px 1.5px at 42% 65%,rgba(255,255,255,.6),transparent),
+   radial-gradient(2.5px 2.5px at 66% 85%,rgba(255,255,255,.55),transparent),radial-gradient(1.5px 1.5px at 84% 70%,rgba(255,255,255,.6),transparent);
+  background-size:100% 100%;animation:liq-bubbles 3.2s linear infinite}
+@keyframes liq-bubbles{from{transform:translateY(40%);opacity:0}20%{opacity:1}to{transform:translateY(-60%);opacity:0}}
+html.kx-paused .upill .fill,html.kx-paused .t-bar i,html.kx-paused .pbar i,html.kx-paused .pbar i:after{animation-play-state:paused}
+@media (prefers-reduced-motion:reduce){.upill .fill,.t-bar i,.pbar i,.pbar i:after{animation:none}}
+
+/* ---------- Installer step markers ---------- */
+/* Installer step markers: the current step is violet-blue glass, not magenta (magenta is Kafka's alone) */
+.dots li.c:before{background:radial-gradient(circle at 35% 30%,#fff,#C7B4FF 30%,#8B6CF6 60%,#4F6BF0)!important;box-shadow:0 0 0 4px rgba(139,92,246,.22),0 0 14px rgba(99,120,255,.85),inset 0 1px 1px rgba(255,255,255,.8)!important}
+
+/* ---------- Footer, key hints and line counts ---------- */
+/* Footer: one quiet line on one baseline along the dark lower edge, aligned with the BY TJX mark: the WoW state, a hairline, the
+   live CPU/GPU/VRAM (not on Models, which shows them as meters). No boxed chips. Line counts live on Health's voice
+   header line, key hints inside the message box, the GitHub link on the BY TJX mark and in Settings. */
+.foot{left:118px!important;right:auto!important;bottom:26px!important;justify-content:flex-start!important;gap:0!important;max-width:600px;white-space:nowrap;line-height:16px}
+.foot .fw{display:inline-flex;align-items:center}
+.foot .fdot{width:6px;height:6px;border-radius:50%;background:var(--blue);box-shadow:0 0 6px rgba(79,178,255,.8);margin-right:9px;flex:none}
+.foot .r{gap:0!important;display:inline-flex;align-items:center}
+.foot .r:before{content:"";width:1px;height:12px;background:rgba(173,179,217,.32);margin:0 14px;flex:none}
+.foot #fmeters{display:inline!important;background:none!important;padding:0!important;border-radius:0!important;color:var(--muted)!important;text-shadow:0 1px 2px rgba(0,0,0,.8)!important;font-size:12.5px;letter-spacing:0}
+.win[data-tab=models] .foot .r{display:none}
+.tjx:not(.lgs){bottom:14px!important}
+/* Key hints sit inside the message box while it is focused and empty */
+.dock .kh{flex:none;display:inline-flex;align-items:center;gap:6px;margin-left:-178px;width:168px;justify-content:flex-end;padding-right:16px;font-size:12px;color:var(--faint);pointer-events:none;opacity:0}
+.dock .kh kbd{font:500 12px/1 var(--mono);color:var(--muted);border:1px solid rgba(173,179,217,.28);border-radius:5px;padding:2px 5px;margin-left:6px}
+.dock .inp:focus:placeholder-shown+.kh{opacity:1}
+.dock .inp:focus:placeholder-shown{padding-right:180px}
+/* Line counts sit in the chat log's header line, beside Clear */
+.chead .ccount{margin-left:auto;margin-right:6px;font:500 12.5px/1 var(--mono);color:var(--faint)}
+/* Health, WoW and Models keep a clear gap above the footer line */
+.win[data-tab=health] .content,.win[data-tab=models] .content,.win[data-tab=wow] .content{bottom:60px!important}
+.win[data-tab=wow] .steps li{padding-bottom:14px}
+
+/* ---------- Selected rows ---------- */
+/* Selected rows are glass, never an accent stripe: the active model is a clear glass tile with an even hairline rim
+   all round; the "Active" label carries the state. No coloured left (or top) bars on any card, row or callout. */
+.md.on{background:linear-gradient(150deg,rgba(255,255,255,.07),rgba(255,255,255,.02) 45%),rgba(150,160,255,.06)!important;box-shadow:inset 0 0 0 1px rgba(173,179,217,.16),inset 0 1px 0 rgba(255,255,255,.1)!important}

@@ -1,0 +1,46 @@
+# The two switches under SOFTWARE\KafkaTTS (HKCU, the player's, then HKLM, the machine's) and what they come to.
+# Three programs read them, each with its own defaults: the app and the Rust server (app/core/src/launch.rs), the
+# server's launcher (server/kafka_server.py) and the bridge in WoW (bridge/src/client.rs). Their tests all read this
+# table, so a default or a rule changed in one of them alone fails: a server on the pipe with a bridge that looks on
+# the port, or the other way round, is a silent Kafka.
+#
+# "-": the value is not there. Quotes keep the spaces.
+#
+# HKCU ServerEngine | HKLM ServerEngine | HKCU Transport | HKLM Transport | engine | transport
+#
+# Nothing set: what every player has. The Rust server and its pipe (task B2.12); up to then it was python and http
+  -                 | -                 | -              | -              | rust   | pipe
+  -                 | rust              | -              | pipe           | rust   | pipe
+# Each switch by itself
+  -                 | python            | -              | -              | python | http
+  python            | -                 | -              | -              | python | http
+  -                 | -                 | -              | http           | rust   | http
+  -                 | -                 | http           | -              | rust   | http
+# What a player saved while python and http were the defaults means what it meant
+  rust              | -                 | pipe           | -              | rust   | pipe
+  rust              | -                 | http           | -              | rust   | http
+  python            | -                 | http           | -              | python | http
+  -                 | rust              | -              | http           | rust   | http
+# The pipe needs the Rust server, the only one that serves it
+  python            | -                 | pipe           | -              | python | http
+  -                 | python            | -              | pipe           | python | http
+  python            | -                 | -              | pipe           | python | http
+# The player's value wins, unless it is empty
+  python            | rust              | -              | pipe           | python | http
+  rust              | python            | -              | -              | rust   | pipe
+  -                 | rust              | http           | pipe           | rust   | http
+  -                 | -                 | pipe           | http           | rust   | pipe
+  ""                | python            | ""             | http           | python | http
+  "  "              | python            | "  "           | http           | python | http
+# Any case, spaces around allowed
+  " Python "        | -                 | " Pipe "       | -              | python | http
+  " Rust "          | -                 | " Http "       | -              | rust   | http
+  -                 | PYTHON            | -              | HTTP           | python | http
+  -                 | -                 | -              | " HTTP "       | rust   | http
+# Anything else is the default, also when the machine's value says otherwise
+  pythonw           | -                 | -              | -              | rust   | pipe
+  py                | -                 | http           | -              | rust   | http
+  python3           | python            | -              | -              | rust   | pipe
+  rusty             | -                 | -              | -              | rust   | pipe
+  -                 | -                 | https          | -              | rust   | pipe
+  -                 | -                 | tcp            | http           | rust   | pipe

@@ -9,8 +9,8 @@
         against tools/kit-inputs, and writes <folder>/locked.txt: ready for
         tools/make_kit.sh --with-model <folder>/model --offline <folder>.
     python3 tools/kit.py verify <kit.zip> [--name KafkaTTS_v4] [--no-input-hashes]
-        Opens the zip and checks its layout, its kit-manifest.txt, every CRC, the inputs' hashes
-        and markers of the fixes made after real installs. Exits 1 on any failure.
+        Opens the zip and checks its layout, its kit-manifest.txt, every CRC, the app's exe header,
+        the inputs' hashes and markers of the fixes made after real installs. Exits 1 on any failure.
     python3 tools/kit.py split <kit.zip> --out <folder> [--part-mb 1900]
         Cuts the zip into parts under 2 GB (GitHub's limit for a release file), and writes
         Join-Kafka-kit.cmd (joins and checks them on Windows), SHA256SUMS.txt and release-notes.md.
@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -37,6 +38,8 @@ import zipfile
 import zlib
 from html.parser import HTMLParser
 from pathlib import Path
+
+from hygiene import is_weights
 
 ROOT = Path(__file__).resolve().parent.parent
 INPUTS = ROOT / "tools" / "kit-inputs"
@@ -458,16 +461,18 @@ def resolve_lock(wheels: Path, lock: Path, failures: list[str]) -> None:
 
 # ---- verify ---------------------------------------------------------------------------------------
 
+APP_EXE = "app/Koaxia TTS.exe"  # the Rust app (tools/make_kit.sh --app); the installer copies it from here
 REQUIRED = [
     "Install Kafka.cmd", "READ ME FIRST.txt", "kit-manifest.txt", "kit-version.txt",
     "install/Install.cmd", "install/install.ps1", "install/installer-ui.ps1", "install/common.ps1", "install/doctor.ps1",
     "install/test-voice.ps1", "install/uninstall.ps1", "install/kafka_tray.py", "install/tray-helper.ps1", "install/tutorial.html",
     "install/assets/tjx_logo.png", "install/assets/kafka_hero.png", "install/assets/kafka_avatar.png",
     "bridge/dist/kafka_sapi.dll", "bridge/dist/kafka_sapi.dll.sha256",
-    "server/kafka_server.py", "server/kafkatts/httpd.py", "refs/kafka_ref_clean.wav",
+    "server/kafka_server.py", "server/kafkatts/httpd.py", "refs/kafka_ref_clean.wav", "refs/kafka_ref_clean.txt",
+    "refs/kafka_ref_short.wav", "refs/kafka_ref_short.txt",  # Qwen3-TTS clones from the first, LuxTTS the second
     "piper/en_US-kafka-medium.onnx", "piper/en_US-kafka-medium.onnx.json",
     "python/python.exe", "python/pythonw.exe", "python/python312.dll",
-    "wheels/requirements-lock.txt", "vcredist/vc_redist.x64.exe",
+    "wheels/requirements-lock.txt", "vcredist/vc_redist.x64.exe", APP_EXE,
 ]
 # Only what the checks below read is kept in memory.
 TEXT_FILES = {"kit-manifest.txt", "wheels/requirements-lock.txt", "bridge/dist/kafka_sapi.dll.sha256",
@@ -475,6 +480,17 @@ TEXT_FILES = {"kit-manifest.txt", "wheels/requirements-lock.txt", "bridge/dist/k
               "server/kafka_server.py", "server/kafkatts/httpd.py"}
 # Python code given to python -c with a double quote in it: PowerShell 5.1 breaks it (Doctor, fix 6).
 PY_C_DOUBLE_QUOTE = re.compile(r"-c\s+'[^']*\"")
+
+
+def pe_machine(head: bytes) -> int | None:
+    """The machine field of a Windows PE file's header (0x8664 for 64-bit x86), from its first bytes;
+    None when they are not a PE file's."""
+    if len(head) < 0x40 or head[:2] != b"MZ":
+        return None
+    pe = struct.unpack_from("<I", head, 0x3C)[0]
+    if pe + 6 > len(head) or head[pe:pe + 4] != b"PE\0\0":
+        return None
+    return struct.unpack_from("<H", head, pe + 4)[0]
 
 
 class Checks:
@@ -520,6 +536,8 @@ def verify_zip(zip_path: Path, name: str | None = None, input_hashes: bool = Tru
         junk = [p for p in files if ({"__pycache__", ".pytest_cache"} & set(p.split("/")[:-1]))
                 or (not p.startswith("python/") and "tests" in p.split("/")[:-1])]
         c.add("no tests or __pycache__ folders", not junk, f"{junk[:3]}" if junk else "")
+        stray = [p for p in files if is_weights(p) and p not in kit_files and not p.startswith("python/")]
+        c.add("no voice models or voices but the kit's own", not stray, f"{stray[:3]}" if stray else "")
 
         # Every member read whole: zipfile checks its CRC at the end. Hashes in the same pass.
         texts: dict[str, str] = {}
@@ -548,6 +566,15 @@ def verify_zip(zip_path: Path, name: str | None = None, input_hashes: bool = Tru
             if data is not None:
                 texts[rel] = data.decode("utf-8", "replace")
         c.add("every file's CRC is right", not bad_crc, f"bad: {bad_crc[:3]}" if bad_crc else f"{len(files)} files read")
+
+        # The app is big: only the head of it is read again, for its PE header.
+        machine = None
+        if APP_EXE in hashes:
+            with z.open(files[APP_EXE]) as f:
+                machine = pe_machine(f.read(4096))
+        c.add("the app is a 64-bit Windows exe", machine == 0x8664,
+              "missing" if APP_EXE not in files else "damaged" if APP_EXE not in hashes
+              else "not a PE file" if machine is None else f"machine 0x{machine:04x}")
 
         manifest = {}
         for line in texts.get("kit-manifest.txt", "").splitlines():
@@ -779,38 +806,61 @@ def joiner_cmd(zip_name: str, parts: list[tuple[str, int]], zip_sha256: str, zip
     return text
 
 
+def one_line_paragraphs(text: str) -> str:
+    """The text with each paragraph and list item on one line: GitHub's release page shows every line break."""
+    out: list[str] = []
+    code = False
+    for line in text.split("\n"):
+        fence = line.startswith("```")
+        starts = code or fence or not line.strip() or re.match(r"\s*(#|\||[-*] |\d+\. )", line)
+        if starts or not out or not out[-1].strip() or re.match(r"#|\||```", out[-1]):
+            out.append(line)
+        else:
+            out[-1] += " " + line.strip()
+        code = code != fence
+    return "\n".join(out)
+
+
 def release_notes(zip_name: str, parts: list[tuple[str, int]], zip_sha256: str, zip_size: int, version: str) -> str:
     join_gb = zip_size // 1024 ** 3 + 1
     rows = "\n".join(f"| `{p}` | {s / 1024 ** 3:.2f} GB |" for p, s in parts)
-    return f"""# True Kafka TTS kit {version}
+    number = version.lstrip("vV")
+    shown = f"Alpha {number}" if number.startswith("0.") else number  # docs/VERSIONING.md
+    return one_line_paragraphs(f"""# Koaxia TTS {shown}
 
-True Kafka TTS by TJX for World of Warcraft (Spoken Players Chat TTS), with everything it needs:
-Python, PyTorch, the Qwen3-TTS 1.7B voice model, Kafka's Piper CPU fallback and the Visual C++
-runtime. Nothing else is downloaded while installing.
+World of Warcraft's chat, read aloud in Kafka's voice, made on your own NVIDIA graphics card. For the
+[Spoken Players - Chat TTS](https://www.curseforge.com/wow/addons/spoken-players-chat-tts) addon. By TJX.
 
-GitHub only takes files under 2 GB, so the kit comes in {len(parts)} parts, plus a small file that puts
-them back together.
+**Is Koaxia TTS on your PC already?** Open it, click the download arrow at the top right, then
+**Download update**. You need nothing from this page.
 
 ## What you need
 
-- Windows 10 or 11 (64-bit) and an NVIDIA graphics card (RTX 20-series or newer) with a recent driver.
-- About {2 * join_gb + 13} GB free on the disk while installing ({join_gb} GB for the parts, as much again
-  for the joined zip, then the unzipped folder and the install). Afterwards you can delete the parts,
-  the zip and the unzipped folder: the voice keeps about 13 GB.
+- Windows 10 or 11 (64-bit) and an NVIDIA graphics card, RTX 20-series or newer, with a recent driver.
+- About {2 * join_gb + 13} GB free on C: while installing. The voice keeps about 13 GB.
+- World of Warcraft with the Spoken Players - Chat TTS addon.
+
+The kit has everything else in it: Python, PyTorch, the Qwen3-TTS 1.7B voice model, Kafka's Piper voice
+and the Visual C++ runtime. The app's window needs Microsoft Edge WebView2, which Windows 11 and most
+Windows 10 PCs have; if yours does not, the installer downloads it.
 
 ## The easy way: one line in PowerShell
 
-Click Start, type **PowerShell**, press Enter, then paste this line and press Enter:
+Close World of Warcraft. Click Start, type **PowerShell** and press Enter. Paste this line and press
+Enter:
 
 ```
 irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex
 ```
 
-It downloads every part (and carries on where it stopped if the connection drops), checks them,
-unpacks the kit and starts the installer (click **Yes** when Windows asks to allow changes). Run the
-same line again later to update. If it stops, it says why and what to do.
+It downloads the kit (about {join_gb} GB), checks it and opens the installer. Click **Yes** when Windows
+asks to allow changes, then **Install**. If the download stops, paste the same line again: it carries on
+where it was. If something else stops it, it says why and what to do.
 
 ## By hand, if the line does not work
+
+GitHub only takes files under 2 GB, so the kit comes in {len(parts)} parts, plus a small file that puts them back
+together. The parts need another {join_gb} GB of room until you delete them.
 
 1. Make a new, empty folder, for example `Kafka` in your Downloads.
 2. Under **Assets** below, click each of these files to download it, and save every one into that
@@ -823,15 +873,14 @@ same line again later to update. If it stops, it says why and what to do.
    Wait until every download has finished.
 3. Double-click `{JOINER}` in that folder. If a blue "Windows protected your PC" box appears, click
    **More info**, then **Run anyway**. If Windows asks "Do you want to run this file?", click **Run**.
-   It checks every part, joins them into `{zip_name}`, and checks the result. If a part is missing
-   or did not download completely, it names it: download that one again into the same folder and
-   double-click `{JOINER}` again.
+   It checks every part, joins them into `{zip_name}`, checks the result, and offers to delete the
+   parts. If a part is missing or did not download completely, it names it: download that one again
+   into the same folder and double-click `{JOINER}` again.
 4. When it says the kit is complete: right-click `{zip_name}` and choose **Extract All...**, then
    **Extract**, and wait (it is big).
-5. Close World of Warcraft. Open the folder it made, read `READ ME FIRST.txt`, and double-click
-   **Install Kafka**. At the end it starts the voice and has her speak, and says plainly whether it
-   was Kafka or the backup voice. A Kafka icon in the taskbar's notification area then shows whether
-   the voice is ready.
+5. Close World of Warcraft. Open the folder it made and double-click **Install Kafka**, then click
+   **Install** in the window that opens. `READ ME FIRST.txt` in the same folder has every step. Kafka
+   speaks at the end, and the Koaxia K by the clock then shows whether her voice is ready.
 
 ## Files
 
@@ -841,7 +890,7 @@ same line again later to update. If it stops, it says why and what to do.
 
 SHA-256 of `{zip_name}` ({zip_size} bytes):
 `{zip_sha256}`
-"""
+""")
 
 
 def cmd_split(args) -> int:

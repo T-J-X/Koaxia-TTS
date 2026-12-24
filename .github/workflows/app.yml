@@ -1,0 +1,279 @@
+name: app
+
+# Koaxia TTS.exe (app/): the core crate's tests and lints, the Tauri shell cross-checked and built for
+# Windows from Linux (MinGW), screenshots of the UI, and on Windows the MSVC release build with its tests,
+# lints, a smoke start of the exe, its lifecycle against a stub server, and the installer's clean reinstall of it
+# over a simulated 0.12.2 install (install/tests/reinstall_checks.ps1). The server tests run against both
+# supervisors, Python and Rust (the Rust one is app/core/src/server: kafka_supervisor on Linux, the exe's --server
+# on Windows; server/tests/supervisors.py).
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/process_vectors.txt", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/kit_stand_in.ps1", "tools/kit.py", "tools/hygiene.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+  pull_request:
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/process_vectors.txt", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/kit_stand_in.ps1", "tools/kit.py", "tools/hygiene.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: app-linux-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: app-linux-
+      - name: Toolchain (clippy, the Windows GNU target, MinGW)
+        run: |
+          rustup component add clippy rustfmt
+          rustup target add x86_64-pc-windows-gnu
+          # Some runner images ship without Ubuntu's universe source, where the cross compiler lives: add it and retry
+          sudo add-apt-repository -y universe
+          for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 && break; sleep 15; done
+          command -v x86_64-w64-mingw32-gcc
+      - name: Format (one style for the whole tree, rustfmt.toml at the root)
+        working-directory: app
+        run: cargo fmt --all -- --check
+      - name: Core tests and lints
+        working-directory: app
+        run: |
+          cargo test -p kafka_app_core --locked
+          cargo clippy -p kafka_app_core --all-targets --locked -- -D warnings
+          cargo test -p kafka_app_core --locked --features test-hooks
+          cargo clippy -p kafka_app_core --all-targets --locked --features test-hooks -- -D warnings
+          cargo build -p kafka_app_core --locked --features test-hooks --bin kafka_supervisor
+      - name: Shell cross-check and lints for Windows (MinGW)
+        working-directory: app
+        run: cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu --locked -- -D warnings
+      - name: Shell cross-build for Windows (MinGW)
+        working-directory: app
+        run: |
+          cargo build --release -p true_kafka_tts --target x86_64-pc-windows-gnu --locked
+          ls -l target/x86_64-pc-windows-gnu/release/true_kafka_tts.exe
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Version vectors match the tray's and PowerShell's tables; the app's own name on screen
+        run: |
+          pip install pytest
+          python -m pytest -q -rs install/tests/test_version_rule.py tools/tests/test_app_ui_text.py tools/tests/test_app_browser.py
+      - name: Hero thread layouts fit the masks and match tools/hero_threads.py
+        run: |
+          pip install pillow
+          python -m pytest -q -rs tools/tests/test_hero_threads.py
+      - name: The server tests against both supervisors (Python, and Rust's kafka_supervisor)
+        working-directory: server
+        env:
+          KAFKA_TTS_REQUIRE_RUST: "1"
+          KAFKA_TTS_REQUIRE_PIPER: "1"
+          NUMBA_CACHE_DIR: ${{ runner.temp }}/numba
+        run: |
+          pip install numpy scipy psutil "piper-tts==1.9.0"
+          python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py tests/test_engines.py tests/test_voice_worker.py tests/test_own_voices.py
+      - name: Playwright and Chromium
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+      - name: UI screenshots (every state and tab; fails on any console error or a blank hero stage)
+        env:
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+        run: node tools/shot_app.js --out "$RUNNER_TEMP/app-shots"
+      - name: The installer's window (a picture of every screen, every button, its text contrast)
+        env:
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+        run: |
+          node tools/shot_installer.js --out "$RUNNER_TEMP/app-shots/installer"
+          node tools/ui_contrast.js --installer
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: app-ui-shots
+          path: ${{ runner.temp }}/app-shots/**/*.png
+          if-no-files-found: ignore
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: app-windows-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: app-windows-
+      - name: Toolchain
+        run: rustup component add clippy
+      - name: Release build (MSVC, static CRT)
+        working-directory: app
+        run: cargo build --release -p true_kafka_tts --locked
+      - name: Tests
+        working-directory: app
+        run: cargo test --workspace --locked
+      - name: Lints
+        working-directory: app
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Live readout (the GPU counters read as the app reads them, and what a reading costs)
+        working-directory: app
+        run: cargo test -p kafka_app_core --locked --lib win::sysstats -- --nocapture --test-threads 1
+      - name: The exe needs no Visual C++ runtime DLL
+        shell: powershell
+        run: |
+          $exe = 'app\target\release\true_kafka_tts.exe'
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $exe)))
+          foreach ($dll in 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140.dll') {
+            if ($text.IndexOf($dll, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "the exe imports $dll" }
+          }
+          '{0:N1} MB, no VC runtime DLL' -f ((Get-Item $exe).Length / 1MB)
+      - name: The exe takes the DLLs it needs from System32 only (as administrator it may run from a folder others can write)
+        shell: powershell
+        run: |
+          $b = [IO.File]::ReadAllBytes((Resolve-Path 'app\target\release\true_kafka_tts.exe'))
+          $pe = [BitConverter]::ToInt32($b, 0x3C)
+          $optional = $pe + 24
+          $rva = [BitConverter]::ToUInt32($b, $optional + 112 + 8 * 10)   # the load configuration
+          $table = $optional + [BitConverter]::ToUInt16($b, $pe + 20)
+          $at = 0
+          for ($i = 0; $i -lt [BitConverter]::ToUInt16($b, $pe + 6); $i++) {
+            $s = $table + 40 * $i
+            $from = [BitConverter]::ToUInt32($b, $s + 12)
+            if ($rva -ge $from -and $rva -lt $from + [BitConverter]::ToUInt32($b, $s + 16)) { $at = $rva - $from + [BitConverter]::ToUInt32($b, $s + 20) }
+          }
+          if (-not $rva -or -not $at) { throw 'the exe has no load configuration' }
+          $flags = [BitConverter]::ToUInt16($b, $at + 0x4E)
+          if ($flags -ne 0x800) { throw ('DependentLoadFlags is 0x{0:X}, not 0x800 (app/shell/build.rs)' -f $flags) }
+          'DependentLoadFlags 0x800'
+      - name: Smoke start (loads the UI in WebView2, reports and exits)
+        shell: powershell
+        run: |
+          $exe = (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
+          $report = Join-Path $env:RUNNER_TEMP 'app-smoke.json'
+          $p = Start-Process -FilePath $exe -ArgumentList @('--smoke-test', $report) -PassThru
+          $null = $p.Handle   # keeps the exit code readable after the process ends
+          if (-not $p.WaitForExit(150000)) { Stop-Process -Id $p.Id -Force; throw 'the exe did not report within 150 s' }
+          if ($p.ExitCode -ne 0) { throw "the exe exited with $($p.ExitCode)" }
+          $r = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+          $r | ConvertTo-Json -Depth 6
+          if ((@($r.page.tabs) -join ',') -ne 'voice,wow,health,models') { throw 'tabs' }
+          if ($r.page.panels -ne 4) { throw 'panels' }
+          if (-not $r.page.fonts) { throw 'the fonts did not load' }
+          if (-not $r.page.hero) { throw 'the hero art did not load' }
+          if ($r.page.state -ne 'offline') { throw "no server runs here, yet the state is $($r.page.state)" }
+      - name: Speak mode (speaks through SAPI and exits, before any window)
+        shell: powershell
+        run: |
+          $exe = (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
+          $p = Start-Process -FilePath $exe -ArgumentList '--speak' -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(30000)) { Stop-Process -Id $p.Id -Force; throw 'the speak mode did not exit' }
+          if ($p.ExitCode -ne 12) { throw "a bad speak command line exited with $($p.ExitCode), not 12" }
+          # No voice of that name: Windows' default voice says it (10), or SAPI has no sound device here (11).
+          $p = Start-Process -FilePath $exe -ArgumentList '--speak --voice "No Such Voice" --text "Hello there."' -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; throw 'the speak mode did not finish' }
+          if ($p.ExitCode -notin 10, 11) { throw "speaking with a missing voice exited with $($p.ExitCode)" }
+          "speak mode exit codes: 12, $($p.ExitCode)"
+      - name: The exe players get has no test hooks
+        shell: powershell
+        run: |
+          $exe = 'app\target\release\true_kafka_tts.exe'
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $exe)))
+          foreach ($name in 'KAFKA_APP_TEST_', 'KAFKA_TTS_TEST_', 'remote-debugging') {
+            if ($text.IndexOf($name, [StringComparison]::Ordinal) -ge 0) { throw "the release exe contains $name" }
+          }
+          'no KAFKA_APP_TEST_ or KAFKA_TTS_TEST_ variables and no remote debugging in the release exe'
+      - name: Name the exe
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\app-exe" | Out-Null
+          Copy-Item 'app\target\release\true_kafka_tts.exe' "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe"
+      - name: The exe players get installs only the kit it came with
+        shell: powershell
+        run: ./install/tests/kit_exe_checks.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe"
+      # The lifecycle test runs a build with the test hooks (a stub server, the DevTools port); the exe above,
+      # the one players get, was copied out first.
+      - name: Test build (release, with the test-hooks feature)
+        working-directory: app
+        run: |
+          cargo clippy -p true_kafka_tts --all-targets --features test-hooks --locked -- -D warnings
+          cargo build --release -p true_kafka_tts --features test-hooks --locked
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Lifecycle against a stub server (test build; one app, show and exit events, Quit, the job)
+        shell: pwsh
+        run: ./app/shell/tests/lifecycle/lifecycle.ps1 -Exe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
+      - name: The installer's window (--setup) in WebView2 (test build; Setup, declined, a real install with the game running, a stop half way, closed)
+        shell: powershell
+        run: ./install/tests/setup_window_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Python python
+      - name: Clean reinstall over a simulated 0.12.2 install, with the exe players get (Windows PowerShell 5.1)
+        shell: powershell
+        run: ./install/tests/reinstall_checks.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python
+      - name: The same clean reinstall checks against the installer in the exe (R3, InstallerEngine rust; the test build's --install-step)
+        shell: powershell
+        run: ./install/tests/reinstall_checks.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python -Engine rust -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
+      - name: What is not the kit's stays, with the installer in the exe (bridge.yml runs the same checks for the PowerShell one)
+        shell: powershell
+        run: ./install/tests/keep_files_checks.ps1 -Engine rust -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
+      - name: The update over a simulated 0.13.3 install moves it to Koaxia TTS (PowerShell installer)
+        shell: powershell
+        run: ./install/tests/migration_checks.ps1 -Engine ps -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python
+      - name: The bridge DLL for the Rust installer's whole run (signed and registered for real)
+        working-directory: bridge
+        run: cargo build --release --locked
+      - name: The update over a simulated 0.13.3 install by the installer in the exe (--install whole, then --uninstall)
+        shell: powershell
+        run: ./install/tests/migration_checks.ps1 -Engine rust -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\target\release\kafka_sapi.dll').Path
+      - name: The installer and the updater in the exe from end to end (a full install, updates from the app, stops part way, a custom folder, the uninstall)
+        shell: powershell
+        run: ./install/tests/update_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Python python
+      - name: All three Rust switches on (server, pipe, installer) on top of the published kit, from the first update to the uninstall
+        shell: powershell
+        run: ./install/tests/switches_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path
+      - name: Rounded transparent window (the desktop shows in its corners) and its idle cost against the old opaque one
+        shell: powershell
+        run: ./tools/app_window_check.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -TestExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -OutDir "$env:RUNNER_TEMP\app-window"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: app-window
+          path: ${{ runner.temp }}/app-window/*.png
+          if-no-files-found: ignore
+      - name: The server tests against both supervisors (Python, and the test build's --server), and the Rust one with Transport pipe
+        shell: pwsh
+        working-directory: server
+        env:
+          KAFKA_TTS_REQUIRE_RUST: "1"
+          KAFKA_TTS_REQUIRE_PIPER: "1"
+          NUMBA_CACHE_DIR: ${{ runner.temp }}\numba
+        run: |
+          pip install pytest numpy scipy psutil "piper-tts==1.9.0"
+          $env:KAFKA_TTS_RUST_SUPERVISOR = (Resolve-Path '..\app\target\release\true_kafka_tts.exe').Path
+          python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py tests/test_engines.py tests/test_voice_worker.py tests/test_own_voices.py tests/test_pipe.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # After the step above: it installs the server's Python packages. Windows PowerShell 5.1, as players have it.
+      - name: Pipe mode end to end (the DLL the kit ships and the exe players get, over the real pipe, by the real settings)
+        shell: powershell
+        run: ./bridge/tests/sapi_pipe.ps1 -Dll bridge/dist/kafka_sapi.dll -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python
+      - uses: actions/upload-artifact@v7
+        with:
+          name: true-kafka-tts-exe
+          path: ${{ runner.temp }}/app-exe/Koaxia TTS.exe

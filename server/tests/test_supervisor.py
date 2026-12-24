@@ -3,6 +3,7 @@ real child process, the stub backend) is started again when it stops, without th
 
 import http.client
 import json
+import logging
 import os
 import socket
 import struct
@@ -14,8 +15,8 @@ from pathlib import Path
 import pytest
 
 from kafkatts import supervisor
-from kafkatts.supervisor import FrameEnd, PiperFallback, Supervisor, Worker, make_supervisor_server, worker_command
-from kafkatts.textnorm import LexiconFile
+from kafkatts.supervisor import FrameEnd, PiperFallback, Worker, worker_command
+from supervisors import pid_alive, wait_for
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "server" / "kafka_server.py"
@@ -61,48 +62,27 @@ def health(port):
     return supervisor.get_health(port, timeout=5)
 
 
-def wait_for(check, seconds, what):
-    until = time.monotonic() + seconds
-    while time.monotonic() < until:
-        value = check()
-        if value:
-            return value
-        time.sleep(0.2)
-    raise AssertionError(f"timed out waiting for {what}")
+TIMINGS = {"poll": 0.2, "restart_again": 0.5, "restart_first": 0.5}
 
 
 @pytest.fixture()
-def run(tmp_path, monkeypatch):
-    monkeypatch.setattr(supervisor, "POLL_S", 0.2)
-    monkeypatch.setattr(supervisor, "RESTART_AGAIN_S", 0.5)
-    monkeypatch.setattr(supervisor, "RESTART_FIRST_S", 0.5)
-    started = []
+def run(supervisors):
+    """Starts a supervisor of the test's kind (Python or Rust, supervisors.py) with the stub worker."""
 
     def start(*stub_options, piper=True):
-        command = [sys.executable, str(SERVER), "--worker", "--stub", "--stub-speed", "20",
-                   "--log", str(tmp_path / "qwen.log"), *stub_options]
-        sup = Supervisor(Worker(command, cwd=str(SERVER.parent)),
-                         PiperFallback(str(VOICE) if piper else None), LexiconFile(tmp_path / "lexicon.txt"))
-        server = make_supervisor_server(sup, "127.0.0.1", 0)
-        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-        sup.start()
-        started.append((sup, server))
-        return server.server_address[1], sup
+        sup = supervisors(worker=("--stub", "--stub-speed", "20", *stub_options), piper=piper, timings=TIMINGS)
+        return sup.port, sup
 
-    yield start
-    for sup, server in started:
-        sup.worker.stop()
-        server.shutdown()
-        server.server_close()
+    return start
 
 
 @need_piper
 def test_piper_speaks_while_qwen_loads_then_qwen_takes_over(run):
     port, sup = run("--stub-load-s", "12")   # long enough that Piper is surely ready first, on a busy runner too
-    wait_for(lambda: sup.piper.state == "ready", 30, "Piper")
+    wait_for(lambda: sup.piper_state == "ready", 30, "Piper")
     h = health(port)
     assert h["state"] == "loading" and h["voice"] == "piper"
-    status, voice, seconds, ended = speak(port, "Hello Louis, Qwen is still loading.")
+    status, voice, seconds, ended = speak(port, "Hello there, Qwen3-TTS is still loading.")
     assert (status, voice, ended) == (200, "piper", True)
     assert 1.0 < seconds < 6.0
     assert health(port)["loading_s"] is not None  # Test Kafka Voice counts down with it
@@ -116,9 +96,37 @@ def test_piper_speaks_while_qwen_loads_then_qwen_takes_over(run):
 
 
 @need_piper
+def test_a_piper_process_that_ends_while_qwen_is_ready_is_started_again(run, supervisor_kind):
+    """The Rust supervisor runs Piper in a process of its own (kafkatts.piper_proc). One that ends while Qwen3-TTS
+    speaks is started again then, not left for the next line Qwen3-TTS cannot say (that line would get a 503 and
+    the Windows voice). Also when nobody asks how it is: with the app closed, only WoW's lines come."""
+    if supervisor_kind != "rust":
+        pytest.skip("the Python supervisor runs Piper in its own process")
+    psutil = pytest.importorskip("psutil")
+    port, sup = run()
+    wait_for(lambda: sup.piper_state == "ready" and health(port)["state"] == "ready", 40, "Piper and Qwen (stub)")
+
+    def piper_pids():
+        pids = []
+        for p in psutil.Process(sup.proc.pid).children(recursive=True):
+            try:
+                if p.status() != psutil.STATUS_ZOMBIE and "kafkatts.piper_proc" in " ".join(p.cmdline()):
+                    pids.append(p.pid)
+            except psutil.Error:
+                pass  # it ended meanwhile
+        return pids
+
+    (old,) = piper_pids()
+    psutil.Process(old).kill()
+    wait_for(lambda: len(piper_pids()) == 1 and old not in piper_pids(), 40, "a new Piper process, unasked")
+    wait_for(lambda: sup.piper_state == "ready", 40, "it is ready")
+    assert health(port)["voice"] == "qwen"
+
+
+@need_piper
 def test_rate_makes_piper_faster(run):
     port, sup = run("--stub-load-s", "60")
-    wait_for(lambda: sup.piper.state == "ready", 30, "Piper")
+    wait_for(lambda: sup.piper_state == "ready", 30, "Piper")
     _, _, normal, _ = speak(port, "The quick brown fox jumps over the lazy dog.")
     _, _, fast, _ = speak(port, "The quick brown fox jumps over the lazy dog.", rate=10)
     assert fast < normal * 0.7
@@ -127,14 +135,15 @@ def test_rate_makes_piper_faster(run):
 @need_piper
 def test_a_failed_load_leaves_piper_speaking_and_the_worker_is_started_again(run):
     port, sup = run("--stub-fail")
-    wait_for(lambda: sup.piper.state == "ready", 30, "Piper")
+    wait_for(lambda: sup.piper_state == "ready", 30, "Piper")
     h = wait_for(lambda: (lambda x: x if x and x["state"] == "error" else None)(health(port)), 30, "the load to fail")
     assert "told to fail" in h["error"]
     status, voice, _, ended = speak(port, "Qwen failed, Piper speaks.")
     assert (status, voice, ended) == (200, "piper", True)
     # The worker exits 15 s after the failed load (httpd.EXIT_AFTER_FAILURE_S) and is started again.
-    wait_for(lambda: sup.worker.starts >= 2, 40, "a second worker")
-    assert "exit code 3" in (sup.worker.last_error or "") or sup.worker.proc is not None
+    wait_for(lambda: sup.worker_starts >= 2, 40, "a second worker")
+    h = health(port)
+    assert "exit code 3" in (h.get("error") or "") or h["worker"]["pid"] is not None
     status, voice, _, ended = speak(port, "Still Piper.")
     assert (status, voice, ended) == (200, "piper", True)
 
@@ -142,12 +151,12 @@ def test_a_failed_load_leaves_piper_speaking_and_the_worker_is_started_again(run
 @need_piper
 def test_a_killed_worker_is_replaced_and_lines_go_on(run):
     port, sup = run()
-    wait_for(lambda: health(port)["state"] == "ready" and sup.piper.state == "ready", 30, "Qwen (stub) and Piper ready")
-    first = sup.worker.proc.pid
-    sup.worker.proc.kill()
+    wait_for(lambda: health(port)["state"] == "ready" and sup.piper_state == "ready", 30, "Qwen (stub) and Piper ready")
+    first = sup.worker_pid
+    sup.kill_worker()
     status, voice, _, ended = speak(port, "The worker died just now.")
     assert status == 200 and ended and voice in ("piper", "qwen")
-    wait_for(lambda: sup.worker.proc is not None and sup.worker.proc.pid != first and health(port)["state"] == "ready",
+    wait_for(lambda: sup.worker_pid not in (None, first) and health(port)["state"] == "ready",
              30, "a new worker ready")
     assert speak(port, "Back on Qwen.")[1] == "qwen"
 
@@ -166,32 +175,32 @@ def test_free_vram_ends_the_worker_until_the_next_line(run):
     VRAM now ends the whole process, and nothing starts it again until a line comes."""
     port, sup = run()
     wait_for(lambda: health(port)["state"] == "ready", 30, "Qwen (stub) ready")
-    proc, starts = sup.worker.proc, sup.worker.starts
-    assert post_json(port, "/unload", {}) == {"ok": True, "state": "unloaded", "ended_pid": proc.pid}
-    assert proc.poll() is not None
+    pid, starts = sup.worker_pid, sup.worker_starts
+    assert post_json(port, "/unload", {}) == {"ok": True, "state": "unloaded", "ended_pid": pid}
+    assert not pid_alive(pid)
     time.sleep(1.0)  # five watch ticks: a stopped worker would be started again by now
     h = health(port)
     assert (h["state"], h["parked"], h["error"]) == ("idle", True, None)
-    assert sup.worker.proc is None and sup.worker.starts == starts
+    assert h["worker"]["pid"] is None and sup.worker_starts == starts
     assert post_json(port, "/unload", {})["ended_pid"] is None  # again: nothing left to end
 
     speak(port, "Wake up.")  # Piper says this one (without Piper the bridge's Windows voice does)
     wait_for(lambda: health(port)["state"] == "ready", 30, "a new worker ready")
-    assert sup.worker.proc.pid != proc.pid and sup.worker.starts == starts + 1
+    assert sup.worker_pid != pid and sup.worker_starts == starts + 1
     assert speak(port, "Back on Qwen.")[1] == "qwen"
 
 
 def test_a_worker_that_unloaded_after_its_idle_time_is_ended_too(run):
     port, sup = run()
     wait_for(lambda: health(port)["state"] == "ready", 30, "Qwen (stub) ready")
-    proc = sup.worker.proc
-    # What the worker does by itself once the idle time has passed (httpd.Service._watch). The supervisor
-    # can end it as soon as it reports idle, before this reply is out: a cut reply is that very thing.
+    pid = sup.worker_pid
+    # What the worker does by itself once the idle time has passed (httpd.Service._watch). The supervisor can
+    # see "unloaded" in the worker's health and end it before this reply is fully written: a cut reply is fine.
     try:
-        assert post_json(sup.worker.port, "/unload", {})["state"] == "unloaded"
-    except (http.client.IncompleteRead, ConnectionError):  # RemoteDisconnected is a ConnectionError
+        assert post_json(sup.worker_port, "/unload", {})["state"] == "unloaded"
+    except (http.client.IncompleteRead, ConnectionError, json.JSONDecodeError):
         pass
-    wait_for(lambda: proc.poll() is not None and sup.worker.parked, 15, "the idle worker to be ended")
+    wait_for(lambda: not pid_alive(pid) and sup.parked, 15, "the idle worker to be ended")
     assert health(port)["state"] == "idle"
 
 
@@ -199,10 +208,10 @@ def test_an_idle_worker_a_line_just_reached_is_left_to_load(run):
     port, sup = run()
     wait_for(lambda: health(port)["state"] == "ready", 30, "Qwen (stub) ready")
     assert speak(port, "One line.")[1] == "qwen"
-    proc = sup.worker.proc
-    post_json(sup.worker.port, "/unload", {})
+    pid = sup.worker_pid
+    post_json(sup.worker_port, "/unload", {})
     time.sleep(1.0)
-    assert sup.worker.proc is proc and proc.poll() is None and not sup.worker.parked
+    assert sup.worker_pid == pid and pid_alive(pid) and not sup.parked
 
 
 def test_a_parked_worker_starts_again_for_a_new_model_but_not_for_new_voice_settings(tmp_path):
@@ -264,105 +273,136 @@ def test_resample_keeps_the_length_in_time():
     assert abs(len(out) - 24000) <= 1
 
 
-class _StalledWorker:
-    """A worker that answers 200 and then gives its audio only after `delay` seconds."""
-
-    def __init__(self, delay):
-        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
-        class H(BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"
-
-            def log_message(self, *a):
-                pass
-
-            def do_POST(self):
-                self.rfile.read(int(self.headers["Content-Length"]))
-                self.send_response(200)
-                self.send_header("Connection", "close")
-                self.end_headers()
-                self.wfile.flush()
-                time.sleep(delay)
-                try:
-                    self.wfile.write(struct.pack("<I", 4) + b"\0\0\0\0" + struct.pack("<I", 0))
-                except OSError:
-                    pass
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+@need_piper
+def test_a_worker_with_no_audio_in_time_leaves_the_line_to_piper_before_the_bridge_gives_up(supervisors):
+    """A worker that answers 200 and then gives its audio only after 20 s (fake_worker.py, stalled)."""
+    sup = supervisors(fake_worker="stalled:20", piper=True, timings=TIMINGS)
+    wait_for(lambda: (health(sup.port) or {}).get("state") == "ready" and sup.piper_state == "ready", 30,
+             "the worker and Piper ready")
+    first = sup.worker_pid
+    for n in range(supervisor.SLOW_LINES_TO_RESTART):
+        started = time.monotonic()
+        status, voice, seconds, ended = speak(sup.port, "Hello there.")
+        assert (status, voice, ended) == (200, "piper", True) and seconds > 0.3
+        assert time.monotonic() - started < 6.0  # the bridge's FirstAudioMs
+    # three slow lines in a row: the stuck worker is ended
+    wait_for(lambda: not pid_alive(first), 10, "the stuck worker to be ended")
 
 
-class _Alive:
-    pid = 1
-    killed = False
-
-    def poll(self):
-        return None
-
-    def kill(self):
-        self.killed = True
+def test_a_long_line_taken_over_starts_with_a_short_part():
+    """Piper makes a whole sentence before any of it plays, and a line taken over has a second left (HURRY_CHARS)."""
+    from kafkatts.supervisor import HURRY_CHARS, in_a_hurry
+    pull = "so we pull the first pack to the left behind the pillar and wait for the patrol to walk past us"
+    rest = "then the hunter drops a trap on the healer because it will chain pull the room"
+    # A short line, and a long one whose first sentence is short, as they are
+    for text in ("Hello there.", f"Hello there. S{pull[1:]} {rest}", f"ready? {pull} {rest}", f"lvl 80. 5 of us {pull} {rest}", "x" * 300):
+        assert in_a_hurry(text) == [text]
+    # Chat has few capitals, and Piper ends no sentence at a full stop before a small letter, nor at an ellipsis
+    for head in ("ok. ", "thanks. ", "so... ", "So... So ", "well\u2026 ", "8 p.m. is fine. "):
+        assert len(in_a_hurry(f"{head}{pull} {rest}")) == 2, head
+    # At the last pause that fits; else before a word that joins two halves; else between two words
+    assert in_a_hurry(f"ok, {pull}, {rest}") == [f"ok, {pull}, {rest}"[:59], f"ok, {pull}, {rest}"[60:]]
+    assert in_a_hurry("Pull left, behind the pillar, " + rest + " " + pull)[0] == "Pull left, behind the pillar,"
+    assert in_a_hurry(f"{pull} {rest}") == [pull[:55], f"{pull} {rest}"[56:]]
+    assert pull[55:60] == " and "
+    plain = "the big blue dragon hit our tank very hard last night near its own lair " * 3
+    first, second = in_a_hurry(plain.strip())
+    assert first.endswith("the big blue") and len(first) <= HURRY_CHARS and f"{first} {second}" == plain.strip()
+    # No part is a mark alone, which Piper reads out ("exclamation")
+    lone = "does anybody from the old guild go to the big raid tonight with us in the frozen north ok !"
+    assert len(lone) > HURRY_CHARS and in_a_hurry(lone) == [lone]
 
 
 @need_piper
-def test_a_worker_with_no_audio_in_time_leaves_the_line_to_piper_before_the_bridge_gives_up(tmp_path):
-    fake = _StalledWorker(delay=20)
-    w = Worker(["unused"])
-    w.proc, w.port, w.snapshot = _Alive(), fake.server.server_address[1], {"state": "ready"}
-    piper = PiperFallback(str(VOICE))
-    piper.load()
-    sup = Supervisor(w, piper, LexiconFile(tmp_path / "lexicon.txt"))
-    server = make_supervisor_server(sup, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-    try:
-        for n in range(supervisor.SLOW_LINES_TO_RESTART):
-            started = time.monotonic()
-            status, voice, seconds, ended = speak(server.server_address[1], "Hello there.")
-            assert (status, voice, ended) == (200, "piper", True) and seconds > 0.3
-            assert time.monotonic() - started < 6.0  # the bridge's FirstAudioMs
-        assert w.proc.killed  # three slow lines in a row: the stuck worker is ended
-    finally:
-        server.shutdown()
-        server.server_close()
-        fake.server.shutdown()
+def test_a_first_sentence_is_one_to_piper_too():
+    """Where in_a_hurry leaves a long line whole for its short first sentence, Piper must end one there as well, or its
+    first audio waits for the whole line."""
+    from kafkatts.supervisor import _import_piper, in_a_hurry
+    voice = _import_piper().PiperVoice.load(str(VOICE))
+    rest = "pull the first pack to the left behind the pillar and wait for the patrol to walk past us and the healer"
+    whole = 0
+    for word in ("ok", "Ok", "thanks", "Dr", "vs", "e.g", "8 p.m", "lvl 80", "GG"):
+        for mark in (".", "..", "...", "\u2026", "!", "?", "?!", ".)", '."', "!)", ",", ":", " -", " !"):
+            for following in ("we", "We", "5 of us", '"We', "(we", "I", "i"):
+                text = f"{word}{mark} {following} {rest}"
+                if len(in_a_hurry(text)) == 1:
+                    whole += 1
+                    assert len(voice.phonemize(text)) > 1, text
+    assert whole > 200, whole
 
 
-def test_a_worker_that_resets_while_taking_a_line_does_not_leave_the_caller_waiting(tmp_path, monkeypatch):
+@need_piper
+def test_piper_hurries_with_a_line_it_takes_over(supervisors):
+    """Its first audio comes after the first part, not after the whole sentence."""
+    line = ("so we pull the first pack to the left behind the pillar and wait for the patrol to walk past us and then the "
+            "hunter drops a trap on the healer while the mage sheeps the big one")
+    sup = supervisors(fake_worker="reset", piper=True, timings=TIMINGS)
+    wait_for(lambda: (health(sup.port) or {}).get("state") == "ready" and sup.piper_state == "ready", 30,
+             "the worker and Piper ready")
+    assert piper_parts(sup.port, line) == 2
+    # Piper's own line (no model has a voice yet): whole, as it reads best
+    sup = supervisors(worker=("--stub", "--stub-load-s", "600"), piper=True)
+    wait_for(lambda: sup.piper_state == "ready", 30, "Piper")
+    assert piper_parts(sup.port, line) == 1
+
+
+def piper_parts(port, text):
+    """In how many parts Piper makes a line. Each part goes out in half-second frames and ends with a shorter one."""
+    body = json.dumps({"text": text, "rate": 0}).encode()
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    conn.request("POST", "/speak", body=body, headers={"Content-Type": "application/json"})
+    reply = conn.getresponse()
+    assert (reply.status, reply.getheader("X-Kafka-Voice")) == (200, "piper")
+    sizes = []
+    while True:
+        (size,) = struct.unpack("<I", reply.read(4))
+        if size == 0:
+            conn.close()
+            assert sum(sizes) > 24000 * 5, sizes
+            return sum(1 for n in sizes if n != max(sizes))
+        reply.read(size)
+        sizes.append(size // 2)
+
+
+LINE = "|cff00ff00brb|r, ty {rt8}"           # WoW markup and two lexicon rules (server/lexicon.txt)
+SAID = "be right back, thank you skull"     # what every voice is given
+
+
+@need_piper
+def test_one_lexicon_for_every_voice(supervisors, supervisor_kind, tmp_path, caplog):
+    """Owner, 15 Dec: one lexicon applied the same way whatever the model. The supervisor cleans the line once
+    (markup, then lexicon.txt) and gives that same text to the worker (Qwen3-TTS, LuxTTS, an engine added by hand:
+    whatever it runs) marked clean, so the worker does not clean it again, and to Piper."""
+    caplog.set_level(logging.INFO, logger="kafkatts")
+    record = tmp_path / "worker-got.jsonl"
+    sup = supervisors(fake_worker=f"record:{record}", piper=True, timings=TIMINGS)
+    wait_for(lambda: (health(sup.port) or {}).get("state") == "ready", 30, "the worker ready")
+    status, voice, _, ended = speak(sup.port, LINE, rate=3)
+    assert (status, voice, ended) == (200, "qwen", True)
+    assert [json.loads(x) for x in record.read_text(encoding="utf-8").splitlines()] == [
+        {"text": SAID, "rate": 3, "clean": True}]
+    # The same line said by Piper (the worker fails before any audio): the same text.
+    sup = supervisors(fake_worker="reset", piper=True, timings=TIMINGS)
+    wait_for(lambda: (health(sup.port) or {}).get("state") == "ready" and sup.piper_state == "ready", 30,
+             "the worker and Piper ready")
+    status, voice, seconds, ended = speak(sup.port, LINE)
+    assert (status, voice, ended) == (200, "piper", True) and seconds > 0.5
+    log = sup.log_text() if supervisor_kind == "rust" else caplog.text
+    assert f": piper, " in log and f"said as {SAID!r}" in log, log[-2000:]
+
+
+def test_a_worker_that_resets_while_taking_a_line_does_not_leave_the_caller_waiting(supervisors):
     """On Windows a worker killed a moment ago can still accept the connection and then reset it while the
     line goes over. That is the worker failing, not the bridge hanging up: the caller must get an answer."""
-    real_connect = socket.create_connection
-
-    class ResettingWorker:
-        def sendall(self, _data):
-            raise ConnectionResetError(10054, "An existing connection was forcibly closed by the remote host")
-
-        def close(self):
-            pass
-
-    class Alive:
-        pid = 1
-
-        def poll(self):
-            return None
-
-    worker = Worker([sys.executable, "-c", "pass"])
-    worker.port = 1  # never dialled for real: the fake below answers for it
-    worker.proc, worker.snapshot = Alive(), {"state": "ready"}
-    monkeypatch.setattr(supervisor.socket, "create_connection",
-                        lambda address, *a, **k: ResettingWorker() if address[1] == worker.port else real_connect(address, *a, **k))
-    sup = Supervisor(worker, PiperFallback(None), LexiconFile(tmp_path / "lexicon.txt"))
-    server = make_supervisor_server(sup, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-    try:
-        body = json.dumps({"text": "The worker died just now.", "rate": 0}).encode()
-        sock = real_connect(("127.0.0.1", server.server_address[1]), timeout=5)
-        sock.sendall(b"POST /speak HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
-                     + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
-        reply = sock.recv(65536)  # before the fix: nothing came, and this timed out
-        sock.close()
-        assert reply.startswith(b"HTTP/1.1 503"), reply[:80]
-    finally:
-        server.shutdown()
-        server.server_close()
+    sup = supervisors(fake_worker="reset", piper=False, timings=TIMINGS)
+    wait_for(lambda: (health(sup.port) or {}).get("state") == "ready", 30, "the worker ready")
+    body = json.dumps({"text": "The worker died just now.", "rate": 0}).encode()
+    sock = socket.create_connection(("127.0.0.1", sup.port), timeout=5)
+    sock.sendall(b"POST /speak HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+                 + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+    reply = sock.recv(65536)  # before the fix: nothing came, and this timed out
+    sock.close()
+    assert reply.startswith(b"HTTP/1.1 503"), reply[:80]
 
 
 @need_piper
@@ -461,3 +501,72 @@ def test_the_idle_watch_does_not_park_a_worker_that_was_replaced_or_sent_a_line(
     assert worker.park("idle", idle=old) is None and not worker.parked and not new.ended
     worker.line_came()                      # a line just came
     assert worker.park("idle", idle=new) is None and not worker.parked
+
+
+# ---- voice settings and Free VRAM over HTTP (from test_consistency.py, which needs torch) ----------------
+
+def test_supervisor_voice_settings_persist_restart_the_worker_and_unload(run):
+    """The supervisor's endpoints persist voice-settings.json, restart the worker on its new command line, and
+    /unload answers cleanly."""
+    from kafkatts.backends import load_voice_settings
+
+    port, sup = run(piper=False)
+    wait_for(lambda: health(port)["state"] == "ready", 30, "Qwen (stub) ready")
+    first, starts = sup.worker_pid, sup.worker_starts
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("POST", "/voice-settings",
+                 body=json.dumps({"consistency": "deterministic", "seed": 777, "idle_unload_minutes": 5.0}).encode(),
+                 headers={"Content-Type": "application/json"})
+    r = conn.getresponse()
+    assert r.status == 200
+    res = json.loads(r.read().decode())
+    conn.close()
+    assert res == {
+        "ok": True,
+        "consistency": "deterministic",
+        "seed": 777,
+        "idle_unload_minutes": 5.0,
+        "restarting": True,
+        "resting": False,
+    }
+    # The worker was started again, once, on its new command line
+    wait_for(lambda: sup.worker_pid not in (None, first) and health(port)["state"] == "ready", 30, "the new worker")
+    assert sup.worker_starts == starts + 1
+    argv = sup.worker_argv()
+    assert "--consistency" in argv and "deterministic" in argv
+    assert "--seed" in argv and "777" in argv
+    assert "--idle-unload-minutes" in argv and "5.0" in argv
+    assert load_voice_settings(sup.state_dir) == {
+        "consistency": "deterministic",
+        "seed": 777,
+        "idle_unload_minutes": 5.0,
+    }
+    # Model swap preserves --idle-unload-minutes across replace_worker_model_args
+    swapped = supervisor.replace_worker_model_args(argv, "new_ckpt", "qwen")
+    assert "--idle-unload-minutes" in swapped and "5.0" in swapped
+
+    h = health(port)
+    assert h["consistency"] == "deterministic" and h["seed"] == 777 and h["idle_unload_minutes"] == 5.0
+
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("POST", "/unload", body=b"", headers={"Content-Length": "0", "Content-Type": "application/json"})
+    u_res = json.loads(conn.getresponse().read().decode())
+    conn.close()
+    assert u_res["ok"] is True and u_res["state"] == "unloaded"
+
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("POST", "/voice-settings", body=json.dumps({"consistency": "invalid_preset"}).encode(),
+                 headers={"Content-Type": "application/json"})
+    assert conn.getresponse().status == 400
+    conn.close()
+
+
+def test_supervisor_unload_ends_the_live_worker(run):
+    """Free VRAM now ends the worker process, not just its model: the CUDA context and PyTorch's RAM
+    go too. It stays down (parked) until a line comes."""
+    port, sup = run(piper=False)
+    wait_for(lambda: health(port)["state"] == "ready", 30, "Qwen (stub) ready")
+    pid = sup.worker_pid
+    assert post_json(port, "/unload", {}) == {"ok": True, "state": "unloaded", "ended_pid": pid}
+    assert not pid_alive(pid) and sup.parked and health(port)["worker"]["pid"] is None
+    assert health(port)["state"] == "idle" and health(port)["voice"] == "none"

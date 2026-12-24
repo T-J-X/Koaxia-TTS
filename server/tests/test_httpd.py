@@ -1,11 +1,17 @@
 """The HTTP protocol end to end, with the stub backend on a real socket."""
 
+import http.client
 import json
+import os
 import socket
 import struct
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 
+import numpy as np
 import pytest
 
 from kafkatts.backends import Backend, StubBackend
@@ -25,7 +31,7 @@ def no_logon_session(monkeypatch):
 def serve(tmp_path):
     servers = []
 
-    def start(backend: Backend, lexicon_text: str = "Louis = Louie\n", **service_options):
+    def start(backend: Backend, lexicon_text: str = "Yourname = Your Name\n", **service_options):
         path = tmp_path / "lexicon.txt"
         path.write_text(lexicon_text, encoding="utf-8")
         service = Service(backend, LexiconFile(path), **service_options)
@@ -100,14 +106,14 @@ def test_health_and_speak_stream(serve):
     port, service = serve(backend)
     status, headers, rest = read_response(request(port, "GET", "/health"))
     assert status == 200
-    sock = request(port, "POST", "/speak", {"text": "Hello Louis, this is a test.", "rate": 0})
+    sock = request(port, "POST", "/speak", {"text": "Hello Yourname, this is a test.", "rate": 0})
     status, headers, rest = read_response(sock)
     assert status == 200
     assert headers["x-sample-rate"] == "24000"
     frames, ended = parse_frames(read_all(sock, rest))
     assert ended and len(frames) > 2
     samples = sum(len(f) for f in frames) // 2
-    assert samples == pytest.approx(24000 * len("Hello Louie, this is a test.") / 14.0, rel=0.25)
+    assert samples == pytest.approx(24000 * len("Hello Your Name, this is a test.") / 14.0, rel=0.25)
     assert service.lines == 1
 
 
@@ -123,6 +129,59 @@ def test_rate_shortens_audio(serve):
         assert ended
         lengths[rate] = sum(len(f) for f in frames)
     assert lengths[10] == pytest.approx(lengths[0] / 2.5, rel=0.02)
+
+
+def test_long_audio_goes_out_as_frames_of_half_a_second():
+    pcm = (bytes(range(250)) * 1000)[:httpd.MAX_FRAME_BYTES * 5 // 2]  # two whole frames and half of one
+    body = httpd.frames(pcm) + httpd.END
+    frames, ended = parse_frames(body)
+    assert ended and b"".join(frames) == pcm
+    assert [len(f) for f in frames] == [httpd.MAX_FRAME_BYTES, httpd.MAX_FRAME_BYTES, len(pcm) - 2 * httpd.MAX_FRAME_BYTES]
+    assert httpd.frames(b"") == b""  # no samples, no frame: an empty one would end the line
+
+
+class WholeSentenceBackend(Backend):
+    """Says each sentence in one emit at the end, as an engine that cannot stream does (docs/ADD_AN_ENGINE.md)."""
+    name = "whole sentence"
+
+    def load(self) -> None:
+        pass
+
+    def say(self, text, emit, playback=1.0, banked_s=0.0, alive=None, max_wait_s=None) -> dict:
+        emit(np.full(3 * 24000, 0.25, dtype=np.float32))
+        return {"frames": 3 * 12, "first_audio_ms": 0, "stopped": True, "speed": 1.0}
+
+
+def test_a_sentence_said_at_once_is_sent_in_small_frames(serve):
+    # At SAPI's slowest rate a whole sentence said at once can pass the bridge's 4 MiB frame limit
+    # (bridge/src/client.rs MAX_FRAME): the worker splits it.
+    backend = WholeSentenceBackend()
+    backend.ensure_loaded(background=False)
+    port, _ = serve(backend)
+    sock = request(port, "POST", "/speak", {"text": "One sentence, said at once.", "rate": -10})
+    status, _, rest = read_response(sock)
+    frames, ended = parse_frames(read_all(sock, rest))
+    assert status == 200 and ended
+    assert max(len(f) for f in frames) <= httpd.MAX_FRAME_BYTES
+    assert sum(len(f) for f in frames) // 2 > 3 * 24000 * 2  # stretched to the slow rate, none lost
+
+
+def test_a_line_the_supervisor_cleaned_is_said_as_given(serve, monkeypatch):
+    """The supervisor applies the lexicon once for every voice and sends the line with "clean": true; the
+    worker then says it as given. A worker run on its own (no "clean") still cleans the line itself."""
+    backend = StubBackend(speed=50.0, first_delay=0.0)
+    backend.ensure_loaded(background=False)
+    port, service = serve(backend, "ty = thank you\n")
+    said = []
+    real = service.speak
+    monkeypatch.setattr(service, "speak", lambda *a, **k: said.append(real(*a, **k)["text"]) or {})
+    for body in ({"text": "ty |cffff0000all|r", "rate": 0},
+                 {"text": "ty all", "rate": 0, "clean": True},
+                 {"text": "ty all", "rate": 0, "clean": "yes"}):
+        sock = request(port, "POST", "/speak", body)
+        _, _, rest = read_response(sock)
+        assert parse_frames(read_all(sock, rest))[1]
+    assert said == ["thank you all", "ty all", "thank you all"]
 
 
 def test_empty_text_ends_at_once(serve):
@@ -379,6 +438,18 @@ def test_after_failed_tries_a_fresh_server_waits_before_loading(serve, monkeypat
     assert backend.state == "ready" and not record.exists()
 
 
+@pytest.mark.parametrize("tries, said", [(1, "1 earlier try did not load"), (2, "2 earlier tries did not load")])
+def test_the_wait_says_how_many_tries_failed_and_where_to_read_why(serve, monkeypatch, tmp_path, tries, said):
+    # The app, Kafka Doctor and the voice test show these words; this process writes its errors to qwen.log.
+    record = tmp_path / "restarts.txt"
+    record.write_text(f"{tries} {time.time():.0f}\n")
+    monkeypatch.setattr(httpd, "FIRST_RETRY_WAIT_S", 30.0)
+    _, service = serve(StubBackend(speed=50.0), restarts_file=record)
+    service.start_loading()
+    error = service.health()["error"]
+    assert error.startswith(said) and "see qwen.log" in error
+
+
 def test_a_load_that_failed_before_the_service_also_ends_it(serve, monkeypatch):
     class Failing(StubBackend):
         def load(self):
@@ -596,3 +667,87 @@ def test_phrase_cache_persists_to_disk_and_respects_fingerprint(tmp_path):
     # Different model/ref fingerprint misses cleanly (never serves stale voice audio).
     c3 = PhraseCache(max_bytes=1024 * 1024, disk_dir=cache_dir, fingerprint="modelB|ref2")
     assert c3.get(("good game everyone", 0)) is None
+
+
+ROUTES = (("GET", "/health", None), ("GET", "/voice-settings", None), ("GET", "/nothing", None),
+          ("POST", "/voice-settings", {"seed": 7}), ("POST", "/unload", {}), ("POST", "/speak", {"text": "Hello."}))
+
+
+def ask_with_key(port, method, path, body=None, key=None):
+    headers = {} if key is None else {httpd.KEY_HEADER: key}
+    data = None if body is None else json.dumps(body)
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request(method, path, body=data, headers=headers)
+        reply = conn.getresponse()
+        return reply.status, reply.read()
+    finally:
+        conn.close()
+
+
+def test_a_worker_with_a_key_answers_only_its_supervisor(tmp_path):
+    """Pipe mode (Transport pipe): any account on the PC can reach the worker's port, so the Rust supervisor gives it a
+    key. Without the key nothing is answered, said, changed or unloaded."""
+    backend = StubBackend(speed=50)
+    service = Service(backend, LexiconFile(None), state_dir=tmp_path, seed=1234)
+    server = make_server(service, "127.0.0.1", 0, key="k" * 32)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    port = server.server_address[1]
+    service.start_loading()
+    wait_ready(backend)
+    try:
+        for key in (None, "", "k" * 31, "k" * 33, "\u00e9" * 32):
+            for method, path, body in ROUTES:
+                status, answer = ask_with_key(port, method, path, body, key)
+                assert status == 403, (key, method, path)
+                assert b"health" not in answer and b"seed" not in answer
+        assert service.seed == 1234 and backend.state == "ready" and service.lines == 0
+        got = [ask_with_key(port, method, path, body, "k" * 32)[0] for method, path, body in ROUTES[:4]]
+        assert got == [200, 200, 404, 200] and service.seed == 7
+        status, answer = ask_with_key(port, "POST", "/speak", {"text": "Hello."}, "k" * 32)
+        assert status == 200 and answer.endswith(struct.pack("<I", 0)) and len(answer) > 1000
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_what_the_worker_starts_does_not_get_the_key(tmp_path, monkeypatch):
+    import kafka_server
+    seen = {}
+
+    def no_port(service, host, port, key=None):
+        seen.update(key=key, env=os.environ.get(httpd.WORKER_KEY_ENV))
+        raise OSError("not in this test")
+
+    monkeypatch.setenv(httpd.WORKER_KEY_ENV, "secret-of-this-start")
+    monkeypatch.setattr(httpd, "make_server", no_port)
+    assert kafka_server.main(["--worker", "--stub", "--log", str(tmp_path / "qwen.log")]) == 2
+    assert seen == {"key": "secret-of-this-start", "env": None}
+
+
+def test_the_key_comes_from_the_environment_and_is_not_logged(tmp_path):
+    """kafka_server.py --worker as the Rust supervisor starts it: the key is in its environment (no other account can
+    read that), not on its command line."""
+    script = Path(httpd.__file__).resolve().parent.parent / "kafka_server.py"
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    env = dict(os.environ, KAFKA_TTS_WORKER_KEY="secret-of-this-start", LOCALAPPDATA=str(tmp_path))
+    proc = subprocess.Popen([sys.executable, str(script), "--worker", "--stub", "--port", str(port),
+                             "--log", str(tmp_path / "qwen.log")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        until = time.monotonic() + 20
+        while True:
+            try:
+                assert ask_with_key(port, "GET", "/health")[0] == 403
+                break
+            except OSError:
+                assert time.monotonic() < until and proc.poll() is None, "the worker did not listen"
+                time.sleep(0.1)
+        assert ask_with_key(port, "GET", "/health", key="secret-of-this-start")[0] == 200
+    finally:
+        proc.kill()
+        proc.wait()
+    assert "secret-of-this-start" not in (tmp_path / "qwen.log").read_text(encoding="utf-8")

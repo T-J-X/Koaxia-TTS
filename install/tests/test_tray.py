@@ -64,18 +64,18 @@ def test_louie_status_messages_and_eta():
     assert tray.eta_minutes_text({"loading_s": 60, "last_load_s": 240}) == "about 3 minutes"
 
     down = tray.louie_status_message(None)
-    assert down.startswith("Hi Louie, the TTS server is not running yet.")
+    assert down.startswith("Hi there, the TTS server is not running yet.")
     loading = tray.louie_status_message({"state": "loading", "loading_s": 60, "last_load_s": 240})
-    assert loading == "Hi Louie, take your time, relax, and the TTS server will be on in about 3 minutes."
+    assert loading == "Hi there, take your time, relax, and the TTS server will be on in about 3 minutes."
     retrying = tray.louie_status_message({"state": "error", "error": "stopped; starting it again in 90 s"})
-    assert "Hi Louie, take your time, relax" in retrying and "about 2 minutes" in retrying
+    assert "Hi there, take your time, relax" in retrying and "about 2 minutes" in retrying
     backoff = tray.louie_status_message({"state": "error", "error": "2 earlier tries; trying again at 21:15"})
-    assert "Hi Louie, the TTS server is not running yet" in backoff and "21:15" in backoff
+    assert "Hi there, the TTS server is not running yet" in backoff and "21:15" in backoff
     ready = tray.louie_status_message({"state": "ready"})
-    assert "Hi Louie, I've been waiting for you." in ready and "real Kafka using a bridge and not Piper" in ready
+    assert "Hi there, I've been waiting for you." in ready and "real Kafka using a bridge and not Piper" in ready
     custom = tray.louie_status_message({"state": "ready"}, name="Alex")
     assert custom.startswith("Hi Alex, I've been waiting for you.") and "World of Warcraft" in custom
-    assert tray.read_player_name() == "Louie" or isinstance(tray.read_player_name(), str)
+    assert isinstance(tray.read_player_name(), str)
 
 
 def test_tutorial_guide_is_present():
@@ -87,14 +87,15 @@ def test_tutorial_guide_is_present():
         assert (assets / name).is_file(), f"missing asset {name}"
     assert (guide.parent / "helper-ui.ps1").is_file()
     html = guide.read_text(encoding="utf-8")
-    assert "TRUE KAFKA TTS" in html
+    assert "KOAXIA TTS" in html and "TRUE KAFKA TTS" not in html  # the app's new name (owner, 2026-12-15)
+    assert "Koaxia TTS is the new name of <strong>True Kafka TTS</strong>" in html
     assert "TJX" in html
     assert "https://github.com/T-J-X/True-Kafka-TTS" in html
     assert "Spoken Players Kafka" in html
     assert "/sp" in html
     assert "kafka_sapi.dll" in html
-    assert "Hi Louie, take your time, relax" in html
-    assert tray.PROJECT_NAME == "True Kafka TTS"
+    assert "Hi there, take your time, relax" in html
+    assert tray.PROJECT_NAME == "Koaxia TTS"
     assert tray.PROJECT_AUTHOR == "TJX"
     assert tray.PROJECT_GITHUB == "https://github.com/T-J-X/True-Kafka-TTS"
     # Verify custom avatar tray icon & animated TJX glitch logo frames when Pillow is installed
