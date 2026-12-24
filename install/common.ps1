@@ -1104,7 +1104,7 @@ function Register-StudioTrayTask([string]$Task = 'KafkaTTS Tray', [string]$Exe, 
 }
 
 # ---- Versions and updates -----------------------------------------------------------------------
-# A kit is tagged kit-v0.12.0 on GitHub and reads "Alpha 0.12.0" (every 0.x.y is an Alpha). The first
+# A kit is tagged kit-v0.12.0 on GitHub and reads "Alpha 0.12.0"; kit-v0.100.0 reads "Beta 0.1.0". The first
 # kits were kit-v1 .. kit-v11: they count as 0.1.0 .. 0.11.0. get-kafka.ps1 and kafka_tray.py read
 # versions the same way (get-kafka.ps1 is fetched on its own, so it keeps its own copy).
 

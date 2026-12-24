@@ -258,14 +258,14 @@ try {
     try {
         if ($env:KAFKA_KIT_VERSION) {
             $want = $env:KAFKA_KIT_VERSION.Trim() -replace '^kit-', ''
-            if ($want -match '^\d') { $want = "v$want" }   # 0.12.0 is the release kit-v0.12.0
+            if ($want -match '^\d') { $want = "v$want" }   # 0.12.0 is the release kit-v0.12.0 (and Beta 0.1.0's number is 0.100.0)
             $release = Invoke-RestMethod -Uri "$Api/repos/$Repo/releases/tags/kit-$want" -Headers $headers -TimeoutSec 30
         } else {
             $all = @(Invoke-RestMethod -Uri "$Api/repos/$Repo/releases?per_page=50" -Headers $headers -TimeoutSec 30)
             $release = $all | ForEach-Object { $_ } | Where-Object {
                 $ra = @($_.assets)
                 $ready = (@($ra | Where-Object { $_.name -eq 'kit.json' -or $_.name -eq 'SHA256SUMS.txt' }).Count -gt 0)
-                # Every 0.x is an Alpha (docs/VERSIONING.md), also where GitHub does not call it a pre-release (kit-v1 to kit-v8)
+                # Every 0.x is an Alpha or a Beta (docs/VERSIONING.md), also where GitHub does not call it a pre-release (kit-v1 to kit-v8)
                 $stable = (-not $_.prerelease) -and ((Get-KitVersion "$($_.tag_name)").Major -ge 1)
                 (-not $_.draft) -and $ready -and ($_.tag_name -like 'kit-*') -and (($Channel -eq 'alpha') -or $stable)
             } | Sort-Object @{ Expression = { Get-KitVersion "$($_.tag_name)" }; Descending = $true },

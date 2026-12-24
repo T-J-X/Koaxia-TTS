@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -207,3 +208,17 @@ def test_rust_vectors_match_these_tables():
     for row in data["updates"]:
         assert row["want"] == tray.find_ready_release(row["releases"], row["installed"], channel=row["channel"])
     assert [(row["kit_version"], row["note"], row["want"]) for row in data["installed"]] == INSTALL_CASES
+
+
+def test_the_apps_page_names_a_ready_update_alike():
+    # The page has only the tag of an update that is ready; update.js names it, an Alpha by its number alone.
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("no node on PATH")
+    text = (HERE.parents[1] / "app" / "ui" / "js" / "update.js").read_text(encoding="utf-8")
+    rule = re.search(r"^const versionOf = .*?;$", text, re.M | re.S).group(0)
+    tags = [t for t in TABLE if re.fullmatch(r"kit-v\d+\.\d+\.\d+", t)]   # what the release workflow makes
+    code = f"{rule}\nconsole.log(JSON.stringify({json.dumps(tags)}.map(versionOf)))"
+    said = json.loads(subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=60, check=True).stdout)
+    assert said == [TABLE[t][1].removeprefix("Alpha ") for t in tags]
+    assert "Beta 0.1.0" in said
