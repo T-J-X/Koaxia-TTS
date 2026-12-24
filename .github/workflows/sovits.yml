@@ -326,7 +326,7 @@ jobs:
         run: ./bridge/tests/sapi_sovits.ps1 -Dll bridge/dist/kafka_sapi.dll -Exe "$env:RUNNER_TEMP\app with SoVITS\Koaxia TTS.exe" -Voice "$env:RUNNER_TEMP\sovits\sovits-onnx"
       - name: The small update over the published kit by the line players paste, the voice worker of that install, and a voice of the player's own from there to the uninstall
         shell: powershell
-        run: ./install/tests/switches_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Runtime "$env:RUNNER_TEMP\runtime" -VoiceFolder "$env:RUNNER_TEMP\sovits\sovits-onnx"
+        run: ./install/tests/switches_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Runtime "$env:RUNNER_TEMP\runtime" -VoiceFolder "$env:RUNNER_TEMP\sovits\sovits-onnx" -ByWindow
       # Last, as it takes the runtime off this runner
       - name: A PC without Microsoft's C++ runtime, before and after the kit's own vc_redist
         shell: powershell
