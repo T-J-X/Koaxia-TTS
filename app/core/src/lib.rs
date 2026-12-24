@@ -12,6 +12,7 @@ pub mod paths;
 pub mod rest;
 pub mod server;
 pub mod server_api;
+pub mod setup;
 pub mod speech;
 pub mod supervise;
 pub mod sysstats;

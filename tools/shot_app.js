@@ -1563,7 +1563,12 @@ async function main() {
   console.log(`\n${saved.length} screenshots, no console or page errors.`);
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+// (tools/shot_installer.js serves its page the same way)
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+} else {
+  module.exports = { ORIGIN, WIDTH, HEIGHT, TYPES, assetPatterns, contentPolicy, fileFor };
+}

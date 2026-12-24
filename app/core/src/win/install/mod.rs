@@ -12,6 +12,7 @@ pub mod sign;
 pub mod step;
 pub mod steps;
 pub mod sys;
+pub mod watched;
 
 /// Static imports and later loads come from `System32` only: the installer may run from a folder the player can
 /// write (`%LOCALAPPDATA%\KafkaKit`, the deferred item of PR #57), where a planted DLL must never load into the
@@ -46,6 +47,8 @@ pub fn main(args: &[String]) -> Option<i32> {
         Ok(None) => return None,
         // The updater has no window, and the app waits for it to end
         Err(_) if first == options::UPDATE_ARG => options::EXIT_FAILED,
+        // (the window says that it stopped)
+        Err(_) if args.iter().any(|a| a == crate::setup::choices::WINDOW_ARG) => options::EXIT_FAILED,
         Err(why) => {
             console::open("Koaxia TTS by TJX");
             console::say(console::Tone::Red, &format!("  {why}"));

@@ -26,6 +26,7 @@ export const SCENES = {
   studio_wow: 'assets/kafka_hero_lace_finger.jpg',
   studio_health: 'assets/kafka_hero_lace_exam.jpg',
   studio_models: 'assets/kafka_hero_lace_runway.jpg',
+  install: 'assets/kafka_hero_lace_walk.jpg',   // (the installer's window, js/installer.js)
 };
 
 let stage = null;   // the stage element

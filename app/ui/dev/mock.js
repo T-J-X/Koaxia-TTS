@@ -9,6 +9,8 @@
 //   'instant' spoken at once
 //   'hold'    she keeps speaking until Stop (for a screenshot while she speaks)
 
+import { setupAnswers } from './mock_setup.js';
+
 const params = new URLSearchParams(location.search);
 export const STATES = ['ready', 'loading', 'piper', 'offline'];
 export const state = STATES.includes(params.get('state')) ? params.get('state') : 'ready';
@@ -220,6 +222,7 @@ function cleanName(raw) {
 }
 
 const ANSWERS = {
+  ...setupAnswers,   // the installer's window (installer.html)
   app_info: () => APP_INFO,
   async health({ who }) {
     const data = await healthData;

@@ -158,6 +158,7 @@ pub fn warn(text: &str) {
 
 /// A step header (`Write-GlitchStep`).
 pub fn step(index: usize, total: usize, title: &str) {
+    super::watched::step(index);
     say(Tone::Magenta, "");
     say(Tone::Magenta, &format!("  [{index}/{total}] {title}"));
     say(Tone::Magenta, &format!("  {}", "-".repeat(72)));
