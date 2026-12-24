@@ -2,19 +2,24 @@
 .SYNOPSIS
   All three Rust switches on, as a player has them who sets ServerEngine = rust, Transport = pipe and InstallerEngine =
   rust under HKCU\SOFTWARE\KafkaTTS. The kit players have now (a published one, by its own install.ps1) is updated to
-  this kit, and that to a later one from the app's own button. After each the app opens, and a line goes from another
-  program through the bridge DLL the kit ships, over this user's named pipe, to the server in the exe. Quit leaves nothing
-  running, and the uninstall nothing behind. Windows PowerShell 5.1, administrator rights, a CI runner only (it installs
-  into the real Program Files, and refuses to run where the kit is installed).
+  this kit by the line players paste (get-kafka.ps1), and that to a later one from the app's own button. After each the
+  app opens, and a line goes from another program through the bridge DLL the kit ships, over this user's named pipe, to
+  the server in the exe. Quit leaves nothing running, and the uninstall nothing behind. Windows PowerShell 5.1,
+  administrator rights, a CI runner only (it installs into the real Program Files, and refuses to run where the kit is
+  installed).
 
 .DESCRIPTION
   Real: the published kit's files and installer, this kit's server, scripts and bridge DLL, the registry values, the
   tasks, the port and the pipe players use, the app's window and its page, SAPI, signing.
   Stand-ins (kit_stand_in.ps1): the voice model (the server's own stub, a test tone), PyTorch, the graphics card, and
-  GitHub for the update from the app (tools/tests/mock_release.py). -StepExe is this kit's exe: the test build, so that
+  GitHub for both updates (tools/tests/mock_release.py). -StepExe is this kit's exe: the test build, so that
   it can be told of these and its page can be reached. Exits 1 on any failure.
   -Runtime (the folder of "tools/kit.py runtime") gives this kit the real ONNX Runtime and DirectML, which the published one
-  may not have: both updates bring them. With -VoiceFolder (an exported voice folder) the voice worker then speaks from the install.
+  may not have: both updates bring them. With -VoiceFolder (an exported voice folder) that folder is a voice of the player's
+  own, in "Koaxia voices" in their user folder before the first update. After it the voice worker starts from the install,
+  the voice is picked on the Models tab and the server speaks with it, and it stays the voice from there on: through the
+  app's update, Quit and the uninstall, which all meet a voice that holds ONNX Runtime open, and none of which changes the
+  folder. (Without -VoiceFolder the app's update finds ONNX Runtime taken out of the install, and brings it again.)
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File install\tests\switches_checks.ps1 -StepExe app\target\release\true_kafka_tts.exe -BridgeDll bridge\dist\kafka_sapi.dll
@@ -29,7 +34,8 @@ param(
     [string]$Runtime = '',
     [string]$VoiceFolder = '',
     [int]$GitHubPort = 41915,
-    [int]$PagePort = 41916
+    [int]$PagePort = 41916,
+    [int]$LinePort = 41917
 )
 $ErrorActionPreference = 'Stop'
 if ($env:CI -ne 'true') { throw 'this test installs into the real Program Files: run it on a CI runner' }
@@ -72,6 +78,10 @@ $hooks = @{
     'KAFKA_APP_TEST_BROWSER_ARGS' = "--remote-debugging-port=$PagePort"
 }
 $mock = $null
+$line = $null
+# A voice of the player's own (-VoiceFolder): its folder, what is in it, and whether "Koaxia voices" is this run's
+$voices = Join-Path $env:USERPROFILE 'Koaxia voices'
+$ownVoice = ''; $ownVoiceFiles = ''; $ownVoiceId = ''; $madeVoices = $false
 
 # ---- Helpers --------------------------------------------------------------------------------------------------------
 . (Join-Path $PSScriptRoot 'kit_stand_in.ps1')
@@ -129,6 +139,34 @@ function Test-Runtime([string]$When) {
         $to = Join-Path $home1 $_.Name
         -not (Test-Path -LiteralPath $to) -or (Get-FileHash -LiteralPath $to).Hash -ne (Get-FileHash -LiteralPath $_.FullName).Hash } | ForEach-Object { $_.Name })
     Check "${When}: ONNX Runtime, DirectML and their licences are beside the app" ($wrong.Count -eq 0) ($wrong -join ', ')
+}
+# The player's own voice is theirs: no update and no uninstall changes a file of it
+function Get-OwnVoiceFiles {
+    return (@(Get-ChildItem -LiteralPath $ownVoice -Recurse -File -ErrorAction SilentlyContinue | Sort-Object FullName | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }) -join '; ')
+}
+function Test-OwnVoice([string]$When) {
+    if (-not $ownVoice) { return }
+    $now = Get-OwnVoiceFiles
+    Check "${When}: the voice in `"Koaxia voices`" is as it was" ($ownVoiceFiles -and $now -eq $ownVoiceFiles) $now
+}
+# A runner has no graphics card, so nothing there loads DirectML.dll: of that file these checks show the content beside the
+# app (Test-Runtime), not its use
+function Write-DirectMLNote($Loaded) {
+    if (-not @($Loaded | Where-Object { (Split-Path "$_" -Leaf) -ieq 'DirectML.dll' }).Count) { Write-Host '  (no graphics card here: nothing loaded DirectML.dll, so only its content beside the app is shown)' }
+}
+# Once it is picked ($ownVoiceId), the server speaks with it after every start: what speaks is the installed exe, with ONNX
+# Runtime from beside it and no other
+function Test-OwnVoiceSpeaks([string]$When) {
+    if (-not $ownVoiceId) { return }
+    $with = Wait-Until { $h = Get-Health; $h -and "$($h.state)" -eq 'ready' -and "$($h.model_id)" -eq $ownVoiceId -and "$($h.backend)" -match '^sovits-v2pro \((CPU|DirectML)\)$' } 300
+    $h = Get-Health
+    Check "${When}: the server is ready with the player's own voice" $with ($h | ConvertTo-Json -Compress -Depth 4)
+    $speaks = if ($h -and $h.worker.pid) { Get-Process -Id ([int]$h.worker.pid) -ErrorAction SilentlyContinue }
+    $its = @(if ($speaks) { $speaks.Modules | Where-Object { $_.ModuleName -match '^(onnxruntime|DirectML)' } | ForEach-Object { $_.FileName } })
+    Check "${When}: what speaks is the installed exe, with ONNX Runtime from beside it" ($speaks -and "$($speaks.Path)" -ieq $appExe -and
+        @($its | Where-Object { (Split-Path $_ -Leaf) -ieq 'onnxruntime.dll' }).Count -eq 1 -and @($its | Where-Object { (Split-Path $_) -ine $home1 }).Count -eq 0) "$($speaks.Path): $($its -join ', ')"
+    if ($h) { Write-Host "  $($h.backend): $($h.worker.status)" }
+    Write-DirectMLNote $its
 }
 # The app, its server and the pipe, all of them this install's, and none older than $Since
 function Test-Running([string]$When, [datetime]$Since) {
@@ -254,25 +292,74 @@ try {
     Stop-KafkaServer
     Start-ScheduledTask -TaskName $TrayTaskName
     Check "$Published opened again runs the server in its exe, with the pipe" (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-Server).Count -eq 1 -and (Test-Ready) -and @(Get-Pipes).Count -eq 1 } 120) (Format-Processes (Get-Ours))
-    # As that kit's own updater starts the next kit's installer
+    if ($VoiceFolder) {
+        # A voice of the player's own, where the starter pack leaves one: there before the update, as on their PC
+        $madeVoices = -not (Test-Path -LiteralPath $voices)
+        $ownVoice = Join-Path $voices 'A voice of the runner'
+        if (Test-Path -LiteralPath $ownVoice) { $ownVoice = ''; throw "$voices has 'A voice of the runner' already" }
+        New-Item -ItemType Directory -Force -Path $voices | Out-Null
+        Copy-Item -LiteralPath $VoiceFolder -Destination $ownVoice -Recurse
+        $ownVoiceFiles = Get-OwnVoiceFiles
+        Check 'setup: a voice folder in "Koaxia voices"' (Test-Path -LiteralPath (Join-Path $ownVoice 'voice.json')) $ownVoiceFiles
+    }
+    # The next kit as a release has it: the small update with its checksum, and the whole kit in parts with kit.json (this
+    # PC needs none of that, so here it is next to nothing)
+    $lineReleases = Join-Path $root 'line'
+    $out = Join-Path $lineReleases 'kit-v0.99.0'
+    New-Item -ItemType Directory -Force -Path $out | Out-Null
+    $whole = Join-Path $root 'whole\KafkaTTS_v0.99.0'
+    Write-Stub (Join-Path $whole 'kit-version.txt') "kit-v0.99.0 (update test)`n"
+    Compress-Kit $whole "$whole.zip"
+    [void](Invoke-Native { & $Python (Join-Path $repo 'tools\kit.py') split "$whole.zip" --out $out --part-bytes 12000000 --version 'v0.99.0' })
+    if ($LASTEXITCODE -ne 0) { throw 'kit.py split failed' }
+    New-FastArchive 'v0.99.0' (Join-Path $root 'next') $out -RealServer
     $kit = Join-Path $root 'next\KafkaTTS_update'
-    New-Code $kit 'v0.99.0' -RealServer
     # (what a kit brings is told by content: these are its clips and, installed already, its voice model)
     $hooks['KAFKA_APP_TEST_KIT_CONTENT'] = "$(Get-KitContent $kit);$(Get-KitContent $home1)"
     $env:KAFKA_APP_TEST_KIT_CONTENT = $hooks['KAFKA_APP_TEST_KIT_CONTENT']
     [Environment]::SetEnvironmentVariable('KAFKA_APP_TEST_KIT_CONTENT', $env:KAFKA_APP_TEST_KIT_CONTENT, 'User')
+    # The line players paste, as main will have it with this kit: it finds that release on a stand-in for GitHub, takes the
+    # small update and, as InstallerEngine says in HKCU, has the kit's own exe install it. Nothing here names the installer.
+    $asked = Join-Path $root 'line-requests.log'
+    $line = Start-Process -FilePath $Python -ArgumentList "`"$(Join-Path $repo 'tools\tests\mock_release.py')`"", "`"$lineReleases`"", "$LinePort", "`"$asked`"" -PassThru -WindowStyle Hidden
+    $api = "http://127.0.0.1:$LinePort"
+    if (-not (Wait-Until { try { [void](Invoke-RestMethod "$api/repos/T-J-X/True-Kafka-TTS/releases" -TimeoutSec 2); $true } catch { $false } } 30)) { throw 'the stand-in for GitHub did not start' }
+    $kitRoot = Join-Path $root 'kit of the line'   # (a space, as a user's folder may have one)
+    $lineEnv = @{ 'KAFKA_KIT_TEST' = '1'; 'KAFKA_KIT_API' = $api; 'KAFKA_KIT_DIR' = $kitRoot; 'KAFKA_KIT_NONINTERACTIVE' = '1' }
+    $lineOut = Join-Path $root 'line.out'
+    $installers = New-Object Collections.Generic.List[string]
     $since = Get-Date
-    $r = Invoke-Exe (Join-Path $kit "app\$exeName") @('--install', '--kit', $kit, '--fast-update', '--yes')
+    $ended = $false
+    foreach ($n in $lineEnv.Keys) { Set-Item "Env:$n" $lineEnv[$n] }
+    try {
+        $run = Start-Process -FilePath 'powershell.exe' -PassThru -NoNewWindow -RedirectStandardOutput $lineOut -RedirectStandardError "$lineOut.err" `
+            -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $repo 'get-kafka.ps1')`""
+        $null = $run.Handle
+        $ended = Wait-Until { foreach ($i in @(Get-Exe '--install --kit')) { if (-not $installers.Contains("$($i.CommandLine)")) { $installers.Add("$($i.CommandLine)") } }
+                              $run.HasExited } 900
+        if (-not $ended) { Stop-Process -Id $run.Id -Force -ErrorAction SilentlyContinue }
+    } finally {
+        foreach ($n in $lineEnv.Keys) { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
+        try { Stop-Process -Id $line.Id -Force -ErrorAction Stop } catch { }
+    }
+    $said = (@(Get-Content -LiteralPath $lineOut, "$lineOut.err" -ErrorAction SilentlyContinue) -join "`n") -replace "$([char]27)\[[0-9;]*m", ''
+    Write-Host (($said -split "`n" | ForEach-Object { "  | $_" }) -join "`n")
     Show-Log
-    Check 'the update ends well' ($r.Code -eq 0 -and "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt'))" -like 'kit-v0.99.0*') "exit $($r.Code)"
+    Check 'the update by the line ends well' ($ended -and $run.ExitCode -eq 0 -and "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt'))" -like 'kit-v0.99.0*') "ended: $ended, exit $($run.ExitCode)"
+    $got = @(Get-Content -LiteralPath $asked -ErrorAction SilentlyContinue)
+    Check 'the line took the small update, and no part of the whole kit' (@($got | Where-Object { $_ -match '/KafkaTTS_update\.zip ' }).Count -ge 1 -and @($got | Where-Object { $_ -match '\.zip\.\d{3} ' }).Count -eq 0) ($got -join '; ')
+    $byExe = '--install --kit "?' + [regex]::Escape((Join-Path $kitRoot 'kit\KafkaTTS_update')) + '"? --fast-update --yes'
+    Check 'and had the kit''s own exe install it, as InstallerEngine says' (@($installers | Where-Object { $_ -match $byExe }).Count -ge 1) ($installers -join '; ')
     Test-Running 'after the update' $since
     Test-Runtime 'after the update'
+    Test-OwnVoice 'after the update'
     if ($VoiceFolder) {
         $r = Invoke-VoiceWorker $appExe $VoiceFolder (Join-Path $root 'worker')
         Check 'the voice worker of the updated install is ready' ($r.State -eq 'ready') "$($r.State): $($r.Said)"
         $ours = @($r.Loaded | Where-Object { (Split-Path $_ -Leaf) -match '^(onnxruntime|DirectML)' })
         Check 'with ONNX Runtime from beside it' (@($ours | Where-Object { (Split-Path $_ -Leaf) -eq 'onnxruntime.dll' }).Count -eq 1 -and @($ours | Where-Object { (Split-Path $_) -ine $home1 }).Count -eq 0) ($ours -join ', ')
         Write-Host "  $($r.Backend): $(@($r.Loaded | Where-Object { $_ -match 'onnxruntime|DirectML|msvcp140|vcruntime140' }) -join ', ')"
+        Write-DirectMLNote $r.Loaded
     }
     # Signing adds to the end of a file and changes only its header
     $bytes = [IO.File]::ReadAllBytes($BridgeDll); $now = [IO.File]::ReadAllBytes((Join-Path $home1 'kafka_sapi.dll'))
@@ -284,6 +371,21 @@ try {
     Test-Line 'after the update'
     $r = Invoke-Script 'simulate-wow.ps1' @('-NoPlay', '-Quick')
     Check 'everything WoW and the addon do with the voice works over the pipe' ($r.Code -eq 0) "exit $($r.Code) $($r.Said)"
+    if ($ownVoice) {
+        # The player's own voice: picked on the Models tab as they pick it, and from then on the server speaks with it
+        Write-Host '==== A voice of the player''s own, after that update'
+        Open-App
+        $panel = Invoke-App 'models_panel'
+        $card = if ("$panel" -like '{*') { @(($panel | ConvertFrom-Json).cards | Where-Object { "$($_.name)" -eq (Split-Path $ownVoice -Leaf) })[0] }
+        Check 'the Models tab has a card for the voice in "Koaxia voices", to press' ($card -and $card.enabled -and -not $card.locked) "$panel"
+        if (-not $card) { throw 'no card for the voice: nothing to go on with' }
+        $said = Invoke-App 'model_use' "{ id: '$($card.id)' }"
+        Check 'and pressing it picks the voice' ("$said" -match '"ok":true') "$said"
+        $ownVoiceId = "$($card.id)"
+        Test-OwnVoiceSpeaks 'after the update'
+        Test-Line 'with a voice of the player''s own'
+        $ownVoiceFiles = Get-OwnVoiceFiles   # (as it is once it has spoken)
+    }
 
     # ---- 3. The next update, from the app's own button --------------------------------------------------------------
     Write-Host '==== 3. Download update in the app'
@@ -294,7 +396,12 @@ try {
     Write-Stub (Join-Path $out 'kit.json') '{}'   # the last file a release gets: it is ready
     $first = @(Get-App)[0].ProcessId
     Open-App
-    if ($Runtime) { foreach ($f in Get-ChildItem -LiteralPath $Runtime -File) { Remove-Item -LiteralPath (Join-Path $home1 $f.Name) -Force -ErrorAction SilentlyContinue } }   # this update brings them again
+    if ($Runtime -and -not $ownVoiceId) {   # this update brings them again
+        foreach ($f in Get-ChildItem -LiteralPath $Runtime -File) { Remove-Item -LiteralPath (Join-Path $home1 $f.Name) -Force -ErrorAction SilentlyContinue }
+        Check 'setup: ONNX Runtime, DirectML and their licences are taken out of the install' (@(Get-ChildItem -LiteralPath $Runtime -File | Where-Object { Test-Path -LiteralPath (Join-Path $home1 $_.Name) }).Count -eq 0)
+    }
+    # (with a voice of the player's own they stay: that voice speaks, and holds them open while this update runs)
+    $spoke = if ($ownVoiceId) { [int](Get-Health).worker.pid } else { 0 }
     $since = Get-Date
     $said = Invoke-App 'download_update'
     Check 'the button starts the exe''s own update, with no window of its own' ("$said" -match '"window":false') "$said"
@@ -319,6 +426,9 @@ try {
     Check 'the app that asked was closed, and one runs again' (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-App)[0].ProcessId -ne $first } 60) (Format-Processes (Get-App))
     Test-Running 'after the app''s update' $since
     Test-Runtime 'after the app''s update'
+    Test-OwnVoice 'after the app''s update'
+    Test-OwnVoiceSpeaks 'after the app''s update'
+    if ($ownVoiceId) { Check 'after the app''s update: what spoke before it was ended, and another speaks' ($spoke -and [int](Get-Health).worker.pid -ne $spoke -and @(Get-Exe '--voice-worker' | Where-Object { $_.ProcessId -eq $spoke }).Count -eq 0) "$spoke, now $((Get-Health).worker.pid)" }
     Test-Line 'after the app''s update'
 
     # ---- 4. Quit ----------------------------------------------------------------------------------------------------
@@ -333,6 +443,7 @@ try {
     $since = Get-Date
     Start-Process -FilePath $appExe
     Test-Running 'opened again after Quit' $since
+    Test-OwnVoiceSpeaks 'opened again after Quit'
     Test-Line 'opened again after Quit'
 
     # ---- 5. The uninstall, with everything running --------------------------------------------------------------------
@@ -349,18 +460,24 @@ try {
     $left += @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | Where-Object { $_.Subject -eq $CertSubject } | ForEach-Object { "certificate $($_.Thumbprint)" })
     if (@(Get-Pipes).Count) { $left += 'the pipe' }
     Check 'nothing is left: files, shortcuts, tasks, registry, voice, certificate, pipe' ($left.Count -eq 0) ($left -join ', ')
+    Test-OwnVoice 'after the uninstall'
 } catch {
     Write-Host "FAIL  stopped: $_" -ForegroundColor Red
     Write-Host $_.ScriptStackTrace
     $failed++
 } finally {
     if ($failed) { foreach ($f in 'app.log', 'server.log', 'bridge.log') { Show-Log (Join-Path $logs $f) } }
-    if ($mock) { try { Stop-Process -Id $mock.Id -Force -ErrorAction Stop } catch { } }
+    foreach ($p in $mock, $line) { if ($p) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { } } }
+    foreach ($n in 'KAFKA_KIT_TEST', 'KAFKA_KIT_API', 'KAFKA_KIT_DIR', 'KAFKA_KIT_NONINTERACTIVE') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
     foreach ($n in $hooks.Keys) { Remove-Item "Env:$n" -ErrorAction SilentlyContinue; [Environment]::SetEnvironmentVariable($n, $null, 'User') }
     foreach ($n in $saved.Keys) {
         if ($null -ne $saved[$n]) { Set-ItemProperty -LiteralPath $hkcu -Name $n -Value $saved[$n] } else { Remove-ItemProperty -LiteralPath $hkcu -Name $n -ErrorAction SilentlyContinue }
     }
     Remove-Leftovers
+    if ($ownVoice) {   # (the test's own: nothing of the kit runs any more that could hold it)
+        Remove-Folder $ownVoice
+        if ($madeVoices -and -not @(Get-ChildItem -LiteralPath $voices -Force -ErrorAction SilentlyContinue).Count) { Remove-Folder $voices }
+    }
 }
 if ($failed) { Write-Host "$failed check(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'all checks passed with the three switches on'
