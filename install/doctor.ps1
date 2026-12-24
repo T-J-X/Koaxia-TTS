@@ -155,7 +155,9 @@ if (-not $health) {
     if ($task) { Invoke-Quiet { & schtasks.exe /Run /TN $TaskName } | Out-Null }
     $until = (Get-Date).AddSeconds(30)
     while (-not (Get-Health) -and (Get-Date) -lt $until) { Start-Sleep -Seconds 2 }
-    if (-not (Get-Health) -and @(Get-KafkaServerProcesses).Count -eq 0) {
+    # A server that is still starting; what speaks for one may be left of a server that is gone
+    $starting = @(Get-KafkaServerProcesses | Where-Object { "$($_.CommandLine)" -match 'kafka_server\.py|\s--server(\s|$)' -and "$($_.CommandLine)" -notmatch '\s--worker(\s|$)' })
+    if (-not (Get-Health) -and $starting.Count -eq 0) {
         # The task did not start it: run it directly, keeping what it prints.
         Info 'the scheduled task did not start it: starting it directly'
         if ($task -and (Test-Path -LiteralPath $venvPython)) {

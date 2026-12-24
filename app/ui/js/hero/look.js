@@ -14,6 +14,7 @@ export const SCENE_LIGHT = {
   studio_wow: { scrim: [741, 957], key: [1, -0.6], shift: 0 },
   studio_health: { scrim: [1003, 1261], key: [1, -0.4], shift: 90 },
   studio_models: { scrim: [1003, 1304], key: [0, -1], shift: 90 },
+  install: { scrim: [820, 1010], key: [-1, -0.6], shift: 0 },
 };
 const PLAIN_LIGHT = { scrim: [892, 1108], key: [-1, -1], shift: 0 };
 

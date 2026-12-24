@@ -393,7 +393,8 @@ The tab headings stay as 0.13.2 has them.
   - "Copy /sp" (secondary) sits by the heading.
 - **Health**
   - "Which voice is speaking": three cards, "Kafka (GPU)", "Piper (CPU)" and "Auto-wake", one height, with the active
-    one clear glass and the word "Active".
+    one clear glass and the word "Active". A SoVITS voice on the processor makes the first one "Kafka (CPU)", with why it
+    is not on the graphics card. That is no error: it stays blue and ready. While she is not loaded it is "Kafka" alone.
   - "Windows voice health": the six checks in two columns, with "All 6 checks passed".
   - The path a line takes, on one quiet line.
   - "TTS server engine": a segmented switch, Python (Stable) or Rust (Preview, faster start), with "Changing
@@ -406,6 +407,10 @@ The tab headings stay as 0.13.2 has them.
   - The model list: Qwen3-TTS 1.7B, Qwen3-TTS 0.6B and LuxTTS Turbo, each with a tag, VRAM, speed, and an
     action (Download with its size in the button, Use model or Remove). The active model's row is a clear glass tile with an even hairline
     rim and an "Active" label, with no side stripe.
+  - A voice the player trained (a folder in "Koaxia voices" in their user folder) is one more row, under the folder's
+    name, with the tag "Your voice", no numbers and no Remove. The rows then stand closer, so that four still fit. One
+    that this build cannot speak with says "Incomplete" and what to do. While the Python server runs, the line under the
+    heading says that such a voice needs the Rust one.
   - "Voice stability" (Steady, Balanced, Expressive) and "Unload when idle" (Never, 5, 10, 30 min), plus
     "Free VRAM now", with one shared line under them that says what a change just did, and otherwise what a change of the
     voice stability does (it names it, as it stands under both).
@@ -536,6 +541,9 @@ See `installer-setup.webp`, `installer-install.webp` and `installer-download.web
 
 ### Layout
 
+This is the PowerShell installer's and the download screen's layout. The window for the installer in the exe has a quieter
+one (below, "How the window looks").
+
 - One screen on the stage: the walk scene for setup and installing, the balcony for the download.
 - On the left, a glass card with dimension slices:
   - the 88 px logo pill, and "Voices for World of Warcraft · built by TJX";
@@ -564,11 +572,10 @@ See `installer-setup.webp`, `installer-install.webp` and `installer-download.web
 - The PowerShell installer (`install/installer-ui.ps1`, `install/download-ui.ps1`) has this look since 0.13.3, in WPF.
 - The installer never offers Mature art. The download screen uses the standard balcony.
 
-### Next: a window for the installer in the exe
+### The window for the installer in the exe
 
-`Koaxia TTS.exe --install` (R3, `docs/R3_INSTALLER.md`) works in a console window today: seven headings in capitals, grey
-lines, a typed Y or Q. It needs the screens above before `InstallerEngine` `rust` becomes the default. This is the
-design; it is not built. One build session, Rust and page together, with a security review.
+`Koaxia TTS.exe --install` (R3, `docs/R3_INSTALLER.md`) worked in a console window only: seven headings in capitals, grey
+lines, a typed Y or Q. This is the design of its window, and it is built that way (`docs/R3_INSTALLER.md`, "The window").
 
 **Two processes, so nothing on screen runs as administrator**
 - **The window** is the kit's own exe, not elevated: `--setup --kit <kit>`. It draws `installer.html` (the app's own
@@ -582,6 +589,18 @@ design; it is not built. One build session, Rust and page together, with a secur
   looks at it only before it changes anything.
 - The window only reads. Paths and lines from the file are shown as text and never opened or run, except the two
   buttons that open the log and the app, whose paths the window works out itself.
+
+**How the window looks** (owner, 2026-12-23: "make way more elegant")
+- **No card.** The words stand straight on the walk scene, over its own scrim, as on the app's Voice tab: one column of
+  500 px, 44 px from the window's edge. The scene shows whole beside it, and nothing lies over Kafka.
+- The logo pill is the app's, in the app's place. "Voices for World of Warcraft" is the one quiet line at the bottom, level
+  with BY TJX.
+- One title (Sora, 36 px), one line under it, then room. From the permission prompt to Done the title stands at one height,
+  so nothing jumps as the install goes on.
+- **Setup:** what this PC has in one quiet line; then one pane with three rows (your name, the folder with its free space,
+  Start with Windows as a switch); then Install, 56 px.
+- **Installing:** what it does and how far it is stand over a slim liquid bar, never on it; the seven markers are small dots
+  under it, and only the current one is lit.
 
 **When it shows**
 - **An update from the app.** The app downloads the kit in its update card, starts the window from the kit, and closes
@@ -598,7 +617,7 @@ design; it is not built. One build session, Rust and page together, with a secur
   window offers fixed drives that have the room and adds `\Koaxia TTS` to what is picked.
   - It is passed as `--install-dir`. The installer trusts nothing about it: it runs its own folder checks again (a local
     fixed drive, not a drive's root, nobody else can write there, room enough) and says no in words the window shows.
-- **Your name**, empty with the placeholder "Your name": the greeting's name, `--player-name`. Left empty, Kafka says
+- **Your name**, empty with the placeholder "Your name": the greeting's name, `--player-name`. Optional: left empty, Kafka says
   "Hi there".
 - **Start with Windows (in the tray)**, on: off passes `--no-task`.
 - The answers of an earlier install are filled in. An update from the app asks none of this.
@@ -632,7 +651,8 @@ seconds so it does not look stuck.
 - **Stopped.** The bar holds where it stopped, drained of colour. The title says what failed, one line says what to do, in
   the installer's own words. Try again, Show log, Close.
 - **Done with a warning.** Installed, but the voice was not ready in time or the PC needs a restart: one amber line each.
-- **Close while installing** asks first: "Koaxia TTS is still installing. It carries on if you close this window."
+- **Close while installing** asks first: "Koaxia TTS is still installing. It carries on if you close this window." It comes
+  back by itself when the install stopped, or left something to read.
 
 **Done** offers Open Koaxia TTS (primary) and Finish. After an update from the app it opens the app by itself.
 
@@ -730,7 +750,7 @@ These are for the owner. The Manager asks.
 3. **The exe and folder names after the rename.** Settled 2026-12-15 and shipped in 0.13.4: the exe, the Start menu
    and the install folder are Koaxia TTS; the registry keys, task names, AppUserModelID and SAPI voice keep their names.
 4. **How the installer gets the look.** Settled: WPF for the PowerShell installer (shipped in 0.13.3); a window of its own
-   for the installer in the exe (section 12, not built yet).
+   for the installer in the exe (section 12).
 5. **"Hide hero art when sharing my screen".** Windows has no reliable event for "the screen is being
    captured".
    - Recommended: a manual Streamer mode switch, plus automatic hiding while a known capture app runs (OBS,
@@ -750,7 +770,7 @@ rough, in session-days of build work, including reviews.
 
 **Status (2026-12-23).** D1 to D6 are built. A first pass went out in 0.13.3 (PR #92), the exe, folder and Start menu names in
 0.13.4 (PR #93), and the approved look in full with PR #95: the hero stage, the tabs, the frame, the update card, the Setup
-Guide and the app icon. Not built: the installer's own window (section 12), mature art packs, streamer mode and the engine
+Guide and the app icon. Not built: mature art packs, streamer mode and the engine
 switch, which wait for the owner (section 15). D7's numbers from a real graphics card come from the owner's live check.
 
 | Cluster | Scope | Depends on | Estimate |

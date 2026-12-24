@@ -106,7 +106,7 @@ def test_the_two_switches_mean_what_they_mean_everywhere():
     has that one serve its pipe. The table is the one the app's and the bridge's tests read (tests/switch_vectors.txt)."""
     path = Path(__file__).parent / "switch_vectors.txt"
     rows = [line for line in path.read_text(encoding="ascii").splitlines() if line.strip() and not line.strip().startswith("#")]
-    assert len(rows) >= 19
+    assert len(rows) >= 29
     for row in rows:
         cells = [None if cell.strip() == "-" else cell.strip().strip('"') for cell in row.split("|")]
         values = {("HKEY_CURRENT_USER", "ServerEngine"): cells[0], ("HKEY_LOCAL_MACHINE", "ServerEngine"): cells[1],
@@ -250,12 +250,24 @@ def test_in_place_of_a_server_with_a_pipe_the_last_line_is_not_told(tmp_path, mo
         raise OSError("not in this test")
 
     monkeypatch.setattr(kafka_server, "hand_over_to_rust", lambda *args: None)  # whatever this PC's switches say
-    monkeypatch.setattr(kafka_server, "pipe_wanted", lambda: pipe)
+    monkeypatch.setattr(kafka_server, "in_place_of_a_pipe", lambda: pipe)
     monkeypatch.setattr("kafkatts.supervisor.make_supervisor_server", no_port)
     voice = tmp_path / "voice.onnx"
     voice.write_bytes(b"")
     assert kafka_server.main(["--stub", "--piper", str(voice), "--log", str(tmp_path / "server.log")]) == 2
     assert (seen["last_line"] is None) == pipe and seen["lines_by_voice"] == {"qwen": 0, "piper": 0}
+
+
+def test_only_windows_has_the_pipe_that_keeps_the_last_line():
+    """The Rust supervisor and its pipe are the default. Where no pipe can be (a developer's PC, these tests), the
+    Rust one serves the port alone and tells the last line, so this one does too."""
+    nothing_saved = lambda hive, name: None
+    saved = lambda **values: lambda hive, name: values.get(name) if hive == "HKEY_CURRENT_USER" else None
+    assert kafka_server.in_place_of_a_pipe(nothing_saved, platform="win32")
+    assert not kafka_server.in_place_of_a_pipe(nothing_saved, platform="linux")
+    assert not kafka_server.in_place_of_a_pipe(saved(ServerEngine="python"), platform="win32")
+    assert not kafka_server.in_place_of_a_pipe(saved(Transport="http"), platform="win32")
+    assert kafka_server.in_place_of_a_pipe(saved(ServerEngine="rust", Transport="pipe"), platform="win32")
 
 
 def test_the_rust_supervisor_gets_this_servers_own_options(tmp_path):

@@ -20,6 +20,9 @@ test-hooks = ["kafka_app_core/test-hooks"]
 
 [dependencies]
 kafka_app_core = { path = "../core" }
+# The voice of `--voice-worker` (src/sovits.rs), and the one resampler for both engines.
+kafka_lux = { path = "../lux" }
+kafka_sovits = { path = "../sovits" }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["image-png", "tray-icon"] }

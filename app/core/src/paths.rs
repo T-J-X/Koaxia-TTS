@@ -104,6 +104,19 @@ pub fn append_log(log: &Path, stamp: &str, text: &str) -> std::io::Result<()> {
     file.write_all(format!("{stamp} {text}\r\n").as_bytes())
 }
 
+/// The time of day in `wait` from now, `HH:MM`, on the clock the logs use.
+pub fn clock_in(wait: std::time::Duration) -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    #[cfg(windows)]
+    let ahead = u64::try_from(crate::win::time::utc_offset_minutes()).unwrap_or(0);
+    #[cfg(not(windows))]
+    let ahead = 0;
+    let minute = ((secs + wait.as_secs()) / 60 + ahead) % (24 * 60);
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
 /// Local time as the logs write it, `yyyy-MM-dd HH:mm:ss` (UTC where the local time is not known).
 pub fn log_stamp() -> String {
     #[cfg(windows)]
@@ -146,7 +159,8 @@ pub fn bridge_log(data_dir: &Path) -> PathBuf {
     data_dir.join(BRIDGE_LOG)
 }
 
-fn home_dir() -> Option<PathBuf> {
+/// The user's own folder.
+pub(crate) fn home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .filter(|v| !v.is_empty())
@@ -213,6 +227,18 @@ mod tests {
         assert_eq!(utc_stamp(0), "1970-01-01 00:00:00");
         assert_eq!(utc_stamp(951_782_400), "2000-02-29 00:00:00");
         assert_eq!(utc_stamp(1_796_986_799), "2026-12-11 10:59:59");
+    }
+
+    #[test]
+    fn the_time_of_day_is_the_one_after_the_wait() {
+        let at = |wait: u64| {
+            let text = clock_in(std::time::Duration::from_secs(wait));
+            let (hours, minutes) = text.split_once(':').unwrap();
+            assert_eq!((hours.len(), minutes.len()), (2, 2), "{text}");
+            hours.parse::<u32>().unwrap() * 60 + minutes.parse::<u32>().unwrap()
+        };
+        let later = (at(61 * 60) + 24 * 60 - at(0)) % (24 * 60);
+        assert!((60..=62).contains(&later), "{later} minutes"); // a minute may pass between the two
     }
 
     #[test]

@@ -95,8 +95,8 @@ pub fn installed_server() -> (ServerSettings, Option<String>) {
     (settings, start)
 }
 
-/// Which supervisor runs (`ServerEngine` under `HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; the Python one unless it
-/// says `rust`).
+/// Which supervisor runs (`ServerEngine` under `HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; the Rust one unless it
+/// says `python`).
 pub fn server_engine() -> launch::Engine {
     launch::engine(
         read_string(HKEY_CURRENT_USER, SETTINGS_KEY, launch::SERVER_ENGINE_VALUE).as_deref(),
@@ -115,7 +115,7 @@ pub fn installer_engine() -> crate::install::options::Engine {
 }
 
 /// How the bridge and the app reach the server (`Transport` under `HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; the pipe
-/// only when it says `pipe` and `ServerEngine` says `rust`).
+/// unless it says `http` or `ServerEngine` says `python`).
 pub fn transport() -> launch::Transport {
     launch::transport(
         read_string(HKEY_CURRENT_USER, SETTINGS_KEY, launch::TRANSPORT_VALUE).as_deref(),

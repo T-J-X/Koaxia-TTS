@@ -29,27 +29,17 @@ $Work = Join-Path ([IO.Path]::GetTempPath()) "kafka_pipe_$PID"
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 . (Join-Path $PSScriptRoot 'sapi_common.ps1')
 
-$SettingsKey = 'HKCU:\SOFTWARE\KafkaTTS'
 $ServerLog = Join-Path $Work 'server.log'
 $BridgeLog = Join-Path $Work 'bridge.log'
 $Url = "http://127.0.0.1:$Port"
 $env:NUMBA_CACHE_DIR = Join-Path $Work 'numba'
 
-function Get-Setting([string]$name) { (Get-ItemProperty $SettingsKey -Name $name -ErrorAction SilentlyContinue).$name }
-function Set-Setting([string]$name, $value) {
-    if ($null -eq $value) { Remove-ItemProperty $SettingsKey -Name $name -ErrorAction SilentlyContinue; return }
-    if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey -Force | Out-Null }
-    Set-ItemProperty $SettingsKey -Name $name -Value $value
-}
 # Another program (a second WoW) that has the server's pipe open.
 function Connect-Other {
     $client = New-Object IO.Pipes.NamedPipeClientStream('.', $PipeName, [IO.Pipes.PipeDirection]::InOut)
     $client.Connect(5000)
     return $client
 }
-# Whether a server has the pipe. Listed, not opened (Test-Path would connect to it); by pattern, as other programs' pipes
-# may have names .NET refuses. Windows lists no pipe whose server has gone, also while a client still holds its end.
-function Test-PipeThere { @([IO.Directory]::GetFiles('\\.\pipe\', "$PipeName*") | Where-Object { $_ -eq "\\.\pipe\$PipeName" }).Count -gt 0 }
 
 # The server as the app starts it: its own exe with --server and the install's server command. -Launcher: as the voice
 # and the scheduled task start it, with kafka_server.py, which hands over to the exe beside the server folder; this

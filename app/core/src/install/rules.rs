@@ -632,7 +632,7 @@ pub const TORCH_PROBE: &str = "import torch; ok = torch.cuda.is_available() and 
 pub enum Role {
     /// The app (its speak mode too).
     App,
-    /// The server in Rust, headless.
+    /// The server in Rust, or what speaks for it (the voice worker, the backup voice): headless.
     Server,
     /// An installer or uninstaller.
     Installer,
@@ -643,6 +643,7 @@ pub enum Role {
 /// Its first argument decides, as it does in `main`.
 pub fn role(command_line: &str) -> Role {
     use super::options::{INSTALL_ARG, STEP_ARG, UNINSTALL_ARG, UPDATE_ARG};
+    use crate::launch::{BACKUP_VOICE_ARG, SERVER_ARG, VOICE_WORKER_ARG};
     let line = command_line.trim_start();
     let rest = match line.strip_prefix('"') {
         Some(quoted) => quoted.split_once('"').map_or("", |(_, rest)| rest),
@@ -650,8 +651,9 @@ pub fn role(command_line: &str) -> Role {
     };
     match rest.split_whitespace().next().unwrap_or("") {
         UPDATE_ARG => Role::Updater,
-        INSTALL_ARG | UNINSTALL_ARG | STEP_ARG => Role::Installer,
-        crate::launch::SERVER_ARG => Role::Server,
+        // (the installer's window is a part of it: it stays while the app is closed)
+        INSTALL_ARG | UNINSTALL_ARG | STEP_ARG | crate::setup::choices::SETUP_ARG => Role::Installer,
+        SERVER_ARG | VOICE_WORKER_ARG | BACKUP_VOICE_ARG => Role::Server,
         _ => Role::App,
     }
 }
@@ -885,12 +887,13 @@ pub fn names_folder(engine_json: &str, from: &str, to: &str) -> bool {
     plain.match_indices(&from).any(|(at, _)| !there(&plain[at..]))
 }
 
-/// The free space an install needs on its disk, in GB, when the voice models are there already.
-pub const UPDATE_NEEDS_GB: u64 = 7;
-
-/// The free space an install needs on its disk, in GB (install.ps1's `$checkInstallDir`).
-pub fn install_needs_gb(has_models: bool) -> u64 {
-    if has_models { UPDATE_NEEDS_GB } else { 13 }
+/// The free space an install needs on its disk, in GB (`Get-RoomFor`): 1, and 6 more for the kit's voice model unless that is there
+/// already, and for the Python environment unless one is there that it keeps.
+pub fn install_needs_gb(has_model: bool, keeps_venv: bool) -> u64 {
+    [has_model, keeps_venv]
+        .iter()
+        .filter(|there| !**there)
+        .fold(1, |gb, _| gb + 6)
 }
 
 /// What the voice test waits for, `waited` seconds in, from the server's `/health`.
@@ -1289,6 +1292,7 @@ mod tests {
             (" --install --kit C:\\k", Role::Installer),
             (" --uninstall", Role::Installer),
             (" --install-step stop-app", Role::Installer),
+            (" --setup --kit C:\\k", Role::Installer),
             (" --update --channel alpha --owner 12", Role::Updater),
         ] {
             assert_eq!(role(&format!("{exe}{args}")), want, "{args}");
@@ -1481,8 +1485,8 @@ mod tests {
 
     #[test]
     fn room_for_the_install_itself() {
-        assert_eq!(install_needs_gb(true), UPDATE_NEEDS_GB);
-        assert_eq!((install_needs_gb(true), install_needs_gb(false)), (7, 13));
+        assert_eq!((install_needs_gb(false, false), install_needs_gb(true, false)), (13, 7));
+        assert_eq!((install_needs_gb(false, true), install_needs_gb(true, true)), (7, 1));
     }
 
     #[test]

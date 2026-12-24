@@ -1,13 +1,17 @@
 //! Koaxia TTS: the app window (Tauri 2 over WebView2), its tray, the host of the voice server, and (R3) the
-//! installer (`--install`, `--uninstall`).
+//! installer (`--install`, `--uninstall`) with its window (`--setup`).
 
 // No console window in a release build.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod commands;
 mod host;
+mod own_voice;
 mod rest;
+#[cfg(windows)]
+mod setup;
 mod smoke;
+mod sovits;
 mod tray;
 mod window_watch;
 
@@ -23,6 +27,10 @@ fn main() {
         if let Some(code) = kafka_app_core::win::install::main(&args) {
             std::process::exit(code);
         }
+        // `--setup ...`: the installer's window, as the player: the kit's own exe, which starts the installer.
+        if let Some(options) = kafka_app_core::setup::choices::parse(&args) {
+            std::process::exit(setup::main(options));
+        }
     }
     // `--server ...`: the voice server (the supervisor in Rust), headless: no window, no tray, no single-app
     // claim. The port is the single instance (a second one cannot listen and exits).
@@ -34,7 +42,17 @@ fn main() {
             .skip(2)
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        std::process::exit(kafka_app_core::server::run::main(rest));
+        std::process::exit(kafka_app_core::server::run::main(rest, own_voice::whole));
+    }
+    // `--voice-worker ...`: the process that speaks for the server. Before anything starts a thread.
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    if let Some((first, rest)) = args.split_first()
+        && first == kafka_app_core::launch::VOICE_WORKER_ARG
+    {
+        std::process::exit(kafka_app_core::server::voice_worker::main(rest, Box::new(sovits::load)));
     }
     // `--speak ...`: speak one line through SAPI and exit (the Voice tab's test lines). First, so that a
     // speak process never shows a window or takes the single instance.

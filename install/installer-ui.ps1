@@ -2864,20 +2864,17 @@ function Update-DirTelemetry([string]$dirPath) {
     if (-not $dirPath -or -not $dirPath.Trim()) { return }
     $cleanDir = $dirPath.Trim().TrimEnd('\')
     $drv = try { [IO.Path]::GetPathRoot($cleanDir) } catch { $drive }
-    $gb = try { [Math]::Floor((New-Object IO.DriveInfo $drv).AvailableFreeSpace / 1GB) } catch { 0 }
     # An earlier install folder that moves here (Program Files\KafkaTTS) makes it an update too, and brings its models
     $earlier = @(Get-EarlierInstalls $cleanDir)
     $ex = (Test-Path -LiteralPath (Join-Path $cleanDir 'server\kafka_server.py')) -or ($earlier.Count -gt 0)
     $script:isUpdate = [bool]$ex
     (Find-El 'HeroTitle').Text = if ($ex) { 'Update Koaxia TTS' } else { 'Install Koaxia TTS' }
     (Find-El 'InstallBtn').Content = if ($ex) { 'Update' } else { 'Install' }
-    # As install.ps1 counts it: about 13 GB for a new install, 7 GB when the voice model is there already
-    $hasModels = Test-Path -LiteralPath (Join-Path $cleanDir 'models')
-    foreach ($e in $earlier) { if ("$([IO.Path]::GetPathRoot($e))" -ieq "$drv" -and (Test-Path -LiteralPath (Join-Path $e 'models'))) { $hasModels = $true } }
-    $needGB = if ($hasModels) { 7 } else { 13 }
+    # As install.ps1 counts it: about 13 GB for a new install, 7 GB when the voice model is there already, 1 GB for the small update
+    $room = try { Get-RoomFor $cleanDir $smallKit } catch { @{ Needs = 13; Free = 0 } }
     $drvName = "$drv".TrimEnd('\')
-    (Find-El 'DiskLabel').Text = if ($gb -ge $needGB) { "$gb GB free on $drvName" } else { "Only $gb GB free on $drvName (Koaxia TTS needs about $needGB GB)" }
-    Set-Probe 'Disk' ($gb -ge $needGB)
+    (Find-El 'DiskLabel').Text = if ($room.Free -ge $room.Needs) { "$($room.Free) GB free on $drvName" } else { "Only $($room.Free) GB free on $drvName (Koaxia TTS needs about $($room.Needs) GB)" }
+    Set-Probe 'Disk' ($room.Free -ge $room.Needs)
 }
 
 # The probes: the GPU, the free space, WoW
@@ -3390,7 +3387,7 @@ $pollTimer.Add_Tick({
     $switches += if ((Find-El 'ChkTasks').IsChecked) { '-StartWithWindows' } else { '-NoTask' }
     # The venv may still be in an earlier install folder that moves here first (install.ps1 makes it when it is not)
     $venvHomes = @($script:finalDir) + @(Get-EarlierInstalls $script:finalDir)
-    $venvKept = @($venvHomes | Where-Object { (Test-Path -LiteralPath (Join-Path $_ 'venv\.kafka-ok')) -and (Test-Path -LiteralPath (Join-Path $_ 'venv\Scripts\python.exe')) })
+    $venvKept = @($venvHomes | Where-Object { Test-WholeVenv (Join-Path $_ 'venv') })
     if ($FastUpdate -and $venvKept.Count -gt 0) { $switches += '-SkipPython' }
     $psExe = Join-Path $PSHOME 'powershell.exe'
 

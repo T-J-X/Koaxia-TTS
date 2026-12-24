@@ -1,0 +1,39 @@
+{
+  "about": "What the Python worker makes of a line for a voice of its own (textnorm.py) and of WoW's speed setting (stretch.py). test_textnorm.py and test_audio.py check the file against Python, app/core/src/server/textnorm.rs and stretch.rs against Rust.",
+  "words": "breakroom = break room\nun'goro = un goro   # a place\n",
+  "sentences": [
+    ["LGD won, then GDKP.", ["L G D, won, then G D K P."]],
+    ["LGD: go!", ["L G D, go."]],
+    ["XIV and III stay, LGD's pet stays, I stay", ["XIV and III stay, LGD's pet stays, I stay"]],
+    ["LGD", ["L G D"]],
+    ["Meet me at 3:30, or 15:45; bring 2.5 or 1,000 gold.", ["Meet me at 3:30, or 15:45, bring 2.5 or 1,000 gold."]],
+    ["Wait... what?! Meet in the breakroom - now: 3:30; ok (really)", ["Wait.", "what.", "Meet in the break room, now, 3:30, ok really"]],
+    ["2.5 or 1,000? a, , b ,. c", ["2.5 or 1,000.", "a, b.", "c"]],
+    ["Go. Go. Now!", ["Go.", "Go.", "Now."]],
+    ["Hi. How are you doing today, friend? Good.", ["Hi.", "How are you doing today, friend.", "Good."]],
+    ["\"Quoted\" and \u201ccurly\u201d \u2014 with a dash\u2026 and more", ["Quoted and curly, with a dash.", "and more"]],
+    ["a -- b - c-d", ["a, b, c-d"]],
+    ["!!!", ["."]],
+    ["", []],
+    ["...", ["."]],
+    [", leading and trailing ,", ["leading and trailing"]],
+    ["Un'Goro is far.  Breakroom!", ["un goro is far.", "break room."]],
+    ["We go through the front door and then we wait for everybody, because last time half of the group was still outside when the first wave came down the stairs, and nobody wants to see that happen a second time tonight.", ["We go through the front door and then we wait for everybody, because last time half of the group was still outside when the first wave came down the stairs,", "and nobody wants to see that happen a second time tonight."]],
+    ["We go through the front door and then we wait for everybody because last time half of the group was still outside when the first wave came down the stairs and nobody wants to see that happen a second time tonight. Then LGD.", ["We go through the front door and then we wait for everybody because last time half of the group was still outside when the first wave came down the stairs and nobody wants to see", "that happen a second time tonight.", "Then L G D."]],
+    ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "xxxxxxxxxxxxxxxxxxx"]],
+    ["word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ", ["word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word", "word word word word word word word word word word word word word word word word word word word word word word word word"]],
+    ["We go through the front door and then we wait for everybody; because last time half of the group was still outside when the first wave came down the stairs; and nobody wants to see that happen a second time tonight!", ["We go through the front door and then we wait for everybody, because last time half of the group was still outside when the first wave came down the stairs,", "and nobody wants to see that happen a second time tonight."]],
+    ["ABCDEFG and ABCDEF", ["ABCDEFG and A B C D E F"]],
+    ["Caf\u00e9 LGD\u00e9 \u00c9LAN LFM?", ["Caf\u00e9 LGD\u00e9 \u00c9LAN L F M."]],
+    ["no.space,here.ok 1.5x", ["no.", "space, here.", "ok 1.5x"]],
+    ["MMXXV is a year; DPS is not", ["MMXXV is a year, D P S, is not"]],
+    ["HP:50 MP;20 at 7:05", ["H P:50 M P, 20 at 7:05"]],
+    ["A.B.C. and U.S. too", ["A.", "B.", "C.", "and U.", "S.", "too"]]
+  ],
+  "stretch": [
+    {"rate": -10, "length": 60000, "every_499th": [0.0, 0.02604, 0.21882, -0.39141, 0.37616, -0.03615, -0.2243, 0.47482, -0.0967, -0.34754, 0.16622, 0.41362, -0.05168, -0.41847, -0.18987, 0.23621, 0.26939, 0.35567, 0.07794, -0.0561, -0.0596, -0.13322, -0.15243, -0.18701, -0.04271, -0.1062, -0.09519, 0.04536, 0.05158, -0.04777, 0.13665, 0.02683, -0.14918, -0.07273, 0.13218, 0.08411, -0.23142, 0.08199, 0.15564, -0.29726, 0.24844, 0.09721, -0.28628, 0.32642, -0.49159, 0.45845, -0.42518, 0.35224, -0.43638, 0.44118, -0.30188, 0.14418, 0.2696, -0.44667, 0.26919, -0.01582, -0.34922, 0.19982, 0.15976, -0.26828, -0.21064, 0.03838, 0.1977, 0.08179, -0.06852, 0.01574, -0.00544, 0.05258, -0.03915, 0.10147, 0.05583, 0.07135, 0.14821, 0.19888, 0.08509, 0.06118, -0.11211, -0.2033, -0.23248, 0.13196, 0.39009, 0.1304, -0.29467, -0.079, 0.45569, -0.21999, -0.32636, 0.38265, -0.25426, -0.06143, 0.20256, -0.39355, 0.48183, -0.32132, 0.34666, -0.27994, 0.33186, -0.21614, 0.1969, -0.23103, 0.15537, -0.05056, -0.07239, 0.05737, -0.00498, -0.02062, 0.13129, -0.00461, -0.09098, -0.00276, -0.02508, 0.09919, -0.01636, 0.03529, -0.14903, -0.2327, -0.22567, -0.24288, -0.20685, -0.00963, 0.0]},
+    {"rate": -5, "length": 41569, "every_499th": [0.0, 0.02604, 0.21756, -0.4122, 0.30218, 0.12283, -0.44483, 0.10578, 0.49302, 0.14688, -0.33964, -0.32918, -0.01802, 0.00506, 0.11118, 0.09622, 0.13402, 0.10263, 0.06924, 0.04374, -0.04715, -0.09958, -0.00285, -0.06642, 0.13713, 0.0716, -0.20734, 0.16647, 0.19632, -0.27376, 0.36194, -0.45982, 0.4034, -0.34041, 0.44214, -0.43485, 0.33668, 0.00059, -0.34719, 0.29108, 0.00117, -0.21235, 0.08777, 0.19407, 0.11031, -0.1123, -0.11158, 0.01769, -0.13315, 0.02541, -0.02722, -0.15932, -0.20934, -0.21005, 0.02668, 0.2686, 0.2347, -0.10664, -0.27767, 0.33289, 0.11512, -0.39884, 0.50075, -0.335, 0.21099, -0.05541, 0.03096, -0.06407, 0.05135, -0.17085, 0.15569, -0.01919, -0.08431, 0.1721, 0.00059, -0.07357, 0.1042, -0.01637, -0.04169, -0.05682, -0.1778, -0.14313, -0.27413, -0.05809]},
+    {"rate": 5, "length": 13856, "every_499th": [0.0, 0.02569, 0.27342, -0.48418, -0.1649, 0.16393, 0.11149, 0.07785, -0.10725, -0.14006, 0.10723, 0.07551, -0.15678, 0.0651, 0.24309, -0.12711, -0.11348, -0.06566, -0.20681, -0.18511, -0.04425, 0.37452, -0.41448, 0.23268, -0.26207, 0.16925, 0.0398, -0.01959]},
+    {"rate": 10, "length": 9600, "every_499th": [0.0, 0.02608, 0.38049, -0.20909, -0.27023, -0.14718, -0.12569, 0.10049, 0.04008, -0.05412, -0.21405, 0.06601, 0.11418, 0.08493, -0.20688, -0.42519, 0.3629, -0.15696, 0.09269, 0.06765]}
+  ]
+}
