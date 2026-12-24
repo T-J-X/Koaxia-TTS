@@ -66,12 +66,13 @@ code now, not the look to copy.
 - The owner is hands-off: review your own work with the skills in `SKILLS.md`. Ask the owner only for what they
   alone can do (money, accounts, physical access such as live checks on their Windows PC with an RTX GPU).
 - Rust work (`app/`, `bridge/`) uses the best Rust skills, in every session and every agent it starts (owner,
-  2026-12-15): the project's `kafka-rust-app` before writing code, `kafka-rust-review` before a PR leaves draft,
-  `kafka-windows-ci` for `cfg(windows)` code and red CI, `kafka-onnx-voice` for `app/sovits`, `app/lux` and the export
-  tools, `kafka-voice-worker` for whatever starts, asks, stops or replaces a process that speaks, and the Rust CLI
-  Skills plugin's skills for the kind of work (`SKILLS.md`, "Rust skills"), with `rust-analyzer` when the session has
-  it. A subagent doing Rust work is told in its brief which of them to use. When a plugin skill is not loaded in a
-  session, follow the project skills and run that review as an agent with the same focus; say so in the PR body.
+  2026-12-15): the project's `kafka-rust-app` before writing code in `app/` and `kafka-bridge` in `bridge/`,
+  `kafka-rust-review` before a PR leaves draft, `kafka-windows-ci` for `cfg(windows)` code and red CI,
+  `kafka-onnx-voice` for `app/sovits`, `app/lux` and the export tools, `kafka-voice-worker` for whatever starts,
+  asks, stops or replaces a process that speaks, and the Rust CLI Skills plugin's skills for the kind of work
+  (`SKILLS.md`, "Rust skills"), with `rust-analyzer` when the session has it. A subagent doing Rust work is told in
+  its brief which of them to use. When a plugin skill is not loaded in a session, follow the project skills and run
+  that review as an agent with the same focus; say so in the PR body.
 - No reward-driven, self-scoring or evaluator-loop prompt optimisation.
 - Push your branch at least hourly (WIP commits as TJX are fine): a usage-limit stop or a reclaimed container
   must not lose work.

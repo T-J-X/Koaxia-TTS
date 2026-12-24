@@ -12,7 +12,8 @@ missing. The `SKILL.md` in the checkout always wins; if you cannot copy, read it
 
 | Skill | Use it |
 | :-- | :-- |
-| `kafka-rust-app` | Before writing code in `app/`: where things go, adding a command, UI rules, the checks to run. |
+| `kafka-rust-app` | Before writing code in `app/`: where things go, adding a command or a crate, UI rules, the checks to run. |
+| `kafka-bridge` | Before writing code in `bridge/`: what runs inside the game, the settings it reads, whose server a line goes to, the DLL the kit ships, its tests and checks. |
 | `kafka-rust-review` | On your Rust diff before the PR leaves draft: correctness against the PowerShell, panics, handles and `unsafe`, the UI thread, security, hygiene. |
 | `kafka-ui-review` | After any UI change: shots of every state and tab, side by side with the approved design (`docs/REDESIGN.md`), the owner's look rules, accessibility, weight. |
 | `kafka-windows-ci` | For `cfg(windows)` code and red CI: cross-compiling, tests that run in the `windows` job, reading logs and artifacts with `gh api`. |
@@ -43,7 +44,7 @@ a skill that is not loaded is its row's kind of work, and each row says first wh
 
 | When | Skills |
 | :-- | :-- |
-| Before writing code | `kafka-rust-app`; `rust-design` and `rust-implement` for a new module or crate; `rust-idiomatic` throughout |
+| Before writing code | `kafka-rust-app` in `app/` (a new crate, binary or folder: its "Adding a crate, a binary or a folder"), `kafka-bridge` in `bridge/`; `rust-design` and `rust-implement` for a new module or crate; `rust-idiomatic` throughout |
 | Errors, panics, `Result` across a boundary | `kafka-rust-review` ("Correctness"); `rust-errors` |
 | Tests (unit, integration, the parity and CI tests) | `kafka-rust-app` ("Test and check"); `kafka-windows-ci` for what only runs on Windows; `kafka-onnx-voice` for the voices' parity tests; `rust-testing`, `rust-cli-testing` |
 | Threads, locks, channels, async, the UI thread | `kafka-rust-review` ("Concurrency and the UI thread"); `rust-concurrency` |
