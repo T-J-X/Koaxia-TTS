@@ -49,7 +49,7 @@ function New-Kit([string]$Folder, [string]$Version = 'kit-v0.13.4') {
     Write-Stub (Join-Path $Folder 'kit-version.txt') $Version
     foreach ($rel in 'server\kafka_server.py', 'server\requirements.txt', 'server\kafkatts\engine.py', "$model\config.json", "$model\model.safetensors", 'piper\en_US-kafka-medium.onnx',
                      'piper\en_US-kafka-medium.onnx.json', 'refs\kafka_ref_clean.wav', 'refs\kafka_ref_clean.txt', 'assets\kafka_hero.png', 'assets\voice\Kafka_03_dungeon_run.wav',
-                     'assets\fonts\Geist-Regular.ttf', 'python\python.exe', 'venv\Scripts\python.exe', 'venv\.kafka-ok') { Write-Stub (Join-Path $Folder $rel) "the kit's $rel" }
+                     'assets\fonts\Geist-Regular.ttf', 'python\python.exe', 'venv\Scripts\python.exe', 'venv\Scripts\pythonw.exe', 'venv\.kafka-ok') { Write-Stub (Join-Path $Folder $rel) "the kit's $rel" }
     Write-Stub (Join-Path $Folder 'venv\pyvenv.cfg') "home = $Folder\python`r`nversion = 3.12.10`r`n"
     foreach ($rel in 'server\lexicon.txt', 'server\lexicon.default.txt') { Write-Stub (Join-Path $Folder $rel) "raid=rayd`n" }
     Set-AdminOwner $Folder
@@ -282,7 +282,7 @@ try {
     foreach ($rel in 'kit-version.txt.new', 'Koaxia TTS.exe.new', 'kafka_sapi.new.dll', 'removed-4711-1766489000123.exe', 'server\kafka_server.py.new', 'assets\kafka_hero.png.new',
                      'refs\kafka_ref_clean.wav.copying') { Write-Stub (Join-Path $plain $rel) 'half written' }
     # and half of a move from another drive
-    foreach ($rel in @('models.copying\My--Voice\model.safetensors') + @(if ($Engine -eq 'ps') { "$SetAsideName.copying\notes.txt" })) { Write-Stub (Join-Path $plain $rel) 'half written' }
+    foreach ($rel in 'models.copying\My--Voice\model.safetensors', "$SetAsideName.copying\notes.txt") { Write-Stub (Join-Path $plain $rel) 'half written' }
     Check 'what a stopped install leaves is the kit''s too' (@(Get-PlayersThings $plain).Count -eq 0) (@(Get-PlayersThings $plain) -join '|')
     Remove-KitParts $plain
     Check 'Remove-KitParts: a folder with nothing else in it goes' (-not (Test-Path -LiteralPath $plain)) (@(Get-ChildItem -LiteralPath $plain -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) -join ', ')
@@ -362,6 +362,12 @@ try {
         Check "Protect-InstallFolder: a voice whose file has a second name elsewhere (a hard link) is set aside whole, not deleted" ((Get-Text (Join-Path $aside $linked)) -eq 'my other voice' -and (Get-Text $weights) -eq 'my other voice' -and
             (Get-Text (Join-Path (Split-Path (Join-Path $aside $linked)) 'config.json')) -eq 'its settings' -and -not (Test-Path -LiteralPath (Split-Path (Join-Path $open $linked))) -and (Get-MovedAsideNote $open) -match 'model') (Get-MovedAsideNote $open)
         Check "Protect-InstallFolder: a file by the name of a folder of the kit's too" ((Get-Text (Join-Path $aside 'venv')) -eq 'a file of mine')
+        Open-Folder $open
+        foreach ($rel in 'venv\Scripts\python.exe', 'python\python.exe') { Write-Stub (Join-Path $open $rel) 'of another program' }
+        Write-Stub (Join-Path $open 'venv\pyvenv.cfg') "home = $env:SystemDrive\Python312`r`n"
+        [void](Protect-InstallFolder $open 6>$null 3>$null)
+        Check "Protect-InstallFolder: another program's environment is set aside, and its Python" ((Get-Text (Join-Path $aside 'venv (2)\Scripts\python.exe')) -eq 'of another program' -and
+            (Get-Text (Join-Path $aside 'python (2)\python.exe')) -eq 'of another program' -and -not (Test-Path -LiteralPath (Join-Path $open 'venv')) -and -not (Test-Path -LiteralPath (Join-Path $open 'python')))
     }
 
     # ---- An update into a folder that exists: links between the two ---------------------------------------------------
@@ -603,8 +609,8 @@ try {
     Remove-KitTree $new
 
     $gone = @('Q', 'R', 'S', 'T', 'U', 'V' | Where-Object { -not (Test-Path -LiteralPath "$($_):\") })[0] + ':\Kafka'
-    if ($Engine -eq 'ps') {   # (in its words)
     # ---- A file of the old install that is open while the update moves out of it ----------------------------------------------
+    $marks = $KitMarks + @(if ($Engine -eq 'rust') { 'common.ps1' })   # (the exe keeps what the uninstaller needs, too)
     foreach ($name in 'My voice', 'Mixed Game') {
         $earlier = Join-Path $pf $name
         if (Test-Path -LiteralPath $earlier) { Remove-KitTree $earlier }
@@ -614,8 +620,8 @@ try {
         $held = [IO.File]::Open((Join-Path $earlier $AppExeName), 'Open', 'Read', 'None')
         try { Invoke-Move $earlier $new } finally { $held.Dispose() }
         $left = @(Get-Contents $earlier | Sort-Object) -join '|'
-        $expected = @($KitMarks + $AppExeName + @(if ($name -eq 'Mixed Game') { 'Game.exe' }) | Sort-Object) -join '|'
-        $named = if ($name -eq 'Mixed Game') { $said -match "still in use, and left: .*$([regex]::Escape($AppExeName))" -and "$said`n" -match "What no kit put there stays:\n    Game\.exe\n" } else { $said -match 'could not remove what is left of .* is still in use' }
+        $expected = @($marks + $AppExeName + @(if ($name -eq 'Mixed Game') { 'Game.exe' }) | Sort-Object) -join '|'
+        $named = if ($name -eq 'Mixed Game') { $said -match "still in use, and left: .*$([regex]::Escape($AppExeName))" -and "$said`n" -match "What no kit put there stays:\n    Game\.exe\n" } else { $said -match 'could not remove what is left of .*(is still|is it) in use' }
         Check "$($name): a file that is open stays, with what marks the folder as the kit's, and is named as what it is" ($left -eq $expected -and $named) "[$left] $said"
         Check "$($name): the next install knows the folder" (@(Get-MovedFrom) -contains $earlier -and @(Get-EarlierKitFolders $new) -contains $earlier) (@(Get-MovedFrom) -join '|')
         $script:EarlierLeft = @()
@@ -673,7 +679,7 @@ try {
     $held = [IO.File]::Open((Join-Path $earlier 'python\python.exe'), 'Open', 'Read', 'None')
     try { Invoke-Move $earlier $new } finally { $held.Dispose() }
     $left = @(Get-Contents $earlier | Sort-Object) -join '|'
-    Check "the kit's Python beside a game is in use: its environment stays with it, and neither is called another program's" ($left -eq (@($KitMarks + 'Game.exe', 'python', 'venv' | Sort-Object) -join '|') -and
+    Check "the kit's Python beside a game is in use: its environment stays with it, and neither is called another program's" ($left -eq (@($marks + 'Game.exe', 'python', 'venv' | Sort-Object) -join '|') -and
         "$said`n" -match "What no kit put there stays:\n    Game\.exe\n" -and @(Get-MovedFrom) -contains $earlier) "[$left] $said"
     Invoke-Move $earlier $new
     Check 'and the next install takes both away' ((@(Get-Contents $earlier) -join '|') -eq 'Game.exe' -and @(Get-MovedFrom).Count -eq 0) $said
@@ -688,6 +694,7 @@ try {
     Remove-KitTree $earlier
 
     # ---- Another program's python\ in a folder that moves whole ----------------------------------------------------------------
+    function Get-TheirPython([string]$Folder) { if ($Engine -eq 'ps') { return $script:TheirPython } else { return (Test-TheirPython $Folder) } }   # (the exe asks once all has moved)
     foreach ($whose in 'another program', 'the kit') {
         New-Kit $old
         Write-Stub (Join-Path $old 'Another.exe') 'another program'
@@ -696,7 +703,7 @@ try {
         $script:TheirPython = $false
         Invoke-Move $old $new
         Check "a python\ of $whose that comes along: the installer $(if ($whose -eq 'the kit') { 'replaces it' } else { 'knows it is not the kit''s' })" ($said -match 'in one go' -and
-            (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and $script:TheirPython -eq ($whose -ne 'the kit')) $said
+            (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and (Get-TheirPython $new) -eq ($whose -ne 'the kit')) $said
         Remove-KitTree $new
     }
 
@@ -710,8 +717,30 @@ try {
     $script:TheirPython = $true   # (as Remove-EarlierKits has asked)
     Invoke-Move $earlier $mixed
     Check "another program's python\ where the kit's goes is set aside before that moves in, so the environment never names it" ((Get-Text (Join-Path $mixed 'set aside\python\python.exe')) -eq 'the Python of the game' -and
-        (Get-Text (Join-Path $mixed 'python\python.exe')) -eq "the kit's python\python.exe" -and (Get-VenvHome (Join-Path $mixed 'venv')) -ieq (Join-Path $mixed 'python') -and -not $script:TheirPython -and $said -match "may be another program's") $said
+        (Get-Text (Join-Path $mixed 'python\python.exe')) -eq "the kit's python\python.exe" -and (Get-VenvHome (Join-Path $mixed 'venv')) -ieq (Join-Path $mixed 'python') -and -not (Get-TheirPython $mixed) -and $said -match "may be another program's") $said
     Remove-KitTree $mixed
+    if ($Engine -eq 'rust') {
+        # ... with an environment that was made from it, in a folder that the kit had left
+        New-Kit $earlier
+        foreach ($rel in 'python\python.exe', 'venv\Scripts\python.exe') { Write-Stub (Join-Path $mixed $rel) 'of the game' }
+        Write-Stub (Join-Path $mixed 'venv\pyvenv.cfg') "home = $mixed\python`r`n"
+        foreach ($rel in 'Game.exe', 'kit-version.txt') { Write-Stub (Join-Path $mixed $rel) 'kit-v0.13.6' }
+        Reset-Known $earlier
+        Invoke-Move $earlier $mixed
+        Check 'both are set aside before the kit is installed there, and neither is taken for the kit''s' (@('python\python.exe', 'venv\Scripts\python.exe' | Where-Object { (Get-Text (Join-Path $mixed "$SetAsideName\$_")) -ne 'of the game' }).Count -eq 0 -and
+            (Get-Text (Join-Path $mixed 'python\python.exe')) -eq "the kit's python\python.exe" -and (Get-VenvHome (Join-Path $mixed 'venv')) -ieq (Join-Path $mixed 'python') -and -not (Test-Path -LiteralPath $earlier)) $said
+        Remove-KitTree $mixed
+        # The server goes first from a folder that the kit leaves, and from one that is being locked: only the first is the game's again
+        foreach ($rel in 'Game.exe', 'kit-version.txt') { Write-Stub (Join-Path $mixed $rel) 'kit-v0.13.6' }
+        Reset-Known $new
+        Set-MovedFrom $mixed $true
+        $problems = @(Get-InstallFolderProblem $mixed)
+        Set-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $mixed) -Value 1
+        $problems += Get-InstallFolderProblem $mixed
+        Check 'a folder that the kit has left is no install any more, and one whose lock was stopped still is' ($problems[0] -like 'has other things in it (Game.exe)*' -and $problems[1] -eq '') ($problems -join '|')
+        Remove-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $mixed)
+        Remove-KitTree $mixed
+    }
 
     # ---- An environment and its Python come together, and what is left of either gives way ------------------------------------
     # In the new folder: a file of python\ that was in use when the kit left it, and half an environment
@@ -754,6 +783,24 @@ try {
     Check 'an environment in one earlier folder and its Python in another find each other in the new one' ((Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and
         (Test-Path -LiteralPath (Join-Path $new 'venv\.kafka-ok')) -and -not (Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $earlier)) (Get-VenvHome (Join-Path $new 'venv'))
     Remove-KitTree $new
+    if ($Engine -eq 'rust') {
+        # ... whatever has the place of that Python there: another program's, or its own copy, when a run was stopped before it could say so
+        foreach ($has in "another program's", "the kit's python\python.exe") {
+            New-Kit $earlier
+            New-Kit $old
+            Remove-KitTree (Join-Path $old 'python')
+            Remove-KitTree (Join-Path $earlier 'venv')
+            Write-Stub (Join-Path $old 'venv\pyvenv.cfg') "home = $earlier\python`r`n"
+            Write-Stub (Join-Path $new 'python\python.exe') $has
+            foreach ($rel in @('kit-version.txt') + @(if ($has -like 'another*') { 'Another.exe' })) { Write-Stub (Join-Path $new $rel) 'kit-v0.13.6' }
+            Reset-Known $earlier
+            Set-MovedFrom $old $true
+            foreach ($folder in $earlier, $old) { Invoke-Move $folder $new }
+            Check "also where $has is in its place" ((Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and (Get-Text (Join-Path $new 'python\python.exe')) -eq "the kit's python\python.exe" -and
+                (Test-Path -LiteralPath (Join-Path $new 'venv\.kafka-ok')) -and -not (Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $earlier)) "$(Get-VenvHome (Join-Path $new 'venv')); $said"
+            Remove-KitTree $new
+        }
+    }
     # ... also when the one with the Python moves as a whole
     New-Kit $earlier
     New-Kit $old
@@ -838,7 +885,6 @@ try {
     Check 'and older edits to the lexicon that the newest take the place of are named' ((Get-Text (Join-Path $old 'Koaxia TTS\server\lexicon.txt')) -match 'older' -and "$said`n".Contains("`n    $old\Koaxia TTS\server\lexicon.txt`n")) $said
     Remove-KitTree $old
     Remove-KitTree $new
-    }
 
     # ---- An old folder that others can change ----------------------------------------------------------------------------
     New-Kit $from
@@ -929,7 +975,7 @@ try {
     Check 'one that leads to the folder the app moved out of leads to the new one' ($shell.CreateShortcut($mineLnk).TargetPath -ieq $app) $shell.CreateShortcut($mineLnk).TargetPath
     [IO.File]::WriteAllText($mineLnk, '')   # (closed while it wrote this one)
     Update-DesktopShortcuts "$env:USERDOMAIN\$env:USERNAME" $to
-    if ($Engine -eq 'ps') { Check 'one that an update left empty is written again' ($shell.CreateShortcut($mineLnk).TargetPath -ieq $app) $shell.CreateShortcut($mineLnk).TargetPath }
+    Check 'one that an update left empty is written again' ($shell.CreateShortcut($mineLnk).TargetPath -ieq $app) $shell.CreateShortcut($mineLnk).TargetPath
     Remove-Item -LiteralPath $mineLnk -Force
     $lnk = $shell.CreateShortcut($mineLnk); $lnk.TargetPath = $far; $lnk.Save()
     Update-DesktopShortcuts "$env:USERDOMAIN\$env:USERNAME" $to

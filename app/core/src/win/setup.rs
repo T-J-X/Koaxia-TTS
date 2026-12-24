@@ -22,9 +22,9 @@ use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, Open
 
 use super::install::{console, run, steps, sys};
 use super::{OwnedHandle, elevate, hardware, settings, sysstats, wide, wow};
+use crate::install::folder;
 use crate::install::names::{APP_EXE, INSTALL_MUTEX};
 use crate::install::options::{EXIT_CANCELLED, EXIT_FAILED};
-use crate::install::{folder, rules};
 use crate::setup::choices::{self, Drive, Folder, SetupOptions};
 use crate::setup::probes::{self, Info};
 use crate::setup::progress;
@@ -51,7 +51,7 @@ pub fn info(o: &SetupOptions) -> Info {
         .into_iter()
         .map(|a| a.name)
         .collect();
-    let (folder, drives) = folder_choice(&dir);
+    let (folder, drives) = folder_choice(&dir, o.fast);
     Info {
         version: probes::version(&version),
         asks: o.watch.is_none(),
@@ -65,36 +65,25 @@ pub fn info(o: &SetupOptions) -> Info {
     }
 }
 
-/// An install folder with its room, and the drives that have it when this one's has not.
-pub fn folder_choice(path: &str) -> (Folder, Vec<Drive>) {
-    let need_gb = need_gb(path);
+/// An install folder with its room, for a `fast` update or the full kit, and the drives that have it when this one's has not.
+pub fn folder_choice(path: &str, fast: bool) -> (Folder, Vec<Drive>) {
+    let registered = steps::registered_dir();
+    let earlier = steps::earlier_kit_folders(path, registered.as_deref());
+    let room = steps::room_for(path, &earlier, fast);
     let problem = steps::install_folder_problem(path);
-    let chosen = choices::folder(path, problem.as_deref(), free_gb(&folder::path_root(path)), need_gb);
+    let free = free_bytes(&folder::path_root(path)).map(|free| (free + room.comes_free) >> 30);
+    let chosen = choices::folder(path, problem.as_deref(), free, room.needs_gb);
     let drives = if chosen.ok {
         Vec::new()
     } else {
-        choices::drives_with_room(&fixed_drives(), need_gb)
+        // (what a fast update keeps is not on another drive)
+        choices::drives_with_room(&fixed_drives(), steps::room_for(path, &earlier, false).needs_gb)
     };
     (chosen, drives)
 }
 
-/// The room an install into `path` needs: less when the voice models are there, or on the same disk in the folder it
-/// moves from.
-fn need_gb(path: &str) -> u64 {
-    let registered = steps::registered_dir();
-    let same_disk = |d: &String| folder::path_root(d).eq_ignore_ascii_case(&folder::path_root(path));
-    let has_models = std::iter::once(path.to_string())
-        .chain(
-            steps::earlier_kit_folders(path, registered.as_deref())
-                .into_iter()
-                .filter(same_disk),
-        )
-        .any(|d| Path::new(&d).join("models").exists());
-    rules::install_needs_gb(has_models)
-}
-
-fn free_gb(root: &str) -> Option<u64> {
-    hardware::disk_free(Path::new(root)).ok().map(|bytes| bytes >> 30)
+fn free_bytes(root: &str) -> Option<u64> {
+    hardware::disk_free(Path::new(root)).ok()
 }
 
 /// The disks in this PC with their free GB, `C:\` first. Only NTFS and ReFS: the installer refuses the others.
@@ -106,7 +95,7 @@ fn fixed_drives() -> Vec<(String, u64)> {
             let kind = unsafe { GetDriveTypeW(wide(root).as_ptr()) };
             kind == DRIVE_FIXED && matches!(sys::drive_format(root).as_str(), "NTFS" | "ReFS")
         })
-        .filter_map(|root| free_gb(&root).map(|free| (root, free)))
+        .filter_map(|root| free_bytes(&root).map(|free| (root, free >> 30)))
         .collect()
 }
 
@@ -361,7 +350,7 @@ mod tests {
             "{info:?}"
         );
         assert!(fixed_drives().iter().any(|(root, _)| root == r"C:\"));
-        let (none, _) = folder_choice(r"Q:\nowhere\Koaxia TTS");
+        let (none, _) = folder_choice(r"Q:\nowhere\Koaxia TTS", false);
         assert!(!none.ok && !none.why.is_empty());
     }
 

@@ -38,8 +38,8 @@ struct Choice {
 }
 
 impl Choice {
-    fn of(path: &str) -> Choice {
-        let (folder, drives) = win::folder_choice(path);
+    fn of(path: &str, setup: &Setup) -> Choice {
+        let (folder, drives) = win::folder_choice(path, setup.options.fast);
         Choice { folder, drives }
     }
 }
@@ -52,22 +52,26 @@ fn setup_info(setup: State<'_, Setup>) -> Info {
 
 /// Change: Windows' own folder picker. Nothing when the player closed it.
 #[tauri::command(async)]
-fn setup_pick_folder<R: Runtime>(window: WebviewWindow<R>, from: String) -> Result<Option<Choice>, String> {
+fn setup_pick_folder<R: Runtime>(
+    window: WebviewWindow<R>,
+    setup: State<'_, Setup>,
+    from: String,
+) -> Result<Option<Choice>, String> {
     let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
     // A thread of its own: the picker needs one that is COM's own way (an apartment), and keeps it until it closes
     let picked = std::thread::spawn(move || win::pick_folder(owner, &from))
         .join()
         .map_err(|_| "Windows' folder picker did not open".to_string())?;
     match picked {
-        Ok(path) => Ok(path.as_deref().map(Choice::of)),
+        Ok(path) => Ok(path.map(|path| Choice::of(&path, &setup))),
         Err(why) => Err(format!("Windows' folder picker did not open: {why}")),
     }
 }
 
 /// A drive the window offered.
 #[tauri::command(async)]
-fn setup_use_folder(path: String) -> Choice {
-    Choice::of(&path)
+fn setup_use_folder(setup: State<'_, Setup>, path: String) -> Choice {
+    Choice::of(&path, &setup)
 }
 
 /// Install with these answers. Windows asks for permission next.

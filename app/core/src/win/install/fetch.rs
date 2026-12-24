@@ -24,13 +24,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use super::{console, procs, python, run, sys};
+use super::{console, procs, python, run, steps, sys};
 use crate::install::fetch::{self, Asset, HashSource, Hashes, Plan, Unpacked};
 use crate::install::names::{APP_EXE, PIPER_VOICE, SETTINGS_KEY, UPDATE_DIR, UPDATE_LOG};
 use crate::install::options::{
     self, EXIT_BUSY, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_NO_FOLDER, EXIT_OK, UpdateOptions,
 };
-use crate::install::{folder, rules};
+use crate::install::{folder, ours, rules};
 use crate::setup::choices::{self, SETUP_MARK};
 use crate::setup::progress::is_run;
 use crate::update::Channel;
@@ -480,17 +480,18 @@ fn untar(zip: &Path, into: &Path, stop: &Stop) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether a fast update could do for this PC (`$canFastUpdate`): a finished venv, the voice model and the Piper voice in
-/// the install folder. Whether the new kit can keep that venv only its own installer knows ([`fits`]).
+/// Whether a fast update could do for this PC (`$canFastUpdate`): a whole Python environment, the voice model and the Piper voice
+/// are in the install folder, or in one that an install which stopped was moving there. Whether the new kit can keep that
+/// environment only its own installer knows ([`fits`]).
 fn may_be_fast(install_dir: &Path) -> bool {
-    [
-        r"venv\.kafka-ok",
-        r"venv\Scripts\python.exe",
-        r"models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors",
-    ]
-    .iter()
-    .all(|f| install_dir.join(f).is_file())
-        && install_dir.join("piper").join(PIPER_VOICE).is_file()
+    let moving = steps::moved_from().into_iter().map(PathBuf::from);
+    let places: Vec<PathBuf> = std::iter::once(install_dir.to_path_buf()).chain(moving).collect();
+    let model = Path::new(ours::KIT_MODEL).join(ours::WEIGHTS);
+    let voice = Path::new("piper").join(PIPER_VOICE);
+    places.iter().any(|place| steps::whole_environment(place))
+        && [model, voice]
+            .iter()
+            .all(|file| places.iter().any(|place| place.join(file).is_file()))
 }
 
 /// An unpacked kit of the updater's.
@@ -714,7 +715,7 @@ fn get_kit(
             // The installer itself wants room on the install folder's disk; without it, it would stop after all this
             let root_of = |p: &Path| folder::path_root(&p.display().to_string());
             let same_disk = root_of(install_dir).eq_ignore_ascii_case(&root_of(root));
-            let install = rules::install_needs_gb(install_dir.join("models").exists()) << 30;
+            let install = steps::room_for(&install_dir.display().to_string(), &[], false).needs_gb << 30;
             if !same_disk {
                 room(install_dir, install)?;
             }
