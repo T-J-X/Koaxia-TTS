@@ -101,14 +101,14 @@ class H(BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
 HTTPServer(("127.0.0.1", port), H).serve_forever()
 '@
-# The server's own code with the stub (a test tone) in the model's place, whichever supervisor starts it: every process of
-# it is told so, after its own options
+# The server's own code with the stub (a test tone) in the Python model's place, whichever supervisor starts it: the worker
+# process is told so, after its own options, leaving the supervisor free to start a ported voice (like GPT-SoVITS) instead
 function Set-StubModel([string]$Script) {
     $code = [IO.File]::ReadAllText($Script)
     $at = $code.IndexOf('from __future__ import annotations')
     if ($at -lt 0) { throw "$Script is not the server as this test knows it" }
     $line = $code.IndexOf("`n", $at) + 1
-    [IO.File]::WriteAllText($Script, $code.Insert($line, "import sys as _sys`n_sys.argv += ['--stub', '--stub-speed', '10']  # the test's model`n"))
+    [IO.File]::WriteAllText($Script, $code.Insert($line, "import sys as _sys`nif '--worker' in _sys.argv or not any(a == '--piper' or a.startswith('--piper=') for a in _sys.argv):`n    _sys.argv += ['--stub', '--stub-speed', '10']  # the test's model`n"))
 }
 # The wheel maker, the runner's Python (what a kit's python\ is copied from) and pip's own wheel, at the kit's version: it is
 # what runs everything after it. Returns that version.

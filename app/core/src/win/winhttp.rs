@@ -187,9 +187,7 @@ mod tests {
     fn a_name_that_does_not_resolve_is_an_error_not_a_hang() {
         let started = Instant::now();
         let url = parse_url("https://no-such-host.invalid/").unwrap();
-        let err = get(&url, "Koaxia-TTS-App", &[], Duration::from_secs(5))
-            .err()
-            .unwrap();
+        let err = get(&url, "Koaxia-TTS-App", &[], Duration::from_secs(5)).err().unwrap();
         assert!(started.elapsed() < Duration::from_secs(40), "{err}");
     }
 

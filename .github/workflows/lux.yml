@@ -33,7 +33,7 @@ jobs:
         shell: bash  # bash -eo pipefail: a failing check piped into tee fails the step
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -58,7 +58,7 @@ jobs:
           rustup component add clippy
           cargo test -p kafka_lux --locked
           cargo clippy -p kafka_lux --all-targets --locked -- -D warnings
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/lux-weights
           key: luxtts-weights-527f245a
@@ -121,7 +121,7 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index
