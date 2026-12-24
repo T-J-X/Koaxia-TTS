@@ -117,7 +117,8 @@ def test_the_program_follows_the_model_that_is_picked(tmp_path, monkeypatch):
         before = sup.worker_argv()
         for model, backend in (("sovits-v2pro", "sovits-v2pro (stub)"), ("qwen-1.7b", "stub")):
             assert sup.post("/model", {"id": model})[1]["action"] == "switched"
-            wait_for(lambda: (sup.health() or {}).get("backend") == backend, 30, backend)
+            wait_for(lambda: (lambda h: (h.get("state"), h.get("backend")))(sup.health() or {}) == ("ready", backend),
+                     30, backend)
             assert speak(sup.port, "Who is this?")[1:] == ("qwen", pytest.approx(0.9, abs=0.2), True)
             argv = sup.worker_argv()
             assert ("--voice-worker" in argv) == (model == "sovits-v2pro") != ("--worker" in argv)

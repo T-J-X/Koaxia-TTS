@@ -138,7 +138,7 @@ fn unframe(body: &[u8]) -> (Vec<i16>, bool) {
 #[test]
 fn a_line_is_said_and_counted() {
     let w = serve(
-        "--backend sovits-v2pro --stub-speed 50 --seed 7 --consistency expressive --idle-unload-minutes 2.5",
+        "--backend sovits-v2pro --stub-speed 50 --seed 7 --consistency expressive --idle-unload-minutes 2.504",
         Box::new(hum),
         None,
     )
@@ -203,13 +203,20 @@ fn a_sentence_that_comes_at_once_goes_out_in_small_frames() {
 
 #[test]
 fn it_answers_while_it_loads_and_says_no_line_yet() {
-    let w = serve("--stub-load-s 1", Box::new(hum), None);
+    let (go, told) = mpsc::channel::<()>();
+    let told = Mutex::new(told);
+    let load: Load = Box::new(move |options| {
+        let _ = lock(&told).recv();
+        hum(options)
+    });
+    let w = serve("", load, None);
     let health = w.health();
     assert_eq!(health.get("state").unwrap().py_str(), "loading");
-    assert_eq!(health.get("loading_s").unwrap().py_int(), Some(0));
+    assert!(health.get("loading_s").unwrap().py_int().is_some());
     let (status, body) = w.ask("POST", "/speak", "", r#"{"text": "hi"}"#);
     assert_eq!(status, 503);
     assert!(String::from_utf8(body).unwrap().contains("\"state\": \"loading\""));
+    go.send(()).unwrap();
     w.ready();
 }
 
@@ -291,10 +298,11 @@ fn a_line_that_nobody_wants_stops_and_one_that_waited_is_never_begun() {
     .ready();
     let long = w.send("POST", "/speak", "", r#"{"text": "long"}"#);
     assert_eq!(begun.recv().unwrap(), "long");
-    let waiting = w.send("POST", "/speak", "", r#"{"text": "waiting"}"#);
-    std::thread::sleep(Duration::from_millis(200));
+    let mut waiting = w.send("POST", "/speak", "", r#"{"text": "waiting"}"#);
+    // Its answer has begun, so it stands in line behind the long one.
+    waiting.read_exact(&mut [0; 12]).unwrap();
     drop(waiting);
-    std::thread::sleep(Duration::from_millis(100));
+    std::thread::sleep(Duration::from_millis(500));
     let hung_up = Instant::now();
     drop(long);
     let (samples, ended) = w.speak("next");

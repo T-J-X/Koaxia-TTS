@@ -223,4 +223,24 @@ mod tests {
         assert!(!wow_processes().contains(&me.pid));
         assert!(command_line(std::process::id()).is_some());
     }
+
+    #[test]
+    fn waits_until_a_process_has_ended() {
+        let mut child = std::process::Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .creation_flags(crate::win::CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let (tx, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            wait_for_end(pid);
+            let _ = tx.send(());
+        });
+        assert!(ended.recv_timeout(Duration::from_millis(300)).is_err(), "it still runs");
+        child.kill().unwrap();
+        assert!(ended.recv_timeout(Duration::from_secs(10)).is_ok());
+        let _ = child.wait();
+    }
 }
