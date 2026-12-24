@@ -17,6 +17,7 @@ use super::guard::{self, RefusalLog};
 use super::http::{self, Conn};
 use super::load_tries::{LoadTries, Session, unix_now, wait_after};
 use super::log::{self, Log};
+use super::phrase_cache::{Key, LONGEST, PhraseCache, content_of};
 use super::pyjson::{Json, float_repr, py_round};
 use super::settings;
 use super::stretch::{Wsola, speed_of};
@@ -47,6 +48,11 @@ pub trait Voice: Send {
 
     /// Whether it holds memory of a graphics card, which games want back after a while without a line.
     fn on_card(&self) -> bool;
+
+    /// Everything its sound depends on besides the line: which model file runs, its settings (speed, pause, seed) and
+    /// what is in its files ([`content_of`](super::phrase_cache::content_of)). A line said before is played again only
+    /// while this is the same.
+    fn identity(&self) -> String;
 
     /// Says one sentence and gives `sound` its samples as they are made: 24 kHz mono, -1..1, with the pause that this
     /// voice wants after it. One without a word is no error and has no sound. `over` turns true once nobody wants the line: look at it at
@@ -131,6 +137,7 @@ struct Service {
     tries: Option<LoadTries>,
     /// The voice's own word list, `lexicon.txt` in its folder: read again when it changes.
     words: LexiconFile,
+    cache: PhraseCache,
     log: Arc<Log>,
     t: Timings,
     /// Ends the process with a code.
@@ -164,6 +171,10 @@ impl Service {
         let words = options
             .get("--checkpoint")
             .map(|dir| Path::new(dir).join("lexicon.txt"));
+        let cache = PhraseCache::new(
+            options.number::<u64>("--cache-mb").unwrap_or(64) << 20,
+            state_dir.map(|dir| dir.join("phrase_cache")),
+        );
         let ansi = log.clone();
         let words = LexiconFile::new(
             words,
@@ -192,6 +203,7 @@ impl Service {
             refusals: RefusalLog::default(),
             tries,
             words,
+            cache,
             log,
             t,
             leave: Box::new(leave),
@@ -250,6 +262,7 @@ impl Service {
         match (self.load)(&self.options) {
             Ok(voice) => {
                 let (device, on_card) = (voice.device(), voice.on_card());
+                self.cache.set_voice(voice.identity());
                 *lock(&self.voice) = Some(voice);
                 let took = since.elapsed();
                 // Before anyone is told: the server may end a worker it knows to be ready, and then leaves the record as
@@ -337,6 +350,7 @@ impl Service {
             Some(device) => format!("{} ({device})", self.model()),
             None => self.model().to_string(),
         };
+        let (cached_lines, cache_hits) = self.cache.counts();
         let seconds = |s: f64| s.round() as i64;
         let loading = (st.state == State::Loading).then(|| seconds(st.loading_since.elapsed().as_secs_f64()));
         Json::obj()
@@ -348,8 +362,8 @@ impl Service {
             .with("last_load_s", st.last_load_s.map(seconds))
             .with("speed", Json::Float(py_round(st.speed.unwrap_or(1.0), 3)))
             .with("lines", st.lines)
-            .with("cached_lines", 0)
-            .with("cache_hits", 0)
+            .with("cached_lines", cached_lines as i64)
+            .with("cache_hits", cache_hits as i64)
             .with("consistency", self.consistency())
             .with("seed", self.seed())
             .with("idle_unload_minutes", Json::Float(py_round(st.rest_minutes(), 2)))
@@ -478,10 +492,10 @@ impl Service {
             return;
         };
         let asked = Instant::now();
-        let said = self.say(&text, speed_of(rate), &watch.gone, &writer);
+        let mut said = self.say(&text, rate, &watch.gone, &writer);
         let shown = py_repr(&first_chars(&text, 80));
         let ms = asked.elapsed().as_millis();
-        match &said {
+        match said.as_mut() {
             Ok(line) => {
                 // Counted before the end frame goes out: whoever has read it finds the line in /health.
                 lock(&self.st).lines += 1;
@@ -491,6 +505,9 @@ impl Service {
                     seconds_of(line.sent),
                     line.first.map_or("none".into(), |d| format!("{} ms", d.as_millis()))
                 ));
+                if let Some((key, sound)) = line.keep.take() {
+                    self.cache.put(key, sound);
+                }
             }
             Err(SayError::Stopped) => self
                 .log
@@ -512,8 +529,18 @@ impl Service {
         }
     }
 
-    /// Says `text` once the line before it is done, `pace` times as fast as the voice does.
-    fn say(&self, text: &str, pace: f64, over: &Arc<AtomicBool>, writer: &Writer) -> Result<Said, SayError> {
+    /// Says `text` at WoW's speed `rate`: at once when it was said before, else when the line before it is done.
+    fn say(&self, text: &str, rate: i64, over: &Arc<AtomicBool>, writer: &Writer) -> Result<Said, SayError> {
+        let asked = Instant::now();
+        let sentences = textnorm::for_own_voice(text, &self.words.get());
+        let key = Key::of(&sentences, rate);
+        let mut line = Said::default();
+        if let Some(sound) = key.as_ref().and_then(|k| self.cache.get(k)) {
+            line.send(&sound, asked, writer);
+            return Ok(line);
+        }
+        line.keep = key.map(|k| (k, Vec::new()));
+        let pace = speed_of(rate);
         let mut voice = lock(&self.voice);
         if over.load(Ordering::SeqCst) {
             return Err(SayError::Stopped); // while it waited its turn
@@ -527,9 +554,8 @@ impl Service {
             st.saying = Some((st.begun, over.clone()));
         }
         let started = Instant::now();
-        let mut line = Said::default();
         let mut said = Ok(());
-        for sentence in textnorm::for_own_voice(text, &self.words.get()) {
+        for sentence in sentences {
             if over.load(Ordering::SeqCst) {
                 said = Err(SayError::Stopped);
                 break;
@@ -537,12 +563,12 @@ impl Service {
             let mut stretch = Wsola::new(pace);
             said = voice.say(&sentence, over, &mut |samples| {
                 line.made += samples.len();
-                line.send(&stretch.push(samples), started, writer);
+                line.made_and_send(&stretch.push(samples), started, writer);
             });
             if said.is_err() {
                 break;
             }
-            line.send(&stretch.flush(), started, writer);
+            line.made_and_send(&stretch.flush(), started, writer);
         }
         lock(&self.st).saying = None;
         said?;
@@ -574,16 +600,30 @@ struct Said {
     made: usize,
     sent: usize,
     first: Option<Duration>,
+    /// What went out, to play again: not for one that comes from there, nor for a long one.
+    keep: Option<(Key, Vec<i16>)>,
 }
 
 impl Said {
-    fn send(&mut self, samples: &[f32], started: Instant, writer: &Writer) {
+    fn send(&mut self, samples: &[i16], since: Instant, writer: &Writer) {
         if samples.is_empty() {
             return;
         }
-        self.first.get_or_insert_with(|| started.elapsed());
+        self.first.get_or_insert_with(|| since.elapsed());
         self.sent += samples.len();
-        let _ = writer.sound(&pcm16(samples));
+        let _ = writer.sound(samples);
+    }
+
+    fn made_and_send(&mut self, samples: &[f32], since: Instant, writer: &Writer) {
+        let samples = pcm16(samples);
+        self.keep = self
+            .keep
+            .take()
+            .filter(|(_, so_far)| so_far.len() + samples.len() <= LONGEST);
+        if let Some((_, so_far)) = &mut self.keep {
+            so_far.extend_from_slice(&samples);
+        }
+        self.send(&samples, since, writer);
     }
 }
 
@@ -694,6 +734,10 @@ pub fn hum(options: &Options) -> Result<Box<dyn Voice>, String> {
     Ok(Box::new(Hum {
         speed: options.number("--stub-speed").unwrap_or(4.0),
         on_card: options.get("--device").is_some_and(|d| d != "cpu"),
+        files: options
+            .get("--checkpoint")
+            .and_then(|dir| content_of(&[Path::new(dir).join("voice.json")]).ok())
+            .unwrap_or_default(),
     }))
 }
 
@@ -704,6 +748,8 @@ fn seconds(s: f64) -> Duration {
 struct Hum {
     speed: f64,
     on_card: bool,
+    /// What is in its `voice.json`, when it has one.
+    files: String,
 }
 
 impl Voice for Hum {
@@ -713,6 +759,10 @@ impl Voice for Hum {
 
     fn on_card(&self) -> bool {
         self.on_card
+    }
+
+    fn identity(&self) -> String {
+        format!("hum {} {}", self.speed, self.files)
     }
 
     fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<(), SayError> {

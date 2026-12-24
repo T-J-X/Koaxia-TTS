@@ -20,6 +20,9 @@ impl Voice for Scripted {
     fn on_card(&self) -> bool {
         true
     }
+    fn identity(&self) -> String {
+        "test".into()
+    }
     fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<(), SayError> {
         (self.0)(text, over, sound)
     }
@@ -605,4 +608,56 @@ fn wows_speed_changes_the_pace() {
         let (said, ended) = unframe(&body);
         assert_eq!((status, said.len(), ended), (200, samples, true), "{rate}");
     }
+}
+
+// test_repeated_line_comes_from_the_cache
+#[test]
+fn a_line_said_before_plays_without_the_voice() {
+    let dir = folder("cache");
+    let (tx, asked) = mpsc::channel();
+    let voice = |tx: mpsc::Sender<String>| {
+        scripted(move |text, over, sound| {
+            tx.send(text.to_string()).unwrap();
+            sound(&[0.25; 4800]);
+            match text {
+                "bad." => return Err(SayError::Failed("no".into())),
+                "busy." => {
+                    while !over.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    return Err(SayError::Stopped);
+                }
+                _ => {}
+            }
+            Ok(())
+        })
+    };
+    let w = serve_in(Some(&dir), "", "", voice(tx.clone()), None).ready();
+    let first = w.speak("Pull in three!");
+    assert_eq!((first.0.len(), first.1), (4800, true));
+    // The same line once it is made ready for the voice; also while the voice says another one.
+    let busy = w.send("POST", "/speak", "", r#"{"text": "busy."}"#);
+    assert_eq!(
+        (asked.recv().unwrap(), asked.recv().unwrap()),
+        ("Pull in three.".into(), "busy.".into())
+    );
+    assert_eq!(w.speak("Pull  in three."), first);
+    drop(busy);
+    assert_eq!(
+        (w.told("lines"), w.told("cached_lines"), w.told("cache_hits")),
+        ("2".into(), "1".into(), "1".into())
+    );
+    // Another speed is another sound, and a line that broke is never played again.
+    let fast = w.ask("POST", "/speak", "", r#"{"text": "Pull in three!", "rate": 10}"#);
+    assert_eq!(unframe(&fast.1).0.len(), 1920);
+    for _ in 0..2 {
+        assert_eq!((w.speak("bad.").0.len(), w.speak("busy").1), (4800, true));
+    }
+    let said: Vec<String> = asked.try_iter().collect();
+    assert_eq!(said, ["Pull in three.", "bad.", "busy", "bad."]);
+    // A fresh worker finds it on the disk.
+    let again = serve_in(Some(&dir), "", "", voice(tx), None).ready();
+    assert_eq!(again.speak("Pull in three!"), first);
+    assert!(asked.try_recv().is_err());
+    let _ = std::fs::remove_dir_all(&dir);
 }

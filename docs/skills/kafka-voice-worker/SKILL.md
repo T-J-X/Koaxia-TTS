@@ -58,6 +58,9 @@ key.
   (`textnorm::for_own_voice`). A voice makes the pause after a sentence itself.
 - `rate` is WoW's speed, -10 to 10: 0.4 to 2.5 times the pace at the same pitch (`stretch.rs`). Python and Rust are held
   to the same text and sound by `server/tests/voice_vectors.json`.
+- A line said before plays from `phrase_cache` (memory, and a folder next to the logs that Python uses too), also while
+  another line is being made. In Rust its key is the text as the voice gets it, `rate`, and `Voice::identity`: the model
+  file that runs, the voice's settings, and what is in its files. Whatever else changes the sound goes in there.
 - **Nothing to say** (no word in the line): only the end frame. The line counts as said.
 - **Failed before the first sound:** close without a frame, also after a 200. The backup voice then says the line.
 - **Failed after the first sound:** close without the end frame. The line stops there. Nobody says it again.

@@ -104,7 +104,7 @@ CUDA as a download and the processor. B2 goes on either way.
   `app/shell/src/main.rs`, before the one-window check. ONNX Runtime from the install folder by its full path only.
   Above-normal priority on a card, normal and fewer threads on a processor.
   - Done when: on Windows CI a line goes from the bridge through the pipe to SoVITS and back.
-- [ ] **B2.8 Phrase cache.** *After: B2.2.* Memory and disk, keyed by the text, WoW's speed, the voice's own settings
+- [x] **B2.8 Phrase cache.** *After: B2.2.* Memory and disk, keyed by the text, WoW's speed, the voice's own settings
   (speed, pause, seed), which model file ran, and the content of the voice files.
   - Done when: a repeated line plays without the engine, also after a restart, and a changed voice or setting never
     replays old sound.
