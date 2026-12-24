@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 
 use kafka_lux::engine::candidates;
 
-use crate::gpt::token_limit;
 use crate::{Device, EngineOptions, Error, Provider, Result, SovitsEngine, Stop, Synthesis, Voice};
 
 /// A device, and the version of the model that suits it.
@@ -148,8 +147,7 @@ fn first_good<T>(
 
 /// Whether a card said a line at all: values that are numbers can still be noise that never ends, or silence.
 fn check(said: &Synthesis) -> Result<()> {
-    let endless = |f: &crate::Fragment| f.tokens.len() >= token_limit(f.phones.ids.len());
-    let why = if said.fragments.iter().any(endless) {
+    let why = if said.fragments.iter().any(|f| f.cut) {
         "it did not end the test line"
     } else if said.audio.iter().all(|s| s.abs() < SILENT) {
         "it said the test line without a sound"
@@ -289,23 +287,16 @@ mod tests {
 
     #[test]
     fn noise_without_end_and_silence_are_not_a_line() {
-        let said = |tokens: usize, loud: f32| {
-            let phones = crate::text::Phones {
-                ids: vec![1; 10],
+        let said = |cut: bool, loud: f32| Synthesis {
+            audio: vec![0.0, loud, 0.0],
+            fragments: vec![crate::Fragment {
+                cut,
                 ..Default::default()
-            };
-            Synthesis {
-                audio: vec![0.0, loud, 0.0],
-                fragments: vec![crate::Fragment {
-                    tokens: vec![0; tokens],
-                    phones,
-                    ..Default::default()
-                }],
-                ..Synthesis::default()
-            }
+            }],
+            ..Synthesis::default()
         };
-        assert!(check(&said(25, 0.3)).is_ok());
-        assert!(check(&said(token_limit(10), 0.3)).is_err());
-        assert!(check(&said(25, 1e-4)).is_err());
+        assert!(check(&said(false, 0.3)).is_ok());
+        assert!(check(&said(true, 0.3)).is_err());
+        assert!(check(&said(false, 1e-4)).is_err());
     }
 }

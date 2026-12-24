@@ -20,6 +20,9 @@ impl Voice for Scripted {
     fn on_card(&self) -> bool {
         true
     }
+    fn device_reason(&self) -> Option<String> {
+        None
+    }
     fn identity(&self) -> String {
         "test".into()
     }
