@@ -10,9 +10,9 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/kit_stand_in.ps1", "tools/kit.py", "tools/hygiene.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/kit_stand_in.ps1", "tools/kit.py", "tools/hygiene.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/kit_stand_in.ps1", "tools/kit.py", "tools/hygiene.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/kit_stand_in.ps1", "tools/kit.py", "tools/hygiene.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -93,11 +93,17 @@ jobs:
         env:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
         run: node tools/shot_app.js --out "$RUNNER_TEMP/app-shots"
+      - name: The installer's window (a picture of every screen, every button, its text contrast)
+        env:
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+        run: |
+          node tools/shot_installer.js --out "$RUNNER_TEMP/app-shots/installer"
+          node tools/ui_contrast.js --installer
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: app-ui-shots
-          path: ${{ runner.temp }}/app-shots/*.png
+          path: ${{ runner.temp }}/app-shots/**/*.png
           if-no-files-found: ignore
 
   windows:
@@ -215,6 +221,9 @@ jobs:
       - name: Lifecycle against a stub server (test build; one app, show and exit events, Quit, the job)
         shell: pwsh
         run: ./app/shell/tests/lifecycle/lifecycle.ps1 -Exe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
+      - name: The installer's window (--setup) in WebView2 (test build; Setup, declined, a real install with the game running, a stop half way, closed)
+        shell: powershell
+        run: ./install/tests/setup_window_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Python python
       - name: Clean reinstall over a simulated 0.12.2 install, with the exe players get (Windows PowerShell 5.1)
         shell: powershell
         run: ./install/tests/reinstall_checks.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python

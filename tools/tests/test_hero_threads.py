@@ -169,7 +169,7 @@ def test_every_screen_of_the_app_has_a_layout_and_its_art_is_staged():
     block = re.search(r"export const SCENES = \{(.*?)\};", hero_js, re.S)
     assert block, "SCENES not found in hero.js"
     screens = re.findall(r"^\s*(\w+):", block.group(1), re.M)
-    assert screens == ["studio", "studio_penthouse", "studio_wow", "studio_health", "studio_models"]
+    assert screens == ["studio", "studio_penthouse", "studio_wow", "studio_health", "studio_models", "install"]
     patterns = [
         re.compile("^" + ".*".join(re.escape(part) for part in line.strip().split("*")) + "$")
         for line in (REPO / "app" / "shell" / "ui-assets.txt").read_text(encoding="utf-8").splitlines()

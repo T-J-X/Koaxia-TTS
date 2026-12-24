@@ -404,7 +404,7 @@ try {
     [void](Write-Engine $openDir 'open')
     $realMove = ${function:Move-KitItem}
     $script:movesLocked = @()
-    function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) { $script:movesLocked += (Test-OnlyAdminsChange $openDir); & $realMove $Item $Target -ResetAcl:$ResetAcl }
+    function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl, [scriptblock]$Placed = { }) { $script:movesLocked += (Test-OnlyAdminsChange $openDir); & $realMove $Item $Target -ResetAcl:$ResetAcl -Placed $Placed }
     Set-StrictMode -Version 2
     try { $movedOpen = Move-EarlierKitFolder -From $openDir -To $newDir; $why = '' } catch { $movedOpen = $null; $why = "$_" } finally { Set-Item -Path function:Move-KitItem -Value $realMove }
     Set-StrictMode -Off
