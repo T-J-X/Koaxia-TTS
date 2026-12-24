@@ -656,6 +656,8 @@ mod tests {
                 }
                 seen.push(head);
                 stream.write_all(&answer).unwrap();
+                let _ = stream.flush();
+                let _ = stream.shutdown(std::net::Shutdown::Write);
             }
             seen
         });

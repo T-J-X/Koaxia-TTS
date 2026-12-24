@@ -124,8 +124,8 @@ SCENES: dict[str, dict] = {
     "studio_models": {
         "art": "kafka_hero_lace_runway.jpg", "focus": (0.75, 0.14),
         "occluders": {
-            "left arm": [1350, 380, 1375, 380, 1360, 470, 1345, 580, 1290, 585, 1285, 520, 1320, 470],
-            "right arm": [1555, 380, 1580, 380, 1610, 470, 1650, 560, 1610, 575, 1590, 500, 1565, 450],
+            "left arm": [1350, 380, 1375, 380, 1360, 470, 1345, 580, 1312, 580, 1312, 515, 1325, 470],
+            "right arm": [1565, 380, 1585, 380, 1612, 470, 1645, 560, 1620, 570, 1598, 500, 1575, 450],
         },
         "rings": "",
         # From her thighs (y 625) up to her shoulders (y 285), three turns round her.
