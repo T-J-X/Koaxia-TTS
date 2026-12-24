@@ -5,7 +5,8 @@ name: sovits
 # audio, real-time factor and peak memory on the CPU, fp32 and int8, in the job summary with the takes uploaded for
 # listening. Windows (MSVC): the same graphs, the same parity test and the same numbers on the ONNX Runtime that ships
 # (1.24.4, the DirectML build), and one line through DirectML on Windows' software renderer, since no runner has a card.
-# Then the owner's speed test (tools/sovits_bundle.py) is packed, and run on another machine as the owner runs it. No
+# Then the owner's starter pack (tools/sovits_bundle.py) is packed, and run on another machine as the owner runs it, with
+# the public weights in the place of theirs. No
 # GPT-SoVITS code runs: its weights and data files are read (tools/fetch_sovits_weights.py), the networks are
 # tools/sovits_arch.py. Everything uploaded here is made from the public weights.
 
@@ -131,6 +132,22 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: The starter pack's own Python (a copy, with what the export needs)
+        run: |
+          $to = "$env:RUNNER_TEMP/pack-python"
+          Copy-Item -Recurse (python -c "import sys; print(sys.base_prefix)") $to
+          & "$to/python.exe" -m pip install --no-compile torch==2.16.0 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cpu
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$to/python.exe" -m pip install --no-compile onnx==1.24.0 onnxruntime==1.32.0 transformers==5.27.1 resampy==0.4.3 soundfile==0.14.0 numpy
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$to/python.exe" -m pip install --no-compile --no-deps g2p_en==2.1.0 wordsegment==1.3.1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/cache@v4
+        with:
+          path: ~/gpt-sovits
+          key: gpt-sovits-v2pro-windows-${{ hashFiles('tools/fetch_sovits_weights.py') }}
+      - name: The public weights
+        run: python tools/fetch_sovits_weights.py $HOME/gpt-sovits
       - name: Install (the ONNX Runtime that ships, for its DLLs)
         run: |
           pip install onnxruntime-directml==1.24.4 pytest
@@ -198,7 +215,7 @@ jobs:
           }
           # Half precision may pick another token now and then; the export's check has its limits.
           if ($tokens[0] -ne $tokens[1] -or $tokens[0] -ne $tokens[2]) { throw "other tokens on DirectML:`n$($tokens -join "`n")" }
-      - name: The owner's speed test, packed
+      - name: The owner's starter pack
         run: |
           pip download --no-deps --only-binary=:all: -d "$env:RUNNER_TEMP/wheels" onnxruntime-directml==1.24.4 onnxruntime-gpu==1.26.0
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -208,72 +225,128 @@ jobs:
           "Visual C++ runtime: $crt, $((Get-Item $crt).VersionInfo.FileVersion)"
           python tools/sovits_bundle.py --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --exe app/target/release/sovits-say.exe `
             --directml (& $wheel onnxruntime_directml) --cuda (& $wheel onnxruntime_gpu) --vc-runtime (Split-Path $crt) `
-            --made-from (git rev-parse --short HEAD) --out "$env:RUNNER_TEMP/koaxia-speed-test" `
+            --python "$env:RUNNER_TEMP/pack-python" --public $HOME/gpt-sovits `
+            --made-from (git rev-parse --short HEAD) --out "$env:RUNNER_TEMP/koaxia-starter-pack" `
             --torch-files 'https://download.pytorch.org/whl/cu128/torch-2.9.1%2Bcu128-cp312-cp312-win_amd64.whl'
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - uses: actions/upload-artifact@v7
         with:
-          name: koaxia-speed-test
+          name: koaxia-starter-pack
           retention-days: 30
-          path: ${{ runner.temp }}/koaxia-speed-test
+          path: ${{ runner.temp }}/koaxia-starter-pack
 
-  speed-test:
+  starter-pack:
     needs: windows
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: tools
+          sparse-checkout: |
+            tools
+            refs
       - name: The zip in Downloads, as a browser puts it there
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $id = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/artifacts?name=koaxia-speed-test" --jq '.artifacts[0].id'
+          $id = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/artifacts?name=koaxia-starter-pack" --jq '.artifacts[0].id'
           $to = (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path
           New-Item -ItemType Directory -Force $to | Out-Null
           $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$id/zip" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -OutFile "$to/koaxia-speed-test.zip"
-          '{0:N0} MB' -f ((Get-Item "$to/koaxia-speed-test.zip").Length / 1MB)
+          Invoke-WebRequest "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$id/zip" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -OutFile "$to/koaxia-starter-pack.zip"
+          '{0:N0} MB' -f ((Get-Item "$to/koaxia-starter-pack.zip").Length / 1MB)
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/gpt-sovits
+          key: gpt-sovits-v2pro-windows-${{ hashFiles('tools/fetch_sovits_weights.py') }}
+      - name: A GPT-SoVITS folder with trained weights in it (the public ones under other names), and clips
+        shell: pwsh
+        run: |
+          python tools/fetch_sovits_weights.py $HOME/gpt-sovits
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # An apostrophe, a letter that is not ASCII, spaces, and the folder in a folder of the Windows package.
+          $around = "$env:RUNNER_TEMP\Somebody's $([char]0xF6)wn"
+          $install = "$around\GPT-SoVITS-v2pro"
+          $public = "$HOME/gpt-sovits/GPT_SoVITS/pretrained_models"
+          New-Item -ItemType Directory -Force "$install\GPT_weights_v2Pro", "$install\SoVITS_weights_v2Pro", "$around\clips" | Out-Null
+          Copy-Item "$public/s1v3.ckpt" "$install\GPT_weights_v2Pro\tester one-e5.ckpt"
+          Start-Sleep -Seconds 2
+          Copy-Item "$public/s1v3.ckpt" "$install\GPT_weights_v2Pro\tester one-e10.ckpt"
+          (Get-Item "$install\GPT_weights_v2Pro\tester one-e10.ckpt").LastWriteTime = Get-Date
+          Copy-Item "$public/v2Pro/s2Gv2Pro.pth" "$install\SoVITS_weights_v2Pro\tester one_e8_s320.pth"
+          Copy-Item refs/kafka_ref_short.wav "$around\clips\main clip.wav"
+          Copy-Item refs/kafka_ref_short.wav "$around\clips\another.wav"
+          $words = (Get-Content refs/kafka_ref_short.txt -Raw).Trim()
+          # The folder; the older GPT epoch, second in the list (of SoVITS there is one); the clip, its words, one more
+          # clip; then the measurement, and close.
+          ConvertTo-Json @($around, '2', "$around\clips\main clip.wav", $words, @("$around\clips\another.wav"), '1', '') | Out-File "$env:RUNNER_TEMP/answers.json" -Encoding utf8
+          '[""]' | Out-File "$env:RUNNER_TEMP/close.json" -Encoding utf8
+          "AROUND=$around" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Get-ChildItem -Recurse -File $install | ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" } | Out-File "$env:RUNNER_TEMP/before.txt"
       - name: The owner's paste, on Windows PowerShell 5.1
         shell: powershell
         env:
-          KOAXIA_SPEED_TEST: ci
+          KOAXIA_PACK: ci
+          KOAXIA_ANSWERS: ${{ runner.temp }}\answers.json
         run: |
-          $before = @(Get-ChildItem $env:TEMP, $env:LOCALAPPDATA, $env:APPDATA -Name)
-          Invoke-Expression (Get-Content tools/sovits_speed_test_paste.txt -Raw)
-          if ($LASTEXITCODE -ne 0) { throw "the speed test ended with $LASTEXITCODE" }
-          $new = @(Get-ChildItem $env:TEMP, $env:LOCALAPPDATA, $env:APPDATA -Name) | Where-Object { $before -notcontains $_ }
-          "New in the temporary and settings folders: $(if ($new) { $new -join ', ' } else { 'nothing' })"
-      - name: Its report has the numbers, and nothing private
+          $before = @(Get-ChildItem $env:TEMP, $env:LOCALAPPDATA, $env:APPDATA, $env:USERPROFILE -Name -Force)
+          Invoke-Expression (Get-Content tools/sovits_pack_paste.txt -Raw)
+          if ($LASTEXITCODE -ne 0) { throw "the pack ended with $LASTEXITCODE" }
+          $new = @(Get-ChildItem $env:TEMP, $env:LOCALAPPDATA, $env:APPDATA, $env:USERPROFILE -Name -Force) | Where-Object { $before -notcontains $_ }
+          "New in the temporary, settings and user folders: $(if ($new) { $new -join ', ' } else { 'nothing' })"
+      - name: The same paste again remembers the voice and unpacks nothing
+        shell: powershell
+        env:
+          KOAXIA_PACK: ci
+          KOAXIA_ANSWERS: ${{ runner.temp }}\close.json
+        run: |
+          $said = Invoke-Expression (Get-Content tools/sovits_pack_paste.txt -Raw) 6>&1 | Out-String
+          $said
+          if ($LASTEXITCODE -ne 0 -or $said -notmatch 'Your voice: GPT 5, SoVITS 8' -or $said -match 'Unpacking') { throw 'it did not come back to the voice' }
+      - name: The voice is there, its install is as it was, and the report has the numbers and nothing private
         shell: powershell
         run: |
-          $to = (Get-ChildItem (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path -Directory -Filter 'koaxia-speed-test *').FullName
+          $voices = Join-Path $env:USERPROFILE 'Koaxia voices'
+          Get-ChildItem -Recurse -File $voices | ForEach-Object { '{0,12:N0}  {1}' -f $_.Length, $_.FullName.Substring($voices.Length) }
+          Get-Content "$voices\GPT 5, SoVITS 8\made.log"
+          foreach ($file in 'sovits-onnx.json', 'voice.json', 't2s_int8.onnx', 't2s_step_fp16.onnx') { if (-not (Test-Path "$voices\GPT 5, SoVITS 8\$file")) { throw "the voice has no $file" } }
+          foreach ($who in 'public voice', 'GPT 5, SoVITS 8') { if (@(Get-ChildItem "$voices\Listen\$who" -Filter *.wav).Count -ne 6) { throw "$who did not say six lines" } }
+          $now = Get-ChildItem -Recurse -File "$env:AROUND\GPT-SoVITS-v2pro" | ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }
+          if (Compare-Object @(Get-Content "$env:RUNNER_TEMP\before.txt" -Encoding UTF8) @($now)) { throw 'the GPT-SoVITS folder changed' }
+          $to = @(Get-ChildItem (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path -Directory)
+          if ($to.Count -ne 1) { throw "not one folder in Downloads: $($to.Name -join ', ')" }
+          $to = $to[0].FullName
           $report = Get-Content "$to\report.txt" -Raw
           $runs = @($report -split "`r?`n" | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json })
-          if ($runs.Count -ne 9) { throw "$($runs.Count) runs, not 9" }
+          if ($runs.Count -ne 12 -or @($runs | Where-Object { $_.voice -eq 'own voice' }).Count -ne 9) { throw "$($runs.Count) runs, not 12, or not 9 with the own voice" }
           foreach ($run in $runs) {
             if ($run.way -eq 'cpu') {
               if ($run.error -or $run.device -ne 'CPU' -or $run.onnx_runtime -ne '1.24.4' -or -not $run.warm_up_cost -and -not $run.cost) { throw "the processor was not measured: $($run | ConvertTo-Json -Compress)" }
             } elseif (-not $run.error) { throw "$($run.way) has no reason, on a machine without a card" }
           }
-          foreach ($private in ':\', '\\', $env:USERNAME, $env:COMPUTERNAME) {
+          foreach ($private in ':\', '\\', $env:USERNAME, $env:COMPUTERNAME, 'tester', 'somebody', 'main clip') {
             if ($report.ToLower().Contains($private.ToLower())) { throw "the report has $private in it" }
           }
-          $ast = [Management.Automation.Language.Parser]::ParseFile("$to\speed-test.ps1", [ref]$null, [ref]$null)
-          $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
-          $home1 = Split-Path $env:USERPROFILE -Leaf
+          foreach ($script in 'common.ps1', 'speed-test.ps1', 'start.ps1') {
+            $ast = [Management.Automation.Language.Parser]::ParseFile("$to\$script", [ref]$null, [ref]$null)
+            $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
+          }
+          $ownFiles = @('some name-e3.ckpt')
           foreach ($case in @(
               @("cannot load $env:USERPROFILE\My games\x.dll: 0x7e", 'cannot load x.dll: 0x7e'),
               @('D:\a\_work\1\s\dml\factory.cc(12) Exception(1) 887A0005 gone', 'factory.cc(12) Exception(1) 887A0005 gone'),
               @('no "\\server\share\voice.json" here', 'no "voice.json" here'),
+              @('E:\GPT-SoVITS\GPT_weights_v2Pro\some name-e3.ckpt: not whole', '<your file>: not whole'),
               @('CUDA failure 2: out of memory ; GPU=0 ; hostname=PC ; file=x.cc', 'CUDA failure 2: out of memory ; GPU=0 ; hostname=<name> ; file=x.cc'),
               @("$env:USERPROFILE is locked", '<name> is locked'))) {
             $said = Hide-Private $case[0]
             if ($said -cne $case[1]) { throw "Hide-Private: '$said', not '$($case[1])'" }
           }
-          if (Get-Content "$to\files.txt" | Where-Object { -not (Test-Path -LiteralPath (Join-Path $to ($_ -split ' ', 2)[1])) }) { throw 'a file of the bundle is gone' }
+          if (-not (Test-Whole $to)) { throw 'a file of the pack is gone' }
           # What only a person at the PC meets: the window that a click cannot stop, a voice server that is still on, and
           # an Enter before the game runs.
           Set-Quiet
@@ -291,3 +364,29 @@ jobs:
           function Measure-State([string]$State, [int]$Seconds) { $seen.measured = "$State, $Seconds" }
           Measure-Game 'game' 'Part 2' @('Start the game')
           if ($seen.asked -ne 2 -or $seen.measured -ne 'game, 1' -or $notes.Count) { throw "asked $($seen.asked) times, measured '$($seen.measured)', notes: $notes" }
+      - name: The windows to pick a folder and files open, and closing one is an answer
+        shell: powershell
+        timeout-minutes: 3
+        run: |
+          $to = @(Get-ChildItem (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path -Directory)[0].FullName
+          $ast = [Management.Automation.Language.Parser]::ParseFile("$to\start.ps1", [ref]$null, [ref]$null)
+          $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -Namespace '' -Name Closer -MemberDefinition @'
+          [DllImport("user32.dll")] public static extern System.IntPtr GetLastActivePopup(System.IntPtr h);
+          [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
+          '@
+          $attended = $true
+          $seen = @{ closed = 0 }
+          $timer = New-Object System.Windows.Forms.Timer -Property @{ Interval = 2000 }
+          $timer.Add_Tick({
+            foreach ($form in @([System.Windows.Forms.Application]::OpenForms)) {
+              $popup = [Closer]::GetLastActivePopup($form.Handle)
+              if ($popup -ne $form.Handle) { $seen.closed++; [void][Closer]::PostMessage($popup, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
+            }
+          })
+          $timer.Start()
+          $folder = Ask-Folder 'Your GPT-SoVITS folder' ''
+          $clips = @(Ask-Clips 'Two or three more clips' -Many)
+          $timer.Stop()
+          if ($folder -ne '' -or $clips.Count -or $seen.closed -lt 2) { throw "'$folder', $($clips.Count) clips, $($seen.closed) windows closed" }
