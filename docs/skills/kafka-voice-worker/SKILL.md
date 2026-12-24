@@ -1,6 +1,6 @@
 ---
 name: kafka-voice-worker
-description: The contract between Koaxia TTS's server and the processes that speak for it (the voice worker and the backup voice): command line, requests, sound frames, deadlines, loading, resting, restarts. Use before writing or changing anything that makes the server start, stop, ask or replace a voice, in Rust or Python.
+description: The contract between Koaxia TTS's server and the processes that speak for it (the voice worker and the backup voice), that is command line, requests, sound frames, deadlines, loading, resting and restarts. Use before writing or changing anything that makes the server start, stop, ask or replace a voice, in Rust or Python.
 ---
 
 # A process that speaks for the server
@@ -142,3 +142,7 @@ one), `test_voice_worker.py` (the Rust one under the real server), `bridge/tests
 on Windows), `test_supervisor.py` and `supervisors.py` (both
 servers), `test_pipe.py`, `fake_worker.py` (a child that misbehaves on purpose), `switch_vectors.txt` (which server and
 transport). A new kind of child has to pass the same cases.
+
+The Python tests skip the Rust server when it is not built. From `app/`:
+`cargo build -p kafka_app_core --locked --features test-hooks --bin kafka_supervisor`. Then run them with
+`KAFKA_TTS_REQUIRE_RUST=1`, which makes a missing server a failure and not a skip (`server/tests/supervisors.py`).
