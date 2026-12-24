@@ -815,10 +815,31 @@ try {
     Save-MoveOrder @($chosen, $old)
     $order = @(Get-MovedFrom) -join '|'
     Check 'the earlier folders are remembered in the order they move in, each once, and none is forgotten' ($order -ieq "$chosen|$old|$gone") $order
-    foreach ($rel in 'models.copying\My--Voice\model.safetensors', 'models\My--Voice.copying\model.safetensors', 'piper.copying\x.onnx', "$SetAsideName.copying\x.txt") { Write-Stub (Join-Path $new $rel) 'half' }
+    foreach ($rel in 'models.copying\My--Voice\model.safetensors', 'models\My--Voice.copying\model.safetensors', 'piper.copying\x.onnx', "$SetAsideName.copying\x.txt",
+                     'piper\x.onnx.copying', 'refs\mine.wav.copying', 'server\lexicon.txt.copying') { Write-Stub (Join-Path $new $rel) 'half' }
     Write-Stub (Join-Path $new 'models\My--Voice\model.safetensors') 'my voice'
     Remove-HalfCopies $new
     Check 'half copies of a move that did not go on are cleared, and nothing else' (@(Get-ChildItem -LiteralPath $new -Recurse -Force | Where-Object { $_.Name -like '*.copying' }).Count -eq 0 -and (Get-Text (Join-Path $new 'models\My--Voice\model.safetensors')) -eq 'my voice')
+    # The room an install needs, and what is free: what is there already needs none, and half copies go before anything big comes
+    $needs = { param([bool]$Small) (Get-RoomFor $new $Small).Needs }
+    Remove-KitTree $new
+    Reset-Known
+    $asked = @((& $needs $false), (& $needs $true))
+    New-Kit $old
+    $asked += (& $needs $false), (& $needs $true)   # (an earlier folder on this drive moves here)
+    Remove-KitTree (Join-Path $old "$model")
+    $asked += & $needs $true
+    Check 'Get-RoomFor: 13 GB for a new install, 7 with the voice models there, and 1 for the small update that keeps the environment too' (($asked -join ' ') -eq '13 13 7 1 7') ($asked -join ' ')
+    Remove-KitTree $old
+    $before = (Get-RoomFor $new $false).Free
+    $half = Join-Path $new 'models.copying\big.bin'
+    Write-Stub $half 'x'
+    Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\fsutil.exe') sparse setflag $half } | Out-Null   # (so that it takes no room)
+    $file = [IO.File]::OpenWrite($half)
+    $file.SetLength(5GB)
+    $file.Dispose()
+    $with = (Get-RoomFor $new $false).Free
+    Check 'Get-RoomFor: half a copy counts as free, because it goes' ([Math]::Abs($with - $before - 5) -le 1) "$before GB, then $with GB"
     Reset-Known $gone
     Check 'installed on a drive that is not there: the next install goes to the usual folder' ((Resolve-KitInstallDir '') -ieq (Get-DefaultInstallDir)) (Resolve-KitInstallDir '')
     Remove-KitTree $new

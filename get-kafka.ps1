@@ -27,7 +27,8 @@ $Api = if ($TestRun -and $env:KAFKA_KIT_API) { $env:KAFKA_KIT_API.TrimEnd('/') }
 $SettingsKey = if ($TestRun -and $env:KAFKA_KIT_SETTINGS_KEY) { $env:KAFKA_KIT_SETTINGS_KEY } else { 'HKLM:\SOFTWARE\KafkaTTS' }   # what the installer writes
 $Root = if ($env:KAFKA_KIT_DIR) { $env:KAFKA_KIT_DIR } else { Join-Path $env:LOCALAPPDATA 'KafkaKit' }
 $Unattended = $env:KAFKA_KIT_NONINTERACTIVE -eq '1'   # tests: no questions, no pauses
-$Again = 'Then paste the same line into PowerShell again: it carries on where it stopped.'
+$FromApp = $env:KAFKA_KIT_PAUSE -eq '1'   # started by the app's Download update: the player has seen no line to paste
+$Again = if ($FromApp) { 'Then click Try again (or Download update) in Koaxia TTS: it carries on where it stopped.' } else { 'Then paste the same line into PowerShell again: it carries on where it stopped.' }
 # The app's own installer in the kit (app\Koaxia TTS.exe --install --kit <folder>), and the installer window: exit code 0
 # installed, 3 cancelled before it began, anything else failed (the log is %ProgramData%\KafkaTTS\install-live.log)
 $RustInstallerExe = 'app\Koaxia TTS.exe'
@@ -320,6 +321,20 @@ try {
         # one that has been uninstalled since)
         $hasVoice = [bool](Get-Item -LiteralPath $SettingsKey).GetValue('TokenKey')
     }
+    # Its drive may be unplugged: the whole kit would come down, for a second install in Program Files, where a small update is enough
+    $gone = if ($hasVoice -and "$existingInstallDir" -match '^[A-Za-z]:\\') { [IO.Path]::GetPathRoot($existingInstallDir) } else { '' }
+    if ($gone -and (Test-Path -LiteralPath $gone)) { $gone = '' }
+    if ($gone) {
+        Say "  Koaxia TTS is installed in $existingInstallDir, and drive $gone is not there now." 'Yellow'
+        Say "  Connect it and start this again: that is a small update. Without it, the whole kit ($(GB $zipSize) GB) is downloaded and installed in Program Files."
+        Set-DownloadHud @{ stage = 1; pct = 5; version = $kitName; title = "Drive $gone, with Koaxia TTS on it, is not there"; sub = 'Connect it and start this again. To go on without it, type y in the PowerShell window and press Enter' }
+        $answer = if ($Unattended) { 'y' } else { Read-Host '  Go on without that drive? (y/n)' }
+        if ($answer -notmatch '^[yY]') {
+            Set-DownloadHud @{ close = $true }
+            Say '  Nothing was changed.'
+            return
+        }
+    }
     $installedFile = Join-Path $Root 'installed.txt'
     $installedTag = Get-InstalledKitTag $existingInstallDir $installedFile
     $zeroVer = New-Object Version 0, 0, 0
@@ -488,7 +503,7 @@ try {
         $drive = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Root))
         $need = [Math]::Max([int64]0, $zipSize - $have) + $unpacked + 1GB
         $installDrive = [IO.Path]::GetPathRoot($env:ProgramFiles)
-        if ($drive -ieq $installDrive -and -not $hasVoice) { $need += 13GB }   # the install itself, Program Files
+        if ($drive -ieq $installDrive -and (-not $hasVoice -or $gone)) { $need += 13GB }   # the install itself, Program Files
         $free = (New-Object IO.DriveInfo $drive).AvailableFreeSpace
         Say "  disk $drive : $(GB $free) GB free, about $(GB $need) GB needed"
         if ($free -lt $need) {
@@ -649,6 +664,8 @@ try {
             Start-Sleep -Seconds 1
         }
     }
+    # (the installer closes the app and puts a new one in its place: once it has started, there may be no button to click)
+    $afterThat = if ($FromApp) { "Then open PowerShell from the Start menu, paste this line and press Enter: irm https://raw.githubusercontent.com/$Repo/main/get-kafka.ps1 | iex   It carries on where it stopped." } else { $Again }
     Step 'Installing: click Yes when Windows asks to allow changes. The Koaxia TTS installer opens its own window.'
     Set-DownloadHud @{ stage = 5; pct = 100; done = $true; title = 'Ready: opening the installer'; sub = 'Click Yes when Windows asks to allow changes'; detail = 'This window closes and the Koaxia TTS installer opens.' }
     Start-Sleep -Milliseconds 600
@@ -688,7 +705,7 @@ try {
         if ($run.ExitCode -ne 0) {
             # The exe's installer logs where only administrators write (it never writes as administrator in a folder the player can)
             $rustLog = Join-Path $env:ProgramData 'KafkaTTS\install-live.log'
-            Fail "The installer stopped (exit code $($run.ExitCode))." "check the installer log ($rustLog). $Again"
+            Fail "The installer stopped (exit code $($run.ExitCode))." "check the installer log ($rustLog). $afterThat"
         }
     } else {
         if (-not $Unattended -and (Test-Path -LiteralPath $uiScript)) {
@@ -725,13 +742,12 @@ try {
             }
             $errDetail = if (Test-Path -LiteralPath $instErrFile) { (Get-Content -LiteralPath $instErrFile -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
             if ($errDetail) {
-                Fail "The installer failed to start: $errDetail" "check $instErrFile and run the same PowerShell line again."
+                Fail "The installer failed to start: $errDetail" "check $instErrFile. $afterThat"
             }
             # Where only administrators write, or in kits up to 0.13.4 the player's folder: the newer one
             $logs = @((Join-Path $env:ProgramData 'KafkaTTS\install-live.log'), $liveLog | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { (Get-Item -LiteralPath $_).LastWriteTime } -Descending)
             if ($logs.Count) { $liveLog = $logs[0] }
-            $hint = if (Test-Path -LiteralPath $liveLog) { "check the installer log ($liveLog). $Again" } else { "re-run the same PowerShell line, or launch $kitFolder\Install Kafka.cmd directly." }
-            Fail "The installer stopped (exit code $($run.ExitCode))." $hint
+            Fail "The installer stopped (exit code $($run.ExitCode))." "$(if (Test-Path -LiteralPath $liveLog) { "check the installer log ($liveLog). " })$afterThat"
         }
     }
     Set-Content -LiteralPath $installedFile -Value $tag
@@ -745,7 +761,7 @@ try {
 } catch {
     $said = "$($_.Exception.Message)"
     # (a stop that says what to do may name another line than this one)
-    $next = if ($said -match 'Do this: ') { 'You can close this window: the PowerShell window says the same.' } else { 'You can close this window and run the same PowerShell line again: it carries on where it stopped.' }
+    $next = if ($said -match 'Do this: ') { 'You can close this window: the PowerShell window says the same.' } else { "You can close this window. $Again" }
     Set-DownloadHud @{ stage = 2; error = $said; title = 'Download stopped'; detail = $next }
     Say ''
     Say "  STOPPED: $said" 'Red'
