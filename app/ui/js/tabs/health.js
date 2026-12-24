@@ -128,7 +128,11 @@ export function mount(panel, frameApi) {
   });
   // Nothing more is polled for it than the frame's live readout.
   window.addEventListener('kafka:sysstats', (e) => {
-    voice = (e.detail && e.detail.stats && e.detail.stats.voice) || voice;
+    const stats = e.detail && e.detail.stats;
+    if (!stats || !stats.voice) return;
+    // With no server the host can only guess the graphics card: a voice last heard on the processor stays there.
+    if (voice && voice.title === 'Kafka (CPU)' && stats.model.state === 'offline') return;
+    voice = stats.voice;
     showModel();
   });
   window.addEventListener('kafka:refresh', () => { if (open) check(); });

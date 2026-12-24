@@ -170,7 +170,12 @@ mod tests {
             again.active_checkpoint_and_backend(),
             (root.join("Two").to_string_lossy().into_owned(), SOVITS.to_string())
         );
-        // Taken away, the kit's model speaks.
+        // Made again by the starter pack while the server runs: it is still the one that speaks.
+        std::fs::remove_file(root.join("Two").join(CONFIG)).unwrap();
+        let spec = again.active_spec();
+        assert_eq!((spec.id.as_str(), spec.backend.as_str()), (two.id.as_str(), SOVITS));
+        assert_eq!(again.resolve_path(&spec), None);
+        // Taken away, the kit's model speaks after a restart.
         std::fs::remove_dir_all(root.join("Two")).unwrap();
         assert_eq!(start(|_| true).active_id(), "qwen-1.7b");
         let _ = std::fs::remove_dir_all(&dir);

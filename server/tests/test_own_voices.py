@@ -23,6 +23,7 @@ def test_a_voice_of_the_players_own_is_picked_and_stays_picked(tmp_path, monkeyp
     make_voice(home / "Koaxia voices" / NAME)
     (home / "Koaxia voices" / "Listen").mkdir()
     (home / "Koaxia voices" / NAME / "sovits-onnx.json").write_text("{}", encoding="ascii")
+    (home / "Koaxia voices" / NAME / "hums").touch()  # to the exe's test build: whole, though it holds no model
 
     sup = start("rust", tmp_path / "first", monkeypatch)
     state = sup.state_dir

@@ -1595,10 +1595,20 @@ impl ModelManager {
         spec.id != self.active_id() && self.user_folder(spec).is_dir()
     }
 
-    /// The active model's spec (the catalog's first when the id no longer resolves).
+    /// The active model's spec (the catalog's first when the id no longer resolves). A voice of the player's own that
+    /// is being made again has no config for some minutes: it stays the active one, and speaks on if it is loaded.
     pub fn active_spec(&self) -> ModelSpec {
-        self.resolve_spec_by_id(&self.active_id())
-            .unwrap_or_else(|| catalog()[0].clone())
+        let id = self.active_id();
+        self.resolve_spec_by_id(&id).unwrap_or_else(|| {
+            if id.starts_with(SOVITS) {
+                ModelSpec {
+                    engine: None,
+                    ..ModelSpec::own_voice(Path::new(""), &id)
+                }
+            } else {
+                catalog()[0].clone()
+            }
+        })
     }
 
     /// `(checkpoint, backend)` for the worker's command line: the active model's folder, else the bundled
