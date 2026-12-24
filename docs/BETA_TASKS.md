@@ -32,19 +32,19 @@ window is in a kit.
   - Done when: a PR that adds a `voice.json` or an `.onnx` file fails CI.
 - [x] **B1.2 Merge the engine.** *After: B1.1.* Bring PR #83 up to the phase branch and land it. Nothing uses it yet.
   - Done when: all checks are green with `app/sovits` in the workspace.
-- [ ] **B1.3 Measuring mode.** *After: B1.2.* `sovits-say` writes one JSON for each run: device and card, driver, ONNX
+- [x] **B1.3 Measuring mode.** *After: B1.2.* `sovits-say` writes one JSON for each run: device and card, driver, ONNX
   Runtime version, load time, time for a token (middle and 95th percentile), start of line, decoder, first sound,
   time for a second of speech, peak memory and graphics memory; and it can repeat. DirectML asks for the fast card.
   CUDA gets sane options (convolution search, memory growth, limit).
   - Files: `app/sovits/src/{gpt,engine}.rs`, `app/sovits/src/bin/sovits_say.rs`, `app/lux/src/engine.rs`,
     `tools/sovits_table.py`.
   - Done when: CI prints every field on the processor, and the table tool reads it.
-- [ ] **B1.4 Test bundle.** *After: B1.3.* A zip and one line to paste: `sovits-say.exe`, ONNX Runtime 1.24.4 with
+- [x] **B1.4 Test bundle.** *After: B1.3.* A zip and one line to paste: `sovits-say.exe`, ONNX Runtime 1.24.4 with
   `DirectML.dll`, ONNX Runtime 1.26 for CUDA (with the CUDA files of the kit's own PyTorch), the public voice, the
   lines, a script. It names each device, never `auto`. It runs idle, then asks for the game, then writes one report
   without names or paths in it.
   - Done when: it runs on a clean Windows runner for the processor. Then the owner runs it (O2).
-- [ ] **B1.5 The runtime that ships, in CI.** *After: B1.2.* The parity test and the speed run on ONNX Runtime 1.24.4's
+- [x] **B1.5 The runtime that ships, in CI.** *After: B1.2.* The parity test and the speed run on ONNX Runtime 1.24.4's
   DirectML build, with the processor. CI has only used 1.32.
   - Done when: parity passes on Windows with that DLL.
 - [ ] **B1.6 Two graphs instead of one.** *After: B1.2. Does not wait for O2.* A start graph and a step graph with every

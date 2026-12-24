@@ -90,7 +90,9 @@ The front end against what the Python packages gave (`app/sovits/tests/packages.
 words, split (wordsegment) and read (g2p_en). For words with two readings GPT-SoVITS asks nltk's tagger, which is not
 here; a rule reads the words around them. On 151 lines a player might write, the rule reads 3 wrong and the tagger 20
 ("Please read the rules", "Close the door", "I used my trinket"). The rule was tuned on those lines, so expect more
-misses on others.
+misses on others: a review's 15 new lines were all wrong at first ("Everyone use your potions"), and led to the rule
+that a verb is also what has an object after it. Words with one entry in the dictionary have one reading: "live" rhymes
+with "five" and "lead" is "led" everywhere.
 
 ## Does it sound right
 
@@ -161,9 +163,38 @@ over all six, full precision took the 40.6 s Python took.
 Exe size: `true_kafka_tts.exe` for Windows (MinGW, the app's release profile) is 12,722,176 bytes, and 12,995,072 with
 the engine's whole speaking path linked in. LuxTTS's adds 1.04 MB (its Fourier transform), both 1.24 MB.
 
+**The runtime that ships.** The Windows job now runs ONNX Runtime 1.24.4's DirectML build, where the numbers above are
+1.32's. On its processor side the parity test passes: 95 of 95 greedy tokens, audio within 3.1e-5. On a Windows
+runner (AMD EPYC 9V45, 4 vCPUs; one take of each of the six lines, 23 December): real-time factor 0.27 with int8 and 0.41 at full
+precision; a token 4.8 and 10.0 ms in the middle, 6.1 and 11.9 ms at 95 of 100; peak memory 765 and 971 MB. Runners
+differ, so this says nothing about 1.24.4 against 1.32.
+
+**DirectML, on Windows' software renderer.** The same job says a short line on DirectML's own code with no card behind it
+(`--provider directml-software`) and gets the processor's greedy tokens, all of them. So the graphs work there. Its speed
+means nothing for a card.
+
+## The speed test for the owner
+
+One download, one line to paste, one report: how fast each way to run the voice is on that PC, first with nothing else
+running, then twice beside the game.
+
+1. The `sovits` workflow packs it (`tools/sovits_bundle.py`): the artifact `koaxia-speed-test`, about 600 MB, on the
+   page of a run under the repository's Actions tab. GitHub gives artifacts only to people who are signed in, and keeps
+   this one for 30 days. It holds `sovits-say.exe`, both ONNX Runtime builds, the public voice and the script.
+2. When it is in Downloads, paste the line of `tools/sovits_speed_test_paste.txt` into PowerShell. It unpacks the
+   download beside itself and starts the test: 6 minutes alone, then twice 5 while the game runs.
+3. The report is on the clipboard at the end, and in `report.txt` in that folder. It names the card, its driver and the
+   Windows version, and nothing else about the PC.
+
+CUDA needs NVIDIA's libraries, which the bundle does not hold: it takes those of the installed kit's PyTorch, and says
+so when there are none. The folder and the download are all it leaves.
+
+The workflow runs that same line on a second Windows machine and checks the report. No runner has a graphics card, so
+the two card rows are only seen there to fail with a reason.
+
 ## Not measured
 
-- **On a GPU**: speed, memory, and whether DirectML runs the GPT without compiling it again for every token (its cache
+- **On a graphics card**: speed, memory, and what DirectML's building its program again for every token costs (the cache
   grows). The caches are bound on the device, so they should not cross main memory; that is untested.
 - **The owner's trained weights**: the export takes them (below); only they have them. Its test loads a checkpoint
   saved the way GPT-SoVITS saves trained ones.
