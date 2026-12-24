@@ -13,6 +13,8 @@
   Stand-ins (kit_stand_in.ps1): the voice model (the server's own stub, a test tone), PyTorch, the graphics card, and
   GitHub for the update from the app (tools/tests/mock_release.py). -StepExe is this kit's exe: the test build, so that
   it can be told of these and its page can be reached. Exits 1 on any failure.
+  -Runtime (the folder of "tools/kit.py runtime") gives this kit the real ONNX Runtime and DirectML, which the published one
+  may not have: both updates bring them. With -VoiceFolder (an exported voice folder) the voice worker then speaks from the install.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File install\tests\switches_checks.ps1 -StepExe app\target\release\true_kafka_tts.exe -BridgeDll bridge\dist\kafka_sapi.dll
@@ -22,8 +24,10 @@ param(
     [Parameter(Mandatory = $true)][string]$BridgeDll,
     [string]$Python = 'python',
     # The kit players have, and its fast update's SHA-256
-    [string]$Published = 'kit-v0.13.4',
-    [string]$PublishedSha256 = 'e7321e0a3379756af03936baf1ec6c75db5b56677515a827a622c2ff676350e6',
+    [string]$Published = 'kit-v0.13.7',
+    [string]$PublishedSha256 = '4c6ffb2837e2c4986507b8d91e8765da7cc164dbcd553f64befff7060222ab5c',
+    [string]$Runtime = '',
+    [string]$VoiceFolder = '',
     [int]$GitHubPort = 41915,
     [int]$PagePort = 41916
 )
@@ -33,6 +37,8 @@ $install = Split-Path $PSScriptRoot -Parent
 $repo = Split-Path $install -Parent
 $StepExe = (Resolve-Path -LiteralPath $StepExe).Path
 $BridgeDll = (Resolve-Path -LiteralPath $BridgeDll).Path
+if ($Runtime) { $Runtime = (Resolve-Path -LiteralPath $Runtime).Path }
+if ($VoiceFolder) { $VoiceFolder = (Resolve-Path -LiteralPath $VoiceFolder).Path }
 $failed = 0
 function Check([string]$Name, $Ok, [string]$Detail = '') {
     if ([bool]$Ok) { Write-Host "ok    $Name" } else { Write-Host "FAIL  $Name $Detail" -ForegroundColor Red; $script:failed++ }
@@ -69,6 +75,7 @@ $mock = $null
 
 # ---- Helpers --------------------------------------------------------------------------------------------------------
 . (Join-Path $PSScriptRoot 'kit_stand_in.ps1')
+. (Join-Path $PSScriptRoot 'voice_worker.ps1')
 . (Join-Path (Split-Path (Split-Path $PSScriptRoot)) 'app\shell\tests\windows.ps1')   # [KafkaWindows]
 # Every process of the kit's: its exe in any mode, and whatever runs from the install folder or for the app's window
 function Get-Ours {
@@ -114,6 +121,14 @@ function Test-Line([string]$When) {
     Check "${When}: the line went over the pipe" ($new -match 'is open: runs go over it' -and $new -notmatch 'server unavailable') $new
     $after = [int](Get-Health).lines_by_voice.qwen
     Check "${When}: the server counted it" ($after -eq $before + 1) "$before, then $after"
+}
+# ONNX Runtime, DirectML and their licences lie beside the app, as the kit has them
+function Test-Runtime([string]$When) {
+    if (-not $Runtime) { return }
+    $wrong = @(Get-ChildItem -LiteralPath $Runtime -File | Where-Object {
+        $to = Join-Path $home1 $_.Name
+        -not (Test-Path -LiteralPath $to) -or (Get-FileHash -LiteralPath $to).Hash -ne (Get-FileHash -LiteralPath $_.FullName).Hash } | ForEach-Object { $_.Name })
+    Check "${When}: ONNX Runtime, DirectML and their licences are beside the app" ($wrong.Count -eq 0) ($wrong -join ', ')
 }
 # The app, its server and the pipe, all of them this install's, and none older than $Since
 function Test-Running([string]$When, [datetime]$Since) {
@@ -245,6 +260,14 @@ try {
     Show-Log
     Check 'the update ends well' ($r.Code -eq 0 -and "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt'))" -like 'kit-v0.99.0*') "exit $($r.Code)"
     Test-Running 'after the update' $since
+    Test-Runtime 'after the update'
+    if ($VoiceFolder) {
+        $r = Invoke-VoiceWorker $appExe $VoiceFolder (Join-Path $root 'worker')
+        Check 'the voice worker of the updated install is ready' ($r.State -eq 'ready') "$($r.State): $($r.Said)"
+        $ours = @($r.Loaded | Where-Object { (Split-Path $_ -Leaf) -match '^(onnxruntime|DirectML)' })
+        Check 'with ONNX Runtime from beside it' (@($ours | Where-Object { (Split-Path $_ -Leaf) -eq 'onnxruntime.dll' }).Count -eq 1 -and @($ours | Where-Object { (Split-Path $_) -ine $home1 }).Count -eq 0) ($ours -join ', ')
+        Write-Host "  $($r.Backend): $(@($r.Loaded | Where-Object { $_ -match 'onnxruntime|DirectML|msvcp140|vcruntime140' }) -join ', ')"
+    }
     # Signing adds to the end of a file and changes only its header
     $bytes = [IO.File]::ReadAllBytes($BridgeDll); $now = [IO.File]::ReadAllBytes((Join-Path $home1 'kafka_sapi.dll'))
     $sha = New-Object Security.Cryptography.SHA256Managed
@@ -288,6 +311,7 @@ try {
     Check 'and it had seen the end' ("$(Get-Content -LiteralPath $appLog -Tail 40 -ErrorAction SilentlyContinue)" -match 'the install is over: Done \(0\)') "$(Get-Content -LiteralPath $appLog -Tail 5 -ErrorAction SilentlyContinue)"
     Check 'the app that asked was closed, and one runs again' (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-App)[0].ProcessId -ne $first } 60) (Format-Processes (Get-App))
     Test-Running 'after the app''s update' $since
+    Test-Runtime 'after the app''s update'
     Test-Line 'after the app''s update'
 
     # ---- 4. Quit ----------------------------------------------------------------------------------------------------
