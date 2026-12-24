@@ -1,0 +1,280 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 268" width="1200" height="268" role="img" aria-label="Koaxia TTS by TJX — Native Rust neural voice studio and Windows SAPI 5 bridge for World of Warcraft">
+  <style>
+    /* 3D orbital sparks around the K prism (front/back depth handoff) */
+    @keyframes kx-ox1 { from { transform: translateX(-44px); } to { transform: translateX(44px); } }
+    @keyframes kx-oy1 { from { transform: translateY(-17px); } to { transform: translateY(17px); } }
+    @keyframes kx-ox2 { from { transform: translateX(-40px); } to { transform: translateX(40px); } }
+    @keyframes kx-oy2 { from { transform: translateY(-15px); } to { transform: translateY(15px); } }
+    @keyframes kx-ox3 { from { transform: translateX(-46px); } to { transform: translateX(46px); } }
+    @keyframes kx-oy3 { from { transform: translateY(-20px); } to { transform: translateY(20px); } }
+    @keyframes kx-front { 0%, 24.9% { opacity: 0; } 25%, 74.9% { opacity: 1; } 75%, 100% { opacity: 0; } }
+    @keyframes kx-back  { 0%, 24.9% { opacity: 1; } 25%, 74.9% { opacity: 0; } 75%, 100% { opacity: 1; } }
+
+    /* K prism ambient breathing + chrome sheen sweep */
+    @keyframes kx-pulse {
+      0%, 100% { opacity: 0.52; transform: scale(0.96); }
+      50%      { opacity: 0.92; transform: scale(1.06); }
+    }
+    @keyframes kx-sheen {
+      0%, 62%  { transform: translateX(-120px); opacity: 0; }
+      72%      { opacity: 0.95; }
+      88%      { transform: translateX(135px); opacity: 0; }
+      100%     { transform: translateX(135px); opacity: 0; }
+    }
+    @keyframes kx-float {
+      0%, 100% { transform: translateY(0px); }
+      50%      { transform: translateY(-2.5px); }
+    }
+    @keyframes kx-dot {
+      0%, 100% { opacity: 1; }
+      50%      { opacity: 0.4; }
+    }
+    @keyframes kx-silk {
+      0%   { stroke-dashoffset: 0; }
+      100% { stroke-dashoffset: -240; }
+    }
+
+    .o1x { animation: kx-ox1 2.6s cubic-bezier(.37,0,.63,1) -1.3s infinite alternate; }
+    .o1y { animation: kx-oy1 2.6s cubic-bezier(.37,0,.63,1) 0s infinite alternate; }
+    .f1  { animation: kx-front 5.2s linear 0s infinite; }
+    .b1  { animation: kx-back  5.2s linear 0s infinite; }
+
+    .o2x { animation: kx-ox2 3.4s cubic-bezier(.37,0,.63,1) -2.4s infinite alternate; }
+    .o2y { animation: kx-oy2 3.4s cubic-bezier(.37,0,.63,1) -0.7s infinite alternate; }
+    .f2  { animation: kx-front 6.8s linear -0.7s infinite; }
+    .b2  { animation: kx-back  6.8s linear -0.7s infinite; }
+
+    .o3x { animation: kx-ox3 4.5s cubic-bezier(.37,0,.63,1) -3.1s infinite alternate; }
+    .o3y { animation: kx-oy3 4.5s cubic-bezier(.37,0,.63,1) -0.85s infinite alternate; }
+    .f3  { animation: kx-front 9.0s linear -0.85s infinite; }
+    .b3  { animation: kx-back  9.0s linear -0.85s infinite; }
+
+    .k-halo  { transform-box: fill-box; transform-origin: center; animation: kx-pulse 3.6s ease-in-out infinite; }
+    .k-body  { animation: kx-float 4.2s ease-in-out infinite; }
+    .k-sheen { animation: kx-sheen 4.8s ease-in-out infinite; }
+    .live-dot { animation: kx-dot 2.2s ease-in-out infinite; }
+    .silk-flow { stroke-dasharray: 140 100; animation: kx-silk 7s linear infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .o1x, .o1y, .f1, .b1, .o2x, .o2y, .f2, .b2, .o3x, .o3y, .f3, .b3,
+      .k-halo, .k-body, .k-sheen, .live-dot, .silk-flow { animation: none !important; }
+    }
+  </style>
+
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#06050E"/>
+      <stop offset="46%" stop-color="#110B28"/>
+      <stop offset="100%" stop-color="#070B1A"/>
+    </linearGradient>
+    <radialGradient id="glowMag" cx="14%" cy="38%" r="44%">
+      <stop offset="0%" stop-color="#FF4FBF" stop-opacity="0.34"/>
+      <stop offset="50%" stop-color="#A855F7" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#06050E" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowCyan" cx="85%" cy="76%" r="45%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.26"/>
+      <stop offset="52%" stop-color="#6366F1" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#06050E" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="kHaloGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FF4FBF" stop-opacity="0.58"/>
+      <stop offset="45%" stop-color="#7A6CFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF4FBF" stop-opacity="0.62"/>
+      <stop offset="50%" stop-color="#818CF8" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.62"/>
+    </linearGradient>
+    <linearGradient id="wordGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="60%" stop-color="#F3E8FF"/>
+      <stop offset="100%" stop-color="#C4B5FD"/>
+    </linearGradient>
+    <linearGradient id="silk1" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FF4FBF" stop-opacity="0"/>
+      <stop offset="28%" stop-color="#FF4FBF" stop-opacity="0.78"/>
+      <stop offset="72%" stop-color="#7A6CFF" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="silk2" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0"/>
+      <stop offset="32%" stop-color="#38BDF8" stop-opacity="0.62"/>
+      <stop offset="70%" stop-color="#FF4FBF" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#FF4FBF" stop-opacity="0"/>
+    </linearGradient>
+    <!-- 3D faceted K prism gradients -->
+    <linearGradient id="kLeftMain" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF9CEE"/>
+      <stop offset="38%" stop-color="#FF3CAC"/>
+      <stop offset="78%" stop-color="#C026D3"/>
+      <stop offset="100%" stop-color="#6B1063"/>
+    </linearGradient>
+    <linearGradient id="kLeftEdge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#FF7CE5" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#9D174D" stop-opacity="0.4"/>
+    </linearGradient>
+    <linearGradient id="kRightTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#BAE6FD"/>
+      <stop offset="35%" stop-color="#38BDF8"/>
+      <stop offset="85%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <linearGradient id="kRightBot" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="45%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#1E1B4B"/>
+    </linearGradient>
+    <linearGradient id="sheenGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="sparkMag" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="35%" stop-color="#FF7CE5"/>
+      <stop offset="100%" stop-color="#FF4FBF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sparkCyan" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="35%" stop-color="#7DD3FC"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sparkViolet" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="40%" stop-color="#C4B5FD"/>
+      <stop offset="100%" stop-color="#7A6CFF" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="3.5" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="cardClip">
+      <rect x="1" y="1" width="1198" height="266" rx="22"/>
+    </clipPath>
+    <clipPath id="kShapeClip">
+      <path d="M 27 19 L 44 19 L 44 93 L 27 93 Z M 46 54 L 74 19 L 92 19 L 61 55 L 93 93 L 74 93 L 46 58 Z"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#cardClip)">
+    <rect x="0" y="0" width="1200" height="268" fill="url(#bg)"/>
+    <rect x="0" y="0" width="1200" height="268" fill="url(#glowMag)"/>
+    <rect x="0" y="0" width="1200" height="268" fill="url(#glowCyan)"/>
+
+    <!-- Background flowing silk threads -->
+    <path d="M -40 206 C 240 116, 460 258, 760 124 C 940 44, 1080 100, 1240 44" fill="none" stroke="url(#silk1)" stroke-width="1.9"/>
+    <path d="M -40 206 C 240 116, 460 258, 760 124 C 940 44, 1080 100, 1240 44" fill="none" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="1.2" class="silk-flow"/>
+    <path d="M -20 64 C 260 158, 540 30, 860 166 C 1020 232, 1130 172, 1240 136" fill="none" stroke="url(#silk2)" stroke-width="1.4"/>
+    <ellipse cx="1015" cy="130" rx="188" ry="64" transform="rotate(-14 1015 130)" fill="none" stroke="#FF4FBF" stroke-opacity="0.16" stroke-width="1.2"/>
+    <ellipse cx="1015" cy="130" rx="145" ry="45" transform="rotate(18 1015 130)" fill="none" stroke="#38BDF8" stroke-opacity="0.18" stroke-width="1.1"/>
+    <circle cx="866" cy="100" r="3.2" fill="#FF7CE5" filter="url(#glow)"/>
+    <circle cx="1128" cy="160" r="3" fill="#7DD3FC" filter="url(#glow)"/>
+
+    <!-- Top-right BY TJX glass chip -->
+    <g transform="translate(1036, 28)">
+      <rect x="0" y="0" width="128" height="32" rx="16" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="1"/>
+      <circle cx="18" cy="16" r="4" fill="#10B981" class="live-dot"/>
+      <text x="30" y="20.5" fill="#F1F5F9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" font-weight="700" letter-spacing="1.7">BY TJX</text>
+    </g>
+
+    <!-- ANIMATED 3D K PRISM EMBLEM -->
+    <g transform="translate(46, 38)">
+      <!-- Glass housing + breathing plasma halo -->
+      <rect x="0" y="0" width="112" height="112" rx="26" fill="#09071A" fill-opacity="0.88" stroke="url(#borderGrad)" stroke-width="1.6"/>
+      <circle cx="56" cy="56" r="54" fill="url(#kHaloGrad)" class="k-halo"/>
+
+      <!-- BACK half of orbital rings + back sparks (behind K) -->
+      <g transform="translate(56, 56)">
+        <g transform="rotate(-24)">
+          <path d="M -44 0 A 44 17 0 0 1 44 0" fill="none" stroke="#FF4FBF" stroke-opacity="0.45" stroke-width="1.6"/>
+          <g class="b1"><g class="o1x" transform="translate(-44, 0)"><g class="o1y" transform="translate(0, 0)"><circle r="6" fill="url(#sparkMag)"/><circle r="2" fill="#FFFFFF"/></g></g></g>
+        </g>
+        <g transform="rotate(26)">
+          <path d="M -40 0 A 40 15 0 0 1 40 0" fill="none" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1.5"/>
+          <g class="b2"><g class="o2x" transform="translate(40, 0)"><g class="o2y" transform="translate(0, 0)"><circle r="5.5" fill="url(#sparkCyan)"/><circle r="1.9" fill="#FFFFFF"/></g></g></g>
+        </g>
+        <g transform="rotate(64)">
+          <path d="M -46 0 A 46 20 0 0 1 46 0" fill="none" stroke="#7A6CFF" stroke-opacity="0.32" stroke-width="1.2"/>
+          <g class="b3"><g class="o3x" transform="translate(0, 0)"><g class="o3y" transform="translate(0, -20)"><circle r="5" fill="url(#sparkViolet)"/><circle r="1.7" fill="#FFFFFF"/></g></g></g>
+        </g>
+      </g>
+
+      <!-- Floating faceted 3D K prism -->
+      <g class="k-body">
+        <!-- Drop shadow -->
+        <path d="M 29 22 L 46 22 L 46 96 L 29 96 Z M 48 57 L 76 22 L 94 22 L 63 58 L 95 96 L 76 96 L 48 61 Z" fill="#03020A" fill-opacity="0.65"/>
+        <!-- Left magenta pillar + inner bevel -->
+        <polygon points="27,19 44,19 44,93 27,93" fill="url(#kLeftMain)"/>
+        <polygon points="27,19 32,19 32,93 27,93" fill="url(#kLeftEdge)" opacity="0.65"/>
+        <polygon points="39,19 44,19 44,93 39,93" fill="#4A044E" opacity="0.48"/>
+        <!-- Right upper cyan arm -->
+        <polygon points="46,54 74,19 92,19 61,55" fill="url(#kRightTop)"/>
+        <polygon points="46,54 74,19 79,19 52,54" fill="#E0F2FE" opacity="0.42"/>
+        <!-- Right lower cobalt arm -->
+        <polygon points="61,55 93,93 74,93 46,58" fill="url(#kRightBot)"/>
+        <polygon points="61,55 93,93 87,93 58,58" fill="#7DD3FC" opacity="0.32"/>
+        <!-- Crisp rim stroke -->
+        <path d="M 27 19 L 44 19 L 44 93 L 27 93 Z M 46 54 L 74 19 L 92 19 L 61 55 L 93 93 L 74 93 L 46 58 Z" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="0.9"/>
+        <!-- Animated chrome sheen sweep clipped to K -->
+        <g clip-path="url(#kShapeClip)">
+          <rect x="0" y="10" width="38" height="96" transform="skewX(-22)" fill="url(#sheenGrad)" class="k-sheen"/>
+        </g>
+      </g>
+
+      <!-- FRONT half of orbital rings + front sparks (in front of K!) -->
+      <g transform="translate(56, 56)">
+        <g transform="rotate(-24)">
+          <path d="M 44 0 A 44 17 0 0 1 -44 0" fill="none" stroke="#FF4FBF" stroke-opacity="0.92" stroke-width="2.1" filter="url(#glow)"/>
+          <g class="f1"><g class="o1x" transform="translate(28, 0)"><g class="o1y" transform="translate(0, 12)"><circle r="8.5" fill="url(#sparkMag)"/><circle r="2.8" fill="#FFFFFF"/></g></g></g>
+        </g>
+        <g transform="rotate(26)">
+          <path d="M 40 0 A 40 15 0 0 1 -40 0" fill="none" stroke="#38BDF8" stroke-opacity="0.9" stroke-width="1.9" filter="url(#glow)"/>
+          <g class="f2"><g class="o2x" transform="translate(-26, 0)"><g class="o2y" transform="translate(0, 10)"><circle r="8" fill="url(#sparkCyan)"/><circle r="2.6" fill="#FFFFFF"/></g></g></g>
+        </g>
+        <g transform="rotate(64)">
+          <path d="M 46 0 A 46 20 0 0 1 -46 0" fill="none" stroke="#A78BFA" stroke-opacity="0.72" stroke-width="1.4"/>
+          <g class="f3"><g class="o3x" transform="translate(20, 0)"><g class="o3y" transform="translate(0, 16)"><circle r="6.5" fill="url(#sparkViolet)"/><circle r="2.1" fill="#FFFFFF"/></g></g></g>
+        </g>
+      </g>
+    </g>
+
+    <!-- Title & Subtitle -->
+    <text x="184" y="96" fill="url(#wordGrad)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="50" font-weight="800" letter-spacing="2.4">KOAXIA</text>
+    <text x="414" y="96" fill="#C4B5FD" fill-opacity="0.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="23" font-weight="700" letter-spacing="4.2">TTS</text>
+
+    <text x="186" y="134" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="17.5" font-weight="400">
+      Native Rust neural voice studio &amp; signed Windows SAPI 5 bridge for World of Warcraft.
+    </text>
+
+    <!-- Bottom glass metric pills -->
+    <g transform="translate(46, 192)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" font-weight="600" letter-spacing="0.4">
+      <rect x="0" y="0" width="172" height="36" rx="18" fill="#FFFFFF" fill-opacity="0.06" stroke="#FF4FBF" stroke-opacity="0.4" stroke-width="1"/>
+      <circle cx="19" cy="18" r="4" fill="#FF4FBF"/>
+      <text x="33" y="22.5" fill="#F8FAFC">Rust + ONNX Native</text>
+
+      <rect x="186" y="0" width="196" height="36" rx="18" fill="#FFFFFF" fill-opacity="0.06" stroke="#38BDF8" stroke-opacity="0.4" stroke-width="1"/>
+      <circle cx="205" cy="18" r="4" fill="#38BDF8"/>
+      <text x="219" y="22.5" fill="#F8FAFC">Named Pipe  &lt; 0.5 ms</text>
+
+      <rect x="396" y="0" width="192" height="36" rx="18" fill="#FFFFFF" fill-opacity="0.06" stroke="#10B981" stroke-opacity="0.4" stroke-width="1"/>
+      <circle cx="415" cy="18" r="4" fill="#10B981"/>
+      <text x="429" y="22.5" fill="#F8FAFC">100% Local · 0 Cloud</text>
+
+      <rect x="602" y="0" width="188" height="36" rx="18" fill="#FFFFFF" fill-opacity="0.06" stroke="#A78BFA" stroke-opacity="0.4" stroke-width="1"/>
+      <circle cx="621" cy="18" r="4" fill="#A78BFA"/>
+      <text x="635" y="22.5" fill="#F8FAFC">Windows 10 / 11 x64</text>
+
+      <rect x="804" y="0" width="196" height="36" rx="18" fill="#FFFFFF" fill-opacity="0.06" stroke="#F472B6" stroke-opacity="0.4" stroke-width="1"/>
+      <circle cx="823" cy="18" r="4" fill="#F472B6"/>
+      <text x="837" y="22.5" fill="#F8FAFC">Signed 64-bit SAPI 5</text>
+    </g>
+  </g>
+
+  <rect x="1" y="1" width="1198" height="266" rx="22" fill="none" stroke="url(#borderGrad)" stroke-width="1.5"/>
+</svg>

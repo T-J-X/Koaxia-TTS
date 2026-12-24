@@ -1,159 +1,202 @@
 <div align="center">
 
-<img src="install/assets/koaxia_mark.svg" width="76" height="76" alt="Koaxia TTS" />
-
-# Koaxia TTS
-
-**Native Rust neural voice studio & Windows SAPI 5 bridge for World of Warcraft.**
-
-[![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-111827?style=flat-square&logo=windows&logoColor=38bdf8)](https://github.com/T-J-X/Koaxia-TTS/releases)
-[![Rust + ONNX](https://img.shields.io/badge/Engine-Rust%20%2B%20ONNX-111827?style=flat-square&logo=rust&logoColor=f472b6)](https://github.com/T-J-X/Koaxia-TTS/releases)
-[![100% Local](https://img.shields.io/badge/Privacy-100%25%20Local-111827?style=flat-square&color=111827&labelColor=111827)](https://github.com/T-J-X/Koaxia-TTS)
-[![Releases](https://img.shields.io/github/v/release/T-J-X/Koaxia-TTS?include_prereleases&style=flat-square&label=Latest&color=c026d3&labelColor=111827)](https://github.com/T-J-X/Koaxia-TTS/releases)
-
-[Install](#install) &middot; [Hear Kafka](#hear-kafka) &middot; [Inside the App](#inside-the-app) &middot; [Engines](#voice-engines) &middot; [In WoW](#in-world-of-warcraft) &middot; [Details](#details)
+<img src="docs/design/readme-hero.svg" width="100%" alt="Koaxia TTS by TJX — Native Rust neural voice studio and Windows SAPI 5 bridge for World of Warcraft" />
 
 <br />
 
-<img src="docs/design/shots/window-ready-voice.webp" width="100%" alt="Koaxia TTS Voice Studio" />
+[Quick Install](#-quick-install) &nbsp;&middot;&nbsp;
+[Hear Kafka](#-hear-kafka) &nbsp;&middot;&nbsp;
+[Inside the Studio](#-inside-the-studio) &nbsp;&middot;&nbsp;
+[Speed &amp; Engines](#-speed--engines) &nbsp;&middot;&nbsp;
+[Architecture](#-under-the-hood) &nbsp;&middot;&nbsp;
+[WoW Setup](#-in-world-of-warcraft) &nbsp;&middot;&nbsp;
+[Details](#-details)
+
+<br />
+
+<img src="docs/design/shots/window-ready-voice.webp" width="100%" alt="Koaxia TTS — Voice Studio" />
+
+<sub>Real-time neural TTS for <strong>World of Warcraft</strong> (<a href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts">Spoken Players</a> &amp; built-in WoW TTS). Runs 100% locally on Windows — no accounts, no cloud APIs, no chat ever leaves your PC.</sub>
 
 </div>
 
 ---
 
-## Install
+## ⚡ Quick Install
 
-Koaxia TTS adds a signed 64-bit Windows SAPI 5 voice of **Kafka** (*Honkai: Star Rail*) for [Spoken Players - Chat TTS](https://www.curseforge.com/wow/addons/spoken-players-chat-tts) and WoW's built-in Text-to-Speech. Everything runs locally on your PC — no accounts, no cloud APIs, and no chat leaves your machine.
-
-1. Install [Spoken Players - Chat TTS](https://www.curseforge.com/wow/addons/spoken-players-chat-tts) (and its optional [Voicepack](https://spokenplayers.sahnet.ee) first if you use it), then close World of Warcraft.
-2. Open **PowerShell** and run:
+1. Install [Spoken Players - Chat TTS](https://www.curseforge.com/wow/addons/spoken-players-chat-tts) *(and its optional [Voicepack](https://spokenplayers.sahnet.ee) first if you use it)*, then close **World of Warcraft**.
+2. Open **Windows PowerShell** and paste:
 
 ```powershell
 irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
 ```
 
-3. Click **Yes** at the Windows UAC prompt, enter your name if you want Kafka to greet you personally, and click **Install**.
+3. Click **Yes** at the Windows UAC prompt, optionally enter your name so Kafka greets you personally, and click **Install**.
 
-> Need an offline install? Grab the latest kit from [Releases](https://github.com/T-J-X/Koaxia-TTS/releases) *(do not use Code &rarr; Download ZIP — that only contains source code)*.
-
-### Hear Kafka
-
-[Dungeon run](outputs/kafka_voice_lines/Kafka_03_dungeon_run.wav) &nbsp;&middot;&nbsp; [After a boss](outputs/kafka_voice_lines/Kafka_07_boss_was_brutal.wav) &nbsp;&middot;&nbsp; [Molten Core](outputs/kafka_voice_lines/Kafka_08_molten_core.wav) &nbsp;&middot;&nbsp; [GG everyone](outputs/kafka_voice_lines/Kafka_10_gg_everyone.wav)
+> **Already installed?** Re-running the same command — or clicking the update arrow inside Koaxia TTS — pulls only the ~35 MB fast update without re-downloading models.
+>
+> **Offline install?** Download the kit files from [Releases](https://github.com/T-J-X/Koaxia-TTS/releases) *(do not use Code &rarr; Download ZIP, which only contains source code)*.
 
 ---
 
-## Inside the App
+## 🎧 Hear Kafka
 
-Koaxia TTS is a single native Rust desktop app and system tray companion.
+Real unedited output rendered locally by Koaxia TTS:
 
 <table>
   <tr>
-    <td width="50%">
-      <img src="docs/design/shots/window-ready-models.webp" width="100%" alt="Voice Model Swapper" /><br />
-      <strong>Voice Model Swapper</strong> &mdash; Hot-swap engines with full VRAM offload, stability presets, and automatic idle rest.
+    <td align="center" width="25%">
+      <a href="outputs/kafka_voice_lines/Kafka_03_dungeon_run.wav"><strong>▶ Dungeon Run</strong></a><br />
+      <sub><em>Party chat &amp; banter</em></sub>
     </td>
-    <td width="50%">
-      <img src="docs/design/shots/window-ready-wow.webp" width="100%" alt="World of Warcraft Setup" /><br />
-      <strong>WoW Setup &amp; Lexicon</strong> &mdash; Detects your addon install, copies <code>/sp</code>, and edits custom pronunciations live.
+    <td align="center" width="25%">
+      <a href="outputs/kafka_voice_lines/Kafka_07_boss_was_brutal.wav"><strong>▶ After a Boss</strong></a><br />
+      <sub><em>Expressive delivery</em></sub>
     </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <img src="docs/design/shots/window-ready-health.webp" width="100%" alt="Bridge and Health Diagnostics" /><br />
-      <strong>Bridge &amp; Health</strong> &mdash; Live 6-point SAPI verification, one-click <strong>Kafka Doctor</strong>, and <strong>Simulate WoW</strong>.
+    <td align="center" width="25%">
+      <a href="outputs/kafka_voice_lines/Kafka_08_molten_core.wav"><strong>▶ Molten Core</strong></a><br />
+      <sub><em>Raid callout &amp; pacing</em></sub>
     </td>
-    <td width="50%">
-      <img src="docs/design/shots/installer-setup.webp" width="100%" alt="Koaxia TTS Installer" /><br />
-      <strong>Native Installer</strong> &mdash; Self-signs the 64-bit Rust SAPI bridge per PC and ships ~35 MB in-place updates.
+    <td align="center" width="25%">
+      <a href="outputs/kafka_voice_lines/Kafka_10_gg_everyone.wav"><strong>▶ GG Everyone</strong></a><br />
+      <sub><em>Short snappy chat</em></sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## Voice Engines
+## ✨ Inside the Studio
 
-Switch models anytime from the **Models** tab. Switching cleanly terminates the previous worker so zero VRAM is wasted.
-
-| Engine | Runtime | VRAM | Speed | Best for |
-| :--- | :--- | :---: | :---: | :--- |
-| **GPT-SoVITS v2 Pro** | Native Rust ONNX (DirectML / CPU) | ~0.8–1.6 GB | Fast (GPU &amp; CPU) | Custom trained voices in `%USERPROFILE%\Koaxia voices` |
-| **Qwen3-TTS 1.7B** *(default)* | CUDA (FP16 + CUDA Graphs) | ~4.2 GB | ~1.7x RT | Richest Kafka likeness and expressive delivery |
-| **Qwen3-TTS 0.6B** | CUDA (FP16) | ~2.2 GB | ~1.7x RT | Same Qwen voice at half VRAM for 8 GB cards |
-| **LuxTTS Turbo** | CUDA (4-step ZipVoice) | ~0.5 GB | 6–9x RT | Near-instant lines with minimal GPU footprint |
-| **Piper CPU** *(automatic fallback)* | ONNX CPU | 0 GB | Instant | Speaks immediately while GPU models warm up or rest |
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/design/shots/window-voice-penthouse.webp" width="100%" alt="Voice Studio — Penthouse scene" />
+      <br /><strong>Voice Studio &amp; Scenes</strong> — Test live raid callouts, customize your greeting, and switch bespoke hero scenes with interactive silk threads.
+    </td>
+    <td width="50%">
+      <img src="docs/design/shots/window-ready-models.webp" width="100%" alt="Model Swapper and VRAM Guard" />
+      <br /><strong>Hot-Swap Models &amp; VRAM Guard</strong> — Switch between Qwen3-TTS, LuxTTS Turbo, and your own ONNX voices; auto-parks VRAM when idle.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/design/shots/window-ready-wow.webp" width="100%" alt="World of Warcraft integration and lexicon" />
+      <br /><strong>WoW &amp; Custom Lexicon</strong> — Live Spoken Players status plus instant pronunciation overrides (<code>YourName = how it sounds</code>).
+    </td>
+    <td width="50%">
+      <img src="docs/design/shots/window-ready-health.webp" width="100%" alt="Health diagnostics and Kafka Doctor" />
+      <br /><strong>Health &amp; Kafka Doctor</strong> — One-click diagnostics for SAPI 5 registration, per-PC code signing, named pipe health, and live logs.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/design/shots/window-voices.webp" width="100%" alt="Voices switcher" />
+      <br /><strong>Voice Switcher &amp; Custom Voices</strong> — Built for Kafka today, with drop-in support for your own trained GPT-SoVITS v2 Pro voices.
+    </td>
+    <td width="50%">
+      <img src="docs/design/shots/installer-setup.webp" width="100%" alt="Native Koaxia TTS Setup Installer" />
+      <br /><strong>Native Setup &amp; Clean Updates</strong> — Hardware-aware installer with SHA-256 verification, fast in-place updates, and spotless uninstall.
+    </td>
+  </tr>
+</table>
 
 ---
 
-## In World of Warcraft
+## 🚀 Speed &amp; Engines
 
-1. **Launch WoW** after installing *(WoW enumerates Windows SAPI voices only at startup)*.
-2. Type `/sp` in chat and select **Spoken Players Kafka** for any player, channel, or yourself *(also available in WoW &rarr; Options &rarr; Accessibility &rarr; Text to Speech)*.
-3. **Custom pronunciations:** open the **WoW** tab &rarr; **Edit lexicon**, add one entry per line (`YourName = how it sounds` or `brb = be right back`), and save — applies on the very next chat line.
+<div align="center">
+  <img src="docs/design/readme-benchmarks.svg" width="100%" alt="Koaxia TTS Engine Speed and Memory Comparison" />
+</div>
+
+<br />
+
+| Engine | Runtime | Footprint | Speed | Best For |
+| :--- | :--- | :--- | :--- | :--- |
+| **GPT-SoVITS v2 Pro** *(native Rust)* | ONNX DirectML GPU / CPU `int8` | `< 1 GB` VRAM · `755 MB` RAM | **~5–12x RT** GPU · **3.7x RT** CPU | Ultra-fast native Rust inference, custom voices, zero Python |
+| **LuxTTS Turbo** | 4-step ZipVoice (CUDA / ONNX) | ~0.5 GB VRAM | **6–9x RT** *(~300 ms first audio)* | Near-instant raid lines with minimal GPU overhead |
+| **Qwen3-TTS 1.7B** *(bundled default)* | CUDA FP16 | ~4.2 GB VRAM | **0.9–1.7x RT** | Richest Kafka likeness and emotional expression |
+| **Qwen3-TTS 0.6B** | CUDA FP16 | ~2.2 GB VRAM | **~1.7x RT** | Same Qwen voice at half VRAM for 8 GB cards |
+| **Piper CPU** *(automatic fallback)* | ONNX CPU | 0 GB VRAM | **Instant** (~30x RT) | Speaks immediately while GPU models warm up or rest |
 
 ---
 
-## Details
+## 🧠 Under the Hood
+
+<div align="center">
+  <img src="docs/design/readme-architecture.svg" width="100%" alt="Koaxia TTS Signal Flow Architecture" />
+</div>
+
+- **Zero-overhead SAPI 5 bridge (`bridge/`):** A per-PC Authenticode-signed 64-bit Rust COM DLL (`kafka_sapi.dll`) loaded directly by WoW — zero Python, zero VRAM, and `< 0.5 ms` transport over a per-user Windows named pipe.
+- **Native Rust supervisor &amp; desktop studio (`app/`):** Single Tauri 2 + WebView2 executable (`Koaxia TTS.exe`) managing the server, phrase cache, WoW text normalizer, lexicon, model swaps, and native ONNX voice worker (`kafka_sovits` / `kafka_lux`).
+- **True clean exit &amp; idle VRAM parking:** Unloads GPU weights automatically after idle timeout so WoW keeps full VRAM, and quitting the app shuts down every server and worker process cleanly.
+- **Extensible engine plugins (`server/engines/`):** Drop in custom TTS backends without touching the SAPI bridge — see [docs/ADD_AN_ENGINE.md](docs/ADD_AN_ENGINE.md).
+
+---
+
+## 🎮 In World of Warcraft
+
+1. **Launch World of Warcraft** after installing *(WoW reads the Windows SAPI voice list only at startup)*.
+2. Type `/sp` in chat and pick **Spoken Players Kafka** for any player, channel, or yourself *(also works in WoW &rarr; Options &rarr; Accessibility &rarr; Text to Speech)*.
+3. **Fix any tricky guildie names or slang:** open the **WoW** tab &rarr; **Edit lexicon**, add one entry per line (`brb = be right back`), and save — applies on the very next chat message.
+
+---
+
+## 📋 Details
 
 <details>
-<summary><strong>Requirements</strong></summary>
+<summary><strong>System Requirements</strong></summary>
 
 - **OS:** Windows 10 or 11 (64-bit)
-- **GPU:** NVIDIA RTX 20-series or newer (~5 GB free VRAM for Qwen3-TTS 1.7B, or ~0.5–2.2 GB for lighter models). Native Rust GPT-SoVITS v2 Pro also runs on DirectX 12 GPUs (DirectML) and CPUs.
-- **Disk:** ~29 GB free on `C:` during initial install (~13 GB kept once installed; downloaded kit in `%LOCALAPPDATA%\KafkaKit\kit` can be deleted afterward).
+- **GPU:** NVIDIA RTX 20-series or newer (~5 GB free VRAM for Qwen3-TTS 1.7B, or ~0.5–2.2 GB for lighter models). Native Rust **GPT-SoVITS v2 Pro** also runs on any DirectX 12 GPU (DirectML) or CPU alone.
+- **Disk:** ~29 GB free on `C:` during initial install (~13 GB kept once installed; the downloaded kit in `%LOCALAPPDATA%\KafkaKit\kit` can be deleted afterward).
 - **Download:** ~8 GB initial kit; subsequent updates are ~35 MB.
 - **Game:** World of Warcraft (Retail, Classic, or Era) with [Spoken Players - Chat TTS](https://www.curseforge.com/wow/addons/spoken-players-chat-tts).
 
 </details>
 
 <details>
-<summary><strong>Updates &amp; Release Channels</strong></summary>
+<summary><strong>Updates, Channels &amp; Upgrading from True Kafka TTS</strong></summary>
 
-Koaxia TTS checks [Releases](https://github.com/T-J-X/Koaxia-TTS/releases) automatically in the background and shows an update banner when a newer build is ready. You can also click the update button in the title bar or re-run the one-line PowerShell command anytime — existing installs automatically use the ~35 MB fast in-place update without re-downloading models.
+Koaxia TTS checks [Releases](https://github.com/T-J-X/Koaxia-TTS/releases) automatically in the background and notifies you in the title bar when a newer build is ready. Clicking update — or re-running the one-line PowerShell command — applies a verified ~35 MB fast update without re-downloading models.
 
-Upgrading from older **True Kafka TTS** installs (Alpha 0.13.3 and earlier) automatically migrates `C:\Program Files\KafkaTTS` to `C:\Program Files\Koaxia TTS` and removes legacy shortcuts. The Windows SAPI voice remains **Spoken Players Kafka**, so WoW keeps working unchanged.
+Upgrading from older **True Kafka TTS** installs (Alpha 0.13.3 and earlier) automatically migrates `C:\Program Files\KafkaTTS` to `C:\Program Files\Koaxia TTS` and cleans up legacy shortcuts. The Windows SAPI voice name stays **Spoken Players Kafka**, so WoW settings keep working untouched.
 
 </details>
 
 <details>
 <summary><strong>Troubleshooting &amp; Kafka Doctor</strong></summary>
 
-- Open the **Health** tab (or right-click the tray icon) and run **Kafka Doctor**. It checks all 6 SAPI requirements, verifies your per-PC code signature, detects Wine/registry issues, and saves `KafkaDoctor.txt` to your Desktop.
-- Before sharing `KafkaDoctor.txt` in an [issue](https://github.com/T-J-X/Koaxia-TTS/issues), review and remove any lines you prefer to keep private (such as recent chat lines or PC name).
-- If you install or update the Spoken Players Voicepack later, re-run the Koaxia TTS installer once so it restores the Kafka SAPI registration.
+- Open the **Health** tab (or right-click the tray icon) and click **Kafka Doctor**. It verifies all 6 SAPI 5 requirements, checks your per-PC DLL signature, inspects the named pipe, and saves `KafkaDoctor.txt` to your Desktop.
+- Before posting `KafkaDoctor.txt` in an [issue](https://github.com/T-J-X/Koaxia-TTS/issues), remove any lines you prefer to keep private.
+- If you install or update the Spoken Players Voicepack later, re-run the Koaxia TTS installer once to restore Kafka's SAPI registration.
 
 </details>
 
 <details>
 <summary><strong>Uninstall</strong></summary>
 
-Open **Start &rarr; Koaxia TTS &rarr; Uninstall** (or run `C:\Program Files\Koaxia TTS\Uninstall.cmd`). This stops the server, unregisters the SAPI voice, removes the per-PC signing certificate and scheduled tasks, and deletes the install folder while preserving any custom user files.
+Run **Start &rarr; Koaxia TTS &rarr; Uninstall** (or `C:\Program Files\Koaxia TTS\Uninstall.cmd`). It stops all server/worker processes, unregisters the SAPI voice, removes the per-PC signing certificate and scheduled tasks, and deletes the install folder while preserving your custom voice folders.
 
 </details>
 
 <details>
-<summary><strong>Architecture &amp; Development</strong></summary>
+<summary><strong>Repository Layout &amp; Development</strong></summary>
 
-```text
-World of Warcraft (Spoken Players)
-  └─▶ 64-bit SAPI 5 COM Engine (bridge/kafka_sapi.dll, per-PC signed Rust)
-        └─▶ Named Pipe / Localhost HTTP ──▶ Native Rust Supervisor (Koaxia TTS.exe --server)
-              ├─▶ Native Rust ONNX Voice Worker (app/sovits — GPT-SoVITS v2 Pro)
-              ├─▶ Python GPU Worker (Qwen3-TTS 1.7B / 0.6B, LuxTTS Turbo)
-              └─▶ Piper CPU Fallback (en_US-kafka-medium.onnx — always ready)
-```
+- `app/` — Rust workspace: desktop studio (`app/shell`), core server/installer/supervisor (`app/core`), native ONNX GPT-SoVITS v2 Pro (`app/sovits`), and LuxTTS (`app/lux`).
+- `bridge/` — Signed 64-bit Rust SAPI 5 COM DLL (`kafka_sapi.dll`).
+- `server/` — Streaming TTS worker, lexicon &amp; text normalizer, phrase cache, and custom engine loader.
+- `install/` — Bootstrapper (`get-kafka.ps1`), installer/uninstaller scripts, and UI screens.
+- `tools/` — Kit packager (`tools/kit.py`), ONNX exporters (`tools/export_sovits_onnx.py`), and commit hygiene verifier (`tools/hygiene.py`).
 
-- **App &amp; Core (`app/`):** Rust desktop UI (Tauri 2 + WebView2), native supervisor, named-pipe transport, installer, and `kafka_sovits` / `kafka_lux` ONNX engines.
-- **SAPI Bridge (`bridge/`):** 64-bit Rust COM DLL (`kafka_sapi.dll`), zero Python/VRAM overhead.
-- **Server (`server/`):** Streaming worker, lexicon &amp; text normalizer, phrase cache, and custom engine plugin loader (`docs/ADD_AN_ENGINE.md`).
-- **Installer &amp; Tools (`install/`, `tools/`):** One-line bootstrapper (`get-kafka.ps1`), kit builder (`tools/kit.py`), ONNX exporters (`tools/export_sovits_onnx.py`), and commit hygiene checker (`tools/hygiene.py`).
-
-See [AGENTS.md](AGENTS.md) and [docs/VERSIONING.md](docs/VERSIONING.md) for build commands, testing, and release rules.
+See [AGENTS.md](AGENTS.md), [docs/VERSIONING.md](docs/VERSIONING.md), and [docs/R6_SOVITS_ONNX.md](docs/R6_SOVITS_ONNX.md) for architecture notes, build commands, and release rules.
 
 </details>
 
 ---
 
 <div align="center">
-  <sub>Built by <strong>TJX</strong> &middot; 100% local on Windows &middot; <a href="https://github.com/T-J-X/Koaxia-TTS/releases">Releases</a> &middot; <a href="https://github.com/T-J-X/Koaxia-TTS/issues">Issues</a></sub>
+  <img src="install/assets/koaxia_mark.svg" width="38" height="38" alt="Koaxia TTS" />
+  <br />
+  <sub><strong>Koaxia TTS</strong> · Built by <strong>TJX</strong> · 100% local on Windows · <a href="https://github.com/T-J-X/Koaxia-TTS/releases">Releases</a> &middot; <a href="https://github.com/T-J-X/Koaxia-TTS/issues">Issues</a></sub>
 </div>

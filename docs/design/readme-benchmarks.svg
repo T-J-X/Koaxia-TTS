@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="Koaxia TTS Voice Engine Speed and Memory Comparison">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#07060F"/>
+      <stop offset="100%" stop-color="#0E0B20"/>
+    </linearGradient>
+    <linearGradient id="border" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF4FBF" stop-opacity="0.45"/>
+      <stop offset="50%" stop-color="#7A6CFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="barSovitsGpu" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FF4FBF"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="barSovitsCpu" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#EC4899"/>
+      <stop offset="100%" stop-color="#A855F7"/>
+    </linearGradient>
+    <linearGradient id="barLux" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="barQwen" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#C084FC"/>
+      <stop offset="100%" stop-color="#F472B6"/>
+    </linearGradient>
+    <linearGradient id="barPiper" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="338" rx="20" fill="url(#bg)" stroke="url(#border)" stroke-width="1.4"/>
+
+  <!-- Header -->
+  <text x="36" y="42" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="18" font-weight="700" letter-spacing="0.4">Engine Speed &amp; Footprint</text>
+  <text x="36" y="62" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5">Higher real-time multiple (x RT) = faster than live speech. Bar length scaled to 12x RT (Piper capped at max).</text>
+
+  <!-- Column headers -->
+  <text x="36" y="94" fill="#64748B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11" font-weight="700" letter-spacing="1.2">ENGINE</text>
+  <text x="345" y="94" fill="#64748B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11" font-weight="700" letter-spacing="1.2">SPEED (REAL-TIME FACTOR)</text>
+  <text x="875" y="94" fill="#64748B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11" font-weight="700" letter-spacing="1.2">MEMORY</text>
+  <text x="1040" y="94" fill="#64748B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11" font-weight="700" letter-spacing="1.2">RUNTIME</text>
+  <line x1="36" y1="104" x2="1164" y2="104" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1"/>
+
+  <!-- Row 1: Rust GPT-SoVITS GPU -->
+  <g transform="translate(0, 126)">
+    <text x="36" y="13" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="14" font-weight="700">GPT-SoVITS v2 Pro</text>
+    <text x="36" y="29" fill="#FF7CE5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" font-weight="600">FP16 · DirectML GPU (Rust)</text>
+    <rect x="345" y="4" width="490" height="16" rx="8" fill="#FFFFFF" fill-opacity="0.06"/>
+    <rect x="345" y="4" width="380" height="16" rx="8" fill="url(#barSovitsGpu)"/>
+    <text x="736" y="17" fill="#F8FAFC" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5" font-weight="700">~5–12x RT</text>
+    <text x="875" y="17" fill="#E2E8F0" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">&lt; 1.0 GB VRAM</text>
+    <text x="1040" y="17" fill="#38BDF8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" font-weight="600">Native Rust ONNX</text>
+  </g>
+
+  <!-- Row 2: Rust GPT-SoVITS CPU int8 -->
+  <g transform="translate(0, 168)">
+    <text x="36" y="13" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="14" font-weight="700">GPT-SoVITS v2 Pro</text>
+    <text x="36" y="29" fill="#C4B5FD" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" font-weight="600">INT8 · CPU Only (measured)</text>
+    <rect x="345" y="4" width="490" height="16" rx="8" fill="#FFFFFF" fill-opacity="0.06"/>
+    <rect x="345" y="4" width="152" height="16" rx="8" fill="url(#barSovitsCpu)"/>
+    <text x="508" y="17" fill="#F8FAFC" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5" font-weight="700">3.7x RT (0.27 RTF)</text>
+    <text x="875" y="17" fill="#E2E8F0" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">755 MB · 0 VRAM</text>
+    <text x="1040" y="17" fill="#38BDF8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" font-weight="600">Native Rust ONNX</text>
+  </g>
+
+  <!-- Row 3: LuxTTS Turbo -->
+  <g transform="translate(0, 210)">
+    <text x="36" y="13" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="14" font-weight="700">LuxTTS Turbo</text>
+    <text x="36" y="29" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5">4-step ZipVoice · ~300 ms first audio</text>
+    <rect x="345" y="4" width="490" height="16" rx="8" fill="#FFFFFF" fill-opacity="0.06"/>
+    <rect x="345" y="4" width="310" height="16" rx="8" fill="url(#barLux)"/>
+    <text x="666" y="17" fill="#F8FAFC" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5" font-weight="700">6–9x RT</text>
+    <text x="875" y="17" fill="#E2E8F0" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">~0.5 GB VRAM</text>
+    <text x="1040" y="17" fill="#A78BFA" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" font-weight="600">CUDA / ONNX</text>
+  </g>
+
+  <!-- Row 4: Qwen3-TTS -->
+  <g transform="translate(0, 252)">
+    <text x="36" y="13" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="14" font-weight="700">Qwen3-TTS 1.7B / 0.6B</text>
+    <text x="36" y="29" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5">Expressive bundled default</text>
+    <rect x="345" y="4" width="490" height="16" rx="8" fill="#FFFFFF" fill-opacity="0.06"/>
+    <rect x="345" y="4" width="76" height="16" rx="8" fill="url(#barQwen)"/>
+    <text x="432" y="17" fill="#F8FAFC" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5" font-weight="700">0.9–1.7x RT</text>
+    <text x="875" y="17" fill="#E2E8F0" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">2.2–4.2 GB VRAM</text>
+    <text x="1040" y="17" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" font-weight="600">Python CUDA</text>
+  </g>
+
+  <!-- Row 5: Piper CPU -->
+  <g transform="translate(0, 294)">
+    <text x="36" y="13" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="14" font-weight="700">Piper CPU Fallback</text>
+    <text x="36" y="29" fill="#34D399" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" font-weight="600">Zero-wait backup while GPU warms</text>
+    <rect x="345" y="4" width="490" height="16" rx="8" fill="#FFFFFF" fill-opacity="0.06"/>
+    <rect x="345" y="4" width="490" height="16" rx="8" fill="url(#barPiper)"/>
+    <text x="738" y="17" fill="#052E16" font-family="'JetBrains Mono', Consolas, monospace" font-size="12" font-weight="800">INSTANT (~30x RT)</text>
+    <text x="875" y="17" fill="#E2E8F0" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5">0 GB VRAM</text>
+    <text x="1040" y="17" fill="#34D399" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" font-weight="600">ONNX CPU</text>
+  </g>
+</svg>
