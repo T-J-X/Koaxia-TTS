@@ -121,12 +121,14 @@ fn why_not_the_card(health: Option<&Value>) -> Option<&'static str> {
         Some("the card stopped answering")
     } else if has(&["too slow"]) {
         Some("the card is too slow for it")
-    } else if has(&["test line"]) {
+    } else if has(&["slower than the processor"]) {
+        Some("the processor is faster")
+    } else if has(&["test line", "not numbers"]) {
         Some("the card spoke it wrong")
     } else if has(&["out of memory", "not enough memory", "8007000e"]) {
         Some("the card has too little free memory")
     } else {
-        Some("no card here could load it")
+        Some("the card could not be used")
     }
 }
 
@@ -807,8 +809,21 @@ mod tests {
         assert!(
             card(&sovits("ready", " (CPU)", path))
                 .1
-                .ends_with("no card here could load it")
+                .ends_with("the card could not be used")
         );
+
+        // The engine's own words (app/sovits: pick.rs, gpt.rs, engine.rs) for a card that loaded the voice and spoke.
+        for (said, why) in [
+            (
+                "slower than the processor: 0.60 s of work for a second of speech, not 0.45",
+                "the processor is faster",
+            ),
+            ("the GPT gave values that are not numbers", "the card spoke it wrong"),
+            ("it said the test line without a sound", "the card spoke it wrong"),
+        ] {
+            let h = sovits("ready", " (CPU)", json!(format!("DirectML: ONNX Runtime: {said}")));
+            assert!(card(&h).1.ends_with(why), "{said}");
+        }
 
         // A server that does not say: no card is named.
         let silent = sovits("ready", "", Value::Null);
