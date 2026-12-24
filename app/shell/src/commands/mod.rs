@@ -8,6 +8,9 @@ use tauri::ipc::Invoke;
 pub mod app;
 pub mod health;
 pub mod models;
+/// The installer's window: a process of its own, so not one of the app's [`areas`].
+#[cfg(windows)]
+pub mod setup;
 pub mod update;
 pub mod voice;
 pub mod wow;

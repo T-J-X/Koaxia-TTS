@@ -57,6 +57,11 @@ function New-AppShortcut([string]$InstallDir, [string]$AppExe) { return (Invoke-
 function Register-StudioTrayTask([string]$Task = 'KafkaTTS Tray', [string]$Exe, [string]$User) { [void](Invoke-RustStep 'register-tray-task' @('--user', $User, '--exe', $Exe)) }
 function Stop-VoiceStudio { return (Test-RustStep 'stop-app') }
 function Test-KeptVenv([string]$Venv) { return (Test-RustStep 'kept-venv' @('--venv', $Venv)) }
+function Test-WholeVenv([string]$Venv) { return (Test-RustStep 'whole-venv' @('--venv', $Venv)) }
+function Get-RoomFor([string]$InstallDir, [bool]$SmallKit) {
+    $needs, $free = (Invoke-RustStep 'room-for' (@('--install-dir', $InstallDir) + @(if ($SmallKit) { '--fast-update' }))) -split '\|'
+    return @{ Drive = [IO.Path]::GetPathRoot($InstallDir); Needs = [int]$needs; Free = [int]$free }
+}
 function Remove-KitCode([string]$InstallDir) { [void](Invoke-RustStep 'remove-kit-code' @('--install-dir', $InstallDir)) }
 function Test-LinkPath([string]$Path) { return (Test-RustStep 'is-link' @('--path', $Path)) }
 function Test-NoReparsePoint([string]$Path) { return (Test-RustStep 'no-link-on-way' @('--path', $Path)) }

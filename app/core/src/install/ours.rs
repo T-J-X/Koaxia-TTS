@@ -83,7 +83,7 @@ const KIT_CONTENT: [(&str, &[(u64, &str)]); 7] = [
 /// The voice model a kit brings, in an install folder.
 pub const KIT_MODEL: &str = r"models\Qwen--Qwen3-TTS-12Hz-1.7B-Base";
 /// The file with a voice model's weights.
-const WEIGHTS: &str = "model.safetensors";
+pub const WEIGHTS: &str = "model.safetensors";
 /// Explorer's own, in any folder.
 const WINDOWS_FILES: [&str; 2] = ["desktop.ini", "Thumbs.db"];
 /// `$SetAsideName`: where an install puts what must not run, or stay, where it is.
@@ -209,9 +209,10 @@ fn has_weights(model: &Path) -> bool {
     std::fs::symlink_metadata(model.join(WEIGHTS)).is_ok() || other_weights(model)
 }
 
-/// `Test-OtherWeights`: whether weights are in a model's folder beside [`WEIGHTS`], by the names they are saved under: a model
-/// saved in parts, one the player switches to by renaming, or some in folders of their own, however deep, as training saves
-/// them. In a folder that cannot be read there may be, and in one that is a link, which no kit makes and nothing looks behind.
+/// `Test-OtherWeights`: whether weights are in a model's folder beside [`WEIGHTS`]: a model saved in parts, one the player
+/// switches to by renaming, or some in folders of their own, however deep, as training saves them. They are known by their names
+/// ([`weights`]), and anything big is none of the kit's either, whatever it is called. In a folder that cannot be read there may
+/// be some, and in one that is a link, which no kit makes and nothing looks behind.
 fn other_weights(model: &Path) -> bool {
     let mut todo = vec![model.to_path_buf()];
     while let Some(at) = todo.pop() {
@@ -221,10 +222,15 @@ fn other_weights(model: &Path) -> bool {
             Err(_) => return true,
         };
         for entry in inside {
-            if at == model && among(&entry.name, &[WEIGHTS, "speech_tokenizer", ".cache"]) {
+            // (the kit's, also half written)
+            if at == model && among(whole_name(&entry.name), &[WEIGHTS, "speech_tokenizer", ".cache"]) {
                 continue;
             }
-            if (!entry.folder && weights(&entry.name)) || (entry.folder && entry.link) {
+            let theirs = match entry.folder {
+                true => entry.link,
+                false => weights(&entry.name) || big(&entry.path),
+            };
+            if theirs {
                 return true;
             }
             if entry.folder {
@@ -235,9 +241,19 @@ fn other_weights(model: &Path) -> bool {
     false
 }
 
+/// `$WeightsNames`: a name that a voice model's weights are saved under, also with more behind it, as in one that was put aside
+/// by renaming (`model.safetensors.bak`).
 fn weights(name: &str) -> bool {
     let kinds = [".safetensors", ".bin", ".pt", ".pth", ".ckpt", ".gguf", ".onnx"];
-    kinds.iter().any(|kind| ends(name, kind))
+    let name = name.to_ascii_lowercase();
+    let ends_there = |at: usize| !name[at..].starts_with(|c: char| c.is_ascii_alphanumeric());
+    let named = |kind: &&str| name.match_indices(*kind).any(|(at, _)| ends_there(at + kind.len()));
+    kinds.iter().any(named)
+}
+
+/// More than any file that a kit brings beside a model's weights has (3 MB).
+fn big(file: &Path) -> bool {
+    std::fs::symlink_metadata(file).is_ok_and(|file| file.len() > 10 << 20)
 }
 
 /// Whether the player's weights are in the folder of the kit's voice model too. (The server loads only that folder, so who has two
@@ -425,18 +441,15 @@ fn half_folder(entry: &Entry) -> bool {
     entry.folder && whole.is_some_and(|name| among(name, &KIT_FOLDERS) || name.eq_ignore_ascii_case(SET_ASIDE))
 }
 
-/// `Remove-HalfCopies`' list: half a copy in an install folder, up to all the voice models: a move to there was stopped, and the
-/// next one did not go on with it (it came from another folder first, say).
+/// `Get-HalfCopies`: half copies in an install folder, up to all the voice models: a move to there was stopped, and the next one
+/// did not go on with it (it came from another folder first, say).
 pub fn half_copies(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
-    let models = folder.join("models");
-    let half_model = |e: &Entry| ends(&e.name, COPYING);
-    let folders = read_or_none(folder).into_iter().filter(half_folder);
-    let in_models = Some(models).filter(|models| direct(models, is_link));
-    let in_models = in_models.map(|models| read_or_none(&models)).unwrap_or_default();
-    folders
-        .chain(in_models.into_iter().filter(half_model))
-        .map(|half| half.path)
-        .collect()
+    let whole = read_or_none(folder).into_iter().filter(half_folder);
+    let dirs = ["models", "piper", "refs", "server"].map(|dir| folder.join(dir));
+    let direct = dirs.iter().filter(|dir| direct(dir, is_link));
+    let inside = direct.flat_map(|dir| read_or_none(dir));
+    let half = |e: &Entry| ends(&e.name, COPYING);
+    whole.chain(inside.filter(half)).map(|half| half.path).collect()
 }
 
 /// The folders among [`others_inside`]: other programs' (`set aside` is the installer's own).
@@ -607,12 +620,15 @@ pub fn contents(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<String> {
     found
 }
 
+/// The folder of the Python that an environment was made from (`Get-VenvHome`).
+fn home(venv: &Path) -> Option<String> {
+    super::rules::venv_home(&std::fs::read_to_string(venv.join("pyvenv.cfg")).ok()?)
+}
+
 /// Whether the Python environment in an install folder was made from this Python: from the one in there (`python\`), or from
 /// another, which has moved or has to come along.
 pub fn made_from(folder: &Path, python: &Path) -> bool {
-    let cfg = std::fs::read_to_string(folder.join("venv").join("pyvenv.cfg")).unwrap_or_default();
-    let from = super::rules::venv_home(&cfg).unwrap_or_default();
-    super::folder::same_dir(&from, &python.display().to_string())
+    home(&folder.join("venv")).is_some_and(|from| super::folder::same_dir(&from, &python.display().to_string()))
 }
 
 /// What a folder has to do with the kit: that tells whose an environment without the kit's mark in there is.
@@ -636,9 +652,10 @@ pub struct Theirs {
 }
 
 /// `Test-KitsVenv` and `Test-TheirPython`. An environment with the kit's mark is the kit's. So is what was left of one when a file
-/// in it was in use, which has no `pyvenv.cfg` any more, and one that is not finished; but beside other programs' things only one
-/// that was made from the Python there, where the kit is installed: a program may have made one of its own since the kit has left.
-/// A Python beside other programs' things is the kit's when the kit's environment was made from it.
+/// in it was in use, which has no `pyvenv.cfg` any more (nor have those that conda or an old virtualenv makes, but there is a Python
+/// in them), and one that is not finished; but beside other programs' things only one that was made from the Python there, where the
+/// kit is installed: a program may have made one of its own since the kit has left. A Python beside other programs' things is the
+/// kit's when the kit's environment was made from it.
 pub fn theirs(folder: &Path, kit: Kit) -> Theirs {
     let (python, venv) = (folder.join("python"), folder.join("venv"));
     let there = |path: &Path| std::fs::symlink_metadata(path).is_ok();
@@ -648,18 +665,28 @@ pub fn theirs(folder: &Path, kit: Kit) -> Theirs {
     let from_there = made_from(folder, &python);
     let kits = read(&venv).is_ok_and(|inside| {
         let has = |name: &str| inside.iter().any(|e| e.name.eq_ignore_ascii_case(name));
+        let another = || has("python.exe") || has("conda-meta") || there(&venv.join("Lib").join("os.py"));
         has(".kafka-ok")
             || match (has("pyvenv.cfg"), kit) {
                 (_, Kit::None) => false,
                 (true, Kit::Installed) => !others || from_there,
                 (true, Kit::There) => !others,
-                (false, _) => inside.is_empty() || has("Scripts") || has("Lib"),
+                (false, _) => inside.is_empty() || ((has("Scripts") || has("Lib")) && !another()),
             }
     });
     Theirs {
         python: there(&python) && others && !(kits && from_there),
         venv: there(&venv) && !kits,
     }
+}
+
+/// `Test-WholeVenv`: whether a Python environment is whole: every package went in (the kit's mark), its programs are there (what
+/// is left of one that was in use may lack one), and so is the Python it was made from.
+pub fn whole_venv(venv: &Path) -> bool {
+    let programs = ["python.exe", "pythonw.exe"].map(|name| venv.join("Scripts").join(name));
+    venv.join(".kafka-ok").is_file()
+        && programs.iter().all(|program| program.is_file())
+        && home(venv).is_some_and(|from| Path::new(&from).join("python.exe").is_file())
 }
 
 /// `Get-KitParts`: the kit's own in an install folder that stays, each thing only when it is the kit's. What [`players_things`]
@@ -973,7 +1000,12 @@ mod tests {
         }
         assert_eq!(theirs(&alone), Vec::<String>::new());
         let halves = half_copies(&alone, &link);
-        let wanted = [r"models.copying", r"set aside.copying", r"models\My--Voice.copying"];
+        let wanted = [
+            "models.copying",
+            "set aside.copying",
+            r"models\My--Voice.copying",
+            r"refs\kafka_ref_clean.wav.copying",
+        ];
         assert_eq!(halves, wanted.map(|half| under(&alone, half)));
         let parts = kit_parts(&alone, None, &link);
         assert!(halves.iter().all(|half| parts.contains(half)));
@@ -1030,19 +1062,28 @@ mod tests {
             r"speech_tokenizer\model.safetensors",
             r".cache\huggingface\x.bin",
             "README.md",
+            "model.binary.txt",
+            "model.safetensors.new", // (what an install leaves that is stopped while it copies the model)
         ] {
             write(&root, &format!(r"{KIT_MODEL}\{of_the_kit}"), "");
         }
         assert!(kits_own(&root, "models", "Qwen--Qwen3-TTS-12Hz-1.7B-Base"));
+        let big = |name: &str| name.ends_with(".zip");
         for of_the_player in [
             "model.mine.safetensors",
+            "model.safetensors.bak",
+            "Model.SAFETENSORS_old",
+            "model.safetensors (2)",
+            "my run.zip",
             r"checkpoint-500\MODEL.SAFETENSORS",
             r"my run\checkpoint-500\model.safetensors",
             r"my run\speech_tokenizer\model.safetensors",
         ] {
             let theirs = under(weights.parent().unwrap(), of_the_player);
             std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
-            std::fs::write(&theirs, "mine").unwrap();
+            with_a_hole(&theirs)
+                .set_len(if big(of_the_player) { 11 << 20 } else { 4 })
+                .unwrap();
             assert!(!own_model(&root, KIT_MODEL) && !kit_parts(&root, None, &link).contains(&under(&root, KIT_MODEL)));
             for named in [players_things(&root, &link), players_things_unread(&root, &link)] {
                 assert!(named.contains(&KIT_MODEL.to_string()), "{of_the_player}: {named:?}");
@@ -1277,6 +1318,14 @@ mod tests {
                 assert_eq!(now.python, !kits_python, "{what}");
             }
         }
+        // One that conda or an old virtualenv made has no pyvenv.cfg either, but a Python in it
+        for of_another in [r"venv\python.exe", r"venv\conda-meta\history", r"venv\Lib\os.py"] {
+            std::fs::remove_dir_all(&root).unwrap();
+            write(&root, r"venv\Scripts\pip.exe", "");
+            assert!(!theirs(&root, Kit::There).venv);
+            write(&root, of_another, "");
+            assert!(theirs(&root, Kit::There).venv, "{of_another}");
+        }
         // What is no environment, whatever its name, is the player's
         std::fs::remove_dir_all(&root).unwrap();
         write(&root, r"venv\notes.txt", "mine");
@@ -1285,6 +1334,31 @@ mod tests {
         assert_eq!(theirs(&root, Kit::Installed), Theirs::default(), "there is none");
         write(&root, "venv", "a file of mine");
         assert!(theirs(&root, Kit::Installed).venv);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// What is left of an environment that was in use lacks something, and one is no good without the Python it was made from.
+    #[test]
+    fn an_environment_is_whole_with_all_it_needs() {
+        let root = scratch("whole");
+        let venv = root.join("venv");
+        let python = root.join("python");
+        write(&root, r"venv\pyvenv.cfg", &format!("home = {}\r\n", python.display()));
+        let needs = [
+            r"venv\.kafka-ok",
+            r"venv\Scripts\python.exe",
+            r"venv\Scripts\pythonw.exe",
+            r"python\python.exe",
+        ];
+        needs.iter().for_each(|file| write(&root, file, ""));
+        assert!(whole_venv(&venv));
+        for file in needs {
+            std::fs::remove_file(under(&root, file)).unwrap();
+            assert!(!whole_venv(&venv), "without {file}");
+            write(&root, file, "");
+        }
+        std::fs::remove_file(venv.join("pyvenv.cfg")).unwrap();
+        assert!(!whole_venv(&venv));
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -181,7 +181,10 @@ pub struct FolderFacts {
     pub admin_owned: bool,
     /// The kit's own files are in it (`Test-KitFolder`: `kafka_sapi.dll`, `kit-version.txt` or `server\kafka_server.py`).
     pub kit_marks: bool,
-    /// Without the kit's files in it: the names in it that are not what an install keeps ([`ours::not_kept`]).
+    /// The kit has left it, but for a file that was in use and what marks it: no install any more.
+    pub left: bool,
+    /// Without the kit in it: the names in it that are not what an install keeps ([`ours::not_kept`]). When the kit has left it,
+    /// those that no kit put there.
     pub not_kept: Vec<String>,
     /// It is in a folder of another install ([`inside_an_install`]).
     pub inside_install: Option<String>,
@@ -206,8 +209,8 @@ pub fn registered_here(registered: Option<&str>, disk_there: impl Fn(&str) -> bo
 
 /// `Get-InstallFolderProblem`: why the installer must not install into `full` ('' when it may), from its facts.
 ///
-/// In Program Files too, a folder that is there without the kit in it is refused when it holds somebody else's things: the
-/// kit would write over them. Not one by the kit's own name, or one with only what an install keeps.
+/// In Program Files too, a folder that is there without the kit in it, or that the kit has left, is refused when it holds somebody
+/// else's things: the kit would write over them. Not one by the kit's own name, or one with only what an install keeps.
 ///
 /// The folder an earlier kit registered, and the usual one, are taken where they are, as install.ps1 takes them: with a
 /// folder above that the player could rename (also `C:\Program Files` itself, once they made it theirs), or made by the
@@ -232,7 +235,8 @@ pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
             "is inside {outer}, where Koaxia TTS is installed: choose that folder, or one outside it"
         ));
     }
-    if f.exists && !f.kit_marks && !f.registered && !kits_name(&full) && !f.not_kept.is_empty() {
+    let kit = (f.kit_marks && !f.left) || f.registered || kits_name(&full);
+    if f.exists && !kit && !f.not_kept.is_empty() {
         return Some(format!(
             r"has other things in it ({}): choose a new or empty folder (for example {full}\{INSTALL_DIR_NAME})",
             ours::join_names(&f.not_kept, 3)
@@ -779,6 +783,17 @@ mod tests {
             ..game.clone()
         };
         assert_eq!(problem(r"C:\Program Files\Some Game", &stopped), None);
+        // One that the kit has left is the game's again, also with a mark still there because a file was in use
+        let left = FolderFacts {
+            left: true,
+            ..kit.clone()
+        };
+        assert!(problem(r"C:\Program Files\Some Game", &left).is_some());
+        let alone = FolderFacts {
+            not_kept: Vec::new(),
+            ..left
+        };
+        assert_eq!(problem(r"C:\Program Files\Some Game", &alone), None);
         // One by the kit's own name is the kit's, whatever an uninstall left in it
         for name in ["Koaxia TTS", "kafkatts"] {
             assert_eq!(problem(&format!(r"C:\Program Files\{name}"), &game), None);

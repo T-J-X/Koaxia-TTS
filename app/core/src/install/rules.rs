@@ -650,7 +650,8 @@ pub fn role(command_line: &str) -> Role {
     };
     match rest.split_whitespace().next().unwrap_or("") {
         UPDATE_ARG => Role::Updater,
-        INSTALL_ARG | UNINSTALL_ARG | STEP_ARG => Role::Installer,
+        // (the installer's window is a part of it: it stays while the app is closed)
+        INSTALL_ARG | UNINSTALL_ARG | STEP_ARG | crate::setup::choices::SETUP_ARG => Role::Installer,
         crate::launch::SERVER_ARG => Role::Server,
         _ => Role::App,
     }
@@ -885,12 +886,14 @@ pub fn names_folder(engine_json: &str, from: &str, to: &str) -> bool {
     plain.match_indices(&from).any(|(at, _)| !there(&plain[at..]))
 }
 
-/// The free space an install needs on its disk, in GB, when the voice models are there already.
-pub const UPDATE_NEEDS_GB: u64 = 7;
-
-/// The free space an install needs on its disk, in GB (install.ps1's `$checkInstallDir`).
-pub fn install_needs_gb(has_models: bool) -> u64 {
-    if has_models { UPDATE_NEEDS_GB } else { 13 }
+/// The free space an install needs on its disk, in GB (`Get-RoomFor`): `has_models` when voice models are there already, and
+/// `keeps_all` when a fast update finds the kit's voice model and a Python environment to keep.
+pub fn install_needs_gb(has_models: bool, keeps_all: bool) -> u64 {
+    match (has_models, keeps_all) {
+        (false, _) => 13,
+        (true, false) => 7,
+        (true, true) => 1,
+    }
 }
 
 /// What the voice test waits for, `waited` seconds in, from the server's `/health`.
@@ -1289,6 +1292,7 @@ mod tests {
             (" --install --kit C:\\k", Role::Installer),
             (" --uninstall", Role::Installer),
             (" --install-step stop-app", Role::Installer),
+            (" --setup --kit C:\\k", Role::Installer),
             (" --update --channel alpha --owner 12", Role::Updater),
         ] {
             assert_eq!(role(&format!("{exe}{args}")), want, "{args}");
@@ -1481,8 +1485,8 @@ mod tests {
 
     #[test]
     fn room_for_the_install_itself() {
-        assert_eq!(install_needs_gb(true), UPDATE_NEEDS_GB);
-        assert_eq!((install_needs_gb(true), install_needs_gb(false)), (7, 13));
+        assert_eq!((install_needs_gb(false, false), install_needs_gb(true, false)), (13, 7));
+        assert_eq!((install_needs_gb(false, true), install_needs_gb(true, true)), (13, 1));
     }
 
     #[test]

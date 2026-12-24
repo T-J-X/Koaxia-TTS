@@ -12,6 +12,7 @@ use windows::Win32::UI::Shell::{
 };
 
 use super::console::{self, Tone};
+use super::sys::InUse;
 use super::{com, procs, python, sys};
 use crate::install::folder::{self, FolderFacts};
 use crate::install::names::*;
@@ -574,7 +575,14 @@ fn folder_facts(full: &str) -> FolderFacts {
     };
     if exists {
         f.kit_marks = kit_folder(p);
-        if !f.kit_marks {
+        // (its server goes first when it is being locked, too: that one has not been left yet)
+        f.left = moved_from().iter().any(|d| folder::same_dir(d, full))
+            && !p.join(r"server\kafka_server.py").is_file()
+            && !lock_unfinished(full);
+        if f.left {
+            f.not_kept = ours::others_inside(p);
+            f.not_kept.retain(|name| !name.eq_ignore_ascii_case(ours::SET_ASIDE));
+        } else if !f.kit_marks {
             f.not_kept = ours::not_kept(p);
         }
     }
@@ -599,6 +607,31 @@ pub fn install_folder_problem(full: &str) -> Option<String> {
         facts.links_inside = sys::links_inside(Path::new(full), &["venv", "python"]); // (those two are made again)
     }
     folder::install_folder_problem(full, &facts)
+}
+
+/// What an install needs on its disk, and what comes free there before it does.
+pub struct Room {
+    pub needs_gb: u64,
+    /// The bytes of half copies ([`ours::half_copies`]), which go before anything big comes.
+    pub comes_free: u64,
+}
+
+/// `Get-RoomFor`: the room for an install into `install_dir`. What is in there, or in an `earlier` folder on the same disk that
+/// moves there, needs none: the voice models, and for a fast update the Python environment, which it keeps.
+pub fn room_for(install_dir: &str, earlier: &[String], fast: bool) -> Room {
+    let comes = |d: &&String| moves_by_name(d, install_dir);
+    let folders = || std::iter::once(install_dir).chain(earlier.iter().filter(comes).map(String::as_str));
+    let has = |rel: &str| folders().any(|d| ours::under(Path::new(d), rel).exists());
+    let halves = ours::half_copies(Path::new(install_dir), &sys::is_link);
+    let size = |half: &PathBuf| match half.is_dir() {
+        true => sys::tree_sizes(half).iter().map(|(_, size)| size).sum(),
+        false => std::fs::metadata(half).map_or(0, |file| file.len()),
+    };
+    let model = format!(r"{}\{}", ours::KIT_MODEL, ours::WEIGHTS);
+    Room {
+        needs_gb: rules::install_needs_gb(has("models"), fast && has(r"venv\.kafka-ok") && has(&model)),
+        comes_free: halves.iter().map(size).sum(),
+    }
 }
 
 /// What `Protect-InstallFolder` did: left Program Files as it is, made the folder, found it protected already,
@@ -899,11 +932,13 @@ pub fn theirs(install_dir: &Path) -> Theirs {
 }
 
 /// [`theirs`] of an earlier folder that moves into `to`. Its Python is the kit's too when the environment made from it is in `to`
-/// by now, or when `to` has all of it: it was copied there, and could not go because something in it was in use.
+/// by now, or was left in another earlier folder; or when `to` has all of it: it was copied there, and could not go because
+/// something in it was in use.
 fn theirs_beside(from: &Path, to: &Path) -> Theirs {
     let mut its = theirs(from);
     let python = from.join("python");
-    let moved = || !theirs(to).venv && ours::made_from(to, &python);
+    let named = |dir: &Path| ours::made_from(dir, &python) && !theirs(dir).venv;
+    let moved = || named(to) || moved_from().iter().any(|other| named(Path::new(other)));
     let copied = || folder::lost_with(&python, &to.join("python"), &sys::is_link).is_empty();
     its.python = its.python && !moved() && !copied();
     its
@@ -920,37 +955,37 @@ pub fn make_room(install_dir: &Path, theirs: Theirs) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether a whole Python environment is in an install folder: with the kit's mark, and something to run.
+/// Whether a whole Python environment is in an install folder ([`ours::whole_venv`]).
 pub fn whole_environment(install_dir: &Path) -> bool {
-    let venv = install_dir.join("venv");
-    venv.join(".kafka-ok").is_file() && venv.join(r"Scripts\python.exe").is_file()
+    ours::whole_venv(&install_dir.join("venv"))
 }
 
 /// `Clear-VenvPlaces`: before things move out of `from` into `to`. An environment and the Python it was made from belong together.
-/// Where `to` has no whole environment, what is left of one gives way to the one that comes. When the environment that is there
-/// after the move names the Python in `from`, that one has to come: the kit's own in `to` gives way, unless it has all of it (a
-/// run that stopped has copied it), and another program's (`theirs`) is set aside. Else only what is left of a Python gives way to
-/// a whole one.
+/// Where `to` has no whole environment, what is left of one gives way to the one that comes. When an environment that may be used
+/// there names the Python in `from`, that one has to come: the kit's own in `to` gives way, and another program's (`theirs`) is
+/// set aside. Unless `to` has all of it: a run that stopped has copied it, and only the environment is not told yet. Else only
+/// what is left of a Python gives way to a whole one.
 fn clear_venv_places(from: &Path, to: &Path, theirs: Theirs) -> io::Result<()> {
     if whole_environment(from) && !whole_environment(to) {
-        sys::remove_tree_in_order(&to.join("venv"), &ours::VENV_MARKS)?;
+        sys::remove_tree_in_order(&to.join("venv"), &ours::VENV_MARKS, InUse::KeepsAll)?;
     }
     let (python, there) = (from.join("python"), to.join("python"));
     if std::fs::symlink_metadata(&there).is_err() {
         return Ok(());
     }
     let half = |python: &Path| !python.join("python.exe").is_file();
-    let stays = std::fs::symlink_metadata(to.join("venv")).is_ok();
-    let environment = if stays { to } else { from };
-    let needed = ours::made_from(environment, &python);
+    let named = |dir: &Path| ours::made_from(dir, &python);
+    // (a run before this one may have left the environment in another earlier folder, which moves after this one)
+    let comes = || named(from) || moved_from().iter().any(|other| named(Path::new(other)));
+    let needed = named(to) || (!whole_environment(to) && comes());
     if theirs.python {
         if needed && !half(&python) {
             set_aside(&there, to, "it may be another program's, and the kit's goes there")?;
         }
     } else if needed && (half(&python) || folder::lost_with(&python, &there, &sys::is_link).is_empty()) {
-        venv_moved(environment, &from.display().to_string(), &to.display().to_string());
+        python_moved(&from.display().to_string(), &to.display().to_string());
     } else if !half(&python) && (needed || half(&there)) {
-        sys::remove_tree_in_order(&there, &[])?;
+        sys::remove_tree_in_order(&there, &[], InUse::KeepsAll)?;
     }
     Ok(())
 }
@@ -1152,7 +1187,7 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)], python_comes: b
         }
         let python = p.join("python");
         if dir == "venv" && python_comes && ours::made_from(p, &python) {
-            sys::remove_tree_in_order(&python, &[])?; // (nothing else says whose it is: after a stop it would be somebody's)
+            sys::remove_tree_in_order(&python, &[], InUse::KeepsAll)?; // (nothing else says whose it is: after a stop it would be somebody's)
         }
         if dir == "server" {
             let mut kept = Vec::new();
@@ -1182,7 +1217,7 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)], python_comes: b
                 ),
             });
         } else {
-            sys::remove_tree_in_order(&path, &ours::VENV_MARKS)?;
+            sys::remove_tree_in_order(&path, &ours::VENV_MARKS, InUse::KeepsAll)?;
             console::line(&format!("removed {}", path.display()));
         }
     }
@@ -1300,7 +1335,7 @@ fn try_move(item: &Path, target: &Path, placed: &dyn Fn()) -> io::Result<()> {
     placed();
     let _ = sys::flush_copy(target); // (that it has its name now, too)
     // What is in use there stays until the old folder goes, an environment with what tells whose it is
-    let _ = sys::remove_user_tree_in_order(item, &ours::VENV_MARKS);
+    let _ = sys::remove_user_tree_in_order(item, &ours::VENV_MARKS, InUse::KeepsAll);
     Ok(())
 }
 
@@ -1492,7 +1527,7 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
     let mut held = Some(pin);
     if in_one_go {
         held = None;
-        set_moved_from(dst, true)?; // (until HKLM names it: `take_over` forgets it again)
+        set_moved_from(dst, true)?; // (until HKLM names it, just below)
         sys::flush_key(SETTINGS_KEY);
     }
     let whole = in_one_go && move_whole(sp, dp);
@@ -1504,9 +1539,8 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
             python_moved(src, dst);
         }
         // Where the kit is installed, now (step 5 writes it again)
-        if sys::key_exists(sys::HKLM, SETTINGS_KEY) {
-            let _ = crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", dst);
-        }
+        crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", dst)?;
+        set_moved_from(dst, false)?;
         voice_moved(src, dst);
         room?;
         set_moved_from(src, false)?;
@@ -1535,6 +1569,7 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
         voice_moved(src, dst);
         set_moved_from(src, true)?;
         crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", dst)?;
+        set_moved_from(dst, false)?;
         sys::flush_key(SETTINGS_KEY); // (before the files, which a power cut could else leave where nothing looks)
         remove_old_uninstaller(sp);
         if trusted {
@@ -1607,7 +1642,7 @@ fn voice_moved(src: &str, dst: &str) {
 
 /// [`venv_moved`], for every environment that was made from the Python in `src`, which is in `dst` now: a run before this one may
 /// have left it in another earlier folder. One in there with a Python of its own stays as it is. Only where nobody else can
-/// change it, asked while that folder is held in place: any other is made again (see [`protect_install_folder`]).
+/// change it, asked and written while that folder is held in place: any other is made again (see [`protect_install_folder`]).
 fn python_moved(src: &str, dst: &str) {
     for dir in [src, dst] {
         venv_moved(Path::new(dir), src, dst);
@@ -1618,7 +1653,8 @@ fn python_moved(src: &str, dst: &str) {
         if [src, dst].iter().any(|d| folder::same_dir(d, &other)) || !ours::made_from(at, &python) {
             continue;
         }
-        if sys::pin_dir(at).is_ok_and(|_held| code_is_kept(&other)) {
+        let Ok(_held) = sys::pin_dir(at) else { continue };
+        if code_is_kept(&other) {
             venv_moved(at, src, dst);
         }
     }
@@ -1917,7 +1953,7 @@ fn clear_earlier(from: &Path, to: &Path, around: bool, held: sys::Held, theirs: 
     .concat();
     let name = from.display().to_string();
     if !around && others.is_empty() && !theirs.venv {
-        if let Err(e) = sys::remove_pinned(from, held, &ours::LAST) {
+        if let Err(e) = sys::remove_pinned(from, held, &ours::LAST, InUse::KeepsAll) {
             left().folders.push(name.clone());
             console::warn(&format!(
                 "could not remove what is left of {name}: {e}. Delete it by hand once the install has finished, or let the next one do it."
@@ -1927,7 +1963,8 @@ fn clear_earlier(from: &Path, to: &Path, around: bool, held: sys::Held, theirs: 
         console::line(&format!("removed what was left of {name}"));
         return set_moved_from(&name, false);
     }
-    let all = remove_kit_parts(from, None, theirs, Some(held)) && sys::drive_there(&folder::path_root(&name));
+    let all = remove_kit_parts(from, None, theirs, Some(held), InUse::KeepsAll)
+        && sys::drive_there(&folder::path_root(&name));
     let stays = say_stays(from, to, theirs);
     if !all {
         left().folders.push(name.clone());
@@ -1977,8 +2014,14 @@ pub fn what_stays(folder: &Path, keep: Option<&str>, theirs: Theirs, but: &str) 
 /// that are empty by then, the install folder among them (never a drive's root). Each goes by a handle that was checked first,
 /// so nothing is reached through a link. `keep`: a folder in it to leave as it is. `theirs`: whose its Python and environment are.
 /// What is in use stays, and with it what tells whose it is ([`ours::LAST`], and the environment beside a Python), so the next run
-/// looks again: all of that is named. Whether nothing stayed.
-pub fn remove_kit_parts(folder: &Path, keep: Option<&str>, theirs: Theirs, held: Option<sys::Held>) -> bool {
+/// looks again: all of that is named. `in_use`: whether that is an uninstall. Whether nothing stayed.
+pub fn remove_kit_parts(
+    folder: &Path,
+    keep: Option<&str>,
+    theirs: Theirs,
+    held: Option<sys::Held>,
+    in_use: InUse,
+) -> bool {
     let mut left: Vec<String> = Vec::new();
     for part in ours::kit_parts(folder, keep, theirs, &sys::is_link) {
         let environment = part == folder.join("venv");
@@ -1987,7 +2030,7 @@ pub fn remove_kit_parts(folder: &Path, keep: Option<&str>, theirs: Theirs, held:
             false => !left.is_empty() && ours::goes_last(folder, &part),
         };
         let last: &[&str] = if environment { &ours::VENV_MARKS } else { &[] };
-        if waits || sys::remove_user_tree_in_order(&part, last).is_err() {
+        if waits || sys::remove_user_tree_in_order(&part, last, in_use).is_err() {
             left.push(part.display().to_string());
         }
     }
@@ -2223,7 +2266,7 @@ mod tests {
     }
 
     fn remove_kit_parts(folder: &Path, keep: Option<&str>, held: Option<sys::Held>) -> bool {
-        super::remove_kit_parts(folder, keep, theirs(folder), held)
+        super::remove_kit_parts(folder, keep, theirs(folder), held, InUse::KeepsAll)
     }
 
     fn what_stays(folder: &Path, keep: Option<&str>, but: &str) -> Vec<String> {
@@ -2486,6 +2529,7 @@ mod tests {
             r"assets\fonts\Geist-Regular.ttf",
             r"python\python.exe",
             r"venv\Scripts\python.exe",
+            r"venv\Scripts\pythonw.exe",
             r"venv\.kafka-ok",
         ] {
             put(dir.join(file), "the kit's");
@@ -2633,6 +2677,32 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// What is there already, or comes along from an earlier folder on the same disk, needs no room; half copies go first.
+    #[test]
+    fn the_room_an_install_needs() {
+        let root = scratch("room");
+        let (old, new) = (root.join("old"), root.join("new"));
+        let earlier = [old.display().to_string()];
+        let needs = |fast| room_for(&new.display().to_string(), &earlier, fast).needs_gb;
+        assert_eq!((needs(false), needs(true)), (13, 13));
+        an_install(&old);
+        assert_eq!((needs(false), needs(true)), (7, 1));
+        std::fs::remove_dir_all(old.join(r"models\Qwen--Qwen3-TTS-12Hz-1.7B-Base")).unwrap();
+        assert_eq!(needs(true), 7);
+        let comes_free = || room_for(&new.display().to_string(), &[], true).comes_free;
+        assert_eq!(comes_free(), 0);
+        for half in [
+            r"models.copying\My--Voice\a.bin",
+            r"models.copying\b.bin",
+            r"refs\mine.wav.copying",
+        ] {
+            put(new.join(half), "half");
+        }
+        put(new.join(r"refs\mine too.wav"), "mine");
+        assert_eq!(comes_free(), 12);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// Whichever of the two a run that stopped has left where: a whole one takes the place of what is left of another, and the
     /// environment always finds the Python it was made from.
     #[test]
@@ -2644,7 +2714,12 @@ mod tests {
             let home = made_in.join("python").display().to_string();
             put(dir.join(r"venv\pyvenv.cfg"), &format!("home = {home}"));
             put(dir.join(r"venv\.kafka-ok"), "");
-            put(dir.join(r"venv\Scripts\python.exe"), &format!("of {}", dir.display()));
+            for program in ["python.exe", "pythonw.exe"] {
+                put(
+                    dir.join(r"venv\Scripts").join(program),
+                    &format!("of {}", dir.display()),
+                );
+            }
         };
         let start = || {
             for dir in [&old, &new] {

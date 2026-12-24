@@ -28,8 +28,9 @@ permissions; `com` scheduled tasks and shortcuts; `sign`; `procs`; `python`; `st
    --no-questions [--fast-update] --check` (no window; exit 0 yes, 5 this PC needs the full kit, else the reason on the
    last line it prints). So the new kit decides whether a fast update can keep this PC's Python environment, not the
    old one. On 5 the updater gets the full kit.
-4. While World of Warcraft runs, it waits. Then it starts the same command without `--check` and ends: the installer
-   opens its window, closes the app, and installs.
+4. While World of Warcraft runs, it waits. Then it asks the app, through its progress file, to open the kit's own window
+   (below), starts the same command without `--check` but with `--window <run>`, and ends: the installer closes the app
+   and installs. When no window comes within 15 s (the app has closed), the installer gets a console instead.
 
 Every kit is unpacked into a folder of its own (`kit\<tag>-1`, `-2`...: an installer that waits for Enter still runs from
 its one). A full kit stays there until an install has finished, and the next try uses it again when it is whole and still
@@ -100,6 +101,37 @@ exe; `install/tests/reinstall_checks.ps1` and `keep_files_checks.ps1`, the same 
 over a simulated 0.13.3 install (the Koaxia rename's migration), `rust` running the whole `--install`; and
 `install/tests/kit_exe_checks.ps1`, with the exe players get: which kit it installs.
 
+## The window
+
+`<kit>\app\Koaxia TTS.exe --setup --kit <kit> [--fast-update] [--watch <run>]` is the installer's window
+(`REDESIGN.md` section 12): `app/ui/installer.html`, `app/shell/src/setup.rs`, `app/core/src/setup/` (what it shows and
+says, tested on Linux) and `app/core/src/win/setup.rs`. It never runs as administrator.
+
+- **Who starts it.** On a first install `get-kafka.ps1`, and the window starts the installer when the player presses
+  Install (Windows asks then). In an update the app, for the installer the updater starts (`--watch`). Both only when the kit
+  has `install\setup-window.txt`: older kits have no `--setup`. The updater and the installer, which are administrators,
+  never start it.
+- **What the installer tells it** (`win/install/watched.rs`). With `--window <run>` the installer opens no console and asks
+  nothing. It writes where it is to `%ProgramData%\KafkaTTS\install-progress.json`: only administrators can write there, and
+  each writing is a whole new file. The window takes nothing from it but text and numbers, and only of its own `<run>`.
+- **What the window tells the installer.** Its command line, which the installer checks by its own rules as any other, and
+  cancel: the event `Local\KafkaTTS-Setup-Cancel-<run>`, which the player's account may set and nothing more. The
+  installer looks at it only before it changes anything.
+- **Closed while it installs**, the window hides and waits for the installer. It comes back when the install stopped or
+  left something to read.
+- **No window** as an administrator, without the WebView2 Runtime, when Windows cannot make the window, or when its page has
+  said nothing for 45 seconds: `--setup` starts the console installer. It ends with the
+  installer's exit code (3: closed before anything began). As an administrator it loads DLLs from `System32` only.
+- **What the app believes.** It opens the window of an update only when it does not run as an administrator itself, only once
+  the updater's folder is one that only administrators can change, and only from a kit in there.
+- **When the two lose each other.** An installer that could not make the event says so, and the window offers no Cancel. One
+  that is gone without a last word has "ended": the window does not say that it failed. After a try that stopped half way
+  it never says "nothing was changed", and never ends with 3.
+
+Tests: `cargo test -p kafka_app_core setup`; `node tools/shot_installer.js` (a picture of every screen, every button);
+`install/tests/setup_window_checks.ps1` (Windows CI: a real install through the window's own buttons, with the game running,
+a cancel, a stop half way, and the window closed), and the app's update in `switches_checks.ps1`.
+
 ## What is not the kit's stays
 
 An install, an update and an uninstall take away only what a kit put there. `install::ours` tells it by name, also as a
@@ -113,7 +145,8 @@ another program's:
 
 - **Choosing a folder.** One with anything else in it than an install keeps is refused, in Program Files too
   (`folder::install_folder_problem`), unless a kit is in it already, it is the registered one, or it has the kit's own name.
-  So is one inside the folders of another install.
+  One that the kit has left, but for a file that was in use, has no kit in it any more. So is one inside the folders of another
+  install refused.
 - **The kit's files going in.** A clip, Piper voice or model of the player's in the place where the kit's goes is moved
   to `set aside\` in the same folder first (`steps::copy_voice_file`, `steps::set_aside`), a model also when something
   is missing that a voice needs, or when it is saved in parts (`ours::own_model`). Behind a link it stays, and the kit's
@@ -121,7 +154,8 @@ another program's:
   (`run::own_model_in_the_way`). A `pyvenv.cfg` right in the folder goes there too: the Python in there would follow it
   to another one. So does a file by the name of one of the kit's folders (`models`, say).
 - **Whose Python and environment.** Another program may have a `python\` and a `venv\` of its own in a folder it shares with a
-  kit, or with what a kit left there. An environment is the kit's by its mark (`.kafka-ok`), and what is left of one is too. So
+  kit, or with what a kit left there. An environment is the kit's by its mark (`.kafka-ok`), and what is left of one is too
+  (it has no `pyvenv.cfg` any more, as those of conda and of an old virtualenv, but these have a Python in them). So
   is one that is not finished, but beside other things only when it was made from the `python\` there, where the kit is
   installed. That `python\` is the kit's when the kit's environment was made from it (`ours::theirs`). It is asked once, before
   anything moves or goes and before HKLM or `kit-version.txt` says that the kit is installed there (`steps::theirs`). What is
@@ -144,8 +178,8 @@ another program's:
   what it brings stays, and the same by an older one is named. One file in use keeps back what it belongs to, not every voice.
 - **A Python environment and its Python stay together,** whatever a run that was stopped has left where. Without its Python an
   environment would be thrown away, and a fast update brings no other. So the environment stays when something in its Python is
-  in use, and the next try moves both. In the new folder, half a Python or half an environment gives way to a whole one, and a
-  Python to the one that the environment names (`steps::clear_venv_places`). As soon as a Python has moved, every environment
+  in use, and the next try moves both. In the new folder, half a Python or half an environment gives way to a whole one
+  (`ours::whole_venv`), and a Python to the one that the environment names (`steps::clear_venv_places`). As soon as a Python has moved, every environment
   that was made from it is told, also one that an earlier run left in another folder (`steps::python_moved`). When either goes,
   what runs it goes first, so what is left of it never passes for a whole one (`sys::remove_tree_in_order`).
 - **What is left of an earlier folder** then goes, and last of it the uninstaller and what tells that the folder is the
@@ -155,12 +189,15 @@ another program's:
 - **Out of a folder with other things in it,** a game's say, only what has a name of the kit's moves, and models named as
   the installer names one. What else is in `models\`, `piper\`, `refs\` and `server\` may be the game's: it stays, and is
   named.
+- **Weights of the player's** in the folder of the kit's voice model make that folder theirs: known by their names, also with
+  more behind it (`model.safetensors.bak`), and anything over 10 MB, whatever its name (`ours::other_weights`).
 - **An uninstall** takes the folder away whole only when nothing in it is the player's (`ours::players_things`: lexicon
   edits, voice engines, clips, Piper voices and models of their own, weights of their own beside the kit's voice model,
   any other file). Else only the kit's own goes (`steps::remove_kit_parts`), and what stays is named. In an earlier
   folder that an update left, the voice models stay whatever their names: they may be why it was left. When a file in
   use keeps this install's folder, HKLM `InstallDir` still names it; an earlier one goes back into `MovedFrom`. Neither
-  passes for a whole kit. An install on a drive that is not there is named.
+  passes for a whole kit. One file in use keeps nothing else (`sys::remove_pinned`). An install on a drive that is not there is
+  named.
 - **Shortcuts and start.** The player's own shortcuts on a desktop stay, and lead to the app where it is now
   (`steps::update_desktop_shortcuts`). The app starts with Windows after an update when it did before
   (`steps::start_with_windows`, HKLM `StartWithWindows` while the installer has the logon task taken away).
@@ -184,7 +221,7 @@ earlier one (`steps::earlier_note`, `steps::aside_note`).
 | `Global\KafkaTTS-Install` mutex (one installer at a time) | `run::InstallMutex` (the same name: the two engines never run together; the uninstall takes it too) | - |
 | `Test-KitManifest` | `rules::manifest_entries` + `run::kit_manifest_missing` | `rules::tests::manifest_lines_are_size_and_path` |
 | `Unblock-File` on the kit | `steps::strip_zone` on what is copied into the install folder (never writes in the kit, a folder the player can write) | migration checks (rust) |
-| `$checkInstallDir`: drive root, `Get-InstallFolderProblem`, kit inside or around the folder, free space | `run::check_install_dir`, `steps::install_folder_problem` -> `folder::install_folder_problem` (the folder an earlier kit registered and the usual one are taken where they are, as install.ps1 takes them; one only named with `--install-dir` must also be safe from above), and `sys::pin_dir` tried once, on it or on the folder it will be made in | `folder::tests::folder_problems_as_get_install_folder_problem`, `another_programs_folder_is_refused_in_program_files_too`, `a_folder_among_an_installs_own_files_is_found`, `the_registered_install_folder_is_kept_where_the_player_put_it`, `a_new_folder_inside_a_game_that_users_can_change_is_refused`; reinstall and keep-files checks (both); update checks: "A custom folder" |
+| `$checkInstallDir`: drive root, `Get-InstallFolderProblem`, kit inside or around the folder, free space (`Get-RoomFor`) | `run::check_install_dir`, `steps::room_for`, `steps::install_folder_problem` -> `folder::install_folder_problem` (the folder an earlier kit registered and the usual one are taken where they are, as install.ps1 takes them; one only named with `--install-dir` must also be safe from above), and `sys::pin_dir` tried once, on it or on the folder it will be made in | `folder::tests::folder_problems_as_get_install_folder_problem`, `another_programs_folder_is_refused_in_program_files_too`, `a_folder_among_an_installs_own_files_is_found`, `the_registered_install_folder_is_kept_where_the_player_put_it`, `a_new_folder_inside_a_game_that_users_can_change_is_refused`, `steps::tests::the_room_an_install_needs`; reinstall and keep-files checks (both); update checks: "A custom folder" |
 | `Get-NvidiaGpus`, memory warning; no NVIDIA card: stop | `run::check_gpu`, `rules::parse_gpu_line`; when nvidia-smi is missing or names no card, `rules::no_gpu_line` on the cards DXGI lists (as `Win32_VideoController`) | `rules::tests::small_parsers`, `no_card_from_nvidia_smi` |
 | WoW running: wait | `procs::wow_running` + a console question (Q stops, exit 3); the updater waits before it opens the installer | - |
 | Interactive menu | A console question: install now (Y) or cancel (Q, exit 3); `--yes` skips it | - |
@@ -251,10 +288,12 @@ earlier one (`steps::earlier_note`, `steps::aside_note`).
 | `Set-DownloadHud` (the banner's progress) | `win::install::fetch::hud` (`%ProgramData%\KafkaTTS\update\ui\progress.json`, read by `kit_progress`) | `kit_progress::tests::*`; `tools/shot_app.js`, the update scenes |
 | 7. Start the installer elevated | the updater is elevated already: `win::install::fetch::start_installer` | update checks |
 
-`get-kafka.ps1` itself, with `InstallerEngine` `rust`, starts the kit's `app\Koaxia TTS.exe --install --kit <kit>`
-(`--fast-update` for a fast update, `--yes` unattended) elevated instead of `installer-ui.ps1`; exit codes: 0
+`get-kafka.ps1` itself, with `InstallerEngine` `rust`, starts the kit's window (`--setup`, above), or for a kit without one and
+unattended `app\Koaxia TTS.exe --install --kit <kit>` (`--fast-update` for a fast update, `--yes` unattended) elevated,
+instead of `installer-ui.ps1`; exit codes: 0
 installed, 3 cancelled before anything changed, 5 a fast update cannot keep this PC's Python environment (nothing
-changed; the window says how to get the full kit), anything else failed (the log is
+changed; the window says how to get the full kit), anything else failed or, with a window, 4 another installer runs and 6
+there is no safe folder for the log (the log is
 `%ProgramData%\KafkaTTS\install-live.log`).
 
 ## Safety checks kept, and the deferred security items fixed
@@ -285,11 +324,11 @@ Still open:
   decision.
 - **The first install, and an update by get-kafka.ps1,** unpack the kit into `%LOCALAPPDATA%\KafkaKit`, a folder the
   player's programs can write, and start it from there. A program already running as the player could swap a file
-  between the check and the start.
+  between the check and the start. With the window that time is longer: Windows asks once the player has pressed Install.
 - **A folder others could change** is locked before the installer works in it, but a program that had opened it before
   that, with the right to change its permissions, keeps that right until it closes it: it could open the folder again while
   the installer runs. Program Files has no such moment.
-- Started from a PowerShell window (get-kafka.ps1), the installer can end up writing and asking in that window, where a
+- Started from a PowerShell window without the installer's own window (get-kafka.ps1, no WebView2), the installer can end up writing and asking in that window, where a
   program of the player's could answer for them. Its questions are yes or no (install now; install Python or WebView2 from their makers),
   never a folder or a command.
 - Any program can start the installed exe as administrator with `--update` or `--uninstall`, and any user can create
@@ -316,8 +355,8 @@ Not with 0.13.4 or 0.13.5: their Rust installer has the faults this document's s
 first kit after them:
 
 1. With `InstallerEngine` `rust` (`reg add HKCU\SOFTWARE\KafkaTTS /v InstallerEngine /d rust /f`): Download update in the
-   app. Windows asks at once; the banner shows the download; then the installer's window opens and ends with
-   "INSTALLATION COMPLETE"; WoW speaks with "Spoken Players Kafka"; the models were not downloaded again.
+   app. Windows asks at once; the banner shows the download; then the installer's window opens, shows its seven steps and
+   opens the app at the end; WoW speaks with "Spoken Players Kafka"; the models were not downloaded again.
 2. The renamed app: Task Manager shows "Koaxia TTS"; Start menu > Koaxia TTS > Koaxia TTS opens it; the window says
    Koaxia TTS.
 3. Old names gone: no `C:\Program Files\KafkaTTS`, no "Kafka voice" Start menu folder, no `True Kafka TTS.exe`

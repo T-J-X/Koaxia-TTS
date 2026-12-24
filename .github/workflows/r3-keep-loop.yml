@@ -71,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: [keep, keep-ps, update, reinstall, migration, switches]
+        run: [keep, keep-ps, update, reinstall, migration, switches, window]
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -105,3 +105,6 @@ jobs:
         run: |
           Copy-Item out\true_kafka_tts.exe "out\Koaxia TTS.exe"
           ./install/tests/migration_checks.ps1 -Engine rust -Exe (Resolve-Path "out\Koaxia TTS.exe").Path -Python python -StepExe (Resolve-Path out\true_kafka_tts.exe).Path -BridgeDll (Resolve-Path out\kafka_sapi.dll).Path
+      - if: matrix.run == 'window'
+        shell: powershell
+        run: ./install/tests/setup_window_checks.ps1 -StepExe (Resolve-Path out\true_kafka_tts.exe).Path -BridgeDll (Resolve-Path out\kafka_sapi.dll).Path -Python python

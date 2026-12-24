@@ -1,0 +1,2 @@
+This kit's app has a window for its installer: app\Koaxia TTS.exe --setup --kit <this folder>.
+get-kafka.ps1 and the app's updater look for this file before they start it.

@@ -65,7 +65,7 @@ $mock = $null
 
 # ---- Helpers --------------------------------------------------------------------------------------------------------
 . (Join-Path $PSScriptRoot 'kit_stand_in.ps1')
-function Get-App { @(Get-Exe '' | Where-Object { "$($_.CommandLine)" -notmatch '--(server|speak|install|update|uninstall)' }) }
+function Get-App { @(Get-Exe '' | Where-Object { "$($_.CommandLine)" -notmatch '--(server|speak|install|update|uninstall|setup)' }) }
 function Stop-Ours {
     foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
         $line = "$($_.CommandLine)$($_.ExecutablePath)"
