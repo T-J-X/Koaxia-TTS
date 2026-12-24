@@ -24,6 +24,7 @@ sys.path.insert(0, str(TOOLS))
 import export_sovits_onnx as tool  # noqa: E402
 import sovits_arch as arch  # noqa: E402
 
+GRAPHS = ["t2s", *tool.TWO_GRAPHS, "vits", *tool.HALF_GRAPHS]
 SYMBOLS = [*sorted({*" ".join([*tool.LINES, tool.TRANSCRIPT]).split()}), *(f"other{i}" for i in range(20))]
 GPT = {
     "model": {"hidden_dim": 32, "embedding_dim": 32, "head": 4, "n_layer": 2, "vocab_size": 1025, "EOS": 1024,
@@ -102,7 +103,7 @@ def nets(tiny):
 @pytest.fixture(scope="module")
 def exported(nets, tmp_path_factory):
     out = tmp_path_factory.mktemp("sovits-onnx")
-    for name in ("t2s", *tool.TWO_GRAPHS, "vits"):
+    for name in GRAPHS:
         tool.export(nets, name, {}, out)
     tool.quantize(out)
     return out
@@ -185,9 +186,6 @@ def test_a_gpt_of_another_kind_is_refused(tiny):
 # --- the graphs and their checks -----------------------------------------------------------------------------------
 
 
-GRAPHS = ["t2s", *tool.TWO_GRAPHS, "vits"]
-
-
 def test_the_graphs_match_pytorch(nets, exported):
     assert tool.verify(nets, GRAPHS, None, voice(), SYMBOLS, exported).failed == []
 
@@ -196,7 +194,8 @@ def test_graphs_of_other_weights_fail(nets, exported):
     torch.manual_seed(8)
     other = tool.Networks(arch.Gpt(GPT).eval(), arch.Sovits(SOVITS, len(SYMBOLS)).eval())
     failed = " ".join(tool.verify(other, GRAPHS, None, voice(), SYMBOLS, exported).failed)
-    for what in ("the first call's logits", "greedy tokens", "the start graph's logits", "the two graphs' greedy tokens", "int8", "audio at speed 1", "audio at speed 0.95"):
+    for what in ("the first call's logits", "greedy tokens", "the start graph's logits", "the two graphs' greedy tokens",
+                 "half precision: its logits", "half precision: audio", "int8", "audio at speed 1", "audio at speed 0.95"):
         assert what in failed, failed
 
 
@@ -243,6 +242,21 @@ def test_a_step_graph_directml_would_build_again_is_refused(nets, exported):
     newer = onnx.ModelProto.FromString(good.SerializeToString())
     newer.opset_import[0].version = 21
     assert "opset 17 to 20" in " ".join(tool.rebuilds(newer, 512))
+
+
+def test_half_precision_keeps_full_inputs_and_outputs(exported):
+    import onnxruntime as ort
+
+    kinds = {}
+    for name in tool.HALF_GRAPHS:
+        session = ort.InferenceSession(str(exported / f"{name}.onnx"), providers=["CPUExecutionProvider"])
+        kinds[name] = {v.name: v.type for v in [*session.get_inputs(), *session.get_outputs()]}
+        assert (exported / f"{name}.onnx").stat().st_size < 0.7 * (exported / f"{name[:-5]}.onnx").stat().st_size
+    assert kinds["t2s_step_fp16"]["k0"] == kinds["t2s_step_fp16"]["v1_out"] == "tensor(float16)"
+    assert kinds["t2s_start_fp16"]["k0_out"] == "tensor(float16)"
+    full = [kinds["t2s_start_fp16"]["logits"], kinds["t2s_step_fp16"]["logits"],
+            *(kinds["vits_fp16"][n] for n in ("ge", "noise", "noise_scale", "audio"))]
+    assert set(full) == {"tensor(float)"}
 
 
 def test_a_line_that_never_ends_loses_its_first_token_as_in_gpt_sovits():

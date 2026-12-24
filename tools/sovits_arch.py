@@ -16,6 +16,7 @@ One line at a time: every tensor has a batch of 1 and no padding, so there are n
 from __future__ import annotations
 
 import io
+import copy
 import math
 from pathlib import Path
 
@@ -176,6 +177,16 @@ class Gpt(nn.Module):
             tensors[names.get(name, name)] = t
         return load_exact(cls(ckpt["config"]), tensors)
 
+    def halved(self) -> "Gpt":
+        """A copy in half precision whose last layer, and so the logits, stays in full: the sampler tells close tokens
+        apart, and half precision has only three digits for them."""
+        half = copy.deepcopy(self).half()
+        half.predict.float()
+        return half
+
+    def logits(self, x):
+        return self.predict(x.to(self.predict.weight.dtype))
+
     def empty(self):
         """The caches before the first call."""
         return [torch.zeros(1, self.heads, 0, self.width // self.heads) for _ in self.layers]
@@ -203,7 +214,7 @@ class Gpt(nn.Module):
             x, k, v = layer(x, hidden, k, v)
             k_out.append(k)
             v_out.append(v)
-        return self.predict(x[:, -1]), k_out, v_out
+        return self.logits(x[:, -1]), k_out, v_out
 
     # The same network as two graphs, for devices that build their program again for every new shape. A cache has a
     # fixed number of places: the clip's tokens, then the phonemes, then the line's tokens as they come. The order is
@@ -231,7 +242,7 @@ class Gpt(nn.Module):
             rest = torch.zeros(1, self.heads, room - (p + n), self.width // self.heads, dtype=k.dtype)
             keys.append(torch.cat([k, rest], dim=2))
             values.append(torch.cat([v, rest], dim=2))
-        return self.predict(x[:, p - 1]), keys, values
+        return self.logits(x[:, p - 1]), keys, values
 
     def step(self, token, at, place, hidden, keys, values):
         """The logits after one more token, and the caches with it in them. No shape depends on anything.
@@ -247,7 +258,7 @@ class Gpt(nn.Module):
             x, k, v = layer.step(x, hidden, place, k, v)
             k_out.append(k)
             v_out.append(v)
-        return self.predict(x[:, 0]), k_out, v_out
+        return self.logits(x[:, 0]), k_out, v_out
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -558,13 +569,19 @@ class Sovits(nn.Module):
         """A clip's spectrogram (1, 1025, F) and speaker features (1, 20480) to the voice embedding (1, gin, 1)."""
         return self.prelu(self.ref_enc(spectrogram) + self.sv_emb(speaker).unsqueeze(-1))
 
+    def halved(self) -> "Sovits":
+        """A copy in half precision. Its inputs and its samples stay in full."""
+        return copy.deepcopy(self).half()
+
     def decode(self, codes, phones, voice, noise, noise_scale):
         """codes (1, T) at 25 a second and the line's phonemes to samples (1, 1, 640 L), L being the noise's frames:
         2T at speed 1, `int(2T / speed) + 1` otherwise."""
+        kind = self.codebook.weight.dtype
+        voice, noise, noise_scale = voice.to(kind), noise.to(kind), noise_scale.to(kind)
         content = self.codebook(codes).transpose(1, 2).repeat_interleave(2, dim=2)
         narrow = self.ge_to512(voice.transpose(1, 2)).transpose(1, 2)
         mean, log_deviation = self.enc_p(content, phones, narrow, noise.shape[2])
-        return self.dec(self.flow(mean + noise * torch.exp(log_deviation) * noise_scale, voice), voice)
+        return self.dec(self.flow(mean + noise * torch.exp(log_deviation) * noise_scale, voice), voice).float()
 
 
 # ---------------------------------------------------------------------------------------------------------------
