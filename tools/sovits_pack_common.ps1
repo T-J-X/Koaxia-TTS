@@ -33,7 +33,11 @@ if ($null -eq $ownFiles) { $ownFiles = New-Object System.Collections.ArrayList }
 # go, the file's own name stays, and so does the rest of the reason.
 function Hide-Private([string]$Text) {
     foreach ($name in $ownFiles) { $Text = $Text -replace [regex]::Escape($name), '<your file>' }
-    $Text = $Text -replace '(?i)(?:\b[a-z]:|\\)[\\/](?:[^\\/"''<>|\r\n:]+[\\/])*', ''
+    # The folders it knows, first: an apostrophe in one would end the search below. Python doubles the backslashes.
+    foreach ($folder in @($PSScriptRoot, $env:USERPROFILE) | Where-Object { $_ }) {
+        foreach ($name in $folder.Replace('\', '\\'), $folder) { $Text = $Text -replace ('(?i)' + [regex]::Escape($name) + '\\+'), 'X:\' }
+    }
+    $Text = $Text -replace '(?i)(?:\b[a-z]:|\\)[\\/]+(?:[^\\/"''<>|\r\n:]+[\\/]+)*', ''
     $Text = $Text -replace '(?i)hostname=\S*', 'hostname=<name>'   # ONNX Runtime puts it in every CUDA failure
     foreach ($name in @($env:USERNAME, $env:COMPUTERNAME, $env:USERDOMAIN, (Split-Path "$env:USERPROFILE" -Leaf))) {
         if ("$name".Length -ge 3) { $Text = $Text -replace ('(?i)(?<![a-z0-9])' + [regex]::Escape($name) + '(?![a-z0-9])'), '<name>' }
