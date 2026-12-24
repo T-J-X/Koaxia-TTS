@@ -1,0 +1,533 @@
+name: sovits
+
+# The Rust GPT-SoVITS v2 Pro engine (app/sovits, cluster R6) on the public base weights. Linux: the ONNX export held
+# to PyTorch (tiny random weights, then the real ones), the Rust engine held to PyTorch stage by stage, and first
+# audio, real-time factor and peak memory on the CPU, fp32 and int8, in the job summary with the takes uploaded for
+# listening. Windows (MSVC): the same graphs, the same parity test and the same numbers on the ONNX Runtime that ships
+# (1.24.4, the DirectML build), and one line through DirectML on Windows' software renderer, since no runner has a card.
+# Next to it a line through the whole of it: SAPI, the bridge, the server and this engine as its voice.
+# Then the owner's starter pack (tools/sovits_bundle.py) is packed, and run on another machine as the owner runs it, with
+# the public weights in the place of theirs. No
+# GPT-SoVITS code runs: its weights and data files are read (tools/fetch_sovits_weights.py), the networks are
+# tools/sovits_arch.py. Everything uploaded here is made from the public weights.
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "app/core/src/server/worker.rs", "app/core/src/server/supervisor.rs", "app/shell/src/main.rs", "bridge/tests/sapi_common.ps1", "bridge/tests/sapi_sovits.ps1", ".github/workflows/sovits.yml"]
+  pull_request:
+    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "app/core/src/server/worker.rs", "app/core/src/server/supervisor.rs", "app/shell/src/main.rs", "bridge/tests/sapi_common.ps1", "bridge/tests/sapi_sovits.ps1", ".github/workflows/sovits.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: sovits-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read  # the speed test fetches its zip as a browser does
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  NUMBA_CACHE_DIR: ${{ github.workspace }}/../numba-cache
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash  # bash -eo pipefail: a failing check piped into tee fails the step
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: sovits-linux-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: sovits-linux-
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install (CPU PyTorch, ONNX, onnxruntime; g2p_en and wordsegment for their data files only)
+        run: |
+          pip install torch==2.16.0 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install onnx==1.24.0 onnxruntime==1.32.0 transformers==5.27.1 resampy==0.4.3 soundfile numpy pytest
+          pip install --no-deps g2p_en==2.1.0 wordsegment==1.3.1
+          echo "ORT_DYLIB_PATH=$(python -c "import glob, os, onnxruntime as o; print(sorted(glob.glob(os.path.join(os.path.dirname(o.__file__), 'capi', 'libonnxruntime.so*')))[0])")" >> "$GITHUB_ENV"
+      - name: Export matches PyTorch (tiny random weights; other versions and planted code refused)
+        run: python -m pytest -q -rs tools/tests/test_export_sovits_onnx.py tools/tests/test_sovits_bundle.py
+      - name: Rust tests and lints
+        working-directory: app
+        run: |
+          rustup component add clippy
+          cargo test -p kafka_sovits --locked
+          cargo clippy -p kafka_sovits --all-targets --locked -- -D warnings
+      - uses: actions/cache@v4
+        with:
+          path: ~/gpt-sovits
+          key: gpt-sovits-v2pro-${{ hashFiles('tools/fetch_sovits_weights.py') }}
+      - name: Real weights exported and held to PyTorch
+        run: |
+          python tools/fetch_sovits_weights.py ~/gpt-sovits
+          python -I tools/export_sovits_onnx.py --gpt-sovits ~/gpt-sovits --out "$RUNNER_TEMP/sovits-onnx" --voice-graphs \
+            --int8 --two-graphs --fp16 --verify --fixtures "$RUNNER_TEMP/sovits-fixtures" | tee "$RUNNER_TEMP/export.txt"
+          ls -l "$RUNNER_TEMP/sovits-onnx"
+      - name: Rust held to PyTorch on the real weights, and the front end to its packages
+        working-directory: app
+        env:
+          KAFKA_SOVITS_MODEL: ${{ runner.temp }}/sovits-onnx
+          KAFKA_SOVITS_FIXTURES: ${{ runner.temp }}/sovits-fixtures
+        run: cargo test --release -p kafka_sovits --locked --test parity --test packages -- --nocapture 2>&1 | tee "$RUNNER_TEMP/parity.txt"
+      - name: Speed, memory and samples (CPU)
+        run: |
+          S="$RUNNER_TEMP/sovits-samples"; mkdir -p "$S"
+          (cd app && cargo build --release -p kafka_sovits --locked)
+          say() { app/target/release/sovits-say --model "$RUNNER_TEMP/sovits-onnx" --provider cpu --seed 1234 --bench 1 --out "$S/$1" --json "$S/$1.json" "${@:2}" --lines app/sovits/tests/data/lines.txt; }
+          say linux-fp32
+          say linux-int8 --int8
+          say linux-fixed --cache fixed
+          {
+            echo "### GPT-SoVITS v2 Pro in Rust, CPU: $(lscpu | sed -n 's/^Model name: *//p'), $(nproc) vCPUs, VNNI $(grep -qE 'avx512_vnni|avx_vnni' /proc/cpuinfo && echo yes || echo no)"
+            python tools/sovits_table.py "Linux, fp32=$S/linux-fp32.json" "Linux, int8 GPT=$S/linux-int8.json" \
+              "Linux, fp32, caches of a fixed length=$S/linux-fixed.json"
+            echo '```'; grep -E 'ok  |FAIL' "$RUNNER_TEMP/export.txt"; grep -E '^clip:|^line |^of ' "$RUNNER_TEMP/parity.txt"
+            echo "sovits-say (Linux): $(stat -c %s app/target/release/sovits-say) bytes"; echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sovits-samples-linux
+          path: ${{ runner.temp }}/sovits-samples
+      - name: What Windows needs (not the graphs that encode clips)
+        run: rm "$RUNNER_TEMP"/sovits-onnx/{hubert,vq_encode,sv,ref_ge}.onnx
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sovits-onnx
+          retention-days: 1
+          path: |
+            ${{ runner.temp }}/sovits-onnx
+            ${{ runner.temp }}/sovits-fixtures
+
+  # The starter pack's windows, which its paste test answers from a file instead of opening.
+  pickers:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: The windows to pick a folder and files open, and closing one is an answer
+        shell: powershell
+        timeout-minutes: 4
+        run: |
+          $ast = [Management.Automation.Language.Parser]::ParseFile("$PWD\tools\sovits_pack.ps1", [ref]$null, [ref]$null)
+          $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
+          Add-Type -TypeDefinition @'
+          using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text; using System.Threading;
+          public static class Closer {
+            delegate bool Each(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
+            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+            static HashSet<IntPtr> seen = new HashSet<IntPtr>();
+            public static int Closed { get { return seen.Count; } }
+            // Presses Cancel in every dialog of this process, two seconds apart, on a thread of its own.
+            public static void Start() {
+              uint me = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+              var t = new Thread(() => { while (true) { Thread.Sleep(2000); EnumWindows((h, l) => {
+                uint pid; GetWindowThreadProcessId(h, out pid);
+                if (pid != me || !IsWindowVisible(h)) return true;
+                var kind = new StringBuilder(99); GetClassName(h, kind, 99);
+                var title = new StringBuilder(99); GetWindowText(h, title, 99);
+                Console.WriteLine("window: " + kind + " '" + title + "'");
+                if (kind.ToString() == "#32770") { seen.Add(h); PostMessage(h, 0x111, (IntPtr)2, IntPtr.Zero); }
+                return true;
+              }, IntPtr.Zero); } });
+              t.IsBackground = true; t.Start();
+            }
+          }
+          '@
+          $attended = $true
+          [Closer]::Start()
+          $folder = Ask-Folder 'Your GPT-SoVITS folder' ''
+          "the folder's window is closed: '$folder'"
+          $one = @(Ask-Files 'The main clip, 3 to 10 seconds' 'Sound (*.wav)|*.wav')
+          $clips = @(Ask-Files 'Two or three more clips' 'Sound (*.wav)|*.wav' -Many)
+          if ($folder -ne '' -or $one.Count -or $clips.Count -or [Closer]::Closed -lt 1) { throw "'$folder', $($one.Count) and $($clips.Count) clips, $([Closer]::Closed) windows closed" }
+
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: sovits-windows-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: sovits-windows-
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: The starter pack's own Python (a copy, with what the export needs)
+        run: |
+          $to = "$env:RUNNER_TEMP/pack-python"
+          Copy-Item -Recurse (python -c "import sys; print(sys.base_prefix)") $to
+          & "$to/python.exe" -m pip install --no-compile torch==2.16.0 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cpu
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$to/python.exe" -m pip install --no-compile onnx==1.24.0 onnxruntime==1.32.0 transformers==5.27.1 resampy==0.4.3 soundfile==0.14.0 numpy
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$to/python.exe" -m pip install --no-compile --no-deps g2p_en==2.1.0 wordsegment==1.3.1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/cache@v4
+        with:
+          path: ~/gpt-sovits
+          key: gpt-sovits-v2pro-windows-${{ hashFiles('tools/fetch_sovits_weights.py') }}
+      - name: The public weights
+        run: python tools/fetch_sovits_weights.py $HOME/gpt-sovits
+      - name: Install (the ONNX Runtime that ships, for its DLLs)
+        run: |
+          pip install onnxruntime-directml==1.24.4 pytest
+          $dll = python -c "import os, onnxruntime as o; print(os.path.join(os.path.dirname(o.__file__), 'capi', 'onnxruntime.dll'))"
+          "ORT_DYLIB_PATH=$dll" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          '{0}: {1:N1} MB' -f $dll, ((Get-Item $dll).Length / 1MB)
+      - uses: actions/download-artifact@v7
+        with:
+          name: sovits-onnx
+          path: ${{ runner.temp }}/sovits
+      - name: Rust held to PyTorch on the real weights (MSVC)
+        working-directory: app
+        env:
+          KAFKA_SOVITS_MODEL: ${{ runner.temp }}/sovits/sovits-onnx
+          KAFKA_SOVITS_FIXTURES: ${{ runner.temp }}/sovits/sovits-fixtures
+        run: cargo test --release -p kafka_sovits --locked --test parity --test packages -- --nocapture
+      - name: Speed, memory and samples (CPU)
+        run: |
+          $S = "$env:RUNNER_TEMP/sovits-samples"; New-Item -ItemType Directory -Force $S | Out-Null
+          Push-Location app; cargo build --release -p kafka_sovits --locked; Pop-Location
+          $exe = (Resolve-Path app/target/release/sovits-say.exe).Path
+          function Say($name, $more) {
+            & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider cpu --seed 1234 --bench 1 --out "$S/$name" --json "$S/$name.json" @more --lines app/sovits/tests/data/lines.txt
+            if ($LASTEXITCODE -ne 0) { throw "sovits-say $name ended with $LASTEXITCODE" }
+          }
+          Say 'windows-fp32' @()
+          Say 'windows-int8' @('--int8')
+          Say 'windows-fixed' @('--cache', 'fixed')
+          $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
+          $table = python tools/sovits_table.py "Windows, fp32=$S/windows-fp32.json" "Windows, int8 GPT=$S/windows-int8.json" "Windows, fp32, caches of a fixed length=$S/windows-fixed.json"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          @("### GPT-SoVITS v2 Pro in Rust, CPU: $cpu, $env:NUMBER_OF_PROCESSORS logical") + $table + @('', ('sovits-say.exe (MSVC): {0} bytes' -f (Get-Item $exe).Length)) |
+            Tee-Object -Variable summary | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          $summary
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sovits-samples-windows
+          path: ${{ runner.temp }}/sovits-samples
+      - name: The same words through DirectML (Windows' software renderer) as on the processor
+        timeout-minutes: 15
+        run: |
+          $exe = (Resolve-Path app/target/release/sovits-say.exe).Path
+          $ways = @('cpu', 'growing'), @('directml-software', 'growing'), @('directml-software', 'fixed'), @('directml-software', 'fixed', '--fp16')
+          $tokens = foreach ($way in $ways) {
+            $provider, $cache = $way
+            $more = @($way | Select-Object -Skip 2)
+            $json = "$env:RUNNER_TEMP/dml.json"
+            & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider $provider --cache $cache @more --top-k 1 --for 600 --json $json 'Keep your voice down.' | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "sovits-say on $provider ended with $LASTEXITCODE" }
+            $report = Get-Content $json -Raw | ConvertFrom-Json
+            "$($report.device), caches: $cache $more, $($report.card), driver $($report.driver), ONNX Runtime $($report.runtime_version): $($report.warm_up.token_ms.median) ms a token, card memory $($report.peak_card_mb) MB" | Out-Host
+            if ($report.lines.Count -ne 1) { throw "$provider said nothing in its time" }
+            $report.lines[0].fragments[0].tokens -join ' '
+          }
+          # Stopped inside its first line, it still says how slow it was: on a slow card that is the whole answer.
+          & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider directml-software --for 25 --json $json 'Keep your voice down.' | Out-Host
+          $report = Get-Content $json -Raw | ConvertFrom-Json
+          if (-not $report.out_of_time -or $report.unfinished.tokens -lt 1 -or -not $report.unfinished.token_ms.median) { throw "nothing about the line that was stopped: $($report | ConvertTo-Json -Compress -Depth 5)" }
+          # A device that loads and then is no use, which the software renderer is: too slow, with its reason, and the
+          # processor speaks.
+          & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider directml-software --pick --json $json 'Keep your voice down.' | Out-Host
+          $report = Get-Content $json -Raw | ConvertFrom-Json
+          if ($report.device -ne 'CPU' -or $report.picked.refused.Count -ne 1 -or $report.picked.refused[0].why -notmatch 'too slow') {
+            throw "picked: $($report.picked | ConvertTo-Json -Compress -Depth 5)"
+          }
+          # Half precision may pick another token now and then; the export's check has its limits.
+          if ($tokens[0] -ne $tokens[1] -or $tokens[0] -ne $tokens[2]) { throw "other tokens on DirectML:`n$($tokens -join "`n")" }
+      - name: The owner's starter pack
+        run: |
+          pip download --no-deps --only-binary=:all: -d "$env:RUNNER_TEMP/wheels" onnxruntime-directml==1.24.4 onnxruntime-gpu==1.26.0
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $wheel = { param($name) (Get-ChildItem "$env:RUNNER_TEMP/wheels/$name-*.whl").FullName }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find 'VC\Redist\MSVC\**\x64\Microsoft.VC*.CRT\msvcp140.dll'
+          $crt = $vs | Where-Object { $_ -notmatch 'debug|onecore|spectre' } | Sort-Object | Select-Object -Last 1
+          "Visual C++ runtime: $crt, $((Get-Item $crt).VersionInfo.FileVersion)"
+          python tools/sovits_bundle.py --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --exe app/target/release/sovits-say.exe `
+            --directml (& $wheel onnxruntime_directml) --cuda (& $wheel onnxruntime_gpu) --vc-runtime (Split-Path $crt) `
+            --python "$env:RUNNER_TEMP/pack-python" --public $HOME/gpt-sovits `
+            --made-from (git rev-parse --short HEAD) --out "$env:RUNNER_TEMP/koaxia-starter-pack" `
+            --torch-files 'https://download.pytorch.org/whl/cu128/torch-2.9.1%2Bcu128-cp312-cp312-win_amd64.whl'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: koaxia-starter-pack
+          retention-days: 30
+          path: ${{ runner.temp }}/koaxia-starter-pack
+
+  # A line through everything that will speak on a player's PC: SAPI, the bridge, the pipe, the server and the process
+  # that speaks (app/shell/src/sovits.rs), on the processor, since no runner has a card.
+  server:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: sovits-server-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: sovits-server-
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v7
+        with:
+          name: sovits-onnx
+          path: ${{ runner.temp }}/sovits
+      - name: The app as a test build, with ONNX Runtime beside it as in an install
+        shell: pwsh
+        run: |
+          Push-Location app; cargo build --release -p true_kafka_tts --features test-hooks --locked; Pop-Location
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          pip download --no-deps --only-binary=:all: -d "$env:RUNNER_TEMP/wheels" onnxruntime-directml==1.24.4
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $to = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/app with SoVITS"
+          Copy-Item app/target/release/true_kafka_tts.exe "$to/Koaxia TTS.exe"
+          python -m zipfile -e (Get-ChildItem "$env:RUNNER_TEMP/wheels/*.whl").FullName "$env:RUNNER_TEMP/wheel"
+          Copy-Item "$env:RUNNER_TEMP/wheel/onnxruntime/capi/*.dll" $to
+          Get-ChildItem $to | Format-Table Name, Length
+      - name: SAPI, the pipe, the server, GPT-SoVITS and back (Windows PowerShell 5.1)
+        shell: powershell
+        timeout-minutes: 10
+        run: ./bridge/tests/sapi_sovits.ps1 -Dll bridge/dist/kafka_sapi.dll -Exe "$env:RUNNER_TEMP\app with SoVITS\Koaxia TTS.exe" -Voice "$env:RUNNER_TEMP\sovits\sovits-onnx"
+
+  starter-pack:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            tools
+            refs
+            app/sovits/tests/data
+      - name: The zip in Downloads, as a browser puts it there
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $id = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/artifacts?name=koaxia-starter-pack" --jq '.artifacts[0].id'
+          $to = (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path
+          New-Item -ItemType Directory -Force $to | Out-Null
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$id/zip" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -OutFile "$to/koaxia-starter-pack.zip"
+          '{0:N0} MB' -f ((Get-Item "$to/koaxia-starter-pack.zip").Length / 1MB)
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/gpt-sovits
+          key: gpt-sovits-v2pro-windows-${{ hashFiles('tools/fetch_sovits_weights.py') }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: sovits-samples-windows
+          path: ${{ runner.temp }}/samples
+      - name: A GPT-SoVITS folder with trained weights in it (the public ones under other names), and clips
+        shell: pwsh
+        run: |
+          python tools/fetch_sovits_weights.py $HOME/gpt-sovits
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # An apostrophe, a letter that is not ASCII, spaces, and the folder in a folder of the Windows package.
+          $around = "$env:RUNNER_TEMP\Somebody's $([char]0xF6)wn"
+          $install = "$around\GPT-SoVITS-v2pro"
+          $public = "$HOME/gpt-sovits/GPT_SoVITS/pretrained_models"
+          New-Item -ItemType Directory -Force "$install\GPT_weights_v2Pro", "$install\SoVITS_weights_v2Pro", "$around\clips" | Out-Null
+          Copy-Item "$public/s1v3.ckpt" "$install\GPT_weights_v2Pro\tester one-e5.ckpt"
+          Start-Sleep -Seconds 2
+          Copy-Item "$public/s1v3.ckpt" "$install\GPT_weights_v2Pro\tester one-e10.ckpt"
+          (Get-Item "$install\GPT_weights_v2Pro\tester one-e10.ckpt").LastWriteTime = Get-Date
+          Copy-Item "$public/v2Pro/s2Gv2Pro.pth" "$install\SoVITS_weights_v2Pro\tester one_e8_s320.pth"
+          # Not the kit's own clip, which the export's checks know: what the public voice said in the job before.
+          $clip = "$env:RUNNER_TEMP/samples/windows-fp32/line2.wav"; $words = "$(@(Get-Content app/sovits/tests/data/lines.txt)[2])"
+          Copy-Item $clip "$around\clips\main clip.wav"
+          Copy-Item refs/kafka_ref_short.wav "$around\clips\another.wav"
+          # From the lists; the folder; the older GPT epoch, second in the list (of SoVITS there is one); the clip, its
+          # words, one more clip; then the measurement, and close.
+          ConvertTo-Json @('1', $around, '2', "$around\clips\main clip.wav", $words, @("$around\clips\another.wav"), '1', '') | Out-File "$env:RUNNER_TEMP/answers.json" -Encoding utf8
+          # A renamed pair in one plain folder, picked file by file: first something else named .pth, then the right one.
+          # The voice's folder gets the name of the file, with its letter that is not ASCII.
+          $best = "my b$([char]0xF6)st one"
+          New-Item -ItemType Directory -Force "$around\kept" | Out-Null
+          Copy-Item "$public/s1v3.ckpt" "$around\kept\$best.ckpt"
+          Copy-Item "$public/v2Pro/s2Gv2Pro.pth" "$around\kept\hers.pth"
+          Copy-Item "$public/s1v3.ckpt" "$around\kept\older.pth"
+          ConvertTo-Json @('2', '2', "$around\kept\$best.ckpt", "$around\kept\older.pth", '2', '2', "$around\kept\$best.ckpt", "$around\kept\hers.pth", '') | Out-File "$env:RUNNER_TEMP/kept.json" -Encoding utf8
+          "AROUND=$around" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Get-ChildItem -Recurse -File $install | ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" } | Out-File "$env:RUNNER_TEMP/before.txt"
+      - name: The owner's paste, on Windows PowerShell 5.1
+        shell: powershell
+        env:
+          KOAXIA_PACK: ci
+          KOAXIA_ANSWERS: ${{ runner.temp }}\answers.json
+        run: |
+          $before = @(Get-ChildItem $env:TEMP, $env:LOCALAPPDATA, $env:APPDATA, $env:USERPROFILE -Name -Force)
+          Invoke-Expression (Get-Content tools/sovits_pack_paste.txt -Raw)
+          if ($LASTEXITCODE -ne 0) { throw "the pack ended with $LASTEXITCODE" }
+          $new = @(Get-ChildItem $env:TEMP, $env:LOCALAPPDATA, $env:APPDATA, $env:USERPROFILE -Name -Force) | Where-Object { $before -notcontains $_ }
+          "New in the temporary, settings and user folders: $($new -join ', ')"
+          # Mozilla is the runner's own.
+          if (@($new | Where-Object { $_ -notin 'Koaxia voices', 'Mozilla' }).Count) { throw 'the pack left something outside its folder and "Koaxia voices"' }
+      - name: The same paste again remembers the voice, unpacks nothing, and takes renamed files from any folder
+        shell: powershell
+        env:
+          KOAXIA_PACK: ci
+          KOAXIA_ANSWERS: ${{ runner.temp }}\kept.json
+        run: |
+          $said = Invoke-Expression (Get-Content tools/sovits_pack_paste.txt -Raw) 6>&1 | Out-String
+          $said
+          if ($LASTEXITCODE -ne 0 -or $said -notmatch 'Your voice: GPT 5, SoVITS 8' -or $said -match 'Unpacking') { throw 'it did not come back to the voice' }
+          if ($said -notmatch 'the SoVITS file, <your file>: not v2 Pro or v2 Pro Plus SoVITS weights') { throw 'the wrong file was not named as such' }
+          if ($said -notmatch 'Your voice: GPT my b.st one, SoVITS hers') { throw 'the renamed files did not become a voice' }
+      - name: The voice is there, its install is as it was, and the report has the numbers and nothing private
+        shell: powershell
+        run: |
+          $voices = Join-Path $env:USERPROFILE 'Koaxia voices'
+          Get-ChildItem -Recurse -File $voices | ForEach-Object { '{0,12:N0}  {1}' -f $_.Length, $_.FullName.Substring($voices.Length) }
+          Get-Content "$voices\GPT 5, SoVITS 8\made.log"
+          foreach ($file in 'sovits-onnx.json', 'voice.json', 't2s_int8.onnx', 't2s_step_fp16.onnx') { if (-not (Test-Path "$voices\GPT 5, SoVITS 8\$file")) { throw "the voice has no $file" } }
+          foreach ($who in 'public voice', 'GPT 5, SoVITS 8', "GPT my b$([char]0xF6)st one, SoVITS hers") { if (@(Get-ChildItem "$voices\Listen\$who" -Filter *.wav).Count -ne 6) { throw "$who did not say six lines" } }
+          if (@(Get-ChildItem "$voices\Measured\own voice, cpu" -Filter *.wav).Count -lt 1) { throw 'what was measured is not in "Koaxia voices"' }
+          $now = Get-ChildItem -Recurse -File "$env:AROUND\GPT-SoVITS-v2pro" | ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }
+          if (Compare-Object @(Get-Content "$env:RUNNER_TEMP\before.txt" -Encoding UTF8) @($now)) { throw 'the GPT-SoVITS folder changed' }
+          $to = @(Get-ChildItem (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path -Directory)
+          if ($to.Count -ne 1) { throw "not one folder in Downloads: $($to.Name -join ', ')" }
+          $to = $to[0].FullName
+          $report = Get-Content "$voices\Measured\report.txt" -Raw -Encoding UTF8
+          if (Get-ChildItem -Recurse -Directory $voices -Filter 'on the way') { throw 'the export left its files on the way' }
+          $runs = @($report -split "`r?`n" | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json })
+          if ($runs.Count -ne 12 -or @($runs | Where-Object { $_.voice -eq 'own voice' }).Count -ne 9) { throw "$($runs.Count) runs, not 12, or not 9 with the own voice" }
+          foreach ($run in $runs) {
+            if ($run.way -eq 'cpu') {
+              if ($run.error -or $run.device -ne 'CPU' -or $run.onnx_runtime -ne '1.24.4' -or -not $run.warm_up_cost -and -not $run.cost) { throw "the processor was not measured: $($run | ConvertTo-Json -Compress)" }
+            } elseif (-not $run.error) { throw "$($run.way) has no reason, on a machine without a card" }
+          }
+          foreach ($private in ':\', '\\', $env:USERNAME, $env:COMPUTERNAME, 'tester', 'somebody', 'main clip', 'hers') {
+            if ($report.ToLower().Contains($private.ToLower())) { throw "the report has $private in it" }
+          }
+          foreach ($script in 'common.ps1', 'speed-test.ps1', 'start.ps1') {
+            $ast = [Management.Automation.Language.Parser]::ParseFile("$to\$script", [ref]$null, [ref]$null)
+            $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
+          }
+          $ownFiles = @('some name-e3.ckpt')
+          foreach ($case in @(
+              @("cannot load $env:USERPROFILE\My games\x.dll: 0x7e", 'cannot load x.dll: 0x7e'),
+              @('D:\a\_work\1\s\dml\factory.cc(12) Exception(1) 887A0005 gone', 'factory.cc(12) Exception(1) 887A0005 gone'),
+              @('no "\\server\share\voice.json" here', 'no "voice.json" here'),
+              @('E:\GPT-SoVITS\GPT_weights_v2Pro\some name-e3.ckpt: not whole', '<your file>: not whole'),
+              @('CUDA failure 2: out of memory ; GPU=0 ; hostname=PC ; file=x.cc', 'CUDA failure 2: out of memory ; GPU=0 ; hostname=<name> ; file=x.cc'),
+              @("[Errno 2] No such file: 'E:\\Somebody\\sound\\a.wav'", "[Errno 2] No such file: 'a.wav'"),
+              @("$env:USERPROFILE is locked", '<name> is locked'))) {
+            $said = Hide-Private $case[0]
+            if ($said -cne $case[1]) { throw "Hide-Private: '$said', not '$($case[1])'" }
+          }
+          if (-not (Test-Whole $to)) { throw 'a file of the pack is gone' }
+          # What only a person at the PC meets: the window that a click cannot stop, a voice server that is still on, and
+          # an Enter before the game runs.
+          Set-Quiet
+          if (-not ('KoaxiaTest' -as [type])) { throw 'Set-Quiet did nothing' }
+          $server = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 41729)
+          $server.Start()
+          if (-not (Test-Koaxia)) { throw 'a voice server that is on was not seen' }
+          $server.Stop()
+          if (Test-Koaxia) { throw 'a voice server was seen where there is none' }
+          $attended = $true; $game = 'wow'; $gameSeconds = 1; $notes = New-Object System.Collections.ArrayList
+          $seen = @{ asked = 0; measured = '' }
+          function Read-Host { $seen.asked++; '' }
+          function Start-Sleep { }
+          function Test-Running([string]$Pattern) { $Pattern -eq $game -and $seen.asked -ge 2 }
+          function Measure-State([string]$State, [int]$Seconds) { $seen.measured = "$State, $Seconds" }
+          Measure-Game 'game' 'Part 2' @('Start the game')
+          if ($seen.asked -ne 2 -or $seen.measured -ne 'game, 1' -or $notes.Count) { throw "asked $($seen.asked) times, measured '$($seen.measured)', notes: $notes" }
+      - name: A window closed half way takes its programs with it, the finished voice stays, and a pack with a file gone mends itself
+        shell: powershell
+        env:
+          KOAXIA_PACK: ci
+          KOAXIA_ANSWERS: ${{ runner.temp }}\closed.json
+        run: |
+          $to = @(Get-ChildItem (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path -Directory)[0].FullName
+          $ours = { @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($to) }) }
+          [System.IO.File]::WriteAllText($env:KOAXIA_ANSWERS, '["4"]')
+          $window = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$to\start.ps1`"" -PassThru
+          for ($i = 0; $i -lt 60 -and -not (Test-Path "$env:USERPROFILE\Koaxia voices\*, made again\t2s.onnx"); $i++) { Start-Sleep 2 }
+          if (-not (& $ours).Count) { throw 'the export did not start' }
+          Stop-Process -Id $window.Id -Force
+          for ($i = 0; $i -lt 10 -and (& $ours).Count; $i++) { Start-Sleep 1 }
+          if ((& $ours).Count) { throw 'the export went on without its window' }
+          [System.IO.File]::WriteAllText($env:KOAXIA_ANSWERS, '[""]')
+          Remove-Item "$to\lines.txt"
+          $paste = { Invoke-Expression (Get-Content tools/sovits_pack_paste.txt -Raw) 6>&1 | Out-String }
+          $said = & $paste; $said
+          if ($said -notmatch 'such as lines.txt' -or $said -notmatch 'paste the same line again') { throw 'a file that is gone was not seen' }
+          $said = & $paste; $said
+          if ($LASTEXITCODE -ne 0 -or $said -notmatch 'Unpacking' -or $said -notmatch 'Your voice: GPT my b.st one, SoVITS hers\)') { throw 'it did not mend itself, or lost the voice that works' }
+          if (@(Get-ChildItem (Split-Path $to)).Count -ne 2) { throw "not the download and one folder: $((Get-ChildItem (Split-Path $to)).Name -join ', ')" }
+          # A program whose input ends, ends.
+          $info = New-Object System.Diagnostics.ProcessStartInfo -Property @{ FileName = "$to\sovits-say.exe"; UseShellExecute = $false; RedirectStandardInput = $true }
+          $info.Arguments = "--model `"$to\voice`" --runtime `"$to\directml\onnxruntime.dll`" --provider cpu --int8 --bench 50 --until-closed Hello."
+          $process = [System.Diagnostics.Process]::Start($info)
+          Start-Sleep 3
+          if ($process.HasExited) { throw "sovits-say did not wait: $($process.ExitCode)" }
+          $process.StandardInput.Close()
+          if (-not $process.WaitForExit(10000) -or $process.ExitCode -ne 3) { throw 'sovits-say went on without its window' }
+      - name: The remembered choices survive being read and saved again, the list of clips above all
+        shell: powershell
+        run: |
+          $to = @(Get-ChildItem (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path -Directory)[0].FullName
+          $ast = [Management.Automation.Language.Parser]::ParseFile("$to\start.ps1", [ref]$null, [ref]$null)
+          $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
+          $choicesFile = Join-Path $env:USERPROFILE 'Koaxia voices\choices.json'
+          $was = @(Read-Choices)
+          $choicesFile = "$env:RUNNER_TEMP\choices.json"
+          Save-Choices $was
+          Save-Choices (@(Read-Choices) + @([pscustomobject]@{ name = 'none'; extra = @() }))
+          $now = @(Read-Choices)
+          # A voice that works is never written over; one that did not get ready keeps its name.
+          $voicesFolder = "$env:RUNNER_TEMP\voices"; New-Item -ItemType Directory -Force "$voicesFolder\GPT 5, SoVITS 8" | Out-Null
+          New-Item "$voicesFolder\GPT 5, SoVITS 8\sovits-onnx.json" | Out-Null
+          $gptPattern = '^(.+?)-e(\d+)\.ckpt$'; $sovitsPattern = '^(.+?)_e(\d+)_s\d+(?:_l\d+)?\.pth$'
+          $one = [pscustomobject]@{ name = 'GPT 5, SoVITS 8'; gpt = 'D:\a\x-e5.ckpt'; sovits = 'D:\a\x_e8_s320.pth'; clip = 'c.wav'; words = 'w'; extra = @('d.wav') }
+          $other = $one | Select-Object *; $other.clip = 'e.wav'
+          $third = $one | Select-Object *; $third.gpt = 'D:\b\x-e5.ckpt'
+          $half = $other | Select-Object *; $half.name = 'half'
+          $names = (Get-VoiceName $one @()), (Get-VoiceName $one @($one)), (Get-VoiceName $other @($one)), (Get-VoiceName $third @($one)), (Get-VoiceName $other @($one, $half))
+          $want = 'GPT 5, SoVITS 8', 'GPT 5, SoVITS 8, made again', 'GPT 5, SoVITS 8, other clips', 'GPT 5, SoVITS 8, other files', 'half'
+          if (Compare-Object $names $want -SyncWindow 0) { throw "the names are $($names -join ' / ')" }
+          $tried = $one | Select-Object *; $tried.name = 'tried last'
+          if ((Get-Last @($tried, $one, $half)).name -ne 'GPT 5, SoVITS 8' -or (Get-Last @($tried, $half)).name -ne 'tried last' -or (Get-Last @())) { throw 'the menu is about another voice' }
+          if ($now.Count -ne $was.Count + 1 -or "$($now[0].extra)" -ne "$($was[0].extra)" -or @($now[0].extra).Count -ne 1 -or @($now[-1].extra).Count) { throw "the choices came back as $(Get-Content $choicesFile -Raw)" }

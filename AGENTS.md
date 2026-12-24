@@ -15,14 +15,16 @@ World of Warcraft.
 - `install/`: the installer (Windows PowerShell 5.1), the Setup Guide (`tutorial.html`), and the old WPF window
   (`helper-ui.ps1`: still shipped as a fallback, started by nothing).
 - `app/`: `Koaxia TTS.exe` (cargo builds `true_kafka_tts.exe`): the window and tray, the server in Rust (`--server`)
-  and the installer in the exe (`--install`, `--update`, `--uninstall`: `docs/R3_INSTALLER.md`). Tauri 2 with a WebView2 UI.
+  and the installer in the exe (`--install`, `--update`, `--uninstall`, its window `--setup`: `docs/R3_INSTALLER.md`). Tauri 2 with a WebView2 UI.
   `app/core` (logic, builds and tests on Linux), `app/shell` (the Tauri binary), `app/ui` (static HTML, CSS and ES
   modules; no framework, no bundler), `app/lux` (LuxTTS on ONNX, `docs/R4_LUXTTS_ONNX.md`).
-- `tools/`: kit building, screenshots (`shot_app.js`, `shot_tutorial.js`, `ui_shots.py`).
+- `tools/`: kit building, screenshots (`shot_app.js`, `shot_installer.js`, `shot_tutorial.js`, `ui_shots.py`).
 
-What players run is chosen by settings under `SOFTWARE\KafkaTTS` (HKCU first, then HKLM): `ServerEngine` `python` or
-`rust`, `Transport` `http` or `pipe` (the pipe only with the Rust server) and `InstallerEngine` `ps` or `rust`. The
-first value of each is the default, and stays it until the owner says otherwise.
+What players run is chosen by settings under `SOFTWARE\KafkaTTS` (HKCU first, then HKLM): `ServerEngine` `rust` or
+`python`, `Transport` `pipe` or `http` (the pipe only with the Rust server) and `InstallerEngine` `ps` or `rust`. The
+first value of each is the default. For the server and the pipe that is the Rust one since task B2.12 (the owner's
+decision D6); a player who saved `python` or `http` keeps it. The installer's stays `ps` until the owner says
+otherwise.
 
 ## The documents that decide things
 
@@ -80,6 +82,7 @@ cargo build --release -p true_kafka_tts --target x86_64-pc-windows-gnu --locked
 
 # UI screenshots (writes .ui-shots/app/<state>-<tab>.png; exits 1 on any console error)
 node tools/shot_app.js --state all --tab all
+node tools/shot_installer.js   # the installer's window
 
 # Python (server, installer text checks, kit tools)
 python -m pytest server/tests install/tests tools/tests -q

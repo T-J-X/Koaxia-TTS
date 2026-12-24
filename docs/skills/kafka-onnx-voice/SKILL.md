@@ -5,10 +5,6 @@ description: Export, check, measure and change the Koaxia TTS voices that run on
 
 # Voices on ONNX Runtime
 
-Until PR #83 has landed (tasks B1.1 and B1.2 in `docs/BETA_TASKS.md`), `app/sovits`, the `*sovits*` tools,
-`docs/R6_SOVITS_ONNX.md` and the guards below are only on that PR's branch. Until the guards land, no check stops a
-voice file from being committed: look at your own diff.
-
 ## Private voices: read this first
 
 - Trained weights, reference clips and takes of a private voice never go into a commit, a PR, an artifact, a log or a
@@ -41,6 +37,10 @@ Always in this order, and stop at the first step that fails:
 2. `app/sovits/tests/parity.rs`: Rust against PyTorch on the real public weights. Tokens must be equal, not close.
 3. `tools/compare_wavs.py` on the six lines of `app/sovits/tests/data/lines.txt`.
 4. A listen. Say in the PR who listened, or that nobody did. A number never replaces it.
+
+The GPT has two layouts: `t2s.onnx` (caches that grow, for the processor) and `t2s_start.onnx` with `t2s_step.onnx`
+(caches of a fixed length, for cards; also as `_fp16`). A change to one goes into the other, and the export refuses a step
+graph that DirectML would build again.
 
 Judge by the greedy take (top_k 1) for equality only. In use, top_k 1 is not allowed: one line ran on for 23 s.
 

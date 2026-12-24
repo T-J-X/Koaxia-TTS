@@ -5,19 +5,25 @@
 
 pub mod cli;
 pub mod engines;
+pub mod frames;
 pub mod guard;
 pub mod hardware;
 pub mod hf_http;
 pub(crate) mod hooks;
 pub mod http;
+pub mod load_tries;
 pub mod log;
 pub mod models;
+pub mod phrase_cache;
 pub mod piper;
 pub mod proc;
 pub mod pyjson;
 pub mod run;
 pub mod settings;
+pub mod stretch;
 pub mod supervisor;
 pub mod textnorm;
 pub mod timings;
+pub mod voice_worker;
+pub mod voices;
 pub mod worker;

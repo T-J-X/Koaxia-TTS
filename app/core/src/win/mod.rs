@@ -3,7 +3,8 @@
 //! certificate stores, SAPI's voice list) and where WoW is (C4); the HTTPS requests of the update check (C6) and of
 //! the supervisor's Hugging Face downloads (R1); the window's page suspended at rest (C2); the supervisor's hardware
 //! readout (R1); the named pipe the supervisor serves and the app opens, and whose process is at the other end (R2);
-//! a program started as administrator (Edit lexicon).
+//! a program started as administrator (Edit lexicon); the installer's window (its probes, the folder picker, the
+//! installer it starts and follows).
 
 pub mod checks;
 pub mod elevate;
@@ -15,7 +16,9 @@ pub mod notify;
 pub mod owner;
 pub mod pipe;
 pub mod process;
+pub mod session;
 pub mod settings;
+pub mod setup;
 pub mod speech;
 pub mod sysstats;
 pub mod time;
@@ -61,10 +64,10 @@ unsafe impl Send for OwnedHandle {}
 unsafe impl Sync for OwnedHandle {}
 
 impl OwnedHandle {
-    /// Takes `handle` (null or `INVALID_HANDLE_VALUE`: `None`).
+    /// Takes `handle` (null or `INVALID_HANDLE_VALUE`: `None`, and `GetLastError` still says why).
     pub(crate) fn new(handle: HANDLE) -> Option<OwnedHandle> {
         (!handle.is_null() && handle != windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE)
-            .then_some(OwnedHandle(handle))
+            .then(|| OwnedHandle(handle)) // (`then_some` would make one of a null too, and close it)
     }
 
     pub fn raw(&self) -> HANDLE {

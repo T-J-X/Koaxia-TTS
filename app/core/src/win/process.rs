@@ -8,11 +8,27 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+    ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, INFINITE, NORMAL_PRIORITY_CLASS, OpenProcess,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, SetPriorityClass, TerminateProcess,
+    WaitForSingleObject,
 };
 
 use super::OwnedHandle;
 use crate::{launch, wow};
+
+/// Gives this process its share of the processor. `before_the_game`: a little more than a game gets, so that the small
+/// steps it hands to the graphics card do not wait (`boost_worker_priority` in `kafka_server.py`). Else the usual one,
+/// which has to be said too: a process takes over a lower one from whoever started it, and the app that starts with
+/// Windows has a lower one (its task's priority is 7).
+pub fn set_priority(before_the_game: bool) {
+    let class = if before_the_game {
+        ABOVE_NORMAL_PRIORITY_CLASS
+    } else {
+        NORMAL_PRIORITY_CLASS
+    };
+    // SAFETY: plain calls on this process's own handle, which needs no closing.
+    unsafe { SetPriorityClass(GetCurrentProcess(), class) };
+}
 
 /// A running process: its id and image name (`python.exe`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +129,24 @@ pub fn terminate(pid: u32) -> bool {
     }
 }
 
+/// Waits until the process has ended; at once when there is none by that id.
+pub fn wait_for_end(pid: u32) {
+    // SAFETY: opening a process by id to wait on it; the handle is owned and stays open while it waits.
+    unsafe {
+        if let Some(process) = OwnedHandle::new(OpenProcess(PROCESS_SYNCHRONIZE, 0, pid)) {
+            WaitForSingleObject(process.raw(), INFINITE);
+        }
+    }
+}
+
+/// Ends this process at once with `code`. A normal end first lets every DLL clean up, and a graphics driver whose card
+/// is gone can hang there.
+pub fn leave(code: i32) -> ! {
+    // SAFETY: this process's own pseudo handle; no pointers.
+    unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
+    std::process::exit(code)
+}
+
 /// The server's processes now, whoever started them.
 pub fn server_processes() -> Vec<u32> {
     list()
@@ -128,8 +162,9 @@ pub fn server_processes() -> Vec<u32> {
 /// from: a process id freed (the job ended, the task stopped) and given to another process in between is
 /// never ended by number.
 pub fn stop_servers(wait: Duration) -> usize {
-    // The same names `server_processes` counts (Python, and the app's exe run as `--server`), never this
-    // process: a Rust supervisor the logon task started would otherwise be counted and never ended.
+    // The same names `server_processes` counts (Python, the app's exe as the server or what speaks for it, the
+    // phoneme helper), never this process: a Rust supervisor the logon task started would otherwise be counted and
+    // never ended.
     let me = std::process::id();
     for p in list()
         .into_iter()
@@ -203,5 +238,25 @@ mod tests {
         assert!(!wow::is_wow_exe(&me.name));
         assert!(!wow_processes().contains(&me.pid));
         assert!(command_line(std::process::id()).is_some());
+    }
+
+    #[test]
+    fn waits_until_a_process_has_ended() {
+        let mut child = std::process::Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .creation_flags(crate::win::CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let (tx, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            wait_for_end(pid);
+            let _ = tx.send(());
+        });
+        assert!(ended.recv_timeout(Duration::from_millis(300)).is_err(), "it still runs");
+        child.kill().unwrap();
+        assert!(ended.recv_timeout(Duration::from_secs(10)).is_ok());
+        let _ = child.wait();
     }
 }

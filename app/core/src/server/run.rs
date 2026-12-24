@@ -16,6 +16,7 @@ use super::settings;
 use super::supervisor::Supervisor;
 use super::textnorm::LexiconFile;
 use super::timings::Timings;
+use super::voices::{OwnVoices, VoiceCheck};
 use super::worker::{self, Worker};
 use crate::PRODUCT_NAME;
 use crate::launch::{PLACE_TAKEN, Transport};
@@ -84,8 +85,8 @@ fn default_python() -> String {
 }
 
 /// Runs the supervisor until it is stopped. Returns the process's exit code: 0, or 2 for a bad option or a
-/// port that cannot be had (as the Python server).
-pub fn main(argv: Vec<String>) -> i32 {
+/// port that cannot be had (as the Python server). `check` says whether a voice of the player's own can be spoken with.
+pub fn main(argv: Vec<String>, check: VoiceCheck) -> i32 {
     let mut argv = argv;
     let mut python_from_install = None;
     if argv.is_empty() {
@@ -116,10 +117,10 @@ pub fn main(argv: Vec<String>) -> i32 {
         .clone()
         .or(python_from_install)
         .unwrap_or_else(default_python);
-    run(&args, &python)
+    run(&args, &python, check)
 }
 
-fn run(args: &Args, python: &str) -> i32 {
+fn run(args: &Args, python: &str, check: VoiceCheck) -> i32 {
     let log_path = args.log.clone().unwrap_or_else(default_log_path);
     log::note_panics(&log_path);
     #[cfg(windows)]
@@ -146,10 +147,19 @@ fn run(args: &Args, python: &str) -> i32 {
     let bundled = args.checkpoint.as_ref().map(PathBuf::from).filter(|p| p.is_dir());
     let models = Arc::new(
         ModelManager::new(&state_dir, bundled.as_deref(), None)
-            .with_engines(&args.server_dir().join("engines"), log.clone()),
+            .with_engines(&args.server_dir().join("engines"), log.clone())
+            .with_voices(OwnVoices::of_this_user(check)),
     );
     let worker_log = log_path.with_file_name("qwen.log");
-    let mut command = cli::worker_command(&args.raw, &args.script.display().to_string(), python);
+    let programs = cli::Programs {
+        python: python.to_string(),
+        script: args.script.display().to_string(),
+        // Without a path the start fails, which the worker's watch says in /health.
+        own: std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+    };
+    let mut command = cli::worker_command(&args.raw, &programs);
     command.extend(["--log".into(), worker_log.display().to_string()]);
     if args.consistency.is_none() {
         command.extend(["--consistency".into(), consistency.clone()]);
@@ -164,7 +174,7 @@ fn run(args: &Args, python: &str) -> i32 {
     }
     if !args.stub {
         let (checkpoint, backend) = models.active_checkpoint_and_backend();
-        command = cli::replace_worker_model_args(&command, &checkpoint, &backend);
+        command = cli::replace_worker_model_args(&command, &checkpoint, &backend, &programs);
     }
     let t = Timings::from_env();
     let (spawner, no_job) = Spawner::new();
@@ -218,6 +228,7 @@ fn run(args: &Args, python: &str) -> i32 {
     let active_id = models.active_id();
     let sup = Arc::new(Supervisor::new(
         worker,
+        programs,
         piper,
         lexicon,
         Some(models),

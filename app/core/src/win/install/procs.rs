@@ -2,6 +2,7 @@
 //! was put in (`Get-VoiceStudioProcesses`, `Stop-VoiceStudio`, `Get-TrayProcesses`, `Stop-KafkaTray`,
 //! `Stop-KafkaServer`, `Get-KafkaServerProcesses`).
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
@@ -69,8 +70,19 @@ fn of_the_exe(what: Role) -> Vec<Proc> {
         .collect()
 }
 
+/// Whether the installer's window that `exe` opened for the install called `run` is there.
+pub fn window_of(exe: &Path, run: &str) -> bool {
+    use crate::setup::choices::{SETUP_ARG, WATCH_ARG};
+    let exe = exe.display().to_string().to_lowercase();
+    of_the_exe(Role::Installer).iter().any(|p| {
+        let line = command_line(p.pid).unwrap_or_default();
+        let has = |arg: &str| line.split_whitespace().any(|word| word == arg);
+        line.to_lowercase().contains(&exe) && has(SETUP_ARG) && has(WATCH_ARG) && has(run)
+    })
+}
+
 /// The app: the exe (its speak mode too), and `helper-ui.ps1` under Windows PowerShell or pwsh. Never the server in
-/// Rust, an installer or the updater, which are the exe too.
+/// Rust or what speaks for it, an installer or the updater, which are the exe too.
 pub fn app_processes() -> Vec<Proc> {
     let script = snapshot().into_iter().filter(|p| {
         is_powershell(&p.name) && command_line(p.pid).is_some_and(|c| command_line_names(&c, "helper-ui.ps1"))
@@ -116,12 +128,12 @@ pub fn tray_processes() -> Vec<Proc> {
     matched.into_iter().chain(children).collect()
 }
 
-/// The server and its worker (Python, or the app's exe as `--server`).
+/// The server and its worker and what else speaks for it (`launch::is_server_process`).
 pub fn server_processes() -> Vec<u32> {
     crate::win::process::server_processes()
 }
 
-fn wait_until(seconds: f32, mut done: impl FnMut() -> bool) -> bool {
+pub fn wait_until(seconds: f32, mut done: impl FnMut() -> bool) -> bool {
     let until = Instant::now() + Duration::from_secs_f32(seconds);
     loop {
         if done() {

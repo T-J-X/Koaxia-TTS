@@ -407,7 +407,7 @@ function drawMeter(key, pct, text) {
 
 /** The loaded model's state in the words of the live line; the host's own sentence is in its hint. */
 function modelWords(m) {
-  if (m.state === 'loaded') return `Model ${m.name || m.text} loaded`;
+  if (m.state === 'loaded') return `Model ${m.name || m.text} loaded${m.place ? `, ${m.place}` : ''}`;
   if (m.state === 'loading') return `Model ${m.name} loading`;
   if (m.state === 'none') return m.name ? `Model ${m.name} not loaded` : 'No model loaded';
   if (m.state === 'offline') return 'TTS server not running';
@@ -442,9 +442,12 @@ function setHardware(text) {
 function drawCards(panel) {
   cardsDownloading = panel.downloading;
   lockHf(panel.hf_locked);
-  // Only the kit's models fit the window by design; with more, or with the search, the tab scrolls.
-  el.panel.classList.toggle('is-long', !panel.hf_locked || panel.cards.length > 3);
+  // The kit's models fit the window by design, and one more (a voice of the player's own) with the rows a little
+  // closer; with more, or with the search, the tab scrolls.
+  el.panel.classList.toggle('is-long', !panel.hf_locked || panel.cards.length > 4);
+  el.panel.classList.toggle('is-four', Boolean(panel.hf_locked) && panel.cards.length === 4);
   if (failedOn !== null && failedOn !== activeId) failedOn = null;
+  setText(el.sub, panel.hint || SUB_TEXT);
   if (!inflight.has('card-act') && !confirming.size && failedOn === null) setNote(panel.note);
   // What each model holds in VRAM is the VRAM meter's hint; the meter takes the keyboard for it.
   setTip(el.meters.vram.row, panel.vram_note);

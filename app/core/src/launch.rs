@@ -228,41 +228,54 @@ pub fn parse_start_command(command: &str) -> Option<(String, String)> {
     Some((exe.to_string(), args.trim_start().to_string()))
 }
 
-/// `Get-KafkaServerProcesses`: a Python process (`python%`) whose command line names `kafka_server.py`,
-/// both without regard to case as WMI and `-like` compare; or the app's exe run as the server
-/// (`Koaxia TTS.exe --server`, the supervisor in Rust).
+/// `Get-KafkaServerProcesses`: the server and what speaks for it, which may outlive it. A Python process (`python%`)
+/// whose command line names `kafka_server.py` or its Piper voice, both without regard to case as WMI and `-like`
+/// compare; the app's exe as the server, the voice worker or the backup voice; or the phoneme helper.
 pub fn is_server_process(image_name: &str, command_line: &str) -> bool {
+    use crate::install::rules::{Role, role};
     let image = image_name.to_ascii_lowercase();
-    (image.starts_with("python") && command_line.to_ascii_lowercase().contains(SERVER_SCRIPT))
-        || (APP_IMAGES.contains(&image.as_str()) && command_line.split_whitespace().any(|arg| arg == SERVER_ARG))
+    if image.starts_with("python") {
+        let line = command_line.to_ascii_lowercase();
+        return line.contains(SERVER_SCRIPT) || line.contains(PIPER_MODULE);
+    }
+    image == PHONEMES_IMAGE || (APP_IMAGES.contains(&image.as_str()) && role(command_line) == Role::Server)
 }
 
-/// Whether a process by this image name could be a server (before its command line is read).
+/// Whether a process by this image name could be one of the server's (before its command line is read).
 pub fn may_be_server(image_name: &str) -> bool {
     let image = image_name.to_ascii_lowercase();
-    image.starts_with("python") || APP_IMAGES.contains(&image.as_str())
+    image.starts_with("python") || image == PHONEMES_IMAGE || APP_IMAGES.contains(&image.as_str())
 }
 
 /// The app's exe, as installed and as built.
 pub const APP_IMAGES: [&str; 3] = ["koaxia tts.exe", "true kafka tts.exe", "true_kafka_tts.exe"];
 /// The argument that runs the app's exe as the server (the supervisor in Rust), headless.
 pub const SERVER_ARG: &str = "--server";
-/// Which supervisor runs: `ServerEngine` under `HKCU` or `HKLM\SOFTWARE\KafkaTTS`, `python` (the default) or `rust`.
+/// The first argument of the exe as the server's voice worker (`server::voice_worker`).
+pub const VOICE_WORKER_ARG: &str = "--voice-worker";
+/// The first argument of the exe as the backup voice (Beta 0.1.0, task B3.3).
+pub const BACKUP_VOICE_ARG: &str = "--backup-voice";
+/// The program that turns the backup voice's text into phonemes (task B3.1): it has no other use.
+pub const PHONEMES_IMAGE: &str = "koaxia-phonemes.exe";
+/// The backup voice in Python, which the supervisor in Rust starts (`server/kafkatts/piper_proc.py`).
+const PIPER_MODULE: &str = "kafkatts.piper_proc";
+/// Which supervisor runs: `ServerEngine` under `HKCU` or `HKLM\SOFTWARE\KafkaTTS`, `rust` (the default) or `python`.
 pub const SERVER_ENGINE_VALUE: &str = "ServerEngine";
 
 /// The supervisor the install runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
-    /// `kafka_server.py --piper ...` (server/kafkatts/supervisor.py): the default until the owner's live checks.
+    /// `kafka_server.py --piper ...` (server/kafkatts/supervisor.py): for a player who saved `python`, and what runs
+    /// when the Rust one cannot ([`gives_way`]).
     Python,
-    /// `Koaxia TTS.exe --server` (app/core/src/server).
+    /// `Koaxia TTS.exe --server` (app/core/src/server): the default (task B2.12).
     Rust,
 }
 
 /// The engine when `ServerEngine` is not set, or says something else. The launcher (`kafka_server.py`) and the bridge
 /// (`bridge/src/client.rs`) each have this default too, and must change with it: `server/tests/switch_vectors.txt`,
 /// which all three test against, holds them equal.
-pub const DEFAULT_ENGINE: Engine = Engine::Python;
+pub const DEFAULT_ENGINE: Engine = Engine::Rust;
 
 /// The value that counts: the player's (`HKCU`) unless it is empty, else the machine's (`HKLM`).
 fn chosen<'a>(user: Option<&'a str>, machine: Option<&'a str>) -> &'a str {
@@ -354,14 +367,16 @@ pub fn pipe_name(sid: &str) -> String {
 /// How the bridge and the app reach the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
-    /// HTTP on 127.0.0.1:41729, a connection per line: the default, as every install before R2.
+    /// HTTP on 127.0.0.1:41729, a connection per line: as every install before R2, and always with the Python
+    /// supervisor.
     Http,
     /// HTTP/1.1 over the user's pipe ([`pipe_name`]), kept open between lines; TCP then answers only `GET /health`.
+    /// The default with the Rust supervisor (task B2.12).
     Pipe,
 }
 
 /// The transport when `Transport` is not set, or says something else (the bridge has it too: see [`DEFAULT_ENGINE`]).
-pub const DEFAULT_TRANSPORT: Transport = Transport::Http;
+pub const DEFAULT_TRANSPORT: Transport = Transport::Pipe;
 
 /// The transport from the player's value and the machine's, as [`engine`] reads them: `pipe` or `http`, else
 /// [`DEFAULT_TRANSPORT`]; the pipe only with the Rust supervisor, the one that serves it. The bridge reads the same
@@ -623,39 +638,26 @@ mod tests {
 
     #[test]
     fn server_processes_by_name_and_command_line() {
-        assert!(is_server_process(
-            "pythonw.exe",
-            r#""C:\Py\pythonw.exe" "C:\Kafka\server\kafka_server.py" --port 41729"#
-        ));
-        assert!(is_server_process("Python.exe", r"python KAFKA_SERVER.PY"));
-        assert!(is_server_process("python3.12.exe", "kafka_server.py"));
-        assert!(!is_server_process("pythonw.exe", r"pythonw C:\Kafka\server\worker.py"));
-        assert!(!is_server_process(
-            "notepad.exe",
-            r"notepad C:\Kafka\server\kafka_server.py"
-        ));
+        // PowerShell is held to the same table (install/tests/test_elevated_runs.py).
+        let table = include_str!("../../../install/tests/process_vectors.txt");
+        let mut seen = 0;
+        for row in table.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+            let [what, image, line] = row.splitn(3, " | ").collect::<Vec<_>>()[..] else {
+                panic!("{row}")
+            };
+            assert_eq!(is_server_process(image, line), what == "server", "{row}");
+            assert!(what != "server" || may_be_server(image), "{row}");
+            if APP_IMAGES.contains(&image.to_ascii_lowercase().as_str()) {
+                use crate::install::rules::{Role, role};
+                assert_eq!(role(line) == Role::App, what == "app", "{row}");
+            }
+            seen += 1;
+        }
+        assert!(seen > 20);
         assert_eq!(
             voice_token_key(DEFAULT_TOKEN_KEY),
             r"SOFTWARE\Microsoft\Speech\Voices\Tokens\SpokenPlayers_kafka"
         );
-        // The supervisor in Rust: the app's exe with --server, not the app itself
-        assert!(is_server_process(
-            "True Kafka TTS.exe",
-            r#""C:\Kafka\True Kafka TTS.exe" --server"#
-        ));
-        assert!(is_server_process(
-            "true_kafka_tts.exe",
-            r"true_kafka_tts.exe --server --python x k.py"
-        ));
-        assert!(!is_server_process(
-            "True Kafka TTS.exe",
-            r#""C:\Kafka\True Kafka TTS.exe" --minimized"#
-        ));
-        assert!(!is_server_process(
-            "True Kafka TTS.exe",
-            r#""C:\Kafka\True Kafka TTS.exe" --speak --server-x"#
-        ));
-        assert!(!is_server_process("other.exe", "other.exe --server"));
         assert!(may_be_server("pythonw.exe") && may_be_server("True Kafka TTS.exe") && !may_be_server("Wow.exe"));
     }
 
@@ -726,7 +728,7 @@ mod tests {
             assert_eq!(Some(name), want_transport, "{line}");
             cases += 1;
         }
-        assert!(cases >= 19, "{cases}");
+        assert!(cases >= 29, "{cases}");
     }
 
     #[test]

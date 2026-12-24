@@ -375,6 +375,9 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   pipe in WoW (steps in #99); turning them on for everyone is a separate decision after that.
   Published on 23 December from `main` 1456cf5 (phase branch 5447634), with #104, #108 and the wording (#111) in it.
   The steps for the Rust server and the pipe are now in `docs/ALPHA_TODO.md` section 10.
+- **2026-12-23. The installer's window is to be far more elegant.** Owner, in the installer window session: "Also make way
+  more elegant". Its glass card, seams and tall bar are gone; it is laid out as the app is: `docs/REDESIGN.md` section 12,
+  "How the window looks". The PowerShell installer and the download screen keep their look.
 - **2026-12-23. Kafka has two arms.** Owner: "she has 3 arms in the hero". The penthouse (Voice tab, in 0.13.6) and the walk
   (installer) each had a raised gloved hand too many. It is taken out of the art and the cut-out, the room behind it is
   back, and the thread that went round it is gone or on her other wrist. The other scenes were looked at: two arms each.
@@ -392,6 +395,8 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   pre-release once those two fixes are in, and start the first SoVITS chat now?", the owner said "Yes". This covers 0.13.7
   only, as a pre-release: #115, #117, #118, #120, #121 and #122 on top of 0.13.6, with every check green on the exact
   commit released. The three Rust switches stay off by default. The installer's window (#116) is not part of it.
+  Published on 24 December from `main` f1882d2 (phase branch e6047cc). Three very rare cases are a little worse than in
+  0.13.6 and none costs a player's file; their fixes go into the next Alpha.
 - **2026-12-23. Go for Beta 0.1.0, in Rust.** Owner, to the same question: "Yes", then "Do it" and "Do it in rust". The
   Manager had said that a go means yes to four of the six questions in `docs/BETA_PLAN.md`, section 4:
   - **D2.** Qwen3-TTS, LuxTTS and voice engines added by hand leave with the Beta; the last Alpha keeps them. From the
@@ -405,6 +410,11 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
     each has passed the owner's own check. Until then "the defaults stay" (22 Dec) holds.
   - **Open:** D1, which voice players get, and D5, the project's licence.
   R6's wait for a go ends with this. SoVITS in Rust goes on beside the rest of the Rust build, in the order of the plan.
+- **2026-12-24. The owner puts their own trained voice in first.** Owner, dictated: "I've got the weight", one epoch for
+  the GPT and one for SoVITS, "so you can scaffold surround it if you can post this then I can take over it later on in the
+  day". So the speed test became a starter pack (#131): on the owner's PC it makes their voice from their own two files and
+  clips, says the same lines with it and with the public voice, and measures both. Nothing of theirs leaves that PC; the
+  report names the graphics card, its driver and the Windows version. The owner has had it since 05:06 UTC.
 
 ## Rulings between clusters
 
@@ -448,19 +458,23 @@ Settled from the plan and this log, without the owner.
   fail halfway. A stale or broken venv is removed, and that PC gets the full kit, not the fast update. Old
   processes and triggers are still found and ended by command line and task name. This changes the plan's
   "remove venv".
+- 2026-12-24. A player's own voice is looked for in "Koaxia voices" in their own user folder, one folder for each voice.
+  The starter pack puts a finished voice there, so nothing has to be copied, and no update or uninstall touches it. This
+  replaces `%LOCALAPPDATA%\KafkaTTS\voices` in `docs/BETA_PLAN.md` and in task B4.2.
 
 ## Status
 
-Last check: 2026-12-23 23:40 UTC. Alpha 0.13.6 is published from `main` 1456cf5, which the phase branch contains. Next is
-Alpha 0.13.7, when #122 is in. What is left, in detail: `docs/ALPHA_TODO.md` and, for Beta 0.1.0, `docs/BETA_TASKS.md`.
+Last check: 2026-12-24 05:20 UTC. Alpha 0.13.7 is published from `main` f1882d2, which the phase branch (6ea9359)
+contains. The next Alpha is not approved yet; what it has so far is in `docs/ALPHA_TODO.md`, section 1. Beta 0.1.0, task by
+task: `docs/BETA_TASKS.md`.
 
 | Part | State | PR | Next |
 | :-- | :-- | :-- | :-- |
 | C1 to C8, the app in Rust | Shipped since 0.13.0 | #12 | - |
-| The Stage look | Shipped: finished in 0.13.5, the penthouse in 0.13.6. A third arm in two pictures is gone from the next Alpha on | #95, #109, #120 | - |
-| R1 and R2: the server in Rust and the pipe | In the kit, switched off (`ServerEngine`, `Transport`) | #45, #94, #99, #105 | The owner's ten-minute check on 0.13.6. When it passes, both go on for everyone in the Alpha after it |
-| R3: the installer in the exe | In the kit, switched off (`InstallerEngine`) | #102, #104, #118, #121 | Its window (#116, `docs/REDESIGN.md` section 12), then the owner's check |
+| The Stage look | Shipped: finished in 0.13.5, the penthouse in 0.13.6. A third arm in two pictures is gone since 0.13.7 | #95, #109, #120 | - |
+| R1 and R2: the server in Rust and the pipe | In the kit, switched off (`ServerEngine`, `Transport`) | #45, #94, #99, #105 | The owner's ten-minute check on 0.13.7 (0.13.6 does as well). When it passes, both go on for everyone in the Alpha after it |
+| R3: the installer in the exe | In the kit, switched off (`InstallerEngine`). Its window and the last rules are on the phase branch, for the next Alpha | #102, #104, #116, #118, #121, #139 | The owner's check on the next Alpha |
 | R4: LuxTTS in Rust | The engine is in the tree (`app/lux`), not in the app: LuxTTS still runs in the Python worker | #39 | GPU numbers from the owner's PC; wiring it in comes after R6 |
 | R5: a fast CPU voice in Rust | Not started; may fold into R6 | - | - |
-| R6: SoVITS v2 Pro in Rust, now Beta 0.1.0 | Going: phase 1, the engine and the graphics card | #83 | The guards and the engine land, then the owner's speed test (`docs/BETA_TASKS.md`, B1.1 to B1.4) |
+| R6: SoVITS v2 Pro in Rust, now Beta 0.1.0 | Going. The engine, the model files for graphics cards and the starter pack are in the tree, and so is the voice worker with a stub voice. Nothing players run uses them yet | #83, #125, #127, #129 to #131, #140, #144 | The owner's report from the starter pack (gate A). SoVITS behind the voice worker (#146), the own voice as a card in the Models tab (B4.2), ONNX Runtime in the kit (B5.3): then an Alpha in which the owner hears it in WoW (gate B) |
 | Qwen3-TTS | Stays in the Python worker: there is no Rust version of it | - | - |

@@ -8,8 +8,9 @@
 //! or it does not open, a run goes over the port, as it must when the Python server had to step in
 //! for the Rust one; but port 41729 is there for every account on the PC, so only when the server
 //! behind it runs as this user too (`owner.rs`). Failing that it goes to the fallback voice. All this
-//! is for `Transport` pipe, and for a process that has met the server's pipe. Otherwise (the default
-//! setting) no pipe is even looked for, and a run goes over the port as before R2.
+//! is for `Transport` pipe, the default, and for a process that has met the server's pipe. Otherwise
+//! (a player saved `http`, or keeps the Python server) no pipe is even looked for, and a run goes over
+//! the port as before R2.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -49,7 +50,7 @@ static STATE: Mutex<State> = Mutex::new(State {
 pub enum Run {
     /// Over the pipe, and this came of it.
     Said(Outcome),
-    /// Over the port, as before R2: the default setting.
+    /// Over the port, as before R2: `Transport` http.
     OverPort,
     /// The TTS server's pipe is not to be had, and why: over the port if the server there is this user's.
     NoPipe(String),
@@ -63,8 +64,8 @@ fn seen(name: &str) -> bool {
     state().seen.iter().any(|n| n == name)
 }
 
-/// Whether runs go over the port, and nobody's pipe is touched: when `Transport` is http (the
-/// default) and this process never met the server's pipe.
+/// Whether runs go over the port, and nobody's pipe is touched: when `Transport` is http (a player
+/// saved it, or keeps the Python server) and this process never met the server's pipe.
 fn over_the_port(cfg: &ServerConfig) -> bool {
     cfg.transport == Transport::Http && !seen(&cfg.pipe)
 }
@@ -690,7 +691,7 @@ mod tests {
         assert!(matches!(run, Run::Said(Outcome::Completed { .. })), "{run:?}");
         assert_eq!(stub.requests.load(Ordering::SeqCst), 2);
         // Should that pipe go (the stand-in's cannot, so a name with no server behind it is taken to be met), a
-        // run is not simply let onto the port, as by default: the server there must be this user's.
+        // run is not simply let onto the port, as with http: the server there must be this user's.
         let gone = ServerConfig {
             pipe: format!("{name}-gone"),
             ..http

@@ -15,8 +15,18 @@ use serde_json::Value;
 
 /// Comma-separated engine ids to list even when their `engine.json` says `"enabled": false`.
 pub const ENABLE_ENV: &str = "KAFKA_TTS_ENABLE_ENGINES";
-/// Ids an engine cannot take: the curated models' ids and backends, and the Hugging Face prefix.
-const RESERVED: [&str; 7] = ["hf", "luxtts", "piper", "qwen", "qwen-0.6b", "qwen-1.7b", "stub"];
+/// Ids an engine cannot take: the curated models' ids and backends, the model this exe speaks with itself, and the
+/// Hugging Face prefix.
+const RESERVED: [&str; 8] = [
+    "hf",
+    "luxtts",
+    "piper",
+    "qwen",
+    "qwen-0.6b",
+    "qwen-1.7b",
+    super::cli::SOVITS,
+    "stub",
+];
 
 /// What `"text_rules"` may name (`TEXT_RULES` in engines.py and textnorm.py). The worker applies them; the
 /// supervisor only checks them, so both supervisors list the same engines.
@@ -258,6 +268,7 @@ mod tests {
         write_engine(&tmp, "a", &good(json!({"enabled": true})));
         write_engine(&tmp, "b", "{ not json");
         write_engine(&tmp, "c", &good(json!({"id": "qwen"})));
+        write_engine(&tmp, "c2", &good(json!({"id": "sovits-v2pro"})));
         write_engine(&tmp, "d", &good(json!({"id": "Bad Id"})));
         write_engine(&tmp, "e", &good(json!({"module": "missing"})));
         write_engine(&tmp, "f", &good(json!({"paths": ["../outside"]})));
@@ -283,7 +294,7 @@ mod tests {
         fs::remove_dir_all(&tmp).unwrap();
         assert_eq!(all.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["demo", "l"]);
         assert_eq!((all[0].badge.as_str(), all[0].enabled), ("ADDED ENGINE", true));
-        assert_eq!(warnings.len(), 10, "{warnings:#?}");
+        assert_eq!(warnings.len(), 11, "{warnings:#?}");
         assert!(
             warnings
                 .iter()

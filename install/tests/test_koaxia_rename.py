@@ -161,7 +161,7 @@ def test_the_move_is_safe():
     assert "$others = @(Get-OthersInside $src) + " in code
     others = code_only(function(COMMON, "Get-OthersInside"))
     assert "$KitFolderNames -notcontains " in others and "-not (Test-KitName $_.Name $KitFileNames)" in others
-    assert code.index("if (-not $around -and -not $others.Count) {") < code.index("Remove-MarkedFolder $src $KitMarks") < code.index("Remove-KitParts $src")
+    assert code.index("if ($kits -and -not $around -and -not $others.Count) {") < code.index("Remove-MarkedFolder $src $KitMarks") < code.index("Remove-KitParts $src")
     # it never throws: every step is caught and said
     assert move.count("Write-Warning") >= 5 and "throw" not in code
     # the venv and the voice follow; InstallDir is the new folder at once

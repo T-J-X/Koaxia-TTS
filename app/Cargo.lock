@@ -1747,6 +1747,19 @@ dependencies = [
  "rustfft",
  "serde",
  "serde_json",
+ "windows",
+]
+
+[[package]]
+name = "kafka_sovits"
+version = "0.1.0"
+dependencies = [
+ "kafka_lux",
+ "ort",
+ "regex",
+ "rustfft",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3685,6 +3698,8 @@ name = "true_kafka_tts"
 version = "0.1.0"
 dependencies = [
  "kafka_app_core",
+ "kafka_lux",
+ "kafka_sovits",
  "serde",
  "serde_json",
  "tauri",

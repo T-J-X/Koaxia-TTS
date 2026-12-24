@@ -8,9 +8,11 @@ the owner's answers (plan, section 4).
 
 - [x] **O1. Say go**, and answer D2 to D6. Done on 23 December, except D5 (the licence). D1 (which voice players get)
   can wait until phase 3.
-- [ ] **O2. First speed test** (B1.4): one paste, then a few minutes of play when it asks for it. Send back the report.
-- [ ] **O3. Export your trained voice** on the PC that has GPT-SoVITS: one command, about two minutes. *After B1.8, so
-  that once is enough.*
+- [ ] **O2. The starter pack** (B1.4): one paste. It asks for your GPT-SoVITS folder, your epochs and your clips, makes
+  your voice, and lets you hear it beside the public one. Then the speed test: a few minutes of play when it asks for it.
+  Send back the report.
+- [ ] **O3. Export your trained voice**: part of O2 now (your change of 24 December). Another epoch, or a newer pack, is
+  one key in the same window.
 - [ ] **O4. Second speed test** (B1.10), with the new model files and with your own voice. Then gate A: is she fast
   enough, and is it her?
 - [ ] **O5. Gate B:** put your voice folder in its place, pick it in the Models tab, and play.
@@ -27,41 +29,42 @@ window is in a kit.
 
 ## Phase 1: prove the voice (chat B1)
 
-- [ ] **B1.1 Guards first.** *After: M1.* Bring only the private-voice guards of PR #83 to the phase branch.
+- [x] **B1.1 Guards first.** *After: M1.* Bring only the private-voice guards of PR #83 to the phase branch.
   - Files: `.gitignore`, `tools/hygiene.py`, `tools/kit.py`, `tools/make_kit.sh`, their tests.
   - Done when: a PR that adds a `voice.json` or an `.onnx` file fails CI.
-- [ ] **B1.2 Merge the engine.** *After: B1.1.* Bring PR #83 up to the phase branch and land it. Nothing uses it yet.
+- [x] **B1.2 Merge the engine.** *After: B1.1.* Bring PR #83 up to the phase branch and land it. Nothing uses it yet.
   - Done when: all checks are green with `app/sovits` in the workspace.
-- [ ] **B1.3 Measuring mode.** *After: B1.2.* `sovits-say` writes one JSON for each run: device and card, driver, ONNX
+- [x] **B1.3 Measuring mode.** *After: B1.2.* `sovits-say` writes one JSON for each run: device and card, driver, ONNX
   Runtime version, load time, time for a token (middle and 95th percentile), start of line, decoder, first sound,
   time for a second of speech, peak memory and graphics memory; and it can repeat. DirectML asks for the fast card.
   CUDA gets sane options (convolution search, memory growth, limit).
   - Files: `app/sovits/src/{gpt,engine}.rs`, `app/sovits/src/bin/sovits_say.rs`, `app/lux/src/engine.rs`,
     `tools/sovits_table.py`.
   - Done when: CI prints every field on the processor, and the table tool reads it.
-- [ ] **B1.4 Test bundle.** *After: B1.3.* A zip and one line to paste: `sovits-say.exe`, ONNX Runtime 1.24.4 with
+- [x] **B1.4 Test bundle.** *After: B1.3.* A zip and one line to paste: `sovits-say.exe`, ONNX Runtime 1.24.4 with
   `DirectML.dll`, ONNX Runtime 1.26 for CUDA (with the CUDA files of the kit's own PyTorch), the public voice, the
   lines, a script. It names each device, never `auto`. It runs idle, then asks for the game, then writes one report
-  without names or paths in it.
+  without names or paths in it. *Since 24 December a starter pack:* it also makes the owner's own voice from their
+  weights and clips (O3), with a Python of its own, and says the lines with both voices.
   - Done when: it runs on a clean Windows runner for the processor. Then the owner runs it (O2).
-- [ ] **B1.5 The runtime that ships, in CI.** *After: B1.2.* The parity test and the speed run on ONNX Runtime 1.24.4's
+- [x] **B1.5 The runtime that ships, in CI.** *After: B1.2.* The parity test and the speed run on ONNX Runtime 1.24.4's
   DirectML build, with the processor. CI has only used 1.32.
   - Done when: parity passes on Windows with that DLL.
-- [ ] **B1.6 Two graphs instead of one.** *After: B1.2. Does not wait for O2.* A start graph and a step graph with every
+- [x] **B1.6 Two graphs instead of one.** *After: B1.2. Does not wait for O2.* A start graph and a step graph with every
   shape fixed: cache of 512, 1024 or 2048 places, a write position, a mask; opset 17 to 20, standard operators only.
   Nothing that changes from step to step is a parameter of Slice, Range, Expand, Reshape, Tile, ConstantOfShape,
   Trilu or Unsqueeze.
   - Files: `tools/sovits_arch.py`, `tools/export_sovits_onnx.py`, its test.
   - Done when: `--verify` gives the same greedy tokens as PyTorch on the six lines, and refuses a step graph with a free
     shape or with a changing value in one of those places.
-- [ ] **B1.7 The engine's loop for it.** *After: B1.6.* Two sets of cache buffers on the device, bound once and swapped.
+- [x] **B1.7 The engine's loop for it.** *After: B1.6.* Two sets of cache buffers on the device, bound once and swapped.
   A longer line takes a longer cache or is split. Old exports still work.
   - Files: `app/sovits/src/{gpt,config}.rs`, `app/sovits/tests/parity.rs`.
   - Done when: parity passes with both layouts on Linux and Windows, and the time for a token is reported for both.
-- [ ] **B1.8 Half precision.** *After: B1.6.* `--fp16`, logits in full precision, a drift check like the int8 one; the
+- [x] **B1.8 Half precision.** *After: B1.6.* `--fp16`, logits in full precision, a drift check like the int8 one; the
   engine takes the cache's type from the graph.
   - Done when: the drift is inside a written limit, and the engine loads it. The owner's second test proves the sound.
-- [ ] **B1.9 Ready for live use.** *After: B1.2.* Stop at any token, a length limit from the text, a warm-up line, a
+- [x] **B1.9 Ready for live use.** *After: B1.2.* Stop at any token, a length limit from the text, a warm-up line, a
   seed that changes without a reload, and errors that tell "nothing to say", "stopped" and "card lost" apart.
   `onnx_status` accepts a folder with only the int8 model.
   - Done when: a test stops a line within one token and the next line starts at once; parity is unchanged.
@@ -69,6 +72,8 @@ window is in a kit.
   accept or go on; keep the reasons and the name of the chosen card. int8 on the processor, fp16 on a card. Then the
   second bundle for the owner (O4). It can also speak with a voice folder the owner names: its takes stay on that
   PC, and the report says only "own voice".
+  - If a card is slow at lines of a new length: the decoder is still built again for each (`docs/R6_SOVITS_ONNX.md`),
+    and needs a few fixed lengths as the GPT has.
   - Done when: a device that loads and then fails ends on the processor with its reason, and `docs/R6_SOVITS_ONNX.md`
     has the owner's numbers for idle, limited and unlimited game.
 
@@ -77,54 +82,54 @@ CUDA as a download and the processor. B2 goes on either way.
 
 ## Phase 2: she speaks in the app (chats B2 and B4, and one task of B5)
 
-- [ ] **B2.1 Shared frames.** *After: M1.* The frame writer, end frame and hang-up watch in
+- [x] **B2.1 Shared frames.** *After: M1.* The frame writer, end frame and hang-up watch in
   `app/core/src/server/frames.rs`; the key's names shared.
   - Done when: every server test passes unchanged, and no empty or odd frame can be made.
-- [ ] **B2.2 The worker's server, with a stub voice.** *After: B2.1.* `app/core/src/server/voice_worker.rs` behind a
+- [x] **B2.2 The worker's server, with a stub voice.** *After: B2.1.* `app/core/src/server/voice_worker.rs` behind a
   trait; the test program `kafka_supervisor` gets the same mode.
   - Done when, on Linux with the real supervisor: a line is said, a hang-up stops it, a wrong key gets 403, and ending
     the server ends the worker.
-- [ ] **B2.3 Loading and failing.** *After: B2.2.* `restarts.txt`, the waits, the limits, `last-load.txt`, the watch on
+- [x] **B2.3 Loading and failing.** *After: B2.2.* `restarts.txt`, the waits, the limits, `last-load.txt`, the watch on
   the parent, resting and waking. Picking another model clears the old one's record.
   - Done when: the matching cases of `server/tests/test_httpd.py` pass in Rust, and a record written by one language
     reads the same in the other.
-- [ ] **B2.4 The program follows the model.** *After: B2.2.* In `cli.rs`, used by both places that build the command
+- [x] **B2.4 The program follows the model.** *After: B2.2.* In `cli.rs`, used by both places that build the command
   line; the new id in the catalogue's checks and among the ids that hand-added engines cannot take. SoVITS is in the
   Rust server's list only. The two tests that hold both lists equal (`server/tests/test_hardware_hf.py`,
   `app/core/src/server/models/tests.rs`) allow exactly this difference.
   - Done when: switching Python, Rust, Python changes the program and keeps the other options, and both servers' tests
     are green.
-- [ ] **B2.5 Text rules in Rust.** *After: M1.* Initials, plain punctuation, one sentence at a time, and a voice's own
+- [x] **B2.5 Text rules in Rust.** *After: M1.* Initials, plain punctuation, one sentence at a time, and a voice's own
   word list, for this voice only.
   - Done when: Rust and Python give the same answer on shared cases ("LGD", Roman numerals, "3:30").
-- [ ] **B2.6 Sound out.** *After: B2.1.* 32 to 24 kHz, 16-bit, frames; WoW's speed setting by a port of
-  `server/kafkatts/stretch.py`.
+- [x] **B2.6 Sound out.** *After: B2.1.* 16-bit, frames; WoW's speed setting by a port of
+  `server/kafkatts/stretch.py`. (32 to 24 kHz comes with B2.7, in the adapter.)
   - Done when: speeds -10, 0 and 10 give 0.4, 1 and 2.5 times the pace at the same pitch, against shared vectors.
-- [ ] **B2.7 SoVITS behind the worker.** *After: B1.9, B1.10, B2.3 to B2.6.* `--voice-worker` in
+- [x] **B2.7 SoVITS behind the worker.** *After: B1.9, B1.10, B2.3 to B2.6.* `--voice-worker` in
   `app/shell/src/main.rs`, before the one-window check. ONNX Runtime from the install folder by its full path only.
   Above-normal priority on a card, normal and fewer threads on a processor.
   - Done when: on Windows CI a line goes from the bridge through the pipe to SoVITS and back.
-- [ ] **B2.8 Phrase cache.** *After: B2.2.* Memory and disk, keyed by the text, WoW's speed, the voice's own settings
+- [x] **B2.8 Phrase cache.** *After: B2.2.* Memory and disk, keyed by the text, WoW's speed, the voice's own settings
   (speed, pause, seed), which model file ran, and the content of the voice files.
   - Done when: a repeated line plays without the engine, also after a restart, and a changed voice or setting never
     replays old sound.
-- [ ] **B2.9 Wait for her after a rest.** *After: B2.7.* Hold the first line when her last load and first sound fit in
+- [x] **B2.9 Wait for her after a rest.** *After: B2.7.* Hold the first line when her last load and first sound fit in
   the time; else the backup voice, as today.
   - Done when: tests cover fits, does not fit, and a load that takes longer than last time.
-- [ ] **B2.10 Every process check knows the new programs.** *After: M1.* `app/core/src/launch.rs`,
+- [x] **B2.10 Every process check knows the new programs.** *After: M1.* `app/core/src/launch.rs`,
   `app/core/src/install/rules.rs`, `app/core/src/win/install/procs.rs`, `install/common.ps1`.
   - Done when: Stop, update and uninstall find a `--voice-worker`, a `--backup-voice` and a `koaxia-phonemes.exe` from
     the install folder that outlived the server, and never take one of them for the open app, in Rust and PowerShell.
-- [ ] **B2.11 The reason reaches the app.** *After: B2.7.* `Worker::health` moves the child's `device_reason` to
+- [x] **B2.11 The reason reaches the app.** *After: B2.7.* `Worker::health` moves the child's `device_reason` to
   `worker.status`.
   - Done when: a voice on the processor shows why, and the keys of `/health` are unchanged.
 - [ ] **B2.12 The Rust server and the pipe for everyone.** *After: the owner's check on 0.13.6; D6.* The default changes
   in the app, the bridge (new DLL) and `kafka_server.py` together with `switch_vectors.txt`.
   - Done when: an Alpha with it has been out before B5.5 lands, and what players reported is fixed.
-- [ ] **B4.1 Which device, and why.** *After: B2.11.* From `backend` and `worker.status` into one place in core; the
+- [x] **B4.1 Which device, and why.** *After: B2.11.* From `backend` and `worker.status` into one place in core; the
   pages read it from there, with the name of the card the voice chose.
   - Done when: tests cover a card, a processor with a reason, resting, and an older server that says nothing.
-- [ ] **B4.2 A voice folder is a card.** *After: B2.4.* `%LOCALAPPDATA%\KafkaTTS\voices\<name>\`. Its card, badge, words
+- [x] **B4.2 A voice folder is a card.** *After: B2.4.* `%USERPROFILE%\Koaxia voices\<name>\`. Its card, badge, words
   and rest time. No Remove button, no path shown. `app/core` gets the check of the folder from `app/shell`, which
   passes `kafka_sovits::onnx_status`.
   - Done when: without a folder the list is today's; with one there is one more card, it can be picked and stays picked
