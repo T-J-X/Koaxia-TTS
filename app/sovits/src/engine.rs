@@ -93,6 +93,9 @@ impl Synthesis {
     }
 }
 
+/// What [`SovitsEngine::warm_up`] says.
+const WARM_UP: &str = "Keep your voice down.";
+
 pub struct SovitsEngine {
     gpt: Gpt,
     vits: Session,
@@ -285,6 +288,18 @@ impl SovitsEngine {
         }
         out.elapsed = t0.elapsed();
         Ok(out)
+    }
+
+    /// Says a short line that nobody hears, so that the first real one does not wait for what a device does once.
+    /// Gives the seconds of work it took for a second of speech.
+    pub fn warm_up(&mut self, stop: &Stop) -> Result<f64> {
+        let said = self.say_streaming(WARM_UP, stop, &mut |_| {})?;
+        Ok(said.elapsed.as_secs_f64() / said.seconds())
+    }
+
+    /// The seed of every line from now on. `None`: a new one each line.
+    pub fn set_seed(&mut self, seed: Option<u64>) {
+        self.seed = seed;
     }
 
     /// The seed of a line: the configured one, or a new one each line.

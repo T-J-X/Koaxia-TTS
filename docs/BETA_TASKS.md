@@ -61,7 +61,7 @@ window is in a kit.
 - [x] **B1.8 Half precision.** *After: B1.6.* `--fp16`, logits in full precision, a drift check like the int8 one; the
   engine takes the cache's type from the graph.
   - Done when: the drift is inside a written limit, and the engine loads it. The owner's second test proves the sound.
-- [ ] **B1.9 Ready for live use.** *After: B1.2.* Stop at any token, a length limit from the text, a warm-up line, a
+- [x] **B1.9 Ready for live use.** *After: B1.2.* Stop at any token, a length limit from the text, a warm-up line, a
   seed that changes without a reload, and errors that tell "nothing to say", "stopped" and "card lost" apart.
   `onnx_status` accepts a folder with only the int8 model.
   - Done when: a test stops a line within one token and the next line starts at once; parity is unchanged.

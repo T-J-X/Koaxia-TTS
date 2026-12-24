@@ -189,6 +189,13 @@ jobs:
           & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider directml-software --for 12 --json $json 'Keep your voice down.' | Out-Host
           $report = Get-Content $json -Raw | ConvertFrom-Json
           if (-not $report.out_of_time -or $report.unfinished.tokens -lt 1 -or -not $report.unfinished.token_ms.median) { throw "nothing about the line that was stopped: $($report | ConvertTo-Json -Compress -Depth 5)" }
+          # A device that loads and then is no use, which the software renderer is: too slow, with its reason, and the
+          # processor speaks.
+          & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider directml-software --pick --json $json 'Keep your voice down.' | Out-Host
+          $report = Get-Content $json -Raw | ConvertFrom-Json
+          if ($report.device -ne 'CPU' -or $report.picked.refused.Count -ne 2 -or $report.picked.refused[0].why -notmatch 'too slow') {
+            throw "picked: $($report.picked | ConvertTo-Json -Compress -Depth 5)"
+          }
           # Half precision may pick another token now and then; the export's check has its limits.
           if ($tokens[0] -ne $tokens[1] -or $tokens[0] -ne $tokens[2]) { throw "other tokens on DirectML:`n$($tokens -join "`n")" }
       - name: The owner's speed test, packed
