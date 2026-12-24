@@ -393,7 +393,8 @@ The tab headings stay as 0.13.2 has them.
   - "Copy /sp" (secondary) sits by the heading.
 - **Health**
   - "Which voice is speaking": three cards, "Kafka (GPU)", "Piper (CPU)" and "Auto-wake", one height, with the active
-    one clear glass and the word "Active".
+    one clear glass and the word "Active". A SoVITS voice on the processor makes the first one "Kafka (CPU)", with why it
+    is not on the graphics card. That is no error: it stays blue and ready. While she is not loaded it is "Kafka" alone.
   - "Windows voice health": the six checks in two columns, with "All 6 checks passed".
   - The path a line takes, on one quiet line.
   - "TTS server engine": a segmented switch, Python (Stable) or Rust (Preview, faster start), with "Changing
@@ -406,6 +407,10 @@ The tab headings stay as 0.13.2 has them.
   - The model list: Qwen3-TTS 1.7B, Qwen3-TTS 0.6B and LuxTTS Turbo, each with a tag, VRAM, speed, and an
     action (Download with its size in the button, Use model or Remove). The active model's row is a clear glass tile with an even hairline
     rim and an "Active" label, with no side stripe.
+  - A voice the player trained (a folder in "Koaxia voices" in their user folder) is one more row, under the folder's
+    name, with the tag "Your voice", no numbers and no Remove. The rows then stand closer, so that four still fit. One
+    that this build cannot speak with says "Incomplete" and what to do. While the Python server runs, the line under the
+    heading says that such a voice needs the Rust one.
   - "Voice stability" (Steady, Balanced, Expressive) and "Unload when idle" (Never, 5, 10, 30 min), plus
     "Free VRAM now", with one shared line under them that says what a change just did, and otherwise what a change of the
     voice stability does (it names it, as it stands under both).

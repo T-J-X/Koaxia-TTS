@@ -280,6 +280,9 @@ async function main() {
         }
         console.log(`${label}: threads light ${rest} px at rest, ${loud} px speaking; ${seen.join('; ')}`);
       }
+      if (own && tab === 'models') {   // the readout comes round again once the page knows the server's state
+        await page.waitForFunction(() => /^(?!.*Checking).*Model /.test(document.getElementById('live-model').textContent), null, { timeout: 5000 });
+      }
       const file = path.join(opts.out, `${label}.png`);
       const picture = await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
       saved.push(file);
