@@ -49,6 +49,8 @@ pub struct Generated {
 pub struct Gpt {
     graphs: Graphs,
     vocab: usize,
+    /// What the last line took so far, also when it was stopped: its first call, and each token after it.
+    pub(crate) pace: (Duration, Vec<Duration>),
     /// Upstream's `early_stop_num`.
     longest: usize,
 }
@@ -198,16 +200,9 @@ struct Room {
 }
 
 impl Fixed {
-    /// Whether a folder has this layout.
-    fn is_in(folder: &Path) -> bool {
-        ["t2s_start.onnx", "t2s_step.onnx"]
-            .iter()
-            .all(|f| folder.join(f).is_file())
-    }
-
     /// `usual`: how many places a usual line takes; that room is made ready now, any other when a line needs it.
     fn new(
-        folder: &Path,
+        [start_file, step_file]: [PathBuf; 2],
         env: &Environment,
         device: Device,
         threads: usize,
@@ -215,10 +210,10 @@ impl Fixed {
         usual: usize,
     ) -> Result<Self> {
         let names = cache_names(cfg.layers);
-        let start = session_with(env, &folder.join("t2s_start.onnx"), device, threads, &[])?;
+        let start = session_with(env, &start_file, device, threads, &[])?;
         check_caches("t2s_start.onnx", &names, None, start.outputs(), 4)?;
         let mut graphs = Fixed {
-            step_file: folder.join("t2s_step.onnx"),
+            step_file,
             env: env.clone(),
             device,
             threads,
@@ -362,27 +357,37 @@ impl Gpt {
         cfg: &SovitsConfig,
         given: usize,
     ) -> Result<Self> {
-        let fixed = match opts.fixed_cache {
-            Some(true) if !Fixed::is_in(folder) => {
-                return Err(Error::Format(
-                    "the folder has no t2s_start.onnx and t2s_step.onnx: export the model again with --two-graphs"
-                        .into(),
-                ));
+        let end = match opts {
+            crate::EngineOptions { fp16: true, .. } => "_fp16.onnx",
+            crate::EngineOptions { int8: true, .. } => "_int8.onnx",
+            _ => ".onnx",
+        };
+        let files = ["t2s_start", "t2s_step"].map(|name| folder.join(format!("{name}{end}")));
+        let there = files.iter().all(|f| f.is_file());
+        // Half precision has no other layout.
+        let asked = if opts.fp16 { Some(true) } else { opts.fixed_cache };
+        let fixed = match asked {
+            Some(true) if !there => {
+                let [start, step] = files.each_ref().map(|f| crate::name_of(f));
+                return Err(Error::Format(format!(
+                    "the folder has no {start} and {step}: export the model again with --two-graphs{}",
+                    if opts.fp16 { " --fp16" } else { "" }
+                )));
             }
             Some(asked) => asked,
-            None => device != Device::Cpu && !opts.int8 && Fixed::is_in(folder),
+            None => device != Device::Cpu && there,
         };
         let graphs = if fixed {
             let usual = given + USUAL_LINE + token_limit(USUAL_LINE);
-            Graphs::Fixed(Fixed::new(folder, env, device, opts.threads, cfg, usual)?)
+            Graphs::Fixed(Fixed::new(files, env, device, opts.threads, cfg, usual)?)
         } else {
-            let file = if opts.int8 { "t2s_int8.onnx" } else { "t2s.onnx" };
-            let session = session_with(env, &folder.join(file), device, opts.threads, &[])?;
+            let session = session_with(env, &folder.join(format!("t2s{end}")), device, opts.threads, &[])?;
             Graphs::Growing(Growing::new(session, device, cfg)?)
         };
         Ok(Gpt {
             graphs,
             vocab: cfg.vocab,
+            pace: Default::default(),
             longest: 50 * cfg.max_sec,
         })
     }
@@ -414,6 +419,7 @@ impl Gpt {
         if phones.is_empty() || prompt.is_empty() {
             return Err(Error::Format("a line needs phonemes and a voice's prompt".into()));
         }
+        self.pace = Default::default();
         stop.check()?;
         let eos = self.vocab - 1;
         let mut sampler = Sampler::new(seed, self.vocab);
@@ -427,9 +433,8 @@ impl Gpt {
             Graphs::Fixed(g) => g.first(phones, prompt, longest)?,
         };
         let mut logits = self.sized(logits)?;
-        let prefill = t.elapsed();
+        self.pace.0 = t.elapsed();
 
-        let mut steps = Vec::new();
         let mut step = 0;
         loop {
             let t = Instant::now();
@@ -456,12 +461,13 @@ impl Gpt {
                 Graphs::Fixed(g) => g.next(tokens[at], at)?,
             };
             logits = self.sized(made)?;
-            steps.push(t.elapsed());
+            self.pace.1.push(t.elapsed());
         }
         let tokens = tokens.split_off(prompt.len());
         if tokens.is_empty() {
             return Err(Error::Runtime("the model said nothing for this line".into()));
         }
+        let (prefill, steps) = std::mem::take(&mut self.pace);
         Ok(Generated { tokens, prefill, steps })
     }
 }

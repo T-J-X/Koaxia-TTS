@@ -179,6 +179,10 @@ jobs:
             if ($report.lines.Count -ne 1) { throw "$provider said nothing in its time" }
             $report.lines[0].fragments[0].tokens -join ' '
           }
+          # Stopped inside its first line, it still says how slow it was: on a slow card that is the whole answer.
+          & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider directml-software --for 12 --json $json 'Keep your voice down.' | Out-Host
+          $report = Get-Content $json -Raw | ConvertFrom-Json
+          if (-not $report.out_of_time -or $report.unfinished.tokens -lt 1 -or -not $report.unfinished.token_ms.median) { throw "nothing about the line that was stopped: $($report | ConvertTo-Json -Compress -Depth 5)" }
           if ($tokens[0] -ne $tokens[1]) { throw "other tokens on DirectML:`n$($tokens -join "`n")" }
       - name: The owner's speed test, packed
         run: |
@@ -231,7 +235,7 @@ jobs:
       - name: Its report has the numbers, and nothing private
         shell: powershell
         run: |
-          $to = Join-Path (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path 'koaxia-speed-test'
+          $to = (Get-ChildItem (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path -Directory -Filter 'koaxia-speed-test *').FullName
           $report = Get-Content "$to\report.txt" -Raw
           $runs = @($report -split "`r?`n" | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json })
           if ($runs.Count -ne 9) { throw "$($runs.Count) runs, not 9" }

@@ -91,6 +91,8 @@ pub struct EngineOptions {
     /// The ONNX Runtime library (`onnxruntime.dll` / `libonnxruntime.so`). `None`: `ORT_DYLIB_PATH`, then
     /// the file beside the running exe.
     pub runtime: Option<PathBuf>,
+    /// GPT-SoVITS only: the `*_fp16.onnx` graphs (half precision), for graphics cards. It goes before `int8`.
+    pub fp16: bool,
     /// GPT-SoVITS only: the GPT's graphs with caches of a fixed length (`true`) or the one that grows (`false`). `None`:
     /// what suits the device.
     pub fixed_cache: Option<bool>,
@@ -106,6 +108,7 @@ impl Default for EngineOptions {
             int8: false,
             seed: Some(1234),
             runtime: None,
+            fp16: false,
             fixed_cache: None,
             stream: true,
         }
@@ -295,11 +298,11 @@ fn rt(e: impl std::fmt::Display) -> Error {
 const CUDA_LIMIT: usize = 2 << 30;
 
 /// CUDA for a voice beside a game. cuDNN picks its convolutions by rule: ONNX Runtime's default tries every way there is
-/// again for each new length of a line. Memory grows by what is asked for, not to the next power of two.
+/// again for each new length of a line. Memory grows in powers of two, ONNX Runtime's default: grown by exactly what is
+/// asked for, a cache that is longer at every token finds no freed piece it fits in, and the limit is reached in a line.
 fn cuda() -> ep::ExecutionProviderDispatch {
     ep::CUDA::default()
         .with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic)
-        .with_arena_extend_strategy(ep::ArenaExtendStrategy::SameAsRequested)
         .with_memory_limit(CUDA_LIMIT)
         .build()
         .error_on_failure()

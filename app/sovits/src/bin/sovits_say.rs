@@ -2,8 +2,8 @@
 //!
 //! ```text
 //! sovits-say --model <onnx folder> [--voice <voice.json>] [--provider auto|cpu|cuda|directml] [--threads N]
-//!            [--int8] [--cache fixed|growing] [--runtime <onnxruntime library>] [--seed N] [--top-k N] [--top-p F] [--temperature F]
-//!            [--speed F] [--split cut0|cut3|cut4] [--interval S] [--bench N] [--for SECONDS] [--json <file>]
+//!            [--int8|--fp16] [--cache fixed|growing] [--runtime <onnxruntime library>] [--seed N]
+//!            [--top-k N] [--top-p F] [--temperature F] [--speed F] [--split cut0|cut3|cut4] [--interval S] [--bench N] [--for SECONDS] [--json <file>]
 //!            [--out <folder>] [--lines <file>] "<text>" ["<text>" ...]
 //! sovits-say --model <onnx folder> --ref <clip> --ref-text <file> [--aux <clip>]... [--save-voice <file>] ...
 //! sovits-say --model <onnx folder> --phones "<text>" ...
@@ -55,7 +55,7 @@ struct Args {
 }
 
 const USAGE: &str = "usage: sovits-say --model <folder> [--voice file | --ref clip --ref-text file [--aux clip]... \
-                     [--save-voice file]] [--provider auto|cpu|cuda|directml] [--threads N] [--int8] [--cache fixed|growing] \
+                     [--save-voice file]] [--provider auto|cpu|cuda|directml] [--threads N] [--int8|--fp16] [--cache fixed|growing] \
                      [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--speed F] \
                      [--split cut0|cut3|cut4] [--interval S] [--bench N] [--for seconds] [--json file] \
                      [--out folder] [--phones] [--lines file] \"text\" [\"text\" ...]";
@@ -113,6 +113,7 @@ fn parse() -> Result<Args, String> {
             "--provider" => a.opts.provider = value()?.parse()?,
             "--threads" => a.opts.threads = number(name, value()?)?,
             "--int8" => a.opts.int8 = true,
+            "--fp16" => a.opts.fp16 = true,
             "--cache" => {
                 a.opts.fixed_cache = Some(match value()?.as_str() {
                     "fixed" => true,
@@ -360,6 +361,7 @@ fn run(a: Args) -> Result<(), String> {
         "asked_for": format!("{:?}", a.opts.provider),
         "runtime_version": runtime_version(),
         "int8": a.opts.int8,
+        "fp16": a.opts.fp16,
         "threads": a.opts.threads,
         "seed": a.opts.seed,
         "voice_encode_ms": encode.as_millis() as u64,
@@ -382,6 +384,7 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
     let device = engine.device();
     let card = device.card();
     report["device"] = json!(device.name());
+    report["fixed_cache"] = json!(engine.fixed_cache());
     report["card"] = json!(card.as_ref().map(|c| &c.name));
     report["driver"] = json!(card.as_ref().and_then(|c| c.driver.as_ref()));
     report["card_memory_mb"] = json!(card.as_ref().map(|c| c.memory_mb));
@@ -407,6 +410,7 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
     let mut result = Ok(());
     'rounds: for round in 0..=a.bench {
         for (i, line) in a.lines.iter().enumerate() {
+            let began = Instant::now();
             match engine.say_streaming(line, &stop, &mut |_| {}) {
                 Ok(take) if round == 0 => {
                     if let Some(dir) = &a.out {
@@ -416,7 +420,19 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
                     first.push(take);
                 }
                 Ok(take) => takes[i].push(Take::of(&take)),
-                Err(Error::Stopped) => break 'rounds,
+                Err(Error::Stopped) => {
+                    // A slow device may finish no line at all: what this one took so far still says how slow.
+                    let ms = |d: &Duration| 1000.0 * d.as_secs_f64();
+                    let (start, tokens) = engine.unfinished();
+                    report["unfinished"] = json!({
+                        "line": i,
+                        "after_s": began.elapsed().as_secs_f64(),
+                        "start_of_line_ms": ms(&start),
+                        "tokens": tokens.len(),
+                        "token_ms": spread(tokens.iter().map(ms).collect()),
+                    });
+                    break 'rounds;
+                }
                 Err(e) => {
                     result = Err(e.to_string());
                     break 'rounds;
