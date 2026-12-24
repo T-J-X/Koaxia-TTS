@@ -375,6 +375,9 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   pipe in WoW (steps in #99); turning them on for everyone is a separate decision after that.
   Published on 23 December from `main` 1456cf5 (phase branch 5447634), with #104, #108 and the wording (#111) in it.
   The steps for the Rust server and the pipe are now in `docs/ALPHA_TODO.md` section 10.
+- **2026-12-23. The installer's window is to be far more elegant.** Owner, in the installer window session: "Also make way
+  more elegant". Its glass card, seams and tall bar are gone; it is laid out as the app is: `docs/REDESIGN.md` section 12,
+  "How the window looks". The PowerShell installer and the download screen keep their look.
 - **2026-12-23. Kafka has two arms.** Owner: "she has 3 arms in the hero". The penthouse (Voice tab, in 0.13.6) and the walk
   (installer) each had a raised gloved hand too many. It is taken out of the art and the cut-out, the room behind it is
   back, and the thread that went round it is gone or on her other wrist. The other scenes were looked at: two arms each.

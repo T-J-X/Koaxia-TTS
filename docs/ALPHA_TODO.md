@@ -1,7 +1,7 @@
 # Koaxia TTS: what is left (Alpha)
 
-As of 2026-12-23, after Alpha 0.13.6 (published that day). The owner's dated decisions in `PHASE2_DECISIONS.md` win
-over this file.
+As of 2026-12-23, with everything for Alpha 0.13.7 in the phase branch. The owner's dated decisions in
+`PHASE2_DECISIONS.md` win over this file.
 
 ## Start here
 
@@ -23,22 +23,25 @@ over this file.
     (administrator). Both take `-Engine ps` or `-Engine rust`.
   - `bridge\tests\sapi_smoke.ps1 -Dll <kafka_sapi.dll>`: Windows speaking through the voice (administrator).
 
-## 1. The next build: what is in it so far
+## 1. Alpha 0.13.7: what is in it
 
+- **The installer keeps more, and downloads less** (#122). The player's own voice model in the place of the kit's
+  stays, or is set aside and named when the kit's goes there. So is another program's Python. A file in use, or a
+  window closed at any moment of a move, no longer costs the Python environment. A first install that stops goes on
+  where it was, and an uninstall that was closed can be started again. A folder with letters outside ASCII gets the
+  small update again, and a drive that is gone no longer stops the one-line installer.
+- **Kafka has two arms** (#120) in the penthouse on the Voice tab and in the installer's walk.
 - **The tools and the app give a next step that works** (#115). Kafka Doctor's report holds the address to send it to, a
   second model download says to wait for the first, a failed download shows only at its own model and says when the drive
   is full, Simulate WoW says which voice spoke, and the Setup Guide says where to paste the install line.
-- **The installer in the exe keeps what is not the kit's** (#118), by the rules the PowerShell installer has since #106:
-  the player's own files and another program's stay, are set aside or come along, and are named. A stop at any moment
-  leaves whole files, and the next install finishes the work. It stays switched off.
-- **Its Start menu entry is whole at every moment** (#117): a stop no longer leaves one that opens nothing.
-- **The PowerShell installer keeps more, and downloads less** (#122). The player's own voice model in the place of the
-  kit's stays, and so does another program's Python. A file in use, or a window closed at any moment of a move, no longer
-  costs the Python environment. A first install that stops goes on where it was. An install in a folder with letters
-  outside ASCII gets the small update again, and one on a drive that is gone no longer stops the one-line installer.
+- **The installer in the exe** stays switched off. It keeps what is not the kit's (#118), by the rules the PowerShell
+  installer has since #106. It installs only the kit it came with (#121), and its Start menu entry is whole at every
+  moment (#117).
+- **The plan for Beta 0.1.0** (#119, #123): `BETA_PLAN.md` and `BETA_TASKS.md`. Nothing of it is in this kit.
 
-It needs the owner's OK for that release, and every check green on the exact commit released. What Alpha 0.13.6 brought
-is in this file's history (5447634) and in the pull requests #99 to #111.
+The bridge is the one of 0.13.6, and the three settings below stay at their defaults. The owner said on 23 December to
+publish it once #121 and #122 are in, for this release only. That also needs every check green on the exact commit
+released. What Alpha 0.13.6 brought is in this file's history (5447634) and in the pull requests #99 to #111.
 
 ## 2. Next: the full Rust build
 
@@ -49,17 +52,16 @@ Each one needs its findings fixed, green Windows CI with all three on, the owner
 | :-- | :-- | :-- | :-- |
 | `ServerEngine` | `python` | `rust` | Never tried on a real PC with WoW: the owner's check in section 10. The audit's findings are fixed in 0.13.6 |
 | `Transport` | `http` | `pipe` | The same. Only from 0.13.6 on: the bridge up to 0.13.4 has no pipe, and with 0.13.5 a Rust server that cannot run leaves only the backup voice |
-| `InstallerEngine` | `ps` | `rust` | From the kit after 0.13.6 on it keeps what is not the kit's, as `ps` does. Never tried on a real PC, and it works in a console: `REDESIGN.md` section 12 has its window |
+| `InstallerEngine` | `ps` | `rust` | From the kit after 0.13.6 on it keeps what is not the kit's, as `ps` does. It has a window of its own (`R3_INSTALLER.md`). Never tried on a real PC: the owner's check there |
 
 `get-kafka.ps1` on `main` changes its default only after a kit with the fixed installer is out.
 
-**SoVITS follows** (R6, PR #83): GPT-SoVITS v2 Pro inside the app, with no Python and no second server. It finishes
-measuring quality, first audio, speed, memory and size against the Python original, at a lower priority. It joins the
-app only after those numbers and the owner's go. Until then `SOVITS_V2PRO.md` is how to add it by hand.
+**SoVITS is Beta 0.1.0** (owner, 23 December): GPT-SoVITS v2 Pro inside the app, with no Python and no second server.
+`BETA_PLAN.md` and `BETA_TASKS.md` say what is built, in which order, and what the owner is asked. Until then
+`SOVITS_V2PRO.md` is how to add it by hand.
 
 ## 3. The rest of the look
 
-- The window for the installer in the exe (`REDESIGN.md` section 12). It is designed, not built.
 - What waits for the owner in `REDESIGN.md` section 15: how mature art reaches players, a streamer mode, and whether
   players see the engine switch.
 - The Setup Guide has no `<main>` landmark for screen readers.
@@ -71,6 +73,13 @@ app only after those numbers and the owner's go. Until then `SOVITS_V2PRO.md` is
 - Pipe mode: with two accounts signed in, one on `pipe` and one on `http`, the second gets the backup voice. A server
   that runs without the port, because another account has it, is not seen by Kafka Doctor and Test Kafka Voice. A Python
   server started as administrator is not used over the port.
+- Found in the review of #122, all older than it, for one small PR: an uninstall whose drive is not there stops with a
+  raw error; the check for free space counts half copies that the next run would delete, and wants 7 GB for a small
+  update; with the install's drive unplugged the one-line installer gets the full kit without a word; and after a
+  stopped Download update the player is told to paste a line they never saw.
+- The installer in the exe, from the same review: in a folder shared with another program it takes that program's
+  `venv` for the kit's, and it does not see the player's weights two folders deep in the kit's model folder. Before it
+  is switched on for anyone.
 - LuxTTS on ONNX (`R4_LUXTTS_ONNX.md`) is built and tested, but nothing in the app uses it yet.
 - Ideas with a plan and no date: a faster reload from RAM (`RUST_PLAN.md` section 6), and suggesting LuxTTS when the
   graphics card cannot keep up with Qwen3-TTS (section 4).
@@ -104,10 +113,10 @@ rest is in this file's history before 2026-12-22.
 Only the owner can run these: they need a Windows PC with an RTX card and WoW. They run on the published Alpha, and
 what they find goes into the next one.
 
-**On Alpha 0.13.6, with the normal settings**
+**On Alpha 0.13.7, with the normal settings**
 
-- [ ] 1. First of all: WoW speaks a chat line with Spoken Players Kafka (`/sp` shows the voice). The bridge is new again.
-  (On 0.13.5 this passed on 23 December.)
+- [ ] 1. First of all: WoW speaks a chat line with Spoken Players Kafka (`/sp` shows the voice). The bridge came with
+  0.13.6, and nobody has reported yet that it speaks in WoW. (The one before it passed on 23 December.)
 - [ ] 2. The update downloaded no voice model again. The models, the edits to `lexicon.txt`, the saved name and a voice
   engine added by hand in `server\engines` are still there.
 - [ ] 3. Task Manager, the Start menu (Koaxia TTS > Koaxia TTS), the window and the tray all say Koaxia TTS, and the
@@ -136,7 +145,14 @@ what they find goes into the next one.
   back from the taskbar.
 - [ ] 15. With LuxTTS, a line with commas starts sooner and never stops in the middle of a sentence.
 
-**New in Alpha 0.13.6**
+**New in Alpha 0.13.7**
+
+- [ ] The Voice tab's penthouse: Kafka has two arms.
+- [ ] Kafka Doctor's report (`KafkaDoctor.txt`) says where to send it, and Simulate WoW says which voice spoke.
+- [ ] Only with a voice model of your own in the kit's model folder (`models\Qwen--Qwen3-TTS-12Hz-1.7B-Base`): after the
+  update it is still there, or the end of the install says that it was set aside, and where.
+
+**From Alpha 0.13.6, where it has not been tried yet**
 
 - [ ] At the end of an install, **Show log** has "Test: KAFKA spoke the test line" near its end: the test now runs as the
   player.
@@ -183,8 +199,7 @@ what they find goes into the next one.
   earlier kit had lost it (the end of the install says so). What is yours in the install folder stays, and is named.
 - [ ] 17. (Optional) On a PC without WebView2, the installer downloads it by itself, and the app opens afterwards.
 
-**Not yet:** `InstallerEngine` `rust`. It waits for the kit after 0.13.6, which has #106's rules in the installer in the
-exe, and for the owner's OK.
+**Not yet:** `InstallerEngine` `rust`. Its window (#116) comes with the kit after 0.13.7. Then it is the owner's to try.
 
 **Passed on 0.13.1 (15 December):** the update check and the channel button; Free VRAM and switching between the three
 voices; the CPU and GPU numbers against Task Manager; the tray's Check for updates after a logon; browser shortcuts
