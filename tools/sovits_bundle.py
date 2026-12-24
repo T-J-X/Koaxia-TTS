@@ -29,7 +29,8 @@ RUNTIMES = {
     "directml": ("onnxruntime.dll", "DirectML.dll"),
     "cuda": ("onnxruntime.dll", "onnxruntime_providers_shared.dll", "onnxruntime_providers_cuda.dll"),
 }
-# Microsoft's C++ runtime, beside the exe: found before an older one that Windows may have.
+# Microsoft's C++ runtime, beside each ONNX Runtime: a library that is loaded by its path finds its own folder first, and
+# not the exe's. Windows may have an older one, which these builds crash with; the exe itself needs none.
 VC_RUNTIME = ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")
 # A DLL of these belongs to Windows or is in the bundle; any other has to come from PyTorch.
 KNOWN = {"kernel32.dll", "advapi32.dll", "dbghelp.dll", "setupapi.dll", "dxgi.dll", "onnxruntime_providers_shared.dll", *VC_RUNTIME}
@@ -42,7 +43,7 @@ voice/                    GPT-SoVITS v2 Pro's public weights (RVC-Boss and lj199
                           and the data of g2p_en and wordsegment (Apache-2.0 and MIT)
 directml/, cuda/          ONNX Runtime (Microsoft, MIT; ThirdPartyNotices.txt beside it). DirectML.dll is under
                           Microsoft's own licence for the DirectML package
-msvcp140*.dll, vcruntime140*.dll   Microsoft Visual C++ runtime, redistributed under its terms
+msvcp140*.dll, vcruntime140*.dll in both   Microsoft Visual C++ runtime, redistributed under its terms
 """
 
 
@@ -134,8 +135,9 @@ def build(args: argparse.Namespace) -> list[str]:
         shutil.copyfile(args.model / name, out / "voice" / name)
     runtime(args.directml, RUNTIMES["directml"], out / "directml")
     runtime(args.cuda, RUNTIMES["cuda"], out / "cuda")
-    for name in VC_RUNTIME:
-        shutil.copyfile(args.vc_runtime / name, out / name)
+    for folder in RUNTIMES:
+        for name in VC_RUNTIME:
+            shutil.copyfile(args.vc_runtime / name, out / folder / name)
     shutil.copyfile(args.exe, out / "sovits-say.exe")
     shutil.copyfile(TOOLS / "sovits_speed_test.ps1", out / "speed-test.ps1")
     shutil.copyfile(LINES, out / "lines.txt")
@@ -146,8 +148,8 @@ def build(args: argparse.Namespace) -> list[str]:
     (out / "files.txt").write_text("\n".join(listing) + "\n", encoding="ascii", newline="\n")
 
     problems = []
-    for folder in RUNTIMES:
-        for dll in (out / folder).glob("*.dll"):
+    for folder, names in RUNTIMES.items():
+        for dll in (out / folder / name for name in names):
             others = [n for n in imports(dll.read_bytes()) if n not in KNOWN and not n.startswith("api-ms-win-")]
             # DirectML.dll names what Windows has; the CUDA provider is the one that needs files from elsewhere.
             if dll.name == "onnxruntime_providers_cuda.dll":

@@ -35,6 +35,8 @@ pub struct Gpt {
     /// (1, heads, 0, head size): a cache before the first call.
     empty: [usize; 4],
     vocab: usize,
+    /// What the last line took so far, also when it was stopped: its first call, and each token after it.
+    pub(crate) pace: (Duration, Vec<Duration>),
     /// Upstream's `early_stop_num`.
     longest: usize,
 }
@@ -64,6 +66,7 @@ impl Gpt {
             names,
             empty: [1, cfg.heads, 0, cfg.hidden / cfg.heads],
             vocab: cfg.vocab,
+            pace: Default::default(),
             longest: 50 * cfg.max_sec,
         })
     }
@@ -135,6 +138,7 @@ impl Gpt {
         if phones.is_empty() || prompt.is_empty() {
             return Err(Error::Format("a line needs phonemes and a voice's prompt".into()));
         }
+        self.pace = Default::default();
         stop.check()?;
         let eos = self.vocab - 1;
         let mut sampler = Sampler::new(seed, self.vocab);
@@ -145,9 +149,8 @@ impl Gpt {
             .map(|_| Ok(Tensor::from_array((self.empty, Vec::<f32>::new()))?.into_dyn()))
             .collect::<Result<Vec<DynValue>>>()?;
         let (mut logits, mut cache) = self.call(phones, prompt, 0, &empty)?;
-        let prefill = t.elapsed();
+        self.pace.0 = t.elapsed();
 
-        let mut steps = Vec::new();
         let mut step = 0;
         loop {
             let t = Instant::now();
@@ -169,12 +172,13 @@ impl Gpt {
             stop.check()?;
             step += 1;
             (logits, cache) = self.call(&[], &tokens[tokens.len() - 1..], tokens.len() - 1, &cache)?;
-            steps.push(t.elapsed());
+            self.pace.1.push(t.elapsed());
         }
         let tokens = tokens.split_off(prompt.len());
         if tokens.is_empty() {
             return Err(Error::Runtime("the model said nothing for this line".into()));
         }
+        let (prefill, steps) = std::mem::take(&mut self.pace);
         Ok(Generated { tokens, prefill, steps })
     }
 }

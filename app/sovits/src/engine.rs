@@ -194,6 +194,11 @@ impl SovitsEngine {
         self.device
     }
 
+    /// What the GPT took of a line that was stopped: its first call, and each token after it.
+    pub fn unfinished(&self) -> (Duration, &[Duration]) {
+        (self.gpt.pace.0, &self.gpt.pace.1)
+    }
+
     pub fn config(&self) -> &SovitsConfig {
         &self.cfg
     }
