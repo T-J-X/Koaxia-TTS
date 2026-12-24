@@ -245,10 +245,10 @@
     overflow: hidden;
     overflow: clip;
   }
-  /* The stage's lower edge: one still hairline, magenta to blue, as along the top of the app's window. */
+  /* The stage's lower edge: one still hairline. */
   .stage::after {
     content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; z-index: 5; pointer-events: none;
-    background: linear-gradient(90deg, rgba(240, 80, 159, 0.55), rgba(169, 139, 255, 0.5) 50%, rgba(79, 178, 255, 0.55));
+    background: rgba(173, 179, 217, 0.22);
   }
   .stage-art { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
   /* A scene is a stack of drawings on the same 1920x1080 picture, back to front: the empty plate with the scrim,
@@ -402,8 +402,9 @@
   .chip-more { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
   .stage-text { width: 46%; max-width: 600px; min-width: 0; margin: auto 0; padding: 28px 0 24px; }
-  .eyebrow { display: flex; align-items: center; gap: 12px; color: var(--muted); font: 500 15px/1.2 var(--sans); }
-  .eyebrow::before { content: ""; width: 28px; height: 2px; border-radius: 1px; background: linear-gradient(90deg, #FF5FB4, #B48CFF 55%, #4FC3FF); }
+  .nw { white-space: nowrap; }
+  @media (max-width: 479.98px) { .nw { white-space: normal; } }
+  .eyebrow { color: var(--muted); font: 500 15px/1.2 var(--sans); }
   .title {
     margin-top: 14px; color: var(--white);
     font: 600 34px/1.06 var(--display); font-size: clamp(34px, 3.95vw, 58px);
@@ -597,57 +598,81 @@
   }
   .cmd .btn { flex: none; margin-left: auto; }
 
-  /* ---- ARCHITECTURE DIAGRAM ---- */
-  .diagram { padding: var(--s-5) var(--s-5) 16px; }
-  .dg { display: block; width: 100%; height: auto; }
-  .dg-wide { display: none; }
-  .dg-tall { max-width: 440px; margin: 0 auto; }
-  .dg text { font: 400 12.5px var(--sans); fill: var(--text); text-anchor: middle; }
-  .dg-tall text { font-size: 14px; }
-  .dg .t-title { font-family: var(--display); font-weight: 600; font-size: 13.5px; letter-spacing: -0.01em; }
-  .dg-tall .t-title { font-size: 15px; }
-  .dg .t-strong { font-weight: 600; }
-  .dg .t-start { text-anchor: start; }
-  .dg .t-mono { font-family: var(--mono); }
-  .dg .t-white { fill: var(--white); }
-  .dg .t-muted { fill: var(--muted); }
-  .dg .t-blue { fill: #7CC4FF; }
-  .dg .t-green { fill: #7FE6BC; }
-  .dg .t-amber { fill: var(--amber); }
-  .dg .t-red { fill: var(--red-soft); }
-  .dg .node { fill: rgba(150, 160, 255, 0.08); stroke: rgba(173, 179, 217, 0.26); stroke-width: 1; transition: fill 0.3s ease, stroke 0.3s ease; }
-  .dg .node-frame { fill: rgba(5, 6, 15, 0.4); stroke: rgba(173, 179, 217, 0.18); }
-  .dg .node-bridge { fill: rgba(79, 120, 255, 0.14); stroke: rgba(124, 196, 255, 0.6); }
-  .dg .wire { fill: none; stroke: rgba(173, 179, 217, 0.5); stroke-width: 1.5; }
-  .dg .arrow { fill: var(--muted); }
-  .dg .pipe { fill: rgba(79, 120, 255, 0.12); stroke: rgba(124, 196, 255, 0.6); stroke-width: 1; }
-  .dg .packet { fill: none; stroke: var(--cyan); stroke-width: 4; stroke-linecap: round; opacity: 0; }
-  .dg .packet.p2 { stroke-dasharray: 0.1 49.9; }
-  .dg .packet.p4 { stroke-dasharray: 0.1 24.9; stroke: var(--red-soft); }
-  .fx-on .dg .packet { opacity: 1; animation: packet-run 1.5s linear infinite; }
-  .fx-on .dg .packet.p4 { animation-duration: 3.2s; }
-  @keyframes packet-run { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
-  .dg .badge { display: none; }
-  .dg .badge rect { fill: #161A3C; stroke: var(--ink); stroke-width: 1; }
-  .dg .badge text { font-size: 12px; font-weight: 600; fill: var(--ink); }
-  .dg-tall .badge text { font-size: 13.5px; }
+  /* ---- THE PIPELINE: five stops and what joins them. A chat line goes out along the upper wire (blue); the sound
+     comes back along the lower one, in her colour, as it is made. The stop that is speaking right now is lit. ---- */
+  .diagram { padding: 26px 24px 16px; }
+  .flow {
+    display: grid; grid-template-columns: minmax(0, 0.9fr) 44px minmax(0, 1fr) 156px minmax(0, 1.05fr) 44px minmax(0, 1.55fr);
+    align-items: stretch; row-gap: 0; margin: 0; padding: 0; list-style: none;
+  }
+  .node {
+    position: relative; display: grid; gap: 3px; align-content: center; min-width: 0; min-height: 124px; padding: 14px 16px;
+    border-radius: var(--r-3); background: rgba(150, 160, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.26);
+  }
+  .node.is-ours { background: rgba(79, 120, 255, 0.14); box-shadow: inset 0 0 0 1px rgba(124, 196, 255, 0.6); }
+  .node-k { color: var(--muted); font: 500 13px/1.35 var(--sans); overflow-wrap: anywhere; }
+  .node-k code { padding: 0; background: none; color: #A9D8FF; font: 500 13px/1.35 var(--mono); }
+  .node b { display: block; color: var(--white); font: 600 16px/1.25 var(--display); letter-spacing: -0.01em; }
+  .node small { display: block; color: var(--text); font-size: 13.5px; line-height: 1.4; }
+  .link { display: grid; justify-items: center; align-self: center; gap: 7px; min-width: 0; text-align: center; }
+  .wire { position: relative; width: 100%; height: 30px; }
+  .wire i { position: absolute; left: 0; right: 0; height: 2px; border-radius: 1px; background: rgba(173, 179, 217, 0.5); }
+  .wire .out { top: 8px; }
+  .wire .back { bottom: 8px; }
+  /* arrowheads: out to the right, back to the left */
+  .wire i::before { content: ""; position: absolute; top: -4px; border: 5px solid transparent; }
+  .wire .out::before { right: -1px; border-right-width: 0; border-left-color: var(--muted); }
+  .wire .back::before { left: -1px; border-left-width: 0; border-right-color: var(--muted); }
+  /* what travels: a line of chat out, sound back */
+  .wire i::after { content: ""; position: absolute; top: -3px; left: 0; width: 8px; height: 8px; margin: 0 0 0 -4px; border-radius: 50%; opacity: 0; }
+  .wire .out::after { background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+  .wire .back::after { background: var(--magenta); box-shadow: 0 0 10px var(--magenta); }
+  .fx-on .wire .out::after { animation: hop-out 1.8s linear infinite; animation-delay: calc(var(--i) * 0.45s); }
+  .fx-on .wire .back::after { animation: hop-back 1.8s linear infinite; animation-delay: calc((2 - var(--i)) * 0.45s + 1.35s); }
+  @keyframes hop-out { 0% { left: 0; opacity: 0; } 12% { opacity: 1; } 86% { opacity: 1; } 100% { left: 100%; opacity: 0; } }
+  @keyframes hop-back { 0% { left: 100%; opacity: 0; } 12% { opacity: 1; } 86% { opacity: 1; } 100% { left: 0; opacity: 0; } }
+  .tube { height: 30px; border-radius: 15px; background: rgba(79, 120, 255, 0.12); box-shadow: inset 0 0 0 1px rgba(124, 196, 255, 0.6); }
+  .tube i { left: 12px; right: 12px; }
+  .link b { color: #A9D8FF; font: 600 14px/1.2 var(--sans); }
+  .link small { color: var(--muted); font-size: 13px; line-height: 1.35; }
+
+  /* the voices inside the worker, and the backup under the bridge */
+  .voices { display: grid; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+  .tier { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: baseline; padding: 8px 11px; border-radius: 10px; box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.18); }
+  .tier b { font-size: 14.5px; }
+  .tier small { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
+  .tier .runs { color: var(--faint); font: 400 12.5px/1 var(--mono); }
   .tier[data-tier="qwen"] { --ink: #7CC4FF; --lit: rgba(79, 120, 255, 0.22); }
   .tier[data-tier="piper"] { --ink: var(--amber); --lit: rgba(255, 184, 77, 0.12); }
   .tier[data-tier="backup"] { --ink: var(--red-soft); --lit: rgba(255, 92, 119, 0.12); }
+  .tier small { grid-row: 2; }
+  .badge {
+    display: none; grid-column: 2; grid-row: 1; align-self: center; height: 20px; padding: 0 9px; border-radius: 6px;
+    background: #161A3C; box-shadow: inset 0 0 0 1px var(--ink); color: var(--ink); font: 600 12px/20px var(--sans);
+  }
+  .diagram[data-live="qwen"] .tier[data-tier="qwen"],
+  .diagram[data-live="piper"] .tier[data-tier="piper"],
+  .diagram[data-live="backup"] .tier[data-tier="backup"] { background: var(--lit); box-shadow: inset 0 0 0 1px var(--ink); }
   .diagram[data-live="qwen"] .tier[data-tier="qwen"] .badge,
   .diagram[data-live="piper"] .tier[data-tier="piper"] .badge,
   .diagram[data-live="backup"] .tier[data-tier="backup"] .badge { display: block; }
-  .diagram[data-live="qwen"] .tier[data-tier="qwen"] .node,
-  .diagram[data-live="piper"] .tier[data-tier="piper"] .node,
-  .diagram[data-live="backup"] .tier[data-tier="backup"] .node { fill: var(--lit); stroke: var(--ink); }
-  /* packets only run on the route that is carrying speech right now */
-  .diagram[data-live="qwen"] .packet[data-wire="fallback"],
-  .diagram[data-live="piper"] .packet[data-wire="fallback"],
-  .diagram[data-live="backup"] .packet[data-wire="pipe"] { display: none; }
-  .diagram.is-off .packet, .is-hidden .packet, .is-hidden .light { animation-play-state: paused !important; }
+  .diagram[data-live="qwen"] .tier[data-tier="qwen"] .runs,
+  .diagram[data-live="piper"] .tier[data-tier="piper"] .runs { display: none; }
+  .fallback { grid-column: 3 / span 3; margin-top: 30px; min-height: 0; padding: 12px 16px; border-radius: var(--r-3); background: rgba(150, 160, 255, 0.06); align-items: start; }
+  .fallback::before { content: ""; position: absolute; left: 44px; top: -30px; height: 30px; width: 2px; border-radius: 1px; background: rgba(173, 179, 217, 0.5); }
+  .fallback b { font: 600 16px/1.25 var(--display); }
+  .fallback small { font-size: 13.5px; color: var(--text); }
+  /* the wires only carry what is really travelling: with the server off, nothing goes down the pipe */
+  .diagram[data-live="backup"] .link-pipe .wire i::after, .diagram[data-live="backup"] .link-worker .wire i::after { display: none; }
+  .diagram.is-off .wire i::after, .is-hidden .wire i::after, .is-hidden .light { animation-play-state: paused !important; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 26px; margin: 22px 2px 0; padding: 0; list-style: none; color: var(--text); font-size: 14px; }
+  .legend li { display: flex; align-items: center; gap: 9px; }
+  .legend li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 8px var(--ink); }
+  .legend .lg-out { --ink: var(--cyan); }
+  .legend .lg-back { --ink: var(--magenta); }
   .diagram .route {
     display: flex; align-items: center; gap: 10px;
-    margin-top: 16px; padding: 14px 6px 0;
+    margin-top: 16px; padding: 14px 2px 0;
     border-top: 1px solid rgba(173, 179, 217, 0.12);
     color: var(--text); font-size: 14.5px;
   }
@@ -655,6 +680,40 @@
   .diagram[data-live="qwen"] .route .dot { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
   .diagram[data-live="piper"] .route .dot { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
   .diagram[data-live="backup"] .route .dot { background: var(--red); box-shadow: 0 0 8px var(--red); }
+  /* narrower than the row needs: the same stops, top to bottom */
+  @media (max-width: 1139.98px) {
+    .flow { grid-template-columns: minmax(0, 1fr); max-width: 520px; margin: 0 auto; }
+    .node { min-height: 0; }
+    .link { grid-template-columns: 30px minmax(0, 1fr); justify-items: start; align-items: center; gap: 0 14px; padding-left: 26px; text-align: left; }
+    .link b { grid-column: 2; grid-row: 1; align-self: end; }
+    .link small { grid-column: 2; grid-row: 2; align-self: start; }
+    .wire { grid-column: 1; grid-row: 1 / span 2; width: 30px; height: 40px; }
+    .wire i { top: 0; bottom: 0; left: 8px; right: auto; width: 2px; height: auto; }
+    .wire .out { top: 0; }
+    .wire .back { left: auto; right: 8px; bottom: 0; }
+    .wire i::before { top: auto; }
+    .wire .out::before { left: -4px; right: auto; bottom: -1px; border: 5px solid transparent; border-bottom-width: 0; border-top-color: var(--muted); }
+    .wire .back::before { left: -4px; top: -1px; border: 5px solid transparent; border-top-width: 0; border-bottom-color: var(--muted); }
+    .wire i::after { top: 0; left: -3px; margin: -4px 0 0; }
+    .fx-on .wire .out::after { animation-name: hop-down; }
+    .fx-on .wire .back::after { animation-name: hop-up; }
+    .tube { width: 30px; height: 56px; }
+    .tube i { left: 8px; top: 12px; bottom: 12px; }
+    .tube .back { left: auto; right: 8px; top: 12px; bottom: 12px; }
+    .fallback { grid-column: 1; margin-top: 18px; }
+    .fallback::before { display: none; }
+  }
+  @keyframes hop-down { 0% { top: 0; opacity: 0; } 12% { opacity: 1; } 86% { opacity: 1; } 100% { top: 100%; opacity: 0; } }
+  @keyframes hop-up { 0% { top: 100%; opacity: 0; } 12% { opacity: 1; } 86% { opacity: 1; } 100% { top: 0; opacity: 0; } }
+
+  /* ---- TODAY AND COMING: two tiles, kept apart ---- */
+  .road { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: var(--s-4); align-items: stretch; }
+  .road-k { display: block; margin-bottom: 10px; color: #7CC4FF; font: 500 14px/1 var(--mono); }
+  .is-next .road-k { color: var(--amber); }
+  .road b { display: block; margin-bottom: 8px; color: var(--white); font: 600 20px/1.25 var(--display); letter-spacing: -0.015em; }
+  .road ul { display: grid; gap: 7px; margin: 0; padding: 0 0 0 20px; color: var(--text); font-size: 15px; line-height: 1.5; }
+  .road li { padding-left: 4px; overflow-wrap: anywhere; }
+  .road li::marker { color: #7CC4FF; }
 
   /* Hear Kafka: four tiles, the waveform as the picture; it fills in her colour as she speaks. */
   .hear .clips { grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: var(--s-3); margin-top: 0; }
@@ -757,12 +816,12 @@
   .lane { display: grid; grid-template-columns: minmax(0, 270px) minmax(0, 1fr); align-items: center; gap: 6px 20px; }
   .lane-name b { display: block; color: var(--white); font: 600 15.5px/1.3 var(--display); letter-spacing: -0.01em; }
   .lane-name small { display: block; margin-top: 2px; color: var(--muted); font: 400 13.5px/1.4 var(--sans); letter-spacing: 0; }
-  .lane-track { position: relative; height: 30px; border-radius: 15px; background: rgba(150, 160, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.14), inset 0 1px 2px rgba(0, 0, 0, 0.4); }
+  .lane-track { position: relative; height: 30px; border-radius: 9px; background: rgba(150, 160, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.14), inset 0 1px 2px rgba(0, 0, 0, 0.4); }
   .lane-wait { position: absolute; left: 0; top: 0; bottom: 0; width: var(--at); border-radius: inherit;
     background: repeating-linear-gradient(115deg, rgba(173, 179, 217, 0.16) 0 6px, rgba(173, 179, 217, 0.05) 6px 12px); }
   .lane-mark {
     position: absolute; left: var(--at); top: 50%; display: grid; place-items: center; min-width: 58px; height: 30px; padding: 0 12px;
-    border-radius: 15px; transform: translate(-50%, -50%);
+    border-radius: 9px; transform: translate(-50%, -50%);   /* a label, not a button: no pill */
     background: #12163A; box-shadow: inset 0 0 0 1px var(--ink), 0 0 14px -2px var(--ink);
     color: var(--white); font: 500 13px/1 var(--mono); white-space: nowrap;
   }
@@ -815,8 +874,6 @@
 
   /* ---- LAYOUT BY WIDTH ---- */
   @media (min-width: 1024px) {
-    .dg-wide { display: block; }
-    .dg-tall { display: none; }
     /* four steps side by side, the line running from marker to marker */
     .steps { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 32px; }
     .step { display: block; padding: 0; }
@@ -868,7 +925,8 @@
     .wrap, .chapbar-in { padding-left: var(--s-4); padding-right: var(--s-4); }
     .stage-in { padding: 14px var(--s-4) 12px; }
     .card { padding: 18px; }
-    .diagram { padding: var(--s-3) var(--s-2); }
+    .diagram { padding: 18px 14px 14px; }
+    .link { padding-left: 14px; }
     .states { padding: 8px; }
     .lanes, .mem { padding: 18px 16px; }
     .lanes-head { left: 16px; right: 16px; }
@@ -878,6 +936,9 @@
     .scene-label { display: none; }
     .name-input { width: 100%; }
     .pick { padding: 0 14px; }
+    /* a phone shows the window's working side, large enough to read; she is on the first screen already */
+    .window { border-radius: 12px; overflow: hidden; }
+    .window img { width: 172%; max-width: none; border-radius: 0; }
     .hear .clip { grid-template-columns: 18px minmax(0, 104px) minmax(0, 1fr) auto; padding: 0 16px; column-gap: 12px; }
     .q > summary { padding: 12px 16px; font-size: 15.5px; }
     .q-body { padding: 0 16px 16px; }
@@ -956,8 +1017,8 @@
 
     <div class="stage-text">
       <p class="eyebrow">Setup guide</p>
-      <h1 class="title">Kafka reads your World of Warcraft chat aloud.</h1>
-      <p class="lede">In her own voice, made on this PC. For the <strong>Spoken Players - Chat TTS</strong> addon.</p>
+      <h1 class="title">Koaxia TTS reads your <span class="nw">World of Warcraft</span> chat aloud.</h1>
+      <p class="lede">A voice engine made for the game, running on this PC. Its first voice is <strong>Kafka</strong>. For the <strong>Spoken Players - Chat TTS</strong> addon.</p>
 
       <div class="install">
         <span class="install-line">
@@ -1004,7 +1065,7 @@
     <div class="chaps">
       <a class="chap-link" href="#game" data-chap="game"><span class="n" aria-hidden="true">01</span>In the game</a>
       <a class="chap-link" href="#app" data-chap="app"><span class="n" aria-hidden="true">02</span>The app</a>
-      <a class="chap-link" href="#help" data-chap="help"><span class="n" aria-hidden="true">03</span>When she is quiet</a>
+      <a class="chap-link" href="#help" data-chap="help"><span class="n" aria-hidden="true">03</span>When it goes quiet</a>
       <a class="chap-link" href="#hood" data-chap="hood"><span class="n" aria-hidden="true">04</span>Under the hood</a>
     </div>
     <button class="btn btn-quiet" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy install line</span></button>
@@ -1022,7 +1083,7 @@
       <div class="band-text">
         <span class="chap-num" aria-hidden="true">01</span>
         <h2 id="h-game">In the game</h2>
-        <p class="chap-lede">Four steps, once. Then she reads every chat you pick.</p>
+        <p class="chap-lede">Four steps, once. Then every chat you pick is read aloud.</p>
       </div>
     </header>
 
@@ -1044,8 +1105,8 @@
       </li>
       <li class="step">
         <span class="step-num" aria-hidden="true">4</span>
-        <h3>Pick Kafka</h3>
-        <p>Type <code>/sp</code> in chat and choose her voice.</p>
+        <h3>Pick the voice</h3>
+        <p>Type <code>/sp</code> in chat and choose Kafka.</p>
         <div class="pills">
           <button class="btn btn-ghost btn-sm copy-pill" type="button" data-copy="/sp" aria-label="Copy /sp"><span class="btn-text">/sp</span><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg></button>
           <button class="btn btn-ghost btn-sm copy-pill" type="button" data-copy="Spoken Players Kafka" aria-label="Copy the voice name, Spoken Players Kafka"><span class="btn-text">Spoken Players Kafka</span><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg></button>
@@ -1056,8 +1117,8 @@
 
     <section class="hear block reveal" aria-labelledby="deckTitle">
       <div class="block-head">
-        <h3 id="deckTitle">Hear Kafka</h3>
-        <p>Four lines in Kafka's voice. They play from this page.</p>
+        <h3 id="deckTitle">Hear it</h3>
+        <p>Four lines in Kafka's voice, the first voice in Koaxia TTS.</p>
       </div>
       <div class="clips" id="clipList">
         <button class="clip" type="button" data-clip="0" aria-label="Play Dungeon run, 5 seconds">
@@ -1155,14 +1216,14 @@
     </div>
   </section>
 
-  <!-- 03: WHEN SHE IS QUIET -->
+  <!-- 03: WHEN IT GOES QUIET -->
   <section class="chapter" id="help" aria-labelledby="h-help">
     <span class="anchor" id="tools"></span>
     <header class="band" data-band="clinic" style="--art: url('assets/kafka_hero_lace_exam.jpg')">
       <div class="band-art" aria-hidden="true"></div>
       <div class="band-text">
         <span class="chap-num" aria-hidden="true">03</span>
-        <h2 id="h-help">When she is quiet</h2>
+        <h2 id="h-help">When it goes quiet</h2>
         <p class="chap-lede">Look at the icon by the clock first.</p>
       </div>
     </header>
@@ -1177,12 +1238,12 @@
           <div class="states card">
             <div class="state" data-tier="qwen">
               <img src="assets/kafka_ring_green.png" width="64" height="64" alt="">
-              <div><strong>No dot: her real voice is ready</strong><p id="tierQuoteGreen">"Hi there, I've been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."</p></div>
+              <div><strong>No dot: Kafka's real voice is ready</strong><p id="tierQuoteGreen">"Hi there, I've been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."</p></div>
               <span class="now-chip">Live now</span>
             </div>
             <div class="state" data-tier="piper">
               <img src="assets/kafka_ring_amber.png" width="64" height="64" alt="">
-              <div><strong>Amber dot: her Piper voice speaks for now</strong><p id="tierQuoteAmber">"Hi there, take your time, relax, and the TTS server will be on in about 2 minutes."</p></div>
+              <div><strong>Amber dot: Piper, her stand-in, speaks for now</strong><p id="tierQuoteAmber">"Hi there, take your time, relax, and the TTS server will be on in about 2 minutes."</p></div>
               <span class="now-chip">Live now</span>
             </div>
             <div class="state" data-tier="backup">
@@ -1235,7 +1296,7 @@
           </ol></div>
         </details>
         <details class="q">
-          <summary>She sounds different, or like a robot</summary>
+          <summary>The voice sounds different, or like a robot</summary>
           <div class="q-body"><ul>
             <li><strong>Amber dot:</strong> Piper speaks while her real voice is loading (1 to 8 minutes after you sign in), resting or failed.</li>
             <li><strong>Red dot:</strong> WoW uses the Windows or Voicepack backup voice. Open Koaxia TTS to start the TTS server.</li>
@@ -1326,141 +1387,57 @@
       <div class="band-text">
         <span class="chap-num" aria-hidden="true">04</span>
         <h2 id="h-hood">Under the hood</h2>
-        <p class="chap-lede">How a chat line becomes her voice.</p>
+        <p class="chap-lede">How a chat line becomes a voice.</p>
       </div>
     </header>
 
     <section class="block reveal" aria-labelledby="h-path">
       <div class="block-head">
         <h3 id="h-path">The path a line takes</h3>
-        <p>The pipe hop took 0.03 to 0.04 ms in our tests. What you wait for is the voice.</p>
+        <p>Our own pipeline, in Rust. The pipe hop takes 0.03 to 0.04 ms in our tests: what you wait for is the voice.</p>
       </div>
       <div class="diagram card" id="diagram">
-        <!-- wide layout -->
-        <svg class="dg dg-wide" viewBox="0 0 940 282" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dgTitleW dgDescW">
-          <title id="dgTitleW">The path a chat line takes</title>
-          <desc id="dgDescW">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge sends each line through a named pipe of your Windows user to the TTS server, which runs voice 1, Qwen3-TTS 1.7B on the NVIDIA graphics card, and voice 2, Kafka's Piper voice on the processor. If the server is off, or brings no sound within 6 seconds, the bridge speaks with voice 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
-
-          <!-- World of Warcraft -->
-          <rect class="node" x="8" y="86" width="164" height="98" rx="14"/>
-          <text class="t-title t-white" x="90" y="118">World of Warcraft</text>
-          <text class="t-blue" x="90" y="140">Spoken Players addon</text>
-          <text class="t-muted" x="90" y="160">64-bit SAPI 5</text>
-
-          <path class="wire" d="M172 135 H208"/>
-          <path class="arrow" d="M216 135 l-9 -4.5 v9 z"/>
-          <path class="packet p2" data-wire="in" pathLength="100" d="M172 135 H214"/>
-
-          <!-- Rust bridge -->
-          <rect class="node node-bridge" x="216" y="62" width="208" height="146" rx="14"/>
-          <text class="t-title t-white" x="320" y="98">kafka_sapi.dll (Rust)</text>
-          <text x="320" y="121">The voice WoW loads</text>
-          <text class="t-green" x="320" y="142">Signed on this PC</text>
-          <text class="t-muted t-mono" x="320" y="163">{sp:N} &middot; spmap &middot; spwho</text>
-          <text class="t-blue" x="320" y="184">Plays 24 kHz sound</text>
-
-          <!-- The named pipe: drawn as a pipe -->
-          <rect class="pipe" x="424" y="103" width="116" height="18" rx="9"/>
-          <path class="packet p2" data-wire="pipe" pathLength="100" d="M430 112 H534"/>
-          <text class="t-blue t-strong" x="482" y="93">Named pipe</text>
-          <text class="t-muted" x="482" y="141">per Windows user</text>
-
-          <!-- The TTS server -->
-          <rect class="node node-frame" x="540" y="12" width="392" height="170" rx="16"/>
-          <text class="t-white t-strong" x="736" y="36">TTS server, started by the app</text>
-
-          <g class="tier" data-tier="qwen">
-            <rect class="node" x="552" y="58" width="180" height="112" rx="12"/>
-            <text class="t-title t-blue" x="642" y="87">1. Qwen3-TTS 1.7B</text>
-            <text x="642" y="109">On your NVIDIA card</text>
-            <text class="t-muted" x="642" y="130">Kafka's real voice</text>
-            <text class="t-blue t-strong" x="642" y="153">Tray: no dot</text>
-            <g class="badge"><rect x="666" y="48" width="58" height="21" rx="10.5"/><text x="695" y="62.5">Active</text></g>
-          </g>
-          <g class="tier" data-tier="piper">
-            <rect class="node" x="740" y="58" width="180" height="112" rx="12"/>
-            <text class="t-title t-amber" x="830" y="87">2. Kafka's Piper voice</text>
-            <text x="830" y="109">On the processor</text>
-            <text class="t-muted" x="830" y="130">While she loads or rests</text>
-            <text class="t-amber t-strong" x="830" y="153">Tray: amber dot</text>
-            <g class="badge"><rect x="854" y="48" width="58" height="21" rx="10.5"/><text x="883" y="62.5">Active</text></g>
-          </g>
-
-          <!-- Voice 3: the bridge's own backup -->
-          <path class="wire" d="M320 208 V240 H532"/>
-          <path class="arrow" d="M540 240 l-9 -4.5 v9 z"/>
-          <path class="packet p4" data-wire="fallback" pathLength="100" d="M320 208 V240 H538"/>
-          <text class="t-red" x="430" y="231">server off, or 6 s pass</text>
-
-          <g class="tier" data-tier="backup">
-            <rect class="node" x="540" y="204" width="392" height="70" rx="14"/>
-            <text class="t-title t-red" x="736" y="234">3. Windows or Voicepack backup voice</text>
-            <text x="736" y="256">The bridge speaks it and wakes the server &middot; <tspan class="t-red t-strong">Tray: red dot</tspan></text>
-            <g class="badge"><rect x="866" y="194" width="58" height="21" rx="10.5"/><text x="895" y="208.5">Active</text></g>
-          </g>
-        </svg>
-
-        <!-- tall layout for narrow windows -->
-        <svg class="dg dg-tall" viewBox="0 0 360 716" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dgTitleT dgDescT">
-          <title id="dgTitleT">The path a chat line takes</title>
-          <desc id="dgDescT">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge sends each line through a named pipe of your Windows user to the TTS server, which runs voice 1, Qwen3-TTS 1.7B on the NVIDIA graphics card, and voice 2, Kafka's Piper voice on the processor. If the server is off, or brings no sound within 6 seconds, the bridge speaks with voice 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
-
-          <rect class="node" x="30" y="6" width="322" height="76" rx="14"/>
-          <text class="t-title t-white" x="191" y="37">World of Warcraft</text>
-          <text x="191" y="61"><tspan class="t-blue">Spoken Players addon</tspan><tspan class="t-muted"> &middot; 64-bit SAPI 5</tspan></text>
-
-          <path class="wire" d="M191 82 V106"/>
-          <path class="arrow" d="M191 114 l-4.5 -9 h9 z"/>
-          <path class="packet p2" data-wire="in" pathLength="100" d="M191 82 V112"/>
-
-          <rect class="node node-bridge" x="30" y="114" width="322" height="138" rx="14"/>
-          <text class="t-title t-white" x="191" y="144">kafka_sapi.dll (Rust)</text>
-          <text x="191" y="168">The voice WoW loads</text>
-          <text class="t-green" x="191" y="190">Signed on this PC</text>
-          <text class="t-muted t-mono" x="191" y="212">{sp:N} &middot; spmap &middot; spwho</text>
-          <text class="t-blue" x="191" y="234">Plays 24 kHz sound</text>
-
-          <rect class="pipe" x="182" y="252" width="18" height="60" rx="9"/>
-          <path class="packet p2" data-wire="pipe" pathLength="100" d="M191 258 V306"/>
-          <text class="t-start" x="212" y="278"><tspan class="t-blue t-strong">Named pipe</tspan></text>
-          <text class="t-start t-muted" x="212" y="298">per Windows user</text>
-
-          <rect class="node node-frame" x="30" y="312" width="322" height="266" rx="16"/>
-          <text class="t-white t-strong" x="191" y="337">TTS server</text>
-          <text class="t-muted" x="191" y="357">started by the app</text>
-
-          <g class="tier" data-tier="qwen">
-            <rect class="node" x="42" y="374" width="298" height="96" rx="12"/>
-            <text class="t-title t-blue" x="191" y="399">1. Qwen3-TTS 1.7B</text>
-            <text x="191" y="419">On your NVIDIA card</text>
-            <text class="t-muted" x="191" y="438">Kafka's real voice</text>
-            <text class="t-blue t-strong" x="191" y="458">Tray: no dot</text>
-            <g class="badge"><rect x="272" y="364" width="60" height="22" rx="11"/><text x="302" y="379.5">Active</text></g>
-          </g>
-          <g class="tier" data-tier="piper">
-            <rect class="node" x="42" y="478" width="298" height="92" rx="12"/>
-            <text class="t-title t-amber" x="191" y="502">2. Kafka's Piper voice</text>
-            <text x="191" y="521">On the processor</text>
-            <text class="t-muted" x="191" y="540">While she loads or rests</text>
-            <text class="t-amber t-strong" x="191" y="560">Tray: amber dot</text>
-            <g class="badge"><rect x="272" y="468" width="60" height="22" rx="11"/><text x="302" y="483.5">Active</text></g>
-          </g>
-
-          <path class="wire" d="M30 183 H12 V660 H22"/>
-          <path class="arrow" d="M30 660 l-9 -4.5 v9 z"/>
-          <path class="packet p4" data-wire="fallback" pathLength="100" d="M30 183 H12 V660 H28"/>
-          <text class="t-red" x="191" y="598">server off, or 6 s pass</text>
-
-          <g class="tier" data-tier="backup">
-            <rect class="node" x="30" y="612" width="322" height="98" rx="14"/>
-            <text class="t-title t-red" x="191" y="638">3. Windows or Voicepack</text>
-            <text class="t-title t-red" x="191" y="657">backup voice</text>
-            <text x="191" y="678">The bridge speaks it, wakes the server</text>
-            <text class="t-red t-strong" x="191" y="698">Tray: red dot</text>
-            <g class="badge"><rect x="284" y="602" width="60" height="22" rx="11"/><text x="314" y="617.5">Active</text></g>
-          </g>
-        </svg>
-
+        <ol class="flow">
+          <li class="node">
+            <span class="node-k">World of Warcraft</span>
+            <b>The speech call</b>
+            <small>Spoken Players asks 64-bit SAPI 5</small>
+          </li>
+          <li class="link" aria-hidden="true" style="--i: 0"><span class="wire"><i class="out"></i><i class="back"></i></span></li>
+          <li class="node is-ours">
+            <span class="node-k"><code>kafka_sapi.dll</code></span>
+            <b>Our Rust SAPI voice</b>
+            <small>Signed on this PC. Plays the sound.</small>
+          </li>
+          <li class="link link-pipe" style="--i: 1">
+            <b>Named pipe</b>
+            <span class="wire tube" aria-hidden="true"><i class="out"></i><i class="back"></i></span>
+            <small>Per Windows user. About 0.03 ms a line.</small>
+          </li>
+          <li class="node is-ours">
+            <span class="node-k"><code>Koaxia TTS.exe</code></span>
+            <b>The Rust TTS server</b>
+            <small>Word list, cache, deadlines</small>
+          </li>
+          <li class="link link-worker" aria-hidden="true" style="--i: 2"><span class="wire"><i class="out"></i><i class="back"></i></span></li>
+          <li class="node">
+            <span class="node-k">The voice worker makes the sound</span>
+            <ul class="voices">
+              <li class="tier" data-tier="qwen"><b>Qwen3-TTS or LuxTTS</b><span class="runs">Python</span><small>Kafka's real voice, on the graphics card</small><span class="badge">Active</span></li>
+              <li class="tier" data-tier="piper"><b>Piper</b><span class="runs">Python</span><small>Her stand-in, on the processor</small><span class="badge">Active</span></li>
+              <li class="tier"><b>A voice of your own</b><span class="runs">Rust</span><small>ONNX Runtime: DirectML, else the processor</small></li>
+            </ul>
+          </li>
+          <li class="node fallback tier" data-tier="backup">
+            <b>The backup: the Windows or Voicepack voice</b>
+            <small>The bridge speaks it when the server is off, or 6 s pass without sound. It wakes the server too.</small>
+            <span class="badge">Active</span>
+          </li>
+        </ol>
+        <ul class="legend">
+          <li class="lg-out">A chat line goes out</li>
+          <li class="lg-back">Sound comes back down the pipe as it is made</li>
+        </ul>
         <p class="route"><i class="dot"></i><span id="routeText">Checking which voice is speaking right now...</span></p>
       </div>
     </section>
@@ -1473,11 +1450,11 @@
       <div class="lanes card" id="lanes">
         <div class="lanes-head" aria-hidden="true"><i></i></div>
         <div class="lane" data-tier="qwen" style="--at: 3.4%; --n: 0.034">
-          <span class="lane-name"><b>1. Her real voice</b><small>First sound with a free graphics card</small></span>
+          <span class="lane-name"><b>1. Kafka's real voice</b><small>First sound with a free graphics card</small></span>
           <span class="lane-track"><span class="lane-wait"></span><span class="lane-mark">about 0.2 s</span></span>
         </div>
         <div class="lane" data-tier="piper" style="--at: 80%; --n: 0.8">
-          <span class="lane-name"><b>2. Her Piper voice</b><small>Says the line if she has made no sound</small></span>
+          <span class="lane-name"><b>2. Piper, her stand-in</b><small>The server gives the line to Piper</small></span>
           <span class="lane-track"><span class="lane-wait"></span><span class="lane-mark">4.8 s</span></span>
         </div>
         <div class="lane" data-tier="backup" style="--at: 100%; --n: 1">
@@ -1489,7 +1466,7 @@
           <span class="ticks"><span>0 s</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6 s</span></span>
         </div>
         <div class="lanes-foot">
-          <p class="caption">0.2 s was measured on an RTX 3070 Ti with the card free. Lines she has said before play at once.</p>
+          <p class="caption">0.2 s was measured on an RTX 3070 Ti with the card free. Lines said before play at once.</p>
           <button class="btn btn-quiet" id="lanesReplay" type="button">Play again</button>
         </div>
       </div>
@@ -1527,8 +1504,33 @@
         <li>One model is loaded at a time. Piper speaks while it loads.</li>
         <li>After 10 quiet minutes Qwen3-TTS leaves the card, so WoW has it.</li>
         <li><span><strong>Unload when idle</strong>: Never, 5, 10 or 30 minutes.</span></li>
-        <li>Lines she has said play at once from a 64 MB cache.</li>
+        <li>Lines said before play at once from a 64 MB cache.</li>
       </ul>
+    </section>
+
+    <section class="block reveal" aria-labelledby="h-road">
+      <div class="block-head">
+        <h3 id="h-road">Today, and what is coming</h3>
+      </div>
+      <div class="road">
+        <div class="card">
+          <span class="road-k">Today</span>
+          <b>One voice ships: Kafka</b>
+          <ul>
+            <li>A voice of your own works as a GPT-SoVITS v2 Pro voice exported to ONNX. English only.</li>
+            <li>It shows on the Models tab as <strong>Your voice</strong>.</li>
+            <li>A whole voice engine can be added by hand.</li>
+          </ul>
+        </div>
+        <div class="card is-next">
+          <span class="road-k">Coming, not released</span>
+          <b>Beta 0.1.0</b>
+          <ul>
+            <li>Kafka's voice on ONNX, in Rust.</li>
+            <li>No Python on your PC.</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <section class="block reveal" aria-labelledby="h-more">
@@ -1609,7 +1611,7 @@
           <summary>A voice of your own</summary>
           <div class="q-body"><ul>
             <li>The app can speak a <strong>GPT-SoVITS v2 Pro</strong> voice exported to ONNX. English only.</li>
-            <li>Put its folder under <code>Koaxia voices</code> in your user folder. It shows on the Models tab as <strong>Your voice</strong>.</li>
+            <li>Put its folder in <code>%USERPROFILE%\Koaxia voices\&lt;name&gt;\</code>. It shows on the Models tab as <strong>Your voice</strong>.</li>
             <li>It runs on the graphics card through DirectML, or on the processor.</li>
             <li>No such voice comes with the kit.</li>
             <li>A whole voice engine can still be added by hand: <a href="https://github.com/T-J-X/Koaxia-TTS/blob/main/docs/ADD_AN_ENGINE.md" target="_blank" rel="noopener">the guide on GitHub</a> shows how.</li>
@@ -1618,7 +1620,7 @@
         <details class="q">
           <summary>What stays on this PC</summary>
           <div class="q-body"><ul>
-            <li>Her voice is made here. No chat line leaves your PC.</li>
+            <li>The voice is made here. No chat line leaves your PC.</li>
             <li>The internet is used to look for an update, and to download a kit or a model you ask for (GitHub and Hugging Face).</li>
             <li>The pipe belongs to your Windows user. Port <code>41729</code> answers this page's status check and nothing else from a browser.</li>
             <li><code>kafka_sapi.dll</code> also reads the addon's marks: <code>{sp:N}</code>, <code>spmap:</code> voice maps and <code>spwho:</code> lines.</li>
@@ -2109,9 +2111,9 @@
   var routeText = $('routeText');
   var tierRows = all('.state, .lane');
   var ROUTES = {
-    qwen: 'Speaking right now: 1, her real voice on the graphics card.',
-    piper: 'Speaking right now: 2, her Piper voice on the processor.',
-    backup: 'Speaking right now: 3, the Windows or Voicepack backup inside the Rust bridge.'
+    qwen: 'Speaking right now: Kafka\'s real voice, from the voice worker.',
+    piper: 'Speaking right now: Piper, her stand-in, on the processor.',
+    backup: 'Speaking right now: the Windows or Voicepack backup voice, from the bridge.'
   };
   var lastHealth;            // undefined: no answer yet, null: offline, object: the last /health body
   var polling = false;
@@ -2146,7 +2148,7 @@
       setText(statusTitle, 'Her real voice is resting: the next line wakes it');
       hideEta();
     } else if (h.state === 'ready') {
-      setState('blue', 'Online \u00B7 GPU', 'qwen', 'her real voice is ready');
+      setState('blue', 'Online \u00B7 GPU', 'qwen', 'Kafka\'s voice is ready');
       var model = String(h.backend || '').replace(/\s*\(.*$/, '').replace(/^qwen3-tts$/i, 'Qwen3-TTS');
       setText(statusTitle, "Kafka's real voice is ready" + (model ? ' (' + model + ')' : ''));
       hideEta();

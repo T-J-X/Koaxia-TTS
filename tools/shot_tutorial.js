@@ -142,10 +142,25 @@ async function main() {
     await page.waitForTimeout(500);
   }
 
-  // The page never scrolls sideways.
+  // The page never scrolls sideways, and no words are under 12 px (the logo's TTS is the one exception): a
+  // drawing's words count at the size the drawing is shown.
   async function fits(page, label) {
     const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (over > 0) problems.push(`[${label}] the page is ${over} px wider than its window`);
+    const small = await page.evaluate(() => {
+      const found = [];
+      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) {
+        const el = walk.currentNode.parentElement;
+        if (!walk.currentNode.textContent.trim() || el.closest('script, style, .sr-only, .logo-tts') || !el.getClientRects().length) continue;
+        let px = parseFloat(getComputedStyle(el).fontSize);
+        const svg = el.closest('svg');
+        if (svg && svg.viewBox.baseVal.width) px *= svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+        if (px < 11.95) found.push(`"${walk.currentNode.textContent.trim().slice(0, 30)}" at ${px.toFixed(1)} px`);
+      }
+      return found;
+    });
+    if (small.length) problems.push(`[${label}] words under 12 px: ${small.slice(0, 4).join(', ')}${small.length > 4 ? ` and ${small.length - 4} more` : ''}`);
   }
 
   // Kafka is in the picture: her art goes through a mask, which a browser may refuse for a page opened from disk.

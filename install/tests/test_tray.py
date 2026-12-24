@@ -98,6 +98,12 @@ def test_tutorial_guide_is_present():
     assert tray.PROJECT_NAME == "Koaxia TTS"
     assert tray.PROJECT_AUTHOR == "TJX"
     assert tray.PROJECT_GITHUB == "https://github.com/T-J-X/Koaxia-TTS"
+    # Verify custom avatar tray icon & animated TJX glitch logo frames when Pillow is installed
+    if importlib.util.find_spec("PIL") is not None:
+        icon_img = tray.make_image(tray.GREEN)
+        assert icon_img.size == (64, 64)
+        frames = tray.make_glitch_logo_frames(assets / "tjx_logo.png", width=148)
+        assert len(frames) == 3
 
 
 def test_tutorial_guide_has_its_files_and_its_landmarks():
@@ -125,12 +131,6 @@ def test_tutorial_guide_has_its_files_and_its_landmarks():
     asked = set(re.findall(r"""(?:fetch\(|src=|href=)["']?(https?://[^"'\s)]+)""", html))
     assert not {a for a in asked if "127.0.0.1" in a}, asked   # the health address is a constant, not written into markup
     assert "var HEALTH_URL = 'http://127.0.0.1:41729/health';" in html
-    # Verify custom avatar tray icon & animated TJX glitch logo frames when Pillow is installed
-    if importlib.util.find_spec("PIL") is not None:
-        icon_img = tray.make_image(tray.GREEN)
-        assert icon_img.size == (64, 64)
-        frames = tray.make_glitch_logo_frames(assets / "tjx_logo.png", width=148)
-        assert len(frames) == 3
 
 
 def test_a_failed_check_makes_the_icon_red_and_is_told_once():
