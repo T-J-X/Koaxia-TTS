@@ -278,7 +278,7 @@ pub struct ModelsPanel {
 }
 
 const TIP_ACTIVE: &str = "Kafka speaks with this model now";
-const TIP_SELECTED: &str = "Kafka's model: it is not loaded now, so Piper speaks until the next line loads it";
+const TIP_SELECTED: &str = "Kafka's model: it is not loaded now, so another voice speaks until it is";
 const TIP_USE: &str = "Switch to this model live";
 const TIP_DOWNLOAD: &str = "Download from Hugging Face and switch live";
 const TIP_DOWNLOADING: &str = "Downloading from Hugging Face";
@@ -346,7 +346,7 @@ fn card(m: &Value) -> Card {
         if !err.is_empty() {
             card.progress = Some(Progress {
                 pct: 0.0,
-                text: format!("Download error: {err}. Check the connection, then press Download again."),
+                text: download_stopped(&err),
                 tone: Tone::Warn,
             });
         }
@@ -359,6 +359,21 @@ fn card(m: &Value) -> Card {
         card.button_tip = PACK_ONLY_TIP.into();
     }
     card
+}
+
+/// What a card says when its download stopped. The advice first: the card shows two lines, and an error may be longer.
+/// Models go to the player's own folder, which is on Windows' drive wherever Koaxia TTS is.
+fn download_stopped(err: &str) -> String {
+    /// The check before a download: this, and how much it needs.
+    const NEED: &str = "insufficient disk space: ";
+    // Or the drive filled up during it: Python's words, or Windows' number for it (its words are in the PC's language)
+    let full = [NEED, "No space left", "[WinError 112]", "(os error 112)"];
+    if full.iter().any(|words| err.contains(words)) {
+        let why = err.split_once(NEED).map_or(err, |(_, need)| need);
+        format!("Make room on the drive Windows is on (usually C:), then press Download again: {why}.")
+    } else {
+        format!("The download stopped. Check the connection, then press Download again: {err}.")
+    }
 }
 
 fn hf_locked() -> Option<&'static str> {
@@ -484,7 +499,7 @@ pub fn model_switched(answer: &Answer) -> ModelAction {
             ok: false,
             panel: None,
             note: Some(Line::new(
-                "TTS server offline - click Start at the bottom left first",
+                "TTS server offline - click Start server at the top first",
                 Tone::Bad,
             )),
         };
@@ -496,16 +511,28 @@ pub fn model_switched(answer: &Answer) -> ModelAction {
             note: None,
         };
     }
+    let why = answer.error_text();
+    // 409: something else has to come first, and the server says what. No Restart helps: it would end the download that
+    // runs ("wait for ... to finish downloading first", in both servers).
+    let note = if answer.code == 409 && why.ends_with("to finish downloading first") {
+        Line::new(
+            "Only one model downloads at a time. Press the button again once the other one is done.",
+            Tone::Warn,
+        )
+    } else if answer.code == 409 {
+        Line::new(format!("Could not switch: {why}."), Tone::Bad)
+    } else {
+        Line::new(
+            format!(
+                "Could not switch: {why}. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window."
+            ),
+            Tone::Bad,
+        )
+    };
     ModelAction {
         ok: false,
         panel,
-        note: Some(Line::new(
-            format!(
-                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
-                answer.error_text()
-            ),
-            Tone::Bad,
-        )),
+        note: Some(note),
     }
 }
 
@@ -520,7 +547,7 @@ pub fn model_removed(answer: &Answer) -> ModelAction {
             ok: false,
             panel: None,
             note: Some(Line::new(
-                "TTS server offline - click Start at the bottom left first",
+                "TTS server offline - click Start server at the top first",
                 Tone::Bad,
             )),
         };
@@ -744,13 +771,13 @@ pub fn stability_set(answer: &Answer, previous: Option<&Value>) -> SettingsChang
     }
     let line = if !answer.answered() {
         Line::new(
-            "The TTS server did not answer. Click Start at the bottom left first.",
+            "The TTS server did not answer. Click Start server at the top first.",
             Tone::Bad,
         )
     } else {
         Line::new(
             format!(
-                "Not saved: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
+                "Not saved: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window.",
                 answer.error_text()
             ),
             Tone::Bad,
@@ -802,7 +829,7 @@ pub fn vram_freed(answer: &Answer) -> Line {
     } else {
         Line::new(
             format!(
-                "Could not free VRAM: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
+                "Could not free VRAM: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window.",
                 answer.error_text()
             ),
             Tone::Bad,
@@ -1139,7 +1166,7 @@ impl HfSearch {
         let (failed, failed_tip) = if !answer.answered() {
             (
                 Line::new(
-                    "The TTS server did not answer. Click Start at the bottom left first, then search again.",
+                    "The TTS server did not answer. Click Start server at the top first, then search again.",
                     Tone::Bad,
                 ),
                 String::new(),
@@ -1217,7 +1244,7 @@ impl HfSearch {
             )
         } else if !answer.answered() {
             Line::new(
-                "The TTS server did not answer. Click Start at the bottom left first.",
+                "The TTS server did not answer. Click Start server at the top first.",
                 Tone::Bad,
             )
         } else {
@@ -1343,13 +1370,13 @@ pub fn hf_used(answer: &Answer) -> Line {
         }
     } else if !answer.answered() {
         Line::new(
-            "The TTS server did not answer. Click Start at the bottom left first.",
+            "The TTS server did not answer. Click Start server at the top first.",
             Tone::Bad,
         )
     } else {
         Line::new(
             format!(
-                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
+                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window.",
                 answer.error_text()
             ),
             Tone::Bad,

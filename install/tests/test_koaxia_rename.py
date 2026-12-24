@@ -129,6 +129,10 @@ def test_which_folders_move():
     assert "Test-KitFolder $full" in found and "GetPathRoot" in found
     # the same folder never, but one inside the other may move: a player chose a folder in the one it is in now
     assert "if ($full -ieq $to -or $found -contains $full) { continue }" in found and "StartsWith" not in found
+    # the newest first, then in the order they were remembered: what the first one brings stays
+    assert "@($registered, $around) + @(Get-MovedFrom) + @(Get-LegacyDefaultInstallDir)" in found
+    assert "if ($folder -and $list -notcontains $folder) { $list += $folder }" in function(COMMON, "Save-MovedFrom")
+    assert "Save-MovedFrom (@(Get-MovedFrom) + $Folder)" in function(COMMON, "Set-MovedFrom")
     # and one that a move to another drive was stopped in, or could not take something from
     assert "@(Get-MovedFrom)" in found
     kit = function(COMMON, "Test-KitFolder")
@@ -150,14 +154,14 @@ def test_the_move_is_safe():
     assert "$KitKeptItems" in code and "($rel -eq 'venv' -or $rel -eq 'python') -and -not $trusted" in code
     for item in ("'models'", "'piper'", "'refs'", "'python'", "'venv'", "'server\\lexicon.txt'", "'server\\lexicon.default.txt'"):
         assert item in COMMON[COMMON.index("$KitKeptItems = @("):].split("\n")[0], item
-    # what is left goes only through Remove-KitTree (never following a link), and only when everything moved
-    assert "Remove-KitTree $src" in code and "Remove-Item" not in code
-    assert code.index("if ($notMoved.Count)") < code.index("Remove-KitTree $src")
+    # what is left goes only through Remove-MarkedFolder (Remove-KitTree, never following a link), and only when everything moved
+    assert "Remove-MarkedFolder $src $KitMarks" in code and "Remove-KitTree" not in code and "Remove-Item" not in code
+    assert code.index("if ($notMoved.Count)") < code.index("Remove-MarkedFolder $src $KitMarks")
     # anything that is not the kit's, a folder or a file at its root, keeps the old folder
     assert "$others = @(Get-OthersInside $src) + " in code
     others = code_only(function(COMMON, "Get-OthersInside"))
     assert "$KitFolderNames -notcontains " in others and "-not (Test-KitName $_.Name $KitFileNames)" in others
-    assert code.index("if (-not $around -and -not $others.Count) {") < code.index("Remove-KitTree $src") < code.index("Remove-KitParts $src")
+    assert code.index("if (-not $around -and -not $others.Count) {") < code.index("Remove-MarkedFolder $src $KitMarks") < code.index("Remove-KitParts $src")
     # it never throws: every step is caught and said
     assert move.count("Write-Warning") >= 5 and "throw" not in code
     # the venv and the voice follow; InstallDir is the new folder at once
@@ -165,9 +169,9 @@ def test_the_move_is_safe():
     assert "HKLM:\\SOFTWARE\\Classes\\CLSID\\$Clsid\\InprocServer32" in code and "$dll -ieq (Join-Path $src 'kafka_sapi.dll')" in code
     assert "Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $dst" in code
     item = code_only(function(COMMON, "Move-KitItem"))
-    assert "[IO.Directory]::Move($Item, $Target)" in item and "throw" in item
+    assert "Move-ByName $Item $Target" in item and "throw" in item
     # to another drive: copied whole beside its place, put there, and only then removed; never moved file by file
-    assert item.index("Copy-FolderWhole $Item $part") < item.index("[IO.Directory]::Move($part, $Target)") < item.index("Remove-KitTree $Item")
+    assert item.index("Copy-FolderWhole $Item $part") < item.index("Move-ByName $part $Target") < item.index("Remove-MarkedFolder $Item")
     assert "return $false" in item  # a failure is said and returned, not thrown
 
 
@@ -176,29 +180,56 @@ def test_the_venv_is_pointed_at_the_new_folder():
     assert "(?:home|executable|command)" in venv and "IgnoreCase" in venv
     # only a value that starts with the old folder; a Python installed elsewhere on the PC stays
     assert "$first.Success -and $first.Index -eq 0" in venv
-    assert "[regex]::Escape($From.TrimEnd('\\'))" in venv
+    assert "$old = $From.TrimEnd('\\')" in venv and "[regex]::Escape($old)" in venv
     # pyvenv.cfg is written as UTF-8 without a byte-order mark
     assert "New-Object Text.UTF8Encoding($false)" in venv
+
+
+def moved_cfg(cfg: dict[str, str], old: str, new: str) -> dict[str, str]:
+    """What Update-MovedVenv makes of pyvenv.cfg's values: its pattern, built as it builds it."""
+    longer = len(new) > len(old) and new.lower().startswith(old.lower())
+    there = "(?!" + re.escape(new[len(old):]) + r"(?:\\|$))" if longer else ""
+    inside = re.compile(r"(?:^|(?<=\s))" + re.escape(old) + there + r"(?=\\|\s|$)", re.I)
+    return {k: inside.sub(lambda _: new, v) if inside.match(v) else v for k, v in cfg.items()}
 
 
 def test_pyvenv_rewrite_pattern():
     """The pattern Update-MovedVenv builds, run on a pyvenv.cfg as an earlier full kit leaves it."""
     old, new = r"C:\Program Files\KafkaTTS", r"C:\Program Files\Koaxia TTS"
-    inside = re.compile(r"(?:^|(?<=\s))" + re.escape(old) + r"(?=\\|\s|$)", re.I)
     cfg = {
         "home": r"c:\program files\kafkatts\python",
         "executable": r"C:\Program Files\KafkaTTS\python\python.exe",
         "command": r"C:\Program Files\KafkaTTS\python\python.exe -m venv C:\Program Files\KafkaTTS\venv",
         "other": r"C:\Program Files\KafkaTTS2\python",
     }
-    out = {k: inside.sub(new.replace("\\", "\\\\"), v) if (m := inside.match(v)) and m.start() == 0 else v for k, v in cfg.items()}
+    out = moved_cfg(cfg, old, new)
     assert out["home"] == new + r"\python"
     assert out["executable"] == new + r"\python\python.exe"
     assert out["command"] == new + r"\python\python.exe -m venv " + new + r"\venv"
     assert out["other"] == cfg["other"]
     # PowerShell's ($Matches) take the line apart the same way
-    assert "'^(\\s*(?:home|executable|command)\\s*=\\s*)(.*)$'" in function(COMMON, "Update-MovedVenv")
-    assert "'(?:^|(?<=\\s))' + [regex]::Escape($From.TrimEnd('\\')) + '(?=\\\\|\\s|$)'" in function(COMMON, "Update-MovedVenv")
+    venv = function(COMMON, "Update-MovedVenv")
+    assert "'^(\\s*(?:home|executable|command)\\s*=\\s*)(.*)$'" in venv
+    assert "'(?:^|(?<=\\s))' + [regex]::Escape($old) + $there + '(?=\\\\|\\s|$)'" in venv
+
+
+def test_a_venv_moved_into_a_folder_inside_the_old_one_is_not_moved_twice():
+    """A player may choose a folder inside the one the kit is in. The environment is asked about when its Python has moved and
+    again when it has itself (0.13.6 then made Koaxia TTS\\Koaxia TTS\\python of it, which is not there)."""
+    old, new = r"C:\Program Files\KafkaTTS", r"C:\Program Files\KafkaTTS\Koaxia TTS"
+    at = lambda folder: {"home": folder + r"\python", "command": folder + r"\python\python.exe -m venv " + folder + r"\venv"}
+    once = moved_cfg(at(old), old, new)
+    assert once == at(new)
+    assert moved_cfg(once, old, new) == once
+    assert moved_cfg({"home": old + r"\Koaxia TTS 2\python"}, old, new) == {"home": new + r"\Koaxia TTS 2\python"}
+    assert moved_cfg(at(new), new, old) == at(old)  # and out of it, into the one around it
+    # Beside it, by a name that goes on after a space, which ends a path here too
+    short, long = r"D:\Koaxia", r"D:\Koaxia TTS"
+    assert moved_cfg(at(short), short, long) == at(long) == moved_cfg(at(long), short, long)
+    assert moved_cfg(at(long), long, short) == at(short)
+    venv = function(COMMON, "Update-MovedVenv")
+    assert "if ($new.Length -gt $old.Length -and $new.StartsWith($old, [StringComparison]::OrdinalIgnoreCase))" in venv
+    assert "'(?!' + [regex]::Escape($new.Substring($old.Length)) + '(?:\\\\|$))'" in venv
 
 
 def test_old_exes_shortcuts_and_start_menu_folders_go():

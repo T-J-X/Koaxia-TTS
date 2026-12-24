@@ -19,7 +19,7 @@
 
   The voice: Spoken Players knows its voices by their Windows names, and calls this one
   "Spoken Players Kafka". If the voicepack's Kafka (Piper) is installed, this takes over its token
-  and keeps a copy of it as the fallback voice (what speaks when the server is down); uninstall.ps1
+  and keeps a copy of it as the backup voice (what speaks when the server is down); uninstall.ps1
   puts it back. -VoiceName gives the voice another name instead (a voice of its own).
 
   WoW only loads a voice engine whose DLL has a signature the PC trusts; unsigned, the voice is
@@ -256,7 +256,6 @@ if ($interactiveInstall) {
 $moveFrom = @(Get-EarlierKitFolders $InstallDir | Where-Object {
     -not ($Kit -ieq $_ -or $Kit.StartsWith("$_\", 'OrdinalIgnoreCase') -or $_.StartsWith("$Kit\", 'OrdinalIgnoreCase')) })
 foreach ($earlier in $moveFrom) { Write-Host "  earlier install: $earlier (it moves into $InstallDir)" -ForegroundColor Gray }
-$theirPython = Test-TheirPython $InstallDir   # (asked while the environment that says so is still there)
 # The small update keeps the Python environment that is there, also when it is started by hand: it has none to replace it,
 # and packages from the internet, which nothing here could check, are not run as administrator (a checkout of the repository
 # still gets them that way). When that environment cannot be kept, or others than administrators could change it, the install
@@ -352,10 +351,10 @@ foreach ($earlier in $moveFrom) {
 # Only administrators may change what runs from the install folder: Remove-EarlierKits saw to it before it removed
 # anything, and this makes sure of it before anything new goes in
 [void](Protect-InstallFolder $InstallDir)
+# Known from here on, also when this is the first install and it stops: the next run goes on in this folder, and uninstall finds it
+Confirm-Key $SettingsKey
+Set-ItemProperty $SettingsKey -Name 'InstallDir' -Value $InstallDir
 New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server') | Out-Null
-# What the app shows as the installed version (Alpha 0.x.y): this kit's, or none
-if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (Join-Path $InstallDir 'kit-version.txt') -Force }
-else { Remove-Item -LiteralPath (Join-Path $InstallDir 'kit-version.txt') -Force -ErrorAction SilentlyContinue }
 $dllTarget = Join-Path $InstallDir 'kafka_sapi.dll'
 try {
     Copy-Item -LiteralPath $dll -Destination $dllTarget -Force
@@ -401,7 +400,7 @@ if (Test-Path -LiteralPath (Join-Path $kitPiper 'en_US-kafka-medium.onnx')) {
 } elseif (Test-Path -LiteralPath $piperVoice) {
     Write-Host "  keeping existing Piper voice ($piperVoice)"
 } else {
-    Write-Warning "the kit has no Piper voice (piper\): while Kafka's model loads, lines go to the Windows backup voice"
+    Write-Warning "the kit has no Piper voice (piper\): while Kafka's model loads, lines go to the backup voice"
     $piperVoice = $null
 }
 if ($clone) {
@@ -446,16 +445,25 @@ if ((Test-Path -LiteralPath $venvPython) -and -not (Test-TrustedVenv $venv)) {
     Write-Host '  programs without administrator rights could change the Python environment: making it again'
     Remove-KitTree $venv
 }
-if ($smallKit -and -not (Test-Path -LiteralPath $venvPython)) { throw "The Python environment of the earlier install could not be kept. $fullKitHow" }
+if ($smallKit -and -not (Test-Path -LiteralPath $venvPython)) {
+    $still = @(Get-MovedFrom | Where-Object { Test-Path -LiteralPath "$_\venv\Scripts\python.exe" })   # (Join-Path stops at a drive that is not there)
+    if ($still.Count) { throw "The Python environment is still in $($still[0]): it could not move (the lines above say why: a file in use, or no room on the disk). Restart the PC or make room, then start this update again: it goes on from here." }
+    throw "The Python environment of the earlier install could not be kept. $fullKitHow"
+}
 if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
     Write-GlitchStep 3 7 $(if ($offline) { 'PYTHON & PYTORCH RUNTIME (OFFLINE KIT, NO DOWNLOAD)' } else { 'PYTHON & PYTORCH CUDA 12.8 RUNTIME (~3 GB DOWNLOAD FIRST TIME)' })
     Install-VCRuntime -Kit $Kit
     if (-not $Python -and (Test-Path -LiteralPath $kitPython)) {
         $privatePython = Join-Path $InstallDir 'python'
         Write-Host "  copying the kit's Python to $privatePython"
-        if ($theirPython -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython $InstallDir "it may be another program's, and this kit brings a Python by that name" }
-        Remove-KitTree $privatePython
-        Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination $privatePython -Recurse -Force
+        # Beside its place first: the one that is there stays until this one is whole (a run that stops leaves no half a Python)
+        Remove-KitTree "$privatePython.copying"
+        Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination "$privatePython.copying" -Recurse -Force
+        if ($script:TheirPython -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython $InstallDir "it may be another program's, and this kit brings a Python by that name" }
+        try { Remove-MarkedFolder $privatePython } catch { throw "$($_.Exception.Message): close what uses it (or restart the PC) and run Install Kafka again" }
+        try { Move-ByName "$privatePython.copying" $privatePython } catch {   # (an antivirus has a file in it open, say)
+            Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination $privatePython -Recurse -Force
+        }
         Set-AdminOwner $privatePython
         $Python = Join-Path $privatePython 'python.exe'
     } elseif (-not $Python -and $fullKit) {
@@ -548,27 +556,28 @@ if ($isRepoId) {
     $modelDir = Join-Path $InstallDir ('models\' + ($Checkpoint -replace '/', '--'))
     # A kit built with the model (tools/make_kit.sh --with-model) carries it in models\.
     $bundled = Join-Path $Kit ('models\' + ($Checkpoint -replace '/', '--'))
-    if (-not (Test-Checkpoint -Folder $bundled -Speaker $Speaker)) {
-        $sizes = { param($d) if (Test-Path -LiteralPath $d) { @(Get-ChildItem -LiteralPath $d -Recurse -File | ForEach-Object { "$($_.FullName.Substring($d.Length)) $($_.Length)" } | Sort-Object) -join '|' } }
-        if ((-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker)) -and ((& $sizes $modelDir) -eq (& $sizes $bundled))) {
-            Write-Step "The voice model is already installed"
-        } else {
-            # A whole model by the kit's name with other weights in it is the player's
-            if (-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker) -and -not (Test-KitContent $InstallDir "models\$(Split-Path $modelDir -Leaf)")) {
-                Move-Aside $modelDir $InstallDir "it is not the kit's own, which goes there now"
-            }
+    $inKit = -not (Test-Checkpoint -Folder $bundled -Speaker $Speaker)
+    $sizes = { param($d) if (Test-Path -LiteralPath $d) { @(Get-ChildItem -LiteralPath $d -Recurse -File | ForEach-Object { "$($_.FullName.Substring($d.Length)) $($_.Length)" } | Sort-Object) -join '|' } }
+    # (a copy that was stopped has its whole size already)
+    if (-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker) -and -not (Test-HalfCopy (Join-Path $modelDir 'model.safetensors')) -and (-not $inKit -or (& $sizes $modelDir) -eq (& $sizes $bundled))) {
+        Write-Step "The voice model is already installed"
+    } else {
+        # A model by the kit's name with other weights in it is the player's, also one that could not speak here
+        $modelRel = "models\$(Split-Path $modelDir -Leaf)"
+        if ((Test-Path -LiteralPath $modelDir) -and $KitContent.ContainsKey($modelRel) -and -not (Test-KitWeights $InstallDir $modelRel)) {
+            Move-Aside $modelDir $InstallDir "it is not the kit's own, which goes there now"
+        }
+        if ($inKit) {
             Write-Step "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)"
             New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
             Get-ChildItem -LiteralPath $bundled -Force | Copy-Item -Destination $modelDir -Recurse -Force
             $why = Test-Checkpoint -Folder $modelDir -Speaker $Speaker
             if ($why) { throw "copying the model to $modelDir failed: $why" }
+        } else {
+            Write-Step "Downloading $Checkpoint (about 4.5 GB the first time)"
+            Invoke-InstallerPython $venvPython @('-c', 'import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2])', $Checkpoint, $modelDir)
+            Assert-Exit "downloading $Checkpoint"
         }
-    } elseif (-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker)) {
-        Write-Step "The voice model is already installed"
-    } else {
-        Write-Step "Downloading $Checkpoint (about 4.5 GB the first time)"
-        Invoke-InstallerPython $venvPython @('-c', 'import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2])', $Checkpoint, $modelDir)
-        Assert-Exit "downloading $Checkpoint"
     }
     $Checkpoint = $modelDir
 }
@@ -746,6 +755,10 @@ if ($problems.Count) {
     throw ("The voice is installed but WoW could not use it: $($first.Name): $($first.Detail). " +
            "Do this: $($first.Fix). If it stops here again, double-click 'Kafka Doctor' on the desktop: it says what to do next.")
 }
+# What the app and get-kafka.ps1 take for the installed version (Alpha 0.x.y): this kit's, or none. Only now that WoW can use the
+# voice: an install that stopped before this is no installed kit, and the next try goes on with it
+if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (Join-Path $InstallDir 'kit-version.txt') -Force }
+else { Remove-Item -LiteralPath (Join-Path $InstallDir 'kit-version.txt') -Force -ErrorAction SilentlyContinue }
 
 $trayState = 'does not start with Windows (it is in the Start menu)'
 if (-not $appExe) {
@@ -798,8 +811,9 @@ Write-Host "  Koaxia TTS: $trayState"
 $serverSays = Get-ServerSays $Port
 switch ("$tested") {
     '0' { Write-Host "  Test: KAFKA spoke the test line through the real Windows voice. Everything works." -ForegroundColor Green }
-    '2' { Write-Host "  Test: her Piper voice spoke; her real voice was not ready within 10 minutes (the TTS server: $serverSays). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Yellow }
-    '3' { Write-Host "  Test: the backup voice spoke, not Kafka: $(if ($serverSays) { "the TTS server had no voice ready in time ($serverSays)" } else { 'the TTS server is not running' }). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
+    '2' { Write-Host "  Test: her Piper voice spoke; her real voice was not ready in time (the TTS server: $serverSays). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Yellow }
+    '3' { Write-Host "  Test: the backup voice spoke (a Windows voice, or the Voicepack's own Kafka), not this Kafka: $(if ($serverSays) { "the TTS server had no voice ready in time ($serverSays)" } else { 'the TTS server is not running' }). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
+    '5' { Write-Host "  Test: a voice spoke the test line, but the logs do not say which. 'Kafka Doctor' on the desktop finds out." -ForegroundColor Yellow }
     '' { Write-Host "  Test: the voice test did not run as $User. Double-click 'Test Kafka Voice' on the desktop to hear her." -ForegroundColor Yellow }
     default { Write-Host "  Test: Kafka did not speak the test line. 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
 }

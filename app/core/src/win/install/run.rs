@@ -18,6 +18,7 @@ use crate::install::names::*;
 use crate::install::options::{
     CHECK_SAYS, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_OK, InstallOptions, UninstallOptions,
 };
+use crate::install::ours;
 use crate::install::rules::{self, Lexicon, ServerSpec, VoiceSpec};
 use crate::win::instance::AppInstance;
 
@@ -93,6 +94,8 @@ struct Course {
     app_closed: Option<AppInstance>,
     /// The earlier install is being taken apart.
     began: bool,
+    /// The app does not start with Windows.
+    no_task: bool,
     /// It is installed, but something in the window needs reading.
     look: bool,
 }
@@ -202,7 +205,7 @@ fn put_back(o: &InstallOptions, course: &mut Course) {
         })
     {
         let shortcut = steps::new_app_shortcut(dir, &exe);
-        let task = if o.no_task {
+        let task = if course.no_task {
             Ok(())
         } else {
             steps::register_tray_task(&course.user, &exe)
@@ -227,7 +230,7 @@ fn close_again(course: &mut Course) -> R<()> {
 /// What the checks before any change have settled.
 struct Plan {
     kit: PathBuf,
-    version_text: Option<String>,
+    version_text: String,
     kit_version: String,
     full_kit: bool,
     install_dir: String,
@@ -250,17 +253,17 @@ fn full(path: &str) -> R<String> {
     sys::full_path(path).map_err(|e| format!("{path} is not a usable path: {e}"))
 }
 
-/// The exe players get installs only the kit it came in (`<kit>\app\Koaxia TTS.exe`): a program of the player's could
-/// else start it with a folder of its own, and what Windows asks about would be Koaxia TTS while that folder's Python
-/// runs as administrator.
+/// The exe players get installs only the kit it came with: it is that kit's app (`folder::is_kits_app`), as the kit brings it. That
+/// one has no signature, an installed one has. What Windows asks the player about is then what is installed.
 fn own_kit(kit: &str) -> R<()> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let me = sys::real_path(&me.display().to_string());
-    if folder::is_within(&me, kit) || cfg!(feature = "test-hooks") {
+    if cfg!(feature = "test-hooks") || (folder::is_kits_app(&me, kit) && !sign::this_exe_is_signed()) {
         return Ok(());
     }
     Err(format!(
-        r"this Koaxia TTS.exe is not that kit's: run {kit}\app\{APP_EXE} instead, or the one-line installer"
+        "this Koaxia TTS.exe did not come with that kit: use the one-line installer, or {} as the kit's zip has it",
+        Path::new(kit).join("app").join(APP_EXE).display()
     ))
 }
 
@@ -275,25 +278,27 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
     // below that refuses a link on the way means one in the kit
     let kit_s = sys::real_path(&full(&o.kit)?);
     let kit = PathBuf::from(&kit_s);
-    if !kit.join("kit-version.txt").is_file() && !kit.join("server").is_dir() {
-        return Err(format!("{kit_s} is not an unpacked kit (no server folder)").into());
-    }
+    let version_text = rules::kit_version_text(&kit).map_err(|lacks| {
+        format!(
+            "{kit_s} is not a whole kit (it has no {}): extract the kit's zip again, with room on the disk for all of it, or use the one-line installer",
+            lacks.replace('/', "\\")
+        )
+    })?;
     own_kit(&kit_s)?;
     let named = steps::registered_dir();
     let registered = folder::registered_here(named.as_deref(), sys::drive_there);
     let requested = o.install_dir.as_deref().map(full).transpose()?;
-    let pf = sys::program_files();
-    let install_dir = folder::resolve_install_dir(requested.as_deref(), registered, &pf);
+    let really = registered.map(|r| steps::registered_really(r.to_string()));
+    let install_dir = folder::resolve_install_dir(requested.as_deref(), really.as_deref(), &sys::program_files());
     // Never the folder this kit runs from
-    let earlier = folder::without_kit(folder::earlier_folders(&install_dir, registered, &pf), &kit_s);
+    let earlier = folder::without_kit(steps::earlier_kit_folders(&install_dir, registered), &kit_s);
     let user = o.user.clone().unwrap_or_else(steps::playing_user);
     let player_name = match &o.player_name {
         Some(n) => n.clone(),
         None => crate::win::settings::player_name().unwrap_or_default(),
     };
-    let version_text = std::fs::read_to_string(kit.join("kit-version.txt")).ok();
     let plan = Plan {
-        kit_version: rules::kit_version_label(version_text.as_deref()),
+        kit_version: rules::kit_version_label(&version_text),
         version_text,
         full_kit: kit.join("kit-manifest.txt").is_file(),
         install_dir,
@@ -342,12 +347,25 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
     }
     check_bridge(kit)?;
     check_install_dir(install_dir, &kit_s, &plan.earlier)?;
+    if let Some(why) = own_model_in_the_way(Path::new(install_dir), o) {
+        return Err(why.into());
+    }
     if o.skip_python
         && let Some(why) = kept_python_problem(&plan)
     {
         return Err(Stopped {
             code: EXIT_FULL_KIT,
             why: format!("{why}, and a fast update brings no Python. This PC needs the full kit."),
+        });
+    }
+    let in_there = |folder: &String| Path::new(folder).join(CLIP).is_file();
+    let clip = in_there(&kit_s) || in_there(install_dir) || plan.earlier.iter().any(in_there);
+    if o.skip_python && o.ref_audio.is_none() && o.checkpoint.is_none() && !clip {
+        return Err(Stopped {
+            code: EXIT_FULL_KIT,
+            why: format!(
+                r"the clip that Kafka's voice is cloned from is gone ({install_dir}\{CLIP}), and a fast update brings none. This PC needs the full kit."
+            ),
         });
     }
     e(python::temp_dir().map(drop))?;
@@ -371,7 +389,7 @@ pub fn check_bridge(kit: &Path) -> R<()> {
     let sum = PathBuf::from(format!("{}.sha256", dll.display()));
     if let Ok(text) = std::fs::read_to_string(&sum) {
         let want = rules::sha256_from_text(&text).ok_or("kafka_sapi.dll.sha256 in the kit does not hold a SHA-256")?;
-        if file_sha256(&dll).map_err(|e| e.to_string())? != want {
+        if rules::file_sha256(&dll).map_err(|e| e.to_string())? != want {
             return Err(bad("has been changed or damaged"));
         }
     }
@@ -380,6 +398,8 @@ pub fn check_bridge(kit: &Path) -> R<()> {
 
 /// The bridge DLL in a kit.
 const KIT_BRIDGE: &str = r"bridge\dist\kafka_sapi.dll";
+/// The clip Kafka's voice is cloned from, in a kit and in an install folder.
+const CLIP: &str = r"refs\kafka_ref_clean.wav";
 
 /// Why this PC's Python environment cannot be kept (`None`: it can), for an install that brings none: the one in the
 /// install folder, or in the earlier folder that moves there. The same questions the install asks later, when the
@@ -388,13 +408,11 @@ fn kept_python_problem(plan: &Plan) -> Option<String> {
     let has_venv = |d: &&str| Path::new(d).join(r"venv\Scripts\python.exe").is_file();
     let here = Some(plan.install_dir.as_str()).filter(has_venv);
     let moving = plan.earlier.iter().map(String::as_str).find(has_venv);
-    let (dir, safe) = match (here, moving) {
-        (Some(dir), _) => (dir, steps::code_is_kept(dir)), // held while it is worked in
-        (None, Some(dir)) => (dir, steps::trusted_folder(dir)),
-        (None, None) => return Some("there is no Python environment on this PC to keep".into()),
+    let Some(dir) = here.or(moving) else {
+        return Some("there is no Python environment on this PC to keep".into());
     };
     let venv = Path::new(dir).join("venv");
-    let why = if !safe || !python::trusted_venv(&venv, here.map(Path::new)) {
+    let why = if !steps::code_is_kept(dir) || !python::trusted_venv(&venv, here.map(Path::new)) {
         "other programs could change it"
     } else if !python::kept_venv(&venv, &plan.pins()) {
         "it is not whole, or not this kit's"
@@ -425,6 +443,9 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         .collect();
     course.user.clone_from(user);
     course.kit.clone_from(kit);
+    // The app starts with Windows as it did before, unless this install is told
+    let no_task = o.no_task || (!o.start_with_windows && steps::start_with_windows() == Some(false));
+    course.no_task = no_task;
     while procs::wow_running() {
         if o.unattended {
             // Nobody would see the question
@@ -479,18 +500,17 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let clone = kind == "base";
     let mut ref_audio = match &o.ref_audio {
         Some(r) => PathBuf::from(full(r)?),
-        None => kit.join(r"refs\kafka_ref_clean.wav"),
+        None => kit.join(CLIP),
     };
     let mut ref_text: Option<PathBuf> = None;
     if clone {
         if !ref_audio.is_file() {
             // A fast update has no refs\: the clip an earlier install copied is used, where it is after the move
-            let rel = r"refs\kafka_ref_clean.wav";
             let kept = std::iter::once(dir.clone())
                 .chain(earlier.iter().map(PathBuf::from))
-                .any(|d| d.join(rel).is_file());
+                .any(|d| d.join(CLIP).is_file());
             if o.ref_audio.is_none() && kept {
-                ref_audio = dir.join(rel);
+                ref_audio = dir.join(CLIP);
             } else {
                 return Err(format!("no reference clip at {} (pass --ref-audio)", ref_audio.display()).into());
             }
@@ -537,20 +557,25 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     }
     e(steps::stop_all())?;
     course.began = true;
+    // The app's logon task goes until step 6: whether it was there is kept meanwhile
+    e(steps::save_start_with_windows(!no_task))?;
     let task_dirs = e(steps::take_over(install_dir, earlier))?;
+    // (an earlier folder that became this one whole may have brought one; asked while the environment that tells is there)
+    let their_python = ours::their_python(&dir);
     // Locked, and held where it is until the install ends, before anything in it is deleted
     let (protected, _pin) = e(steps::protect_install_folder(install_dir))?;
-    e(steps::mark_unfinished(&dir, version_text.as_deref()))?;
+    e(steps::mark_unfinished(&dir, Some(version_text)))?;
     // The app first, in the Start menu and in the tray at logon: whatever stops the rest (an error, this window closed,
     // the power gone), there is one to open. The old entries go only then
     let app_exe = e(steps::install_app_exe(kit, &dir))?;
     let mut entry = None;
     if let Some(exe) = &app_exe {
         entry = steps::new_app_shortcut(&dir, exe).ok();
-        if !o.no_task {
+        if !no_task {
             let _ = steps::register_tray_task(user, exe);
         }
     }
+    let python_comes = !o.skip_python && o.python.is_none() && kit.join(r"python\python.exe").is_file();
     e(steps::clean(
         install_dir,
         user,
@@ -558,6 +583,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         &task_dirs,
         &pins,
         entry.as_deref(),
+        python_comes,
     ))?;
     // A checkpoint or reference clip given inside a folder that just moved is followed to where it is now
     let follow = |p: &str| -> String {
@@ -600,9 +626,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let lexicon = dir.join(r"server\lexicon.txt");
     let lexicon_default = dir.join(r"server\lexicon.default.txt");
     let kit_lexicon = kit.join(r"server\lexicon.txt");
-    let same = lexicon.is_file()
-        && lexicon_default.is_file()
-        && file_sha256(&lexicon).ok() == file_sha256(&lexicon_default).ok();
+    // (this kit's own is no edit either: an install may have stopped between the two files)
+    let same = [&lexicon_default, &kit_lexicon]
+        .iter()
+        .any(|its| folder::same_file(&lexicon, its));
     match rules::lexicon_action(lexicon.is_file(), same) {
         Lexicon::Update => {
             e(sys::copy_file(&kit_lexicon, &lexicon))?;
@@ -630,50 +657,51 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         for entry in e(std::fs::read_dir(&kit_piper))?.flatten() {
             let n = entry.file_name().to_string_lossy().to_string();
             if n.starts_with(PIPER_VOICE) {
-                e(sys::copy_file(&entry.path(), &dir.join("piper").join(&n)))?;
+                e(steps::copy_voice_file(&entry.path(), &dir, &format!(r"piper\{n}")))?;
             }
         }
     } else if piper_voice.as_ref().is_some_and(|p| p.is_file()) {
         console::line("keeping the existing Piper voice");
     } else {
-        console::warn(
-            "the kit has no Piper voice (piper\\): while Kafka's model loads, lines go to the Windows backup voice",
-        );
+        console::warn("the kit has no Piper voice (piper\\): while Kafka's model loads, lines go to the backup voice");
         piper_voice = None;
     }
     if clone {
-        let refs = dir.join("refs");
-        e(std::fs::create_dir_all(&refs))?;
-        let target = refs.join(ref_audio.file_name().unwrap_or_default());
-        if !folder::same_dir(&ref_audio.display().to_string(), &target.display().to_string()) {
-            e(sys::copy_file(&ref_audio, &target))?;
-        }
-        ref_audio = target;
-        if let Some(t) = ref_text.take() {
-            let tt = refs.join(t.file_name().unwrap_or_default());
-            if !folder::same_dir(&t.display().to_string(), &tt.display().to_string()) {
-                e(sys::copy_file(&t, &tt))?;
-            }
-            ref_text = Some(tt);
-        }
+        let place = |from: &Path| -> R<PathBuf> {
+            let rel = format!(r"refs\{}", from.file_name().unwrap_or_default().to_string_lossy());
+            e(steps::copy_voice_file(from, &dir, &rel))?;
+            Ok(ours::under(&dir, &rel))
+        };
+        ref_audio = place(&ref_audio)?;
+        ref_text = ref_text.as_deref().map(place).transpose()?;
         for name in ["kafka_ref_short.wav", "kafka_ref_short.txt"] {
-            let src = kit.join("refs").join(name);
-            if src.is_file() {
-                e(sys::copy_file(&src, &refs.join(name)))?;
+            let short = kit.join("refs").join(name);
+            if short.is_file() {
+                place(&short)?;
             }
         }
     }
+    // Signing writes in the file itself: the app and the scripts are signed in a folder of the installer's own, and put in
+    // their places whole
+    let signing = e(python::setup_dir())?;
+    let app = app_exe.as_deref().map(|_| APP_EXE);
+    let beside: Vec<&str> = (SIGNED_SCRIPTS.into_iter().chain(app))
+        .filter(|name| dir.join(name).is_file())
+        .collect();
     let mut to_sign: Vec<PathBuf> = vec![dll_new.clone()];
-    to_sign.extend(SIGNED_SCRIPTS.iter().map(|s| dir.join(s)).filter(|p| p.is_file()));
-    if let Some(exe) = &app_exe {
-        to_sign.push(exe.clone());
+    for name in &beside {
+        e(sys::copy_file(&dir.join(name), &signing.join(name)))?;
+        to_sign.push(signing.join(name));
     }
-    close_again(course)?; // (a program that runs cannot be signed)
     let sign_refs: Vec<&Path> = to_sign.iter().map(PathBuf::as_path).collect();
     let thumbprint = e(sign::sign_and_trust(&sign_refs))?;
-    for file in &to_sign {
-        let _ = sys::flush_file(file);
+    close_again(course)?; // (a program that runs cannot be replaced)
+    for name in &beside {
+        e(sys::copy_file(&signing.join(name), &dir.join(name)))?;
+        let _ = sys::flush_file(&dir.join(name));
     }
+    let _ = sys::flush_file(&dll_new);
+    let _ = sys::remove_tree(&signing);
     sys::replace_file(&dll_new, &dll_target).map_err(|err| {
         format!("cannot replace {} (is WoW, or another program speaking with the voice, still running? close it and run the install again): {err}", dll_target.display())
     })?;
@@ -688,7 +716,6 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let venv = dir.join("venv");
     let venv_python = venv.join(r"Scripts\python.exe");
     let venv_pythonw = venv.join(r"Scripts\pythonw.exe");
-    let kit_python = kit.join(r"python\python.exe");
     let kit_wheels = kit.join("wheels");
     let offline = has_torch_wheel(&kit_wheels) && !o.standard;
     let marker = venv.join(".kafka-ok");
@@ -700,11 +727,19 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         e(sys::remove_tree(&venv))?;
     }
     if o.skip_python && !venv_python.is_file() {
+        let stayed = earlier
+            .iter()
+            .find(|from| Path::new(from).join(r"venv\Scripts\python.exe").is_file());
         return Err(Stopped {
             code: EXIT_FAILED,
-            why: format!(
-                "the Python environment in {install_dir} is gone, and a fast update brings none. Get the full kit, in PowerShell: $env:KAFKA_FULL_KIT = '1'; {ONE_LINER}"
-            ),
+            why: match stayed {
+                Some(from) => format!(
+                    "the Python environment could not move out of {from}: something in it is in use. Restart the PC, then update again"
+                ),
+                None => format!(
+                    "the Python environment in {install_dir} is gone, and a fast update brings none. Get the full kit, in PowerShell: $env:KAFKA_FULL_KIT = '1'; {ONE_LINER}"
+                ),
+            },
         });
     }
     if !o.skip_python {
@@ -718,19 +753,31 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             },
         );
         restart_needed = python::install_vc_runtime(kit);
+        // The kit's Python is whole before it has its name, and the one that is there stays until then. (The next install may
+        // have an earlier folder's environment go on with what is here by that name)
+        let (private, coming) = (dir.join("python"), dir.join(format!("python{}", ours::COPYING)));
+        if python_comes {
+            console::line(&format!("copying the kit's Python to {}", private.display()));
+            e(sys::remove_tree(&coming))?;
+            e(sys::copy_tree_files(&kit.join("python"), &coming))?;
+        }
         close_again(course)?; // a server runs from the Python that goes now
         // Not whole while its Python is replaced and pip works on it: a stop in between must not pass for a finished one at
         // the next update
         let finished = marker.is_file();
         let _ = std::fs::remove_file(&marker);
         let mut py: Option<PathBuf> = o.python.clone().map(PathBuf::from);
-        if py.is_none() && kit_python.is_file() {
-            let private = dir.join("python");
-            console::line(&format!("copying the kit's Python to {}", private.display()));
-            if private.exists() {
+        if python_comes {
+            if private.exists() && their_python {
+                let why = "it may be another program's, and this kit brings a Python by that name";
+                e(steps::set_aside(&private, &dir, why))?;
+            } else if private.exists() {
                 e(sys::remove_tree(&private))?;
             }
-            e(sys::copy_tree_files(&kit.join("python"), &private))?;
+            if sys::patiently(|| std::fs::rename(&coming, &private)).is_err() {
+                e(sys::copy_tree_files(&coming, &private))?; // (an antivirus still looks at something in it)
+                let _ = sys::remove_tree(&coming);
+            }
             py = Some(private.join("python.exe"));
         } else if py.is_none() && *full_kit {
             return Err(
@@ -831,10 +878,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             a.extend(["piper-tts==1.9.0", "pystray==0.19.5"]);
             pip(&a, "installing piper-tts and pystray")?;
         }
-        e(std::fs::write(
-            &marker,
-            format!("installed {}, kit {kit_version}\r\n", crate::paths::log_stamp()),
-        ))?;
+        // It says that all of it is there: on the disk too, after a power cut
+        let _ = sys::flush_disk(&dir);
+        let text = format!("installed {}, kit {kit_version}\r\n", crate::paths::log_stamp());
+        e(sys::write_file(&marker, text.as_bytes()))?;
     }
     if !skip_torch_probe() {
         let probe = python::ran(&venv_python, &["-I", "-c", rules::TORCH_PROBE]);
@@ -849,7 +896,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
                 return Err("this graphics card is too old for the voice's PyTorch: it needs an NVIDIA RTX 20-series / GTX 16-series or newer".to_string().into());
             }
             return Err(
-                "PyTorch does not load (the red lines above say why). Run the install again; if it stops here again, send a photo of this window."
+                "PyTorch does not load (the red lines above say why). Run the install again; if it stops here again, attach a photo of this window to a new issue: https://github.com/T-J-X/True-Kafka-TTS/issues"
                     .to_string()
                     .into(),
             );
@@ -864,26 +911,37 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         }
     }
     if is_repo {
-        let model_dir = dir.join("models").join(checkpoint.replace('/', "--"));
-        let bundled = kit.join("models").join(checkpoint.replace('/', "--"));
-        if checkpoint_problem(&bundled, &o.speaker).is_none() {
-            if checkpoint_problem(&model_dir, &o.speaker).is_none()
-                && sys::tree_sizes(&model_dir) == sys::tree_sizes(&bundled)
-            {
-                console::line("The voice model is already installed");
-            } else {
-                console::line(
-                    "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)",
-                );
-                e(sys::copy_tree_files(&bundled, &model_dir))?;
-                if let Some(why) = checkpoint_problem(&model_dir, &o.speaker) {
-                    return Err(format!("copying the model to {} failed: {why}", model_dir.display()).into());
-                }
-                // Its size is all a later install compares: after a power cut it would be right with nothing in the file
-                let _ = sys::flush_disk(&model_dir);
-            }
-        } else if checkpoint_problem(&model_dir, &o.speaker).is_none() {
+        if let Some(why) = own_model_in_the_way(&dir, o) {
+            return Err(why.into()); // (it came with an earlier folder)
+        }
+        let rel = model_place(&checkpoint);
+        let (model_dir, bundled) = (ours::under(&dir, &rel), ours::under(kit, &rel));
+        let half = rel.eq_ignore_ascii_case(ours::KIT_MODEL) && ours::half_model(&dir);
+        let whole = !half && checkpoint_problem(&model_dir, &o.speaker).is_none();
+        let comes = checkpoint_problem(&bundled, &o.speaker).is_none(); // (a full kit has it)
+        let installed = whole && (!comes || sys::tree_sizes(&model_dir) == sys::tree_sizes(&bundled));
+        if !installed {
+            steps::say_model_is_read(&dir);
+        }
+        // Weights that no kit brought are the player's, also when something else that a voice needs is missing
+        let own = !installed && ours::own_model(&dir, &rel);
+        let kept = own && steps::stays_behind_a_link(&model_dir);
+        if own && !kept {
+            let why = "it is not the kit's own, which goes there now";
+            e(steps::set_aside(&model_dir, &dir, why))?;
+        }
+        if installed || kept {
             console::line("The voice model is already installed");
+        } else if comes {
+            console::line(
+                "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)",
+            );
+            e(sys::copy_tree_files(&bundled, &model_dir))?;
+            if let Some(why) = checkpoint_problem(&model_dir, &o.speaker) {
+                return Err(format!("copying the model to {} failed: {why}", model_dir.display()).into());
+            }
+            // Its size is all a later install compares: after a power cut it would be right with nothing in the file
+            let _ = sys::flush_disk(&model_dir);
         } else {
             console::line(&format!("Downloading {checkpoint} (about 4.5 GB the first time)"));
             let md = model_dir.display().to_string();
@@ -946,7 +1004,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         &args,
         &server_dir.display().to_string(),
     ))?;
-    if !o.no_task {
+    if !no_task {
         match com::run_task(SERVER_TASK) {
             Ok(()) => console::line(&format!("task '{SERVER_TASK}' registered and started")),
             Err(why) => console::warn(&format!("task '{SERVER_TASK}' is registered but did not start: {why}")),
@@ -975,7 +1033,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     // The voicepack's own Kafka, before this voice takes its place
     if let Some(other) = e(steps::save_other_voice(&token_key))? {
         console::line(&format!(
-            "kept the previous '{}' ({other}) as the fallback voice",
+            "kept the previous '{}' ({other}) as the backup voice",
             o.voice_name
         ));
     }
@@ -1014,11 +1072,11 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     match rules::fallback_token(steps::voice_can_speak(&backup), &backup_full, &voices, CLSID) {
         Some(f) => {
             ws(&token, "FallbackToken", &f)?;
-            console::line(&format!("fallback voice: {f}"));
+            console::line(&format!("backup voice (it speaks while the TTS server is off): {f}"));
         }
         None => {
             let _ = sys::delete_value(sys::HKLM, &token, "FallbackToken");
-            console::warn("no fallback voice found: lines are silent while the server is down");
+            console::warn("no backup voice found: lines are silent while the TTS server is off");
         }
     }
     for (k, v) in [
@@ -1084,6 +1142,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
                     },
                 );
             }
+            steps::update_desktop_shortcuts(user, &dir);
             Some(d)
         }
         Err(err) => {
@@ -1140,31 +1199,29 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     }
     if let Some(first) = checks.iter().find(|c| c.level == crate::checks::Level::Problem) {
         return Err(format!(
-            "The voice is installed but WoW could not use it: {}: {}. Do this: {}. If it stops here again, double-click 'Kafka Doctor' on the desktop and send KafkaDoctor.txt.",
+            "The voice is installed but WoW could not use it: {}: {}. Do this: {}. If it stops here again, double-click 'Kafka Doctor' on the desktop: it says what to do next.",
             first.label, first.detail, first.fix
         )
         .into());
     }
-    if !o.no_task
-        && let Some(exe) = &app_exe
-    {
+    if !no_task && let Some(exe) = &app_exe {
         e(steps::register_tray_task(user, exe))?;
     }
+    let _ = sys::delete_value(sys::HKLM, SETTINGS_KEY, steps::START_VALUE); // (the task, or that there is none, says it now)
     // WoW can use the voice, and nothing below stops the install: from now on this kit is what is installed (the app reads
     // it when it starts below), after a power cut too
     let _ = sys::flush_disk(&dir);
-    let version = dir.join("kit-version.txt");
-    match version_text {
-        Some(_) => e(sys::copy_file(&kit.join("kit-version.txt"), &version))?,
-        None => e(std::fs::remove_file(&version))?,
-    }
+    e(sys::copy_file(
+        &kit.join("kit-version.txt"),
+        &dir.join("kit-version.txt"),
+    ))?;
     // Nothing below needs the kit again, and this window may be closed during the voice test
     fetch::forget();
     course.app_closed = None;
-    let mut tray_state = "not set up (--no-task)".to_string();
+    let mut tray_state = "it does not start with Windows".to_string();
     if app_exe.is_none() {
         tray_state = "not in this kit".into();
-    } else if !o.no_task {
+    } else if !no_task {
         let _ = com::run_task(TRAY_TASK);
         let until = Instant::now() + Duration::from_secs(30);
         while procs::app_processes().is_empty() && Instant::now() < until {
@@ -1225,6 +1282,14 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     if let Some(engines) = steps::engines_note(&dir) {
         console::line(&format!("Your voice engines: {engines}"));
     }
+    if let Some(left) = steps::earlier_note() {
+        note(false, &format!("Earlier folder: {left}"));
+        course.look = true;
+    }
+    if let Some((aside, now)) = steps::aside_note(&dir) {
+        note(false, &format!("Set aside: {aside}"));
+        course.look |= now; // (one from an earlier install has been read)
+    }
     if let Some(lost) = steps::lost_voice_note(&token_key) {
         note(false, &format!("Backup voice: {lost}"));
     }
@@ -1276,8 +1341,7 @@ fn check_install_dir(install_dir: &str, kit: &str, earlier: &[String]) -> R<()> 
     if let Some(problem) = steps::install_folder_problem(install_dir) {
         return Err(format!("The install folder {install_dir} {problem}"));
     }
-    let facts = steps::folder_facts(install_dir);
-    if let Some(parent) = facts.open_parent {
+    if let Some(parent) = sys::open_parent(install_dir) {
         let better = if steps::in_program_files(install_dir) {
             "someone changed its owner or its permissions"
         } else {
@@ -1306,10 +1370,8 @@ fn check_install_dir(install_dir: &str, kit: &str, earlier: &[String]) -> R<()> 
     let free_gb = crate::win::hardware::disk_free(Path::new(&root))
         .map(|b| b / (1 << 30))
         .map_err(|why| format!("{root} cannot be read ({why}): is the disk there?"))?;
-    // The voice models are there already, or an earlier kit's folder brings them along
-    let brings = |d: &&str| {
-        folder::path_root(d).eq_ignore_ascii_case(&folder::path_root(install_dir)) && steps::trusted_folder(d)
-    };
+    // The voice models are there already, or an earlier kit's folder on the same disk brings them along
+    let brings = |d: &&str| steps::moves_by_name(d, install_dir);
     let has_models = std::iter::once(install_dir)
         .chain(earlier.iter().map(String::as_str).filter(brings))
         .any(|d| Path::new(d).join("models").exists());
@@ -1367,6 +1429,29 @@ fn check_gpu() -> R<()> {
     Ok(())
 }
 
+/// Where a voice model of Hugging Face's is, by its path in an install folder.
+fn model_place(repo: &str) -> String {
+    format!(r"models\{}", repo.replace('/', "--"))
+}
+
+/// Why the voice model in an install folder stops the install: it is the player's own and lacks something this voice needs, and
+/// it is behind a link, so it cannot be set aside for the kit's.
+fn own_model_in_the_way(dir: &Path, o: &InstallOptions) -> Option<String> {
+    let repo = o.checkpoint.as_deref().unwrap_or(BASE_MODEL);
+    let rel = model_place(repo);
+    let model = ours::under(dir, &rel);
+    let stops = rules::is_repo_id(repo)
+        && checkpoint_problem(&model, &o.speaker).is_some()
+        && !sys::no_link_on_way(&model)
+        && ours::own_model(dir, &rel);
+    stops.then(|| {
+        format!(
+            "the voice model in {} is no whole one for this voice. Move it away, then run the install again",
+            model.display()
+        )
+    })
+}
+
 fn checkpoint_problem(folder: &Path, speaker: &str) -> Option<String> {
     let config = std::fs::read_to_string(folder.join("config.json")).ok();
     let weights = std::fs::read_dir(folder).is_ok_and(|d| {
@@ -1406,22 +1491,6 @@ fn remove_pycache(dir: &Path) {
     }
 }
 
-pub fn file_sha256(path: &Path) -> io::Result<String> {
-    use sha2::{Digest, Sha256};
-    use std::io::Read;
-    let mut f = std::fs::File::open(path)?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-    }
-    Ok(rules::hex_upper(&h.finalize()))
-}
-
 /// Whether a DLL is loaded by a program (it cannot be opened for writing with no sharing).
 fn dll_in_use(path: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
@@ -1435,16 +1504,7 @@ fn dll_in_use(path: &Path) -> bool {
 
 /// `start-server.cmd` in the console's OEM code page (cmd reads it so).
 fn write_oem(path: &Path, lines: &[String]) -> io::Result<()> {
-    use windows::Win32::Globalization::{CP_OEMCP, WideCharToMultiByte};
-    let text: Vec<u16> = (lines.join("\r\n") + "\r\n").encode_utf16().collect();
-    // SAFETY: the output buffer is sized by the first call.
-    let bytes = unsafe {
-        let n = WideCharToMultiByte(CP_OEMCP, 0, &text, None, windows::core::PCSTR::null(), None);
-        let mut buf = vec![0u8; n.max(0) as usize];
-        WideCharToMultiByte(CP_OEMCP, 0, &text, Some(&mut buf), windows::core::PCSTR::null(), None);
-        buf
-    };
-    std::fs::write(path, bytes)
+    sys::write_file(path, &sys::in_code_page(&(lines.join("\r\n") + "\r\n"), sys::OEM))
 }
 
 fn webview2_installed() -> bool {
@@ -1621,12 +1681,11 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
         Some(0) => match rules::who_spoke(before.as_ref(), answer().as_ref()) {
             rules::Spoke::Kafka => VoiceTest::Real(how),
             rules::Spoke::Piper => VoiceTest::Not(
-                "her Piper backup voice spoke the line, not her real one: say another in Koaxia TTS in a minute."
-                    .into(),
+                "her Piper voice spoke the line, not her real one: say another in Koaxia TTS in a minute.".into(),
             ),
-            rules::Spoke::NotTheServer => VoiceTest::Failed(
-                "the TTS server never got the line: a backup voice of Windows' spoke it, or nobody did".into(),
-            ),
+            rules::Spoke::NotTheServer => {
+                VoiceTest::Failed("the TTS server never got the line: the backup voice spoke it, or nobody did".into())
+            }
             rules::Spoke::Unknown => VoiceTest::Not(
                 "the TTS server did not answer after the line, so who spoke it is not known: say one in Koaxia TTS."
                     .into(),
@@ -1710,8 +1769,10 @@ fn skip_torch_probe() -> bool {
 
 /// `--uninstall` (uninstall.ps1): the app, both tasks, the old tray and the server stopped; the shortcuts and
 /// Start menu folders gone; the voice removed (the voicepack's put back); the certificate and the settings key
-/// removed; the exe removed (even with `--keep-files`); and unless `--keep-files`, the install folder (and an
-/// earlier kit's, when it is the kit's).
+/// removed; the exe removed (even with `--keep-files`); and unless `--keep-files`, what the kit put in the install folder, and
+/// with nothing else in it the folder too. What is the player's (edits to the lexicon, voice engines, clips and voice models of
+/// their own) or another program's stays where it is, and is named. The same goes for earlier folders that an update had to
+/// leave.
 pub fn uninstall(o: &UninstallOptions) -> i32 {
     procs::may_end_any_program();
     console::open("Koaxia TTS by TJX - uninstalling");
@@ -1743,13 +1804,24 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     let rs = |n: &str| crate::win::settings::read_string(sys::HKLM, SETTINGS_KEY, n).filter(|v| !v.trim().is_empty());
     let token_key = rs("TokenKey").unwrap_or_else(|| "SpokenPlayers_kafka".into());
     let user = rs("User").unwrap_or_else(steps::playing_user);
-    // Where the kit is: the folder it registered, and its usual ones (an install that stopped early registered none)
-    let registered = steps::registered_dir();
-    let mut dirs: Vec<String> = registered.clone().into_iter().collect();
-    for name in [INSTALL_DIR_NAME, LEGACY_INSTALL_DIR_NAME] {
-        let usual = format!(r"{}\{name}", sys::program_files());
-        if steps::kit_folder(Path::new(&usual)) && !dirs.iter().any(|d| folder::same_dir(d, &usual)) {
-            dirs.push(usual);
+    // Where the kit is: the folder it registered (an install that stopped early registered none); and where an update may have
+    // left something of an earlier one
+    let usual = |name: &str| format!(r"{}\{name}", sys::program_files());
+    let there = |d: &String| steps::kit_folder(Path::new(d));
+    let main = steps::registered_dir().or_else(|| Some(usual(INSTALL_DIR_NAME)).filter(there));
+    let mut dirs: Vec<String> = main.clone().into_iter().collect();
+    let earlier = [usual(INSTALL_DIR_NAME), usual(LEGACY_INSTALL_DIR_NAME)];
+    let moved_from = steps::moved_from(); // where an update left something
+    for away in main.iter().chain(&moved_from) {
+        if !sys::drive_there(&folder::path_root(away)) {
+            console::warn(&format!(
+                "there is a Koaxia TTS in {away} too, on a drive that is not there now: delete it by hand once the drive is back"
+            ));
+        }
+    }
+    for d in earlier.into_iter().chain(moved_from.clone()).filter(there) {
+        if !dirs.iter().any(|known| folder::same_dir(known, &d)) {
+            dirs.push(d);
         }
     }
     console::line("Stopping Koaxia TTS and the server");
@@ -1762,15 +1834,7 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     steps::remove_kit_tasks("");
     procs::stop_server();
     steps::clear_quit_flag_and_tries(&user);
-    steps::remove_kit_shortcuts(&user, None);
-    if let Ok(d) = steps::start_menu_dir() {
-        let _ = sys::remove_tree(&d);
-        if let Some(parent) = d.parent() {
-            for l in LEGACY_START_MENU_FOLDERS {
-                let _ = sys::remove_tree(&parent.join(l));
-            }
-        }
-    }
+    steps::remove_kit_shortcuts(&user, None, false);
     console::line("Removing the voice");
     let token = format!(r"{VOICE_TOKENS}\{token_key}");
     let backup = format!(r"{BACKUP_TOKENS}\{token_key}");
@@ -1796,40 +1860,76 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     console::line("removed the certificate the voice was signed with");
     let left: Vec<&String> = dirs
         .iter()
-        .filter(|d| !remove_install(d, !o.keep_files, registered.as_ref() == Some(d)))
+        .filter(|d| {
+            let whose = match main.as_ref() {
+                Some(install) if install == *d => Whose::ThisInstall,
+                install => Whose::Earlier {
+                    left_by_an_update: moved_from.iter().any(|m| folder::same_dir(m, d)),
+                    install: install.map_or("", String::as_str),
+                },
+            };
+            !remove_install(d, !o.keep_files, whose)
+        })
         .collect();
-    let _ = sys::delete_tree(sys::HKLM, SETTINGS_KEY);
-    if let Some(d) = left.first() {
-        // Where it is stays known: the next install takes it again
-        let _ = crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", d);
-    }
     fetch::remove_all();
     python::clear_temp();
+    let _ = sys::delete_tree(sys::HKLM, SETTINGS_KEY); // (last: closed before this, it can run again)
+    // (the one-line installer's note of what is installed)
+    if let Some(profile) = steps::profile_dir(&user) {
+        let _ = sys::remove_user_file(&profile.join(r"AppData\Local\KafkaKit\installed.txt"));
+    }
+    // Where something of the kit's is left stays known, but for no whole kit: the next install takes this install's folder
+    // again, and looks into an earlier one
+    for d in left {
+        if Path::new(d).join("kit-version.txt").is_file() {
+            let _ = steps::mark_unfinished(Path::new(d), None);
+        }
+        let _ = match main.as_ref() == Some(d) {
+            true => crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", d),
+            false => steps::set_moved_from(d, true),
+        };
+    }
     Ok(())
 }
 
-/// Takes a kit's folder away: the app in it, and with `all` the rest. The folder is held where it is first and only then
-/// looked at, so what goes is what was looked at, whoever may rename a folder above it, and no link in it is followed.
-/// False when something of the kit's stays in it (a file in use). One that is not the kit's, or that cannot be held, is
-/// done with too: no install could use it again.
-fn remove_install(d: &str, all: bool, registered: bool) -> bool {
+/// Which install folder an uninstall is at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whose<'a> {
+    ThisInstall,
+    /// One an earlier kit was in. `left_by_an_update`: HKLM `MovedFrom` has it. `install`: this install's folder, which may be
+    /// in there.
+    Earlier {
+        left_by_an_update: bool,
+        install: &'a str,
+    },
+}
+
+/// Takes a kit out of its folder: the app, and with `all` the rest: the folder whole when nothing in it is the player's or
+/// another program's, else only the kit's own things, and what stays is named. The folder is held where it is first and only
+/// then looked at, so what goes is what was looked at, whoever may rename a folder above it, and no link in it is followed.
+/// False when something of the kit's stays in it (a file in use). One that is not the kit's, or that cannot be held, is done
+/// with too: no install could use it again.
+fn remove_install(d: &str, all: bool, whose: Whose) -> bool {
     let dir = Path::new(d);
     if !dir.exists() {
         return true;
     }
     let held = sys::pin_dir(dir).map_err(|e| e.to_string()).and_then(|pin| {
         // A folder this has emptied in part before has no mark of the kit's left, but still its permissions
-        let ours = steps::kit_folder(dir) || (registered && steps::code_is_kept(d));
-        if ours && !folder::is_drive_root(d) {
+        let ours = steps::kit_folder(dir) || (whose == Whose::ThisInstall && steps::code_is_kept(d));
+        if ours {
             Ok(pin)
         } else {
-            Err("it does not look like the kit's".into())
+            Err("it does not look like the kit's any more".into())
         }
     });
     let pin = match held {
         Ok(pin) => pin,
         Err(why) => {
-            console::warn(&format!("{d} is left in place ({why}): delete it by hand"));
+            steps::say_left(
+                &format!("leaving {d}: {why}. Delete it by hand once you no longer need this in it:"),
+                &ours::contents(dir, &sys::is_link),
+            );
             return true;
         }
     };
@@ -1856,8 +1956,39 @@ fn remove_install(d: &str, all: bool, registered: bool) -> bool {
     if !all {
         return true;
     }
+    let (keep, but, may_be) = match whose {
+        Whose::ThisInstall => (None, "", "is, or may be, yours or another program's"),
+        // (a voice model in one that an update left may be the reason why: it stays, by the kit's name too)
+        Whose::Earlier {
+            left_by_an_update,
+            install,
+        } => {
+            let models = std::fs::read_dir(dir.join("models")).is_ok_and(|mut inside| inside.next().is_some());
+            (
+                (left_by_an_update && models).then_some("models"),
+                install,
+                "may be yours",
+            )
+        }
+    };
+    if keep.is_none() {
+        steps::say_model_is_read(dir);
+    }
+    let whole = keep.is_none() && ours::players_things(dir, &sys::is_link).is_empty() && !folder::is_drive_root(d);
+    if !whole {
+        console::line(&format!("Removing Koaxia TTS from {d}"));
+        let all = steps::remove_kit_parts(dir, keep, Some(pin));
+        let stays = steps::what_stays(dir, keep, but);
+        if !stays.is_empty() {
+            steps::say_left(
+                &format!("{d} stays, because this in it {may_be}. Delete what you no longer need by hand:"),
+                &stays,
+            );
+        }
+        return all;
+    }
     console::line(&format!("Removing {d}"));
-    match sys::remove_pinned(dir, pin) {
+    match sys::remove_pinned(dir, pin, &ours::LAST) {
         Ok(()) => true,
         Err(why) => {
             console::warn(&format!("{why}. Close what uses it, then delete {d} by hand"));
@@ -1865,9 +1996,6 @@ fn remove_install(d: &str, all: bool, registered: bool) -> bool {
         }
     }
 }
-
-/// How the name starts that this program's own exe gets when it has to go while it runs.
-pub const ASIDE: &str = "removed-";
 
 /// Takes this program's own exe out of its folder, so that the folder can go: a running exe cannot be deleted, but it can be
 /// renamed on its disk. It goes to the installer's own data folder, or from another disk beside the folder it was in, under
@@ -1878,7 +2006,7 @@ pub fn set_aside(exe: &Path) -> bool {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    let name = format!("{ASIDE}{}-{stamp}.exe", std::process::id());
+    let name = format!("{}{}-{stamp}.exe", ours::REMOVED, std::process::id());
     let ours = Some(python::kit_data())
         .filter(|d| sys::admin_data_folder(d))
         .map(|d| d.join(&name));
@@ -1897,4 +2025,43 @@ pub fn set_aside(exe: &Path) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::win::install::sys::tests::junction;
+
+    /// A voice model of the player's that lacks something and is behind a link is asked for before anything changes. One that can
+    /// be set aside stops nothing, nor does a whole one, nor what is left of the kit's.
+    #[test]
+    fn only_a_model_that_can_go_nowhere_stops_the_install() {
+        let root = sys::long_path(&std::env::temp_dir()).join(format!("kafka-own-model-{}", std::process::id()));
+        let _ = sys::remove_tree(&root);
+        let (plain, linked, far) = (root.join("plain"), root.join("linked"), root.join("far"));
+        let write = |models: &Path, file: &str, text: &str| {
+            let to = models.join("Qwen--Qwen3-TTS-12Hz-1.7B-Base").join(file);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::write(to, text).unwrap();
+        };
+        let whole = r#"{"tts_model_type":"base"}"#;
+        for models in [&plain.join("models"), &far] {
+            write(models, "model.safetensors", "mine");
+            write(models, "config.json", whole);
+        }
+        std::fs::create_dir_all(&linked).unwrap();
+        if junction(&linked.join("models"), &far) {
+            let o = InstallOptions::default();
+            let why = own_model_in_the_way(&linked, &o).expect("it has no speech_tokenizer");
+            assert!(why.contains(&linked.display().to_string()), "{why}");
+            assert_eq!(own_model_in_the_way(&plain, &o), None);
+            write(&far, r"speech_tokenizer\config.json", "{}");
+            assert_eq!(own_model_in_the_way(&linked, &o), None);
+            write(&far, "config.json", "");
+            assert!(own_model_in_the_way(&linked, &o).is_some());
+            write(&far, "model.safetensors", "the kit's");
+            assert_eq!(own_model_in_the_way(&linked, &o), None);
+        }
+        sys::remove_tree(&root).unwrap();
+    }
 }

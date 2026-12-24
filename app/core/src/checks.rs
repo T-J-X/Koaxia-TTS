@@ -19,8 +19,7 @@ pub const COUNT: usize = 6;
 
 /// What repairs an install. Most players never saw the kit's 'Install Kafka' (the one-line installer and Download update
 /// run it themselves), and the part before the colon has to fit a row of the Health tab.
-const AGAIN: &str =
-    "install Koaxia TTS again (the Setup Guide has the line to paste): it signs and registers the voice again";
+const AGAIN: &str = "install Koaxia TTS again (copy the line in Guide, paste it into PowerShell): it signs and registers the voice again";
 
 /// What a check found: `ok`, or a `problem` to fix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

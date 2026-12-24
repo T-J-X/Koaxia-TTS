@@ -40,59 +40,7 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
 
 . (Join-Path $install 'common.ps1')
 
-if ($Engine -eq 'rust') {
-    if (-not $StepExe) { throw '-Engine rust needs -StepExe (the test build, with the test-hooks feature)' }
-    $StepExe = (Resolve-Path -LiteralPath $StepExe).Path
-    Write-Host "engine: rust ($StepExe --install-step)"
-    # One step of the Rust installer: its result line, or a throw with its error (as the PowerShell function throws)
-    function Invoke-RustStep([string]$Step, [string[]]$StepArgs = @()) {
-        $env:KAFKA_APP_TEST_VENV_PINS = (@($VenvPins.Keys | ForEach-Object { "$_=$($VenvPins[$_])" }) -join ';')
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = $StepExe
-        $quoted = @('--install-step', $Step) + $StepArgs | ForEach-Object { if ($_ -match '[\s"]' -or $_ -eq '') { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' } else { $_ } }
-        $psi.Arguments = $quoted -join ' '
-        $psi.UseShellExecute = $false
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $p = [Diagnostics.Process]::Start($psi)
-        $out = $p.StandardOutput.ReadToEnd()
-        $err = $p.StandardError.ReadToEnd()
-        $p.WaitForExit()
-        $lines = @($out -split "`r?`n" | Where-Object { $_ })
-        $lines | Where-Object { $_ -notmatch '^(result|error)=' } | ForEach-Object { Write-Host "    [rust] $_" }
-        if ($p.ExitCode -ne 0) { throw "rust step $Step failed: $($err.Trim())" }
-        $r = @($lines | Where-Object { $_ -match '^result=' } | Select-Object -Last 1)
-        if ($r.Count -eq 0) { return '' }
-        return ($r[0] -replace '^result=', '')
-    }
-    function Remove-EarlierKits([string]$InstallDir, [string]$User) { return ((Invoke-RustStep 'remove-earlier-kits' @('--install-dir', $InstallDir, '--user', $User)) -eq 'True') }
-    function Remove-KitVoiceRegistration { [void](Invoke-RustStep 'remove-voice-registration') }
-    function Install-AppExe([string]$Kit, [string]$InstallDir) { $r = Invoke-RustStep 'install-app-exe' @('--kit', $Kit, '--install-dir', $InstallDir); if ($r) { return $r } else { return $null } }
-    function Register-ServerTask([string]$Task, [string]$Pythonw, [string[]]$ServerArgs, [string]$WorkingDirectory, [string]$User) {
-        $a = @('--user', $User, '--pythonw', $Pythonw, '--dir', $WorkingDirectory)
-        foreach ($x in $ServerArgs) { $a += @('--arg', $x) }
-        [void](Invoke-RustStep 'register-server-task' $a)
-    }
-    function New-AppShortcut([string]$InstallDir, [string]$AppExe) { return (Invoke-RustStep 'new-app-shortcut' @('--install-dir', $InstallDir, '--exe', $AppExe)) }
-    function Register-StudioTrayTask([string]$Task = 'KafkaTTS Tray', [string]$Exe, [string]$User) { [void](Invoke-RustStep 'register-tray-task' @('--user', $User, '--exe', $Exe)) }
-    function Stop-VoiceStudio { return ((Invoke-RustStep 'stop-app') -eq 'True') }
-    function Test-KeptVenv([string]$Venv) { return ((Invoke-RustStep 'kept-venv' @('--venv', $Venv)) -eq 'True') }
-    function Remove-KitCode([string]$InstallDir) { [void](Invoke-RustStep 'remove-kit-code' @('--install-dir', $InstallDir)) }
-    function Test-LinkPath([string]$Path) { return ((Invoke-RustStep 'is-link' @('--path', $Path)) -eq 'True') }
-    function Test-NoReparsePoint([string]$Path) { return ((Invoke-RustStep 'no-link-on-way' @('--path', $Path)) -eq 'True') }
-    function Test-SafeUserPath([string]$Path) { return [bool]($Path -and (Test-NoReparsePoint $Path)) }
-    function Get-ReparseTag([string]$Path) { return [uint32](Invoke-RustStep 'reparse-tag' @('--path', $Path)) }
-    function Write-UserFile([string]$Path, [string]$Text) { return ((Invoke-RustStep 'write-user-file' @('--path', $Path, '--text', $Text)) -eq 'True') }
-    function Clear-LoadTries([string]$User) { [void](Invoke-RustStep 'clear-user-files' @('--data-dir', (Get-LogDir))) }
-    function Clear-AppQuitFlag([string]$User) { [void](Invoke-RustStep 'clear-user-files' @('--data-dir', (Join-Path $env:LOCALAPPDATA 'KafkaTTS'))) }
-    function Get-CleanPlayerName([string]$Raw) { return (Invoke-RustStep 'clean-player-name' @('--name', $Raw)) }
-    function Protect-InstallFolder([string]$Folder) { return (Invoke-RustStep 'protect-folder' @('--install-dir', $Folder)) }
-    function Get-InstallFolderProblem([string]$Folder) { return (Invoke-RustStep 'folder-problem' @('--install-dir', $Folder)) }
-    function Test-AdminOnlyAcl([string]$Path) { return ((Invoke-RustStep 'admin-only' @('--path', $Path)) -eq 'True') }
-    function Get-AddedEngines([string]$InstallDir) { return @((Invoke-RustStep 'added-engines' @('--install-dir', $InstallDir)) -split ';' | Where-Object { $_ }) }
-    function Get-AddedEnginesNote([string]$InstallDir) { return (Invoke-RustStep 'engines-note' @('--install-dir', $InstallDir)) }
-    function Get-ShortcutAppId([string]$Shortcut) { $r = Invoke-RustStep 'shortcut' @('--lnk', $Shortcut); return ($r -split '\|')[2] }
-}
+if ($Engine -eq 'rust') { . (Join-Path $PSScriptRoot 'rust_steps.ps1') }
 
 $root = if (Test-Path 'D:\') { 'D:\kafka_reinstall' } else { Join-Path ([IO.Path]::GetTempPath()) 'kafka_reinstall' }
 $dir = Join-Path $root 'KafkaTTS'
@@ -302,8 +250,8 @@ try {
     Check 'a junction inside the old code is removed as a link: what it points at stays' (Test-Path -LiteralPath $outsideFile)
     Check "a folder that only shares a name with the kit's is left alone" (Test-Path -LiteralPath (Join-Path $dir 'notkit\server\keep.txt'))
     $serverLeft = @(Get-ChildItem -LiteralPath (Join-Path $dir 'server') -Force | ForEach-Object { $_.Name } | Sort-Object)
-    # What no kit put there stays (keep_files_checks.ps1), here a link; the installer in the exe still removes it
-    $serverKept = @('engines', 'lexicon.default.txt', 'lexicon.txt') + @(if ($Engine -eq 'ps') { 'linked' })
+    # What no kit put there stays (keep_files_checks.ps1), here a link
+    $serverKept = @('engines', 'lexicon.default.txt', 'lexicon.txt', 'linked')
     Check "server\ keeps the lexicon, the voice engines added by hand and what is not the kit's" (($serverLeft -join ',') -eq ($serverKept -join ',')) ($serverLeft -join ',')
     $enginesNow = Get-TreeText (Join-Path $dir 'server\engines')
     Check 'the voice engines added by hand are as they were: code, packages, weights and links' ($enginesNow -eq $enginesBefore) $enginesNow
@@ -582,12 +530,10 @@ try {
     Check 'the end of the install says it is off' ((Get-AddedEnginesNote $chosen) -like 'kept but turned off: mine *') (Get-AddedEnginesNote $chosen)
     Check 'Protect-InstallFolder: code left there is gone, the lexicon stays' (-not (Test-Path -LiteralPath (Join-Path $chosen 'server\argparse.py')) -and
         -not (Test-Path -LiteralPath (Join-Path $chosen 'version.dll')) -and (Test-Path -LiteralPath (Join-Path $chosen 'server\lexicon.txt')))
-    if ($Engine -eq 'ps') {
-        $named = @($lockSaid | Where-Object { $_ -like "moved *: it is not the kit's, *" })
-        $aside = @('version.dll', 'server\argparse.py' | ForEach-Object { Join-Path (Join-Path $chosen $SetAsideName) $_ })
-        Check "Protect-InstallFolder: sets aside the code that is not the kit's, names it, and only that" ($named.Count -eq 2 -and
-            @($aside | Where-Object { ($named -join '; ').Contains($_) -and [IO.File]::ReadAllText($_) -eq 'planted' }).Count -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $chosen 'doctor.ps1'))) ($lockSaid -join '; ')
-    }
+    $named = @($lockSaid | Where-Object { $_ -like "moved *: it is not the kit's, *" })
+    $aside = @('version.dll', 'server\argparse.py' | ForEach-Object { Join-Path (Join-Path $chosen $SetAsideName) $_ })
+    Check "Protect-InstallFolder: sets aside the code that is not the kit's, names it, and only that" ($named.Count -eq 2 -and
+        @($aside | Where-Object { ($named -join '; ').Contains($_) -and [IO.File]::ReadAllText($_) -eq 'planted' }).Count -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $chosen 'doctor.ps1'))) ($lockSaid -join '; ')
     $lockedPaths += @($engineOff, (Join-Path $openEngine 'backend.py'))
     $open = @(foreach ($p in $lockedPaths) {
         (Get-Acl -LiteralPath $p).Access | Where-Object {
@@ -658,7 +604,7 @@ try {
     if ($Engine -eq 'ps') {
         # install.ps1's own lines, as they stand: its settings (step 4), then the COM class and the voice (step 5)
         $installText = [IO.File]::ReadAllText((Join-Path $install 'install.ps1'))
-        $installParts = @(foreach ($part in @(@('Confirm-Key $SettingsKey', 'Clear-AppQuitFlag -User $User'),
+        $installParts = @(foreach ($part in @(@('Confirm-Key $SettingsKey   # never emptied', 'Clear-AppQuitFlag -User $User'),
                                               @('# ---- 5. The COM class and the voice token', '# Desktop icons for everyone on the PC'))) {
             $from = $installText.IndexOf($part[0])
             $to = $installText.IndexOf($part[1], [Math]::Max($from, 0))

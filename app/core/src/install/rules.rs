@@ -3,8 +3,10 @@
 //! the facts and does what these say.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use super::names::{DEFAULT_VOICE_NAME, VENV_PINS};
+use super::ours;
 
 /// `Get-TokenKeyName`: the voicepack's own key for "Spoken Players Kafka", else one made from the name.
 pub fn token_key_name(voice_name: &str) -> String {
@@ -356,24 +358,38 @@ pub fn under_dir<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     (rest.is_empty() || rest.starts_with('\\')).then_some(rest)
 }
 
+/// Whether `path` is in the new folder already, where that is the old one's name with more behind it: a folder inside the old
+/// one, where a player chose it, or `Koaxia TTS` beside `Koaxia`. Then it must not move once more.
+fn there_already(path: &str, old_dir: &str, new_dir: &str) -> bool {
+    strip_prefix_ci(new_dir.trim_end_matches('\\'), old_dir.trim_end_matches('\\')).is_some_and(|more| !more.is_empty())
+        && under_dir(path, new_dir).is_some()
+}
+
+/// Where a path in the old folder is once that has moved to the new one. `None` for any other path.
+pub fn moved_path(path: &str, old_dir: &str, new_dir: &str) -> Option<String> {
+    let rest = under_dir(path, old_dir)?;
+    (!there_already(path, old_dir, new_dir)).then(|| format!("{}{rest}", new_dir.trim_end_matches('\\')))
+}
+
 /// `Update-MovedVenv`: after an install folder moves, `pyvenv.cfg` with every path inside the old folder in its
 /// `home`, `executable` and `command` values naming the new folder instead (a kit Python copied into `python\` moved
 /// with it); only a value that starts with the old folder is changed (a Python installed for the PC stays). `None`
-/// when nothing changed.
+/// when nothing changed: it is asked twice in a move, once the Python has moved and once the environment has.
 pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<String> {
     let old = old_dir.trim_end_matches('\\');
     let new = new_dir.trim_end_matches('\\');
     // Each place the old folder starts a path: at the value's start or after a space, then a backslash, a space or the
-    // end (never C:\KafkaTTS2 for C:\KafkaTTS)
+    // end (never C:\KafkaTTS2 for C:\KafkaTTS), and not where it is the new folder's already
+    let to_change = |v: &str| {
+        let rest = strip_prefix_ci(v, old);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['\\', ' '])) && !there_already(v, old, new)
+    };
     let replace_all = |v: &str| -> String {
         let mut out = String::with_capacity(v.len());
         let mut i = 0;
         while i < v.len() {
             let starts = i == 0 || v.as_bytes()[i - 1] == b' ';
-            if starts
-                && let Some(rest) = strip_prefix_ci(&v[i..], old)
-                && (rest.is_empty() || rest.starts_with('\\') || rest.starts_with(' '))
-            {
+            if starts && to_change(&v[i..]) {
                 out.push_str(new);
                 i += old.len();
                 continue;
@@ -394,11 +410,7 @@ pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<Strin
             }
             let value = v.trim_start();
             let lead = &v[..v.len() - value.len()];
-            let rest = strip_prefix_ci(value, old)?;
-            if !(rest.is_empty() || rest.starts_with('\\') || rest.starts_with(' ')) {
-                return None;
-            }
-            Some(format!("{k}={lead}{}", replace_all(value)))
+            to_change(value).then(|| format!("{k}={lead}{}", replace_all(value)))
         });
         match rewritten {
             Some(l) => {
@@ -416,10 +428,6 @@ pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<Strin
         text
     })
 }
-
-/// The Python that lists installed packages at their versions (`$VenvPinsProbe`), names given as arguments.
-pub const PINS_PROBE: &str = "import importlib.metadata as m, sys; d = {x.metadata['Name'].lower().replace('_', '-'): \
-x.version for x in m.distributions() if x.metadata['Name']}; print(';'.join(p + '=' + d.get(p, '') for p in sys.argv[1:]))";
 
 /// `Test-KeptVenv`'s reading of the probe: `name=version;...` -> a map.
 pub fn parse_pins(said: &str) -> HashMap<String, String> {
@@ -446,6 +454,30 @@ pub fn pin_mismatch<'a>(
 /// The kit's pins.
 pub fn kit_pins() -> &'static [(&'static str, &'static str)] {
     &VENV_PINS
+}
+
+/// What the kit in a folder says of itself (`kit-version.txt`, its version first), or what the folder lacks to be a whole kit: each
+/// says which one it is and has the server, and the one that brings Python, the full kit, lists its files.
+pub fn kit_version_text(folder: &Path) -> Result<String, &'static str> {
+    let text = std::fs::read(folder.join("kit-version.txt")).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text).into_owned();
+    if kit_version_label(&text).is_empty() {
+        return Err("kit-version.txt");
+    }
+    let lists = folder.join("python").exists().then_some("kit-manifest.txt");
+    let lacks = [Some("server/kafka_server.py"), lists]
+        .into_iter()
+        .flatten()
+        .find(|file| !folder.join(file).is_file());
+    lacks.map_or(Ok(text), Err)
+}
+
+/// Whether a 64-bit program carries a signature, by the start of its file: the fifth of its directories says how long that is.
+/// One that cannot be read counts as signed.
+pub fn carries_signature(program: &[u8]) -> bool {
+    let number = |at: usize| Some(u32::from_le_bytes(program.get(at..at + 4)?.try_into().ok()?) as usize);
+    let length = number(0x3C).and_then(|headers| number(headers + 24 + 112 + 4 * 8 + 4));
+    length != Some(0)
 }
 
 /// `Test-KitManifest`'s lines: `<size> <path>` with `/` separators.
@@ -639,6 +671,25 @@ pub fn no_gpu_line(cards: &[String]) -> Result<String, String> {
     }
 }
 
+/// Ends what runs, with `stop`, until nothing is `left`: a program that was opened while the others were being ended goes the
+/// next time round. What is still there after a whole try of its own cannot be ended, and is the error; so is something that
+/// comes back each time.
+pub fn until_nothing_runs(mut stop: impl FnMut(), mut left: impl FnMut() -> Vec<String>) -> Result<(), Vec<String>> {
+    let mut before = Vec::new();
+    for _ in 0..5 {
+        stop();
+        let now = left();
+        if now.is_empty() {
+            return Ok(());
+        }
+        if now.iter().any(|one| before.contains(one)) {
+            return Err(now);
+        }
+        before = now;
+    }
+    Err(before)
+}
+
 /// Whether the server's `error` is its last word (test-voice.ps1's `Test-QwenSettled`): it starts its worker again by
 /// itself and says so, which is only waited for, unless the worker has stopped three times without ever loading.
 pub fn gave_up(health: &serde_json::Value) -> bool {
@@ -758,11 +809,80 @@ pub fn engines_note(kept: &[String], off: &[String], left: &[String]) -> Option<
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
+/// `Get-EarlierLeftNote`: for the end of the install: the earlier folders that are still there. `None` when there is nothing to
+/// say.
+pub fn earlier_note(folders: &[String]) -> Option<String> {
+    let mut named: Vec<&str> = Vec::new();
+    for folder in folders {
+        if !named.iter().any(|n| n.eq_ignore_ascii_case(folder)) {
+            named.push(folder);
+        }
+    }
+    let are = if named.len() == 1 { "is" } else { "are" };
+    (!named.is_empty()).then(|| {
+        format!(
+            "{} {are} still there, with what did not move (the log lists it)",
+            named.join(", ")
+        )
+    })
+}
+
+/// `Get-MovedAsideNote`: the same for what is in the install's `set aside` folder (`names`, by their paths in there), from this
+/// install or one before it: one that stopped has told nobody.
+pub fn aside_note(names: &[String], folder: &str) -> Option<String> {
+    (!names.is_empty()).then(|| {
+        format!(
+            "{} in {folder}: not the kit's, and nothing uses it there. Take out what you need and delete the rest",
+            ours::join_names(names, 5)
+        )
+    })
+}
+
+/// `Get-StartWithWindows`: whether the app starts with Windows, as the player last had it; `None` when no kit is installed.
+/// Its logon task says so (`task`: whether it is on, when there is one). An install takes that away and makes it again, so
+/// one that stopped in between has left the answer in HKLM (`said`). An install without it has only the server's task.
+pub fn start_with_windows(task: Option<bool>, said: Option<&str>, server_task: bool) -> Option<bool> {
+    let left = match said.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("on") => Some(true),
+        Some("off") => Some(false),
+        _ => None,
+    };
+    task.or(left).or(server_task.then_some(false))
+}
+
+/// Whether a shortcut's bytes name the file `path`: in UTF-16 or in the PC's own 8-bit letters (`narrow`), ASCII letters in
+/// any case. (Windows is not asked to read a shortcut that anybody could have made.)
+pub fn shortcut_names(lnk: &[u8], path: &str, narrow: &[u8]) -> bool {
+    let wide: Vec<u8> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    [narrow, &wide[..]]
+        .iter()
+        .any(|text| !text.is_empty() && lnk.windows(text.len()).any(|at| at.eq_ignore_ascii_case(text)))
+}
+
+/// Whether a shortcut's bytes name a program or page of a kit, wherever it is: one that does not is something else of the
+/// player's, whatever it is called.
+pub fn names_a_kit(lnk: &[u8]) -> bool {
+    [
+        "Koaxia TTS.exe",
+        "True Kafka TTS.exe",
+        "true_kafka_tts.exe",
+        "helper-ui.ps1",
+        "kafka_tray.py",
+        "tutorial.html",
+    ]
+    .iter()
+    .any(|name| shortcut_names(lnk, name, name.as_bytes()))
+}
+
 /// Whether an `engine.json` names a file in the folder `from` (`Write-EnginesOldPathNote`): its weights, say, by a full
-/// path that no longer holds once the install has moved.
-pub fn names_folder(engine_json: &str, from: &str) -> bool {
+/// path that no longer holds once the install has moved to `to`.
+pub fn names_folder(engine_json: &str, from: &str, to: &str) -> bool {
     let plain = engine_json.replace(r"\\", r"\").replace('/', r"\").to_lowercase();
-    plain.contains(&format!(r"{}\", from.trim_end_matches('\\').to_lowercase()))
+    let from = format!(r"{}\", from.trim_end_matches('\\').to_lowercase());
+    let to = format!(r"{}\", to.trim_end_matches('\\').to_lowercase());
+    // (the new folder may be inside the old one: a path in there holds)
+    let there = |rest: &str| to.starts_with(&from) && rest.starts_with(&to);
+    plain.match_indices(&from).any(|(at, _)| !there(&plain[at..]))
 }
 
 /// The free space an install needs on its disk, in GB, when the voice models are there already.
@@ -831,12 +951,9 @@ pub fn same_place(path: &str, opened: &str) -> bool {
 /// The probe that finds a usable interpreter (`$PythonProbe`): its own path when it is 3.10 to 3.13.
 pub const PYTHON_PROBE: &str = "import sys; print(sys.executable if (3,10) <= sys.version_info[:2] <= (3,13) else '')";
 
-/// `kit-version.txt`'s first line, or "from the repository" for a kit without one.
-pub fn kit_version_label(text: Option<&str>) -> String {
-    text.and_then(|t| t.lines().next())
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map_or_else(|| "from the repository".to_string(), str::to_string)
+/// `kit-version.txt`'s first line.
+pub fn kit_version_label(text: &str) -> String {
+    text.lines().next().unwrap_or_default().trim().to_string()
 }
 
 /// A file's SHA-256 as the kit's `.sha256` files hold it (the first word), upper case; `None` when the text does
@@ -851,6 +968,21 @@ pub fn hex_upper(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02X}")).collect()
 }
 
+/// A file's SHA-256, upper case.
+pub fn file_sha256(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest as _, Sha256};
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path)?;
+    let mut sum = Sha256::new();
+    let mut part = vec![0u8; 1 << 20];
+    loop {
+        match file.read(&mut part)? {
+            0 => return Ok(hex_upper(&sum.finalize())),
+            n => sum.update(&part[..n]),
+        }
+    }
+}
+
 /// A `<name>-<version>.dist-info` folder name as (name, version): the name lower case with `_` read as `-` (as the
 /// pins probe reads `importlib.metadata`), `None` for anything else.
 pub fn dist_info_name(folder: &str) -> Option<(String, String)> {
@@ -861,6 +993,39 @@ pub fn dist_info_name(folder: &str) -> Option<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_is_opened_while_the_rest_is_ended_goes_the_next_time() {
+        let runs = |rounds: &[&[&str]]| {
+            let mut stops = 0;
+            let mut rounds = rounds.iter();
+            let result = super::until_nothing_runs(
+                || stops += 1,
+                || {
+                    rounds
+                        .next()
+                        .map_or(vec![], |r| r.iter().map(|one| one.to_string()).collect())
+                },
+            );
+            (result.map_err(|left| left.join(", ")), stops)
+        };
+        assert_eq!(runs(&[&[]]), (Ok(()), 1));
+        // The player opened the app just then: it has ended by the next look, or is ended
+        assert_eq!(runs(&[&["Koaxia TTS.exe 7260"], &[]]), (Ok(()), 2));
+        assert_eq!(runs(&[&["Koaxia TTS.exe 7260"], &["server 12"], &[]]), (Ok(()), 3));
+        // One that stays cannot be ended
+        let stuck = &["Koaxia TTS.exe 7260", "server 12"][..];
+        assert_eq!(runs(&[stuck, &["server 12"], &[]]), (Err("server 12".into()), 2));
+        let again: [&[&str]; 6] = [
+            &["server 1"],
+            &["server 2"],
+            &["server 3"],
+            &["server 4"],
+            &["server 5"],
+            &[],
+        ];
+        assert_eq!(runs(&again), (Err("server 5".into()), 5));
+    }
+
     use super::*;
 
     #[test]
@@ -1149,16 +1314,17 @@ mod tests {
         let all = engines_note(&v(&["a"]), &v(&["b"]), &v(&[r"C:\Old\server\engines\c"])).unwrap();
         assert!(all.contains("; not moved: C:\\Old\\server\\engines\\c"), "{all}");
         let json = r#"{"id": "sovits", "weights": "C:\\Program Files\\KafkaTTS\\server\\engines\\sovits\\v2.ckpt"}"#;
-        assert!(names_folder(json, r"C:\Program Files\KafkaTTS"));
-        assert!(names_folder(
+        let names = |json: &str, from: &str| names_folder(json, from, r"C:\Program Files\Koaxia TTS");
+        assert!(names(json, r"C:\Program Files\KafkaTTS"));
+        assert!(names(
             r#"{"weights": "c:/program files/kafkatts/x"}"#,
             r"C:\Program Files\KafkaTTS\"
         ));
-        assert!(!names_folder(
+        assert!(!names(
             r#"{"weights": "weights/v2.ckpt"}"#,
             r"C:\Program Files\KafkaTTS"
         ));
-        assert!(!names_folder(json, r"C:\Program Files\Kafka"));
+        assert!(!names(json, r"C:\Program Files\Kafka"));
     }
 
     #[test]
@@ -1328,6 +1494,44 @@ mod tests {
     }
 
     #[test]
+    fn a_program_says_in_its_headers_that_it_is_signed() {
+        let mut program = vec![0; 0x400];
+        program[0x3C] = 0x80;
+        assert!(!carries_signature(&program));
+        program[0x80 + 24 + 112 + 36] = 1;
+        assert!(carries_signature(&program));
+        assert!(
+            carries_signature(&[0; 0x40]) && carries_signature(b""),
+            "nobody can tell"
+        );
+    }
+
+    #[test]
+    fn a_kit_says_which_one_it_is_and_a_full_one_lists_its_files() {
+        let root = std::env::temp_dir().join(format!("kafka-a-kit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let put = |file: &str, text: &str| {
+            let to = root.join(file);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::write(to, text).unwrap();
+        };
+        let says = || kit_version_text(&root);
+        put("server/requirements.txt", "");
+        assert_eq!(says(), Err("kit-version.txt"));
+        put("kit-version.txt", "\r\n");
+        assert_eq!(says(), Err("kit-version.txt"), "it says nothing");
+        put("kit-version.txt", "kit-v0.14.0 (abc)\r\n");
+        assert_eq!(says(), Err("server/kafka_server.py"));
+        put("server/kafka_server.py", "");
+        assert_eq!(says().as_deref(), Ok("kit-v0.14.0 (abc)\r\n"));
+        put("python/python.exe", "");
+        assert_eq!(says(), Err("kit-manifest.txt"));
+        put("kit-manifest.txt", "");
+        assert!(says().is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_kit_behind_a_junction_is_read_from_where_it_is() {
         assert_eq!(plain_place(r"\\?\D:\KafkaKit\kit").as_deref(), Some(r"D:\KafkaKit\kit"));
         assert_eq!(plain_place(r"\\?\UNC\nas\share\kit"), None);
@@ -1359,6 +1563,64 @@ mod tests {
     }
 
     #[test]
+    fn the_end_names_what_stayed_behind_and_what_was_set_aside() {
+        assert_eq!(earlier_note(&[]), None);
+        let one = [r"D:\Old".to_string(), r"d:\old".into()];
+        assert_eq!(
+            earlier_note(&one).as_deref(),
+            Some(r"D:\Old is still there, with what did not move (the log lists it)")
+        );
+        let two = [r"D:\Old".to_string(), r"E:\Older".into()];
+        assert!(
+            earlier_note(&two)
+                .unwrap()
+                .starts_with(r"D:\Old, E:\Older are still there, ")
+        );
+        assert_eq!(aside_note(&[], r"D:\K\set aside"), None);
+        let aside = ["My Tool.exe".to_string(), r"server\mine.py".into()];
+        assert_eq!(
+            aside_note(&aside, r"D:\K\set aside").as_deref(),
+            Some(
+                r"My Tool.exe, server\mine.py in D:\K\set aside: not the kit's, and nothing uses it there. Take out what you need and delete the rest"
+            )
+        );
+    }
+
+    #[test]
+    fn start_with_windows_stays_as_the_player_had_it() {
+        // Nothing installed; the box unticked; ticked; turned off in Task Manager; an install that stopped in between
+        assert_eq!(start_with_windows(None, None, false), None);
+        assert_eq!(start_with_windows(None, None, true), Some(false));
+        assert_eq!(start_with_windows(Some(true), None, true), Some(true));
+        assert_eq!(start_with_windows(Some(false), Some("on"), true), Some(false));
+        assert_eq!(start_with_windows(None, Some("off"), false), Some(false));
+        assert_eq!(start_with_windows(None, Some("On "), true), Some(true));
+        assert_eq!(start_with_windows(None, Some("?"), false), None);
+    }
+
+    #[test]
+    fn a_shortcut_says_where_it_leads() {
+        let path = r"C:\Program Files\Koaxia TTS\Koaxia TTS.exe";
+        let narrow = path.as_bytes();
+        let wide: Vec<u8> = path.to_uppercase().encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let lnk = |inside: &[u8]| [&[0x4c, 0, 0, 0, 1][..], inside, &[0, 0, 9]].concat();
+        assert!(shortcut_names(&lnk(narrow), path, narrow));
+        assert!(
+            shortcut_names(&lnk(&wide), path, narrow),
+            "at an odd place, in capitals"
+        );
+        assert!(!shortcut_names(
+            &lnk(br"C:\Program Files\KafkaTTS\Koaxia TTS.exe"),
+            path,
+            narrow
+        ));
+        assert!(!shortcut_names(&[], path, narrow) && !shortcut_names(&lnk(b"x"), "", b""));
+        // Any kit's, by any name the app or its guide ever had; a shortcut of the player's own only shares its name with one
+        assert!(names_a_kit(&lnk(narrow)) && names_a_kit(&lnk(br"C:\Kafka\TUTORIAL.html")));
+        assert!(!names_a_kit(&lnk(br"C:\My clips\Koaxia TTS")) && !names_a_kit(&[]));
+    }
+
+    #[test]
     fn small_parsers() {
         assert_eq!(
             parse_gpu_line("NVIDIA GeForce RTX 4090, 566.36, 24564"),
@@ -1367,11 +1629,7 @@ mod tests {
         assert_eq!(parse_gpu_line("No devices were found"), None);
         assert!(torch_too_old("RuntimeError: CUDA error: no kernel image is available"));
         assert!(!torch_too_old("ImportError: DLL load failed"));
-        assert_eq!(
-            kit_version_label(Some("kit-v0.13.3 (abc)\r\nmore")),
-            "kit-v0.13.3 (abc)"
-        );
-        assert_eq!(kit_version_label(None), "from the repository");
+        assert_eq!(kit_version_label("kit-v0.13.3 (abc)\r\nmore"), "kit-v0.13.3 (abc)");
         let sha = "ab".repeat(32);
         assert_eq!(
             sha256_from_text(&format!("{sha}  KafkaTTS_update.zip\n")),
@@ -1416,6 +1674,47 @@ mod move_tests {
         assert_eq!(under_dir(r"C:\KafkaTTS2\a", r"C:\KafkaTTS"), None);
         assert_eq!(under_dir(r"C:\KafkaTTS", r"C:\KafkaTTS"), Some(""));
         assert_eq!(strip_prefix_ci("İabc", "i"), None);
+    }
+
+    /// A player may choose a folder inside the one the kit is in now, and what moves is asked about more than once.
+    #[test]
+    fn what_is_in_the_new_folder_already_does_not_move_again() {
+        let (old, new) = (r"C:\Program Files\KafkaTTS", r"C:\Program Files\KafkaTTS\Koaxia TTS");
+        let cfg =
+            |dir: &str| format!("home = {dir}\\python\r\ncommand = {dir}\\python\\python.exe -m venv {dir}\\venv\r\n");
+        assert_eq!(rewrite_venv_cfg(&cfg(old), old, new), Some(cfg(new)));
+        assert_eq!(rewrite_venv_cfg(&cfg(new), old, new), None);
+        let half = format!("command = {new}\\python\\python.exe -m venv {old}\\venv\n");
+        assert_eq!(rewrite_venv_cfg(&half, old, new), None, "it starts with the new one");
+        let beside = |dir: &str| format!("home = {dir}\\Koaxia TTS 2\\python\r\n");
+        assert_eq!(
+            rewrite_venv_cfg(&beside(old), old, new),
+            Some(beside(new)),
+            "only starts like it"
+        );
+        // A name that goes on where the old one ends, after a space too
+        let (short, long) = (r"D:\Koaxia", r"D:\Koaxia TTS");
+        assert_eq!(rewrite_venv_cfg(&cfg(short), short, long), Some(cfg(long)));
+        assert_eq!(rewrite_venv_cfg(&cfg(long), short, long), None);
+        assert_eq!(rewrite_venv_cfg(&cfg(long), long, short), Some(cfg(short)));
+        assert_eq!(moved_path(r"D:\Koaxia TTS\a.dll", short, long), None);
+        // Out of a folder into the one around it: everything in the old one moves
+        assert_eq!(rewrite_venv_cfg(&cfg(new), new, old), Some(cfg(old)));
+        assert_eq!(
+            moved_path(&format!("{old}\\a.dll"), old, new),
+            Some(format!("{new}\\a.dll"))
+        );
+        assert_eq!(moved_path(&format!("{new}\\a.dll"), old, new), None);
+        assert_eq!(
+            moved_path(&format!("{new}\\a.dll"), new, old),
+            Some(format!("{old}\\a.dll"))
+        );
+        assert_eq!(moved_path(r"D:\a.dll", old, new), None);
+        let engine = |dir: &str| format!(r#"{{"weights": "{}/w.bin"}}"#, dir.replace('\\', "/"));
+        assert!(names_folder(&engine(old), old, new) && !names_folder(&engine(new), old, new));
+        assert!(names_folder(&engine(new), new, old));
+        let both = engine(new) + &engine(old);
+        assert!(names_folder(&both, old, new));
     }
 }
 

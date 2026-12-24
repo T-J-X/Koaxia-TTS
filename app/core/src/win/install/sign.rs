@@ -29,6 +29,7 @@ use windows::Win32::Security::Cryptography::{
     SIGNER_SIGNATURE_INFO_0, SIGNER_SUBJECT_FILE, SIGNER_SUBJECT_INFO, SIGNER_SUBJECT_INFO_0, SignerFreeSignerContext,
     SignerSignEx, X509_ASN_ENCODING, X509_ENHANCED_KEY_USAGE, X509_KEY_USAGE,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetSystemTime;
 use windows::core::{HSTRING, PCSTR, PCWSTR, PSTR, PWSTR};
 
@@ -119,6 +120,18 @@ fn thumbprint(cert: *const CERT_CONTEXT) -> String {
 /// The certificate's subject as `.Subject` gives it, without quotes round the common name.
 fn is_ours(subject: &str) -> bool {
     subject.replace('"', "") == CERT_SUBJECT
+}
+
+/// Whether this program carries a signature, by its headers as Windows loaded them: at its path there may be another file by now.
+pub fn this_exe_is_signed() -> bool {
+    // SAFETY: null asks for the program itself. Its headers stay where they are as long as it runs, and take a page at least.
+    let headers = unsafe {
+        let Ok(program) = GetModuleHandleW(None) else {
+            return true;
+        };
+        std::slice::from_raw_parts(program.0.cast::<u8>().cast_const(), 4096)
+    };
+    crate::install::rules::carries_signature(headers)
 }
 
 /// `Remove-BridgeCertificates`: every certificate with the kit's subject, from the machine's Trusted Root,
@@ -562,8 +575,11 @@ mod tests {
         for t in [&target, &next] {
             std::fs::copy(r"C:\Windows\System32\where.exe", t).unwrap();
         }
+        let signed = |file: &Path| crate::install::rules::carries_signature(&std::fs::read(file).unwrap());
+        assert!(!signed(&target) && !this_exe_is_signed());
         match sign_and_trust(&[&target]) {
             Ok(thumb) => {
+                assert!(signed(&target));
                 assert_eq!(thumb.len(), 40, "{thumb}");
                 let facts = crate::win::checks::signature(&target);
                 assert!(facts.trust.valid(), "{:?}", facts.trust.status());

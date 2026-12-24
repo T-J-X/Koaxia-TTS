@@ -100,7 +100,9 @@ function Get-InstallerEngine {
     return 'ps'
 }
 function Get-InstalledKitTag([string]$InstallDir, [string]$NoteFile) {
-    foreach ($f in @($(if ($InstallDir) { Join-Path $InstallDir 'kit-version.txt' }), $NoteFile)) {
+    # (no Join-Path on a folder that may be gone: it stops at a drive that is not there)
+    if ($InstallDir -and -not (Test-Path -LiteralPath $InstallDir)) { return '' }
+    foreach ($f in @($(if ($InstallDir) { "$InstallDir\kit-version.txt" }), $NoteFile)) {
         if (-not $f -or -not (Test-Path -LiteralPath $f)) { continue }
         $t = Get-Content -LiteralPath $f -TotalCount 1 -ErrorAction SilentlyContinue
         if ($t -and "$t".Trim()) { return "$t".Trim() }
@@ -310,10 +312,13 @@ try {
 
     # ---- 2. Already there? -----------------------------------------------------------------------
     New-Item -ItemType Directory -Force -Path $Root | Out-Null
-    $hasVoice = Test-Path $SettingsKey
+    $hasVoice = $false
     $existingInstallDir = $null
-    if ($hasVoice) {
+    if (Test-Path $SettingsKey) {
         try { $existingInstallDir = (Get-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -ErrorAction SilentlyContinue).InstallDir } catch { }
+        # (an install writes TokenKey near its end: a first one that stopped has only its folder here, and the note below may be of
+        # one that has been uninstalled since)
+        $hasVoice = [bool](Get-Item -LiteralPath $SettingsKey).GetValue('TokenKey')
     }
     $installedFile = Join-Path $Root 'installed.txt'
     $installedTag = Get-InstalledKitTag $existingInstallDir $installedFile
@@ -339,6 +344,8 @@ try {
             $answer = 'n'
         } else {
             Say "  The Kafka voice $kitLabel is already installed: nothing to download." 'Green'
+            # (the download window may lie over this one, which asks)
+            Set-DownloadHud @{ stage = 1; pct = 5; version = $kitName; title = "$kitName is already installed"; sub = 'To repair it, type y in the PowerShell window and press Enter' }
             $answer = if ($Unattended) { 'n' } else { Read-Host '  Install it again anyway (it repairs a broken install)? (y/n)' }
         }
         if ($answer -notmatch '^[yY]') {
@@ -363,12 +370,26 @@ try {
     # instead of re-downloading the 7.3 GB offline kit. Set $env:KAFKA_FULL_KIT = '1' to force full kit.
     $canFastUpdate = $false
     if ($existingInstallDir -and ($env:KAFKA_FULL_KIT -ne '1') -and (Test-Path -LiteralPath $existingInstallDir)) {
-        $hasVenvOk  = (Test-Path -LiteralPath (Join-Path $existingInstallDir 'venv\.kafka-ok')) -and (Test-Path -LiteralPath (Join-Path $existingInstallDir 'venv\Scripts\python.exe'))
+        # A move to another drive that was cut off left some of it in the earlier folder (MovedFrom): the installer goes on with that,
+        # so it counts too. Of two environments install.ps1 takes the first of these.
+        $places = @(@($existingInstallDir) + @((Get-Item -LiteralPath $SettingsKey).GetValue('MovedFrom')) | Where-Object { "$_" -match '^[A-Za-z]:\\.' -and (Test-Path -LiteralPath "$_") })
+        $venvDir = "$(@($places | ForEach-Object { Join-Path $_ 'venv' } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'Scripts\python.exe') }) | Select-Object -First 1)"
+        $hasVenvOk = [bool]$venvDir -and (Test-Path -LiteralPath (Join-Path $venvDir '.kafka-ok'))
         if ($hasVenvOk) {
             # The interpreter the venv was made from must still be there (pyvenv.cfg's home), as Test-KeptVenv has it
-            $cfgLine = @(Get-Content -LiteralPath (Join-Path $existingInstallDir 'venv\pyvenv.cfg') -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
+            $cfgLine = @(Get-Content -LiteralPath (Join-Path $venvDir 'pyvenv.cfg') -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
             $venvHome = ("$cfgLine" -replace '^\s*home\s*=\s*', '').Trim()
-            if (-not $venvHome -or -not (Test-Path -LiteralPath (Join-Path $venvHome 'python.exe'))) { $hasVenvOk = $false }
+            if (-not $venvHome -or -not (Test-Path -LiteralPath "$venvHome\python.exe")) { $hasVenvOk = $false }
+        }
+        if ($hasVenvOk) {
+            # The installer runs that Python as administrator, so it keeps only one that no other program can change
+            # (install\common.ps1 Test-TrustedVenv), in an install folder no other can change (Test-OnlyAdminsChange). Asked before it
+            # runs here
+            $runs = @((Split-Path $venvDir), $venvDir, "$venvDir\Scripts", "$venvDir\Scripts\python.exe", "$venvDir\Lib", "$venvDir\Lib\site-packages", $venvHome, "$venvHome\python.exe")
+            if (@($runs | Where-Object { -not (Test-AdminsOnly $_ -InstallFolder:($_ -eq (Split-Path $venvDir))) }).Count) {
+                $hasVenvOk = $false
+                Say '  Programs without administrator rights could change the installed Python: getting the full kit, which makes it again.' 'Yellow'
+            }
         }
         if ($hasVenvOk) {
             # The installer keeps the venv only when its packages are the kit's pins (install\common.ps1
@@ -376,25 +397,15 @@ try {
             $pins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
             $probe = 'import importlib.metadata as m, sys; d = {x.metadata[''Name''].lower().replace(''_'', ''-''): x.version for x in m.distributions() if x.metadata[''Name'']}; print('';''.join(p + ''='' + d.get(p, '''') for p in sys.argv[1:]))'
             $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-            $said = "$(@(& (Join-Path $existingInstallDir 'venv\Scripts\python.exe') -c $probe @($pins.Keys) 2>$null) | Select-Object -Last 1)"
+            $said = "$(@(& (Join-Path $venvDir 'Scripts\python.exe') -c $probe @($pins.Keys) 2>$null) | Select-Object -Last 1)"
             $ErrorActionPreference = $saved
             $have = @{}
             foreach ($pair in $said.Split(';')) { $kv = $pair.Split('=', 2); if ($kv.Count -eq 2) { $have[$kv[0].Trim()] = $kv[1].Trim() } }
             foreach ($name in @($pins.Keys)) { if ($have[$name] -ne $pins[$name]) { $hasVenvOk = $false } }
             if (-not $hasVenvOk) { Say '  The installed Python packages are older than this kit needs: getting the full kit.' 'Yellow' }
         }
-        if ($hasVenvOk) {
-            # The installer runs that Python as administrator, so it keeps only one that no other program can change
-            # (install\common.ps1 Test-TrustedVenv), in an install folder no other can change (Test-OnlyAdminsChange)
-            $venvDir = Join-Path $existingInstallDir 'venv'
-            $runs = @($existingInstallDir, $venvDir, "$venvDir\Scripts", "$venvDir\Scripts\python.exe", "$venvDir\Lib", "$venvDir\Lib\site-packages", $venvHome, (Join-Path $venvHome 'python.exe'))
-            if (@($runs | Where-Object { -not (Test-AdminsOnly $_ -InstallFolder:($_ -eq $existingInstallDir)) }).Count) {
-                $hasVenvOk = $false
-                Say '  Programs without administrator rights could change the installed Python: getting the full kit, which makes it again.' 'Yellow'
-            }
-        }
-        $hasModelOk = Test-Path -LiteralPath (Join-Path $existingInstallDir 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors')
-        $hasPiperOk = Test-Path -LiteralPath (Join-Path $existingInstallDir 'piper\en_US-kafka-medium.onnx')
+        $hasModelOk = @($places | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors') }).Count -gt 0
+        $hasPiperOk = @($places | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'piper\en_US-kafka-medium.onnx') }).Count -gt 0
         $canFastUpdate = $hasVenvOk -and $hasModelOk -and $hasPiperOk
     }
     $updateAsset = $assets | Where-Object { $_.name -eq 'KafkaTTS_update.zip' } | Select-Object -First 1
@@ -647,7 +658,7 @@ try {
     $instErrFile = Join-Path $instLogRoot 'installer-error.log'
     $instStatusFile = Join-Path $instLogRoot 'installer-status.txt'
     $liveLog = Join-Path $instLogRoot 'install-live.log'
-    Remove-Item -LiteralPath $instErrFile, $instStatusFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $instErrFile, $instStatusFile, $installedFile -Force -ErrorAction SilentlyContinue   # (the last is written again at the end)
     $rustExe = Join-Path $kitFolder $RustInstallerExe
     $useRust = $false
     if ((Get-InstallerEngine) -eq 'rust') {

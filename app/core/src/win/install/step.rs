@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use super::{com, fetch, procs, steps, sys};
-use crate::install::rules;
+use crate::install::{folder, ours, rules};
 use crate::update::Channel;
 
 fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
@@ -50,7 +50,12 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     };
     let rest = &args[1..];
-    match one(step, rest) {
+    let result = one(step, rest);
+    // (each step is a program of its own: what the end of an install would say goes with it)
+    if let Some(note) = steps::earlier_note() {
+        println!("earlier-note={note}");
+    }
+    match result {
         Ok(result) => {
             println!("result={result}");
             0
@@ -105,7 +110,7 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
             .map(|(t, args, id)| format!("{t}|{args}|{}", id.unwrap_or_default()))
             .map_err(|e| e.to_string()),
         "kept-venv" => Ok(tf(super::python::kept_venv(Path::new(need(a, "--venv")?), &pin_refs))),
-        "remove-kit-code" => io(steps::remove_kit_code(need(a, "--install-dir")?, &pin_refs)),
+        "remove-kit-code" => io(steps::remove_kit_code(need(a, "--install-dir")?, &pin_refs, false)),
         "folder-problem" => Ok(steps::install_folder_problem(need(a, "--install-dir")?).unwrap_or_default()),
         "protect-folder" => steps::protect_install_folder(need(a, "--install-dir")?)
             .map(|(p, _pin)| match p {
@@ -130,6 +135,52 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
             Ok("ok".into())
         }
         "clean-player-name" => Ok(crate::health::clean_player_name(need(a, "--name")?)),
+        // What the keep-files checks ask (install/tests/keep_files_checks.ps1 -Engine rust)
+        "kit-folder" => Ok(tf(steps::kit_folder(Path::new(need(a, "--path")?)))),
+        "their-python" => Ok(tf(ours::their_python(Path::new(need(a, "--path")?)))),
+        "aside-note" => {
+            let note = steps::aside_note(Path::new(need(a, "--install-dir")?));
+            Ok(note.map(|(note, _)| note).unwrap_or_default())
+        }
+        "move-aside" => io(steps::set_aside(
+            Path::new(need(a, "--path")?),
+            Path::new(need(a, "--install-dir")?),
+            need(a, "--why")?,
+        )),
+        "copy-voice-file" => io(steps::copy_voice_file(
+            Path::new(need(a, "--from")?),
+            Path::new(need(a, "--install-dir")?),
+            need(a, "--rel")?,
+        )),
+        "save-install-elsewhere" => io(steps::save_install_elsewhere()),
+        "save-start-with-windows" => io(steps::save_start_with_windows(need(a, "--on")? == "True")),
+        "players-things" => Ok(ours::players_things(Path::new(need(a, "--path")?), &sys::is_link).join("|")),
+        "remove-kit-parts" => Ok(tf(steps::remove_kit_parts(Path::new(need(a, "--path")?), None, None))),
+        "resolve-dir" => {
+            let registered = steps::registered_dir().map(steps::registered_really);
+            Ok(folder::resolve_install_dir(
+                None,
+                registered.as_deref(),
+                &sys::program_files(),
+            ))
+        }
+        "earlier-folders" => {
+            let registered = steps::registered_dir();
+            Ok(steps::earlier_kit_folders(need(a, "--install-dir")?, registered.as_deref()).join("|"))
+        }
+        "remove-shortcuts" => {
+            let update = a.iter().any(|x| x == "--update");
+            Ok(steps::remove_kit_shortcuts(need(a, "--user")?, None, update).to_string())
+        }
+        "update-desktop" => {
+            steps::update_desktop_shortcuts(need(a, "--user")?, Path::new(need(a, "--install-dir")?));
+            Ok("ok".into())
+        }
+        "start-with-windows" => Ok(match steps::start_with_windows() {
+            Some(true) => "on".into(),
+            Some(false) => "off".into(),
+            None => String::new(),
+        }),
         "engines-note" => Ok(steps::engines_note(Path::new(need(a, "--install-dir")?)).unwrap_or_default()),
         "added-engines" => {
             let e = steps::engines(Path::new(need(a, "--install-dir")?));
