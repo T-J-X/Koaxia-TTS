@@ -811,6 +811,24 @@ mod tests {
             live_status(Some(&on_processor), 41729, "there").colour,
             StateColour::Green
         );
+        let words = live_status(Some(&on_processor), 41729, "there");
+        assert!(
+            words.sovits && words.stats_line.starts_with("Kafka 0"),
+            "{}",
+            words.stats_line
+        );
+        let stats = crate::sysstats::system_stats(
+            None,
+            Some(&crate::sysstats::GpuReading {
+                name: "NVIDIA GeForce RTX 3070 Ti".into(),
+                busy_pct: None,
+                used_bytes: None,
+                total_bytes: None,
+            }),
+            Some(&on_processor),
+        );
+        assert!(stats.model.on_processor);
+        assert!(!serde_json::to_string(&stats).unwrap().contains("RTX"), "{stats:?}");
         // A driver's own words may hold a path, and stay in the log.
         let path = json!("DirectML: ONNX Runtime: Load model from D:\\Koaxia voices\\hers\\vits.onnx failed");
         assert!(
