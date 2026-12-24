@@ -103,7 +103,7 @@ def test_program_files_counts_by_its_permissions():
     # one that others can change is not locked with other programs' folders in it (kits before 0.13.0 went into any folder)
     problem = function(COMMON, "Get-InstallFolderProblem")
     lock = problem.index("if (-not (Test-AdminOnlyAcl $full)) {")
-    assert lock < problem.index("Get-OthersInside $full", lock) < problem.index("has other folders in it, which would be locked with it") < problem.index("Get-LinksInside $full")
+    assert lock < problem.index("Get-OthersInside $full") < problem.index("has other folders in it, which would be locked with it") < problem.index("Get-LinksInside $full")
     # by its name alone only for the move in one go, of a folder that is trusted already
     users = [line.strip() for line in code(COMMON).splitlines() if "Test-InProgramFiles" in line and not line.startswith("function")]
     assert len(users) == 2 and all("$Full" in line or "-and $trusted -and" in line for line in users), users

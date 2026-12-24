@@ -456,10 +456,12 @@ fn kept_python_problem(plan: &Plan) -> Option<String> {
     };
     let venv = Path::new(dir).join("venv");
     let held = (dir == &plan.install_dir).then_some(Path::new(dir));
-    let why = if !steps::code_is_kept(dir) || !python::trusted_venv(&venv, held) {
+    let why = if !steps::whole_environment(Path::new(dir)) {
+        "it is not whole"
+    } else if !steps::code_is_kept(dir) || !python::trusted_venv(&venv, held) {
         "other programs could change it"
     } else if !python::kept_venv(&venv, &plan.pins()) {
-        "it is not whole, or not this kit's"
+        "it is not this kit's"
     } else {
         return None;
     };

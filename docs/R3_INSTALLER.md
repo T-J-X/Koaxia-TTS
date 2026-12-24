@@ -176,9 +176,12 @@ another program's:
   folder that is not there stays known: another disk may have its letter today. So does one whose drive goes away while things
   move out of it. Of several earlier folders each is remembered before the first one moves, in that order: the newest first, so
   what it brings stays, and the same by an older one is named. One file in use keeps back what it belongs to, not every voice.
+  To another disk the kit's own model goes first, and what the install can do without only as long as the room that it still needs
+  stays free there (`steps::still_needs`): a voice that does not fit stays where it is, and is named.
 - **A Python environment and its Python stay together,** whatever a run that was stopped has left where. Without its Python an
   environment would be thrown away, and a fast update brings no other. So the environment stays when something in its Python is
-  in use, and the next try moves both. In the new folder, half a Python or half an environment gives way to a whole one
+  in use, and the next try moves both. What is left of an environment, or one whose Python is gone, does not move: it would take
+  whatever Python is there for its own. In the new folder, half a Python or half an environment gives way to a whole one
   (`ours::whole_venv`), and a Python to the one that the environment names (`steps::clear_venv_places`). As soon as a Python has moved, every environment
   that was made from it is told, also one that an earlier run left in another folder (`steps::python_moved`). When either goes,
   what runs it goes first, so what is left of it never passes for a whole one (`sys::remove_tree_in_order`).
@@ -196,7 +199,7 @@ another program's:
   any other file). Else only the kit's own goes (`steps::remove_kit_parts`), and what stays is named. In an earlier
   folder that an update left, the voice models stay whatever their names: they may be why it was left. When a file in
   use keeps this install's folder, HKLM `InstallDir` still names it; an earlier one goes back into `MovedFrom`. Neither
-  passes for a whole kit. One file in use keeps nothing else (`sys::remove_pinned`). An install on a drive that is not there is
+  passes for a whole kit. One file in use keeps nothing else (`sys::InUse`). An install on a drive that is not there is
   named.
 - **Shortcuts and start.** The player's own shortcuts on a desktop stay, and lead to the app where it is now
   (`steps::update_desktop_shortcuts`). The app starts with Windows after an update when it did before

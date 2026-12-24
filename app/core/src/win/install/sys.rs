@@ -737,6 +737,15 @@ pub fn remove_user_tree_in_order(path: &Path, last: &[&str], in_use: InUse) -> i
     remove_user_tree(path)
 }
 
+/// Everything in a folder goes, as far as it is not in use, but what is named in `names`, right in it.
+pub fn remove_all_but(path: &Path, names: &[&str]) {
+    for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+        if !names.iter().any(|name| entry.file_name().eq_ignore_ascii_case(name)) {
+            let _ = remove_user_tree(&entry.path());
+        }
+    }
+}
+
 /// Empties a folder (`Remove-MarkedFolder`). A Python goes first, and one in use may keep the rest ([`InUse`]): half a Python, or
 /// half an environment, does not pass for a whole one. Anything else in use does not keep the rest; the first such is the error. The
 /// `names`, right in the folder, tell what the folder is: they go when nothing else is left, in this order, and one in use keeps
@@ -756,8 +765,8 @@ fn empty(path: &Path, names: &[&str], in_use: InUse, remove: &dyn Fn(&Path) -> i
     for entry in python {
         stays = stays.and(remove(&entry.path()));
     }
-    if in_use == InUse::KeepsAll {
-        stays = Ok(stays?);
+    if in_use == InUse::KeepsAll && stays.is_err() {
+        return stays;
     }
     for entry in rest {
         stays = stays.and(remove(&entry.path()));

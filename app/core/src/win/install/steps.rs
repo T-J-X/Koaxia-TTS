@@ -623,14 +623,18 @@ pub fn room_for(install_dir: &str, earlier: &[String], fast: bool) -> Room {
     let folders = || std::iter::once(install_dir).chain(earlier.iter().filter(comes).map(String::as_str));
     let has = |rel: &str| folders().any(|d| ours::under(Path::new(d), rel).exists());
     let halves = ours::half_copies(Path::new(install_dir), &sys::is_link);
-    let size = |half: &PathBuf| match half.is_dir() {
-        true => sys::tree_sizes(half).iter().map(|(_, size)| size).sum(),
-        false => std::fs::metadata(half).map_or(0, |file| file.len()),
-    };
-    let model = format!(r"{}\{}", ours::KIT_MODEL, ours::WEIGHTS);
+    let model = || folders().any(|d| kit_weights(Path::new(d)).exists());
     Room {
-        needs_gb: rules::install_needs_gb(has("models"), fast && has(r"venv\.kafka-ok") && has(&model)),
-        comes_free: halves.iter().map(size).sum(),
+        needs_gb: rules::install_needs_gb(has("models"), fast && has(r"venv\.kafka-ok") && model()),
+        comes_free: halves.iter().map(|half| size(half)).sum(),
+    }
+}
+
+/// The bytes in a file, or in all files in a folder.
+fn size(path: &Path) -> u64 {
+    match path.is_dir() {
+        true => sys::tree_sizes(path).iter().map(|(_, size)| size).sum(),
+        false => std::fs::metadata(path).map_or(0, |file| file.len()),
     }
 }
 
@@ -742,7 +746,9 @@ pub fn mark_unfinished(install_dir: &Path, kit: Option<&str>) -> io::Result<()> 
 /// The install folder is known from here on, also when this is the first install and it stops: the next one goes on in there, and an
 /// uninstall finds it. (That one has finished is what `TokenKey` says.)
 pub fn known_here(install_dir: &str) -> io::Result<()> {
-    crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", install_dir)
+    crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", install_dir)?;
+    sys::flush_key(SETTINGS_KEY); // (a power cut could else leave a kit where nothing looks)
+    Ok(())
 }
 
 /// Code in a folder anyone could change until now: beside the app, and beside the server (which imports from its own
@@ -1288,8 +1294,9 @@ fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
 /// `Move-KitItem`: one file or folder of an earlier install into this one: renamed on the same drive (a link moves as
 /// a link, never followed). To another drive it is copied under another name first ([`copy_whole`]) and gets its own only
 /// when all of it is there, then the old one goes: a move cut short (a full disk, the PC switched off) leaves the old one
-/// whole, and nothing that passes for the new one. `placed` runs once it has its new place, before the old one goes.
-fn try_move(item: &Path, target: &Path, placed: &dyn Fn()) -> io::Result<()> {
+/// whole, and nothing that passes for the new one. It has to leave `spare` bytes free there. `placed` runs once it has its new
+/// place, before the old one goes.
+fn try_move(item: &Path, target: &Path, spare: u64, placed: &dyn Fn()) -> io::Result<()> {
     #[cfg(feature = "test-hooks")]
     window_closed_at(item);
     if let Some(parent) = target.parent() {
@@ -1304,6 +1311,13 @@ fn try_move(item: &Path, target: &Path, placed: &dyn Fn()) -> io::Result<()> {
         return Err(io::Error::other(
             "it is, or holds, a link to another folder, which cannot go to another drive",
         ));
+    }
+    let drive = folder::path_root(&target.display().to_string());
+    let free = crate::win::hardware::disk_free(Path::new(&drive)).unwrap_or(u64::MAX);
+    if spare > 0 && free < size(item) + spare {
+        return Err(io::Error::other(format!(
+            "{drive} has no room for it beside what the install itself needs"
+        )));
     }
     // An engine where no server looks for one: half of it there would be started
     let engines = target.parent().filter(|p| p.ends_with(folder::ENGINES));
@@ -1339,9 +1353,20 @@ fn try_move(item: &Path, target: &Path, placed: &dyn Fn()) -> io::Result<()> {
     Ok(())
 }
 
+/// The room that the install into `to` itself still needs on its disk, in bytes: what it can do without leaves that much there, or
+/// the install stops half way. `with_model`: the kit's voice model comes with it.
+fn still_needs(to: &Path, with_model: bool) -> u64 {
+    rules::install_needs_gb(with_model || kit_weights(to).exists(), false) << 30
+}
+
+/// The weights of the kit's voice model in an install folder.
+fn kit_weights(install_dir: &Path) -> PathBuf {
+    ours::under(install_dir, ours::KIT_MODEL).join(ours::WEIGHTS)
+}
+
 /// [`try_move`]. Never throws: false when it did not move, which it says.
-fn move_item(item: &Path, target: &Path, placed: &dyn Fn()) -> bool {
-    let moved = try_move(item, target, placed);
+fn move_item(item: &Path, target: &Path, spare: u64, placed: &dyn Fn()) -> bool {
+    let moved = try_move(item, target, spare, placed);
     if let Err(e) = &moved {
         console::warn(&format!(
             "could not move {} to {}: {e} (it stays where it is; the install carries on)",
@@ -1661,7 +1686,8 @@ fn python_moved(src: &str, dst: &str) {
 }
 
 /// `Update-MovedVenv`: the venv in `dir` names the folder it was made in, and the kit's Python it was made from: once that has
-/// moved from `src` to `dst`, it names the new place.
+/// moved from `src` to `dst`, it names the new place. Not one that was made from the Python of another install in `src`, which has
+/// not moved with it.
 fn venv_moved(dir: &Path, src: &str, dst: &str) {
     let cfg = dir.join("venv").join("pyvenv.cfg");
     if !sys::no_link_on_way(&cfg) {
@@ -1670,6 +1696,10 @@ fn venv_moved(dir: &Path, src: &str, dst: &str) {
     let Ok(text) = std::fs::read_to_string(&cfg) else {
         return;
     };
+    let home = rules::venv_home(&text).unwrap_or_default();
+    if folder::is_within(&home, src) && !folder::same_dir(&home, &format!(r"{src}\python")) {
+        return;
+    }
     let Some(new) = rules::rewrite_venv_cfg(&text, src, dst) else {
         return;
     };
@@ -1800,7 +1830,8 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool, theirs: Theirs)
         }
         if many && (target.is_dir() || !there(&target)) && !sys::is_link(&item) {
             if kits && !there(&target) {
-                match try_move(&item, &target, &|| ()) {
+                let with_model = rel == "models" && kit_weights(from).exists();
+                match try_move(&item, &target, still_needs(to, with_model), &|| ()) {
                     Ok(()) => {
                         now.moved.push(rel.to_string());
                         continue;
@@ -1811,14 +1842,16 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool, theirs: Theirs)
                     )),
                 }
             }
-            // The new folder has its own, or not all of it can move (a file in use): what that lacks moves, one by one. One that
-            // is in both, but not the same (or cut short, by a move that stopped), keeps the old folder; not a clip or Piper
-            // voice of the kit's
-            let Ok(names) = all_names(&item) else {
+            // The new folder has its own, or not all of it can move (a file in use, or no room): what that lacks moves, one by one.
+            // One that is in both, but not the same (or cut short, by a move that stopped), keeps the old folder; not a clip or
+            // Piper voice of the kit's
+            let Ok(mut names) = all_names(&item) else {
                 warn(&item, "it cannot be read");
                 now.not_moved.push(item);
                 continue;
             };
+            let kits_model = |name: &String| format!(r"{rel}\{name}").eq_ignore_ascii_case(ours::KIT_MODEL);
+            names.sort_by_key(|name| !kits_model(name)); // (the install needs that one)
             for name in names {
                 let (one, one_there) = (item.join(&name), target.join(&name));
                 let one_rel = format!(r"{rel}\{name}");
@@ -1828,6 +1861,7 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool, theirs: Theirs)
                 }
                 let by_name =
                     !of_one_kind || ours::kit_brings(&one_rel) || (rel == "models" && ours::model_name(&name));
+                let spare = if kits_model(&name) { 0 } else { still_needs(to, false) };
                 if !kits && !by_name {
                     now.maybe_theirs.push(one);
                 } else if there(&one_there) {
@@ -1837,7 +1871,7 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool, theirs: Theirs)
                         continue;
                     }
                     now.not_moved.extend(lost(&one, &one_there));
-                } else if move_item(&one, &one_there, &|| ()) {
+                } else if move_item(&one, &one_there, spare, &|| ()) {
                     now.moved.push(one_rel);
                 } else {
                     now.not_moved.push(one);
@@ -1867,13 +1901,17 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool, theirs: Theirs)
             now.not_moved.push(item); // (its Python could not move: without it, it would be thrown away)
             continue;
         }
+        if rel == "venv" && !ours::whole_venv(&item) {
+            continue; // (no install keeps what is left of one, and there it would take another program's Python for its own)
+        }
         // (its Python moves before the venv does, which is told at once: a run that stops there leaves a venv that still finds it)
         let placed = || match rel {
             "python" => python_moved(&src, &dst),
             "venv" => venv_moved(to, &src, &dst),
             _ => {}
         };
-        if move_item(&item, &target, &placed) {
+        let spare = if kept.contains(&rel) { 0 } else { still_needs(to, false) };
+        if move_item(&item, &target, spare, &placed) {
             now.moved.push(rel.to_string());
         } else {
             now.not_moved.push(item);
@@ -1933,7 +1971,7 @@ fn move_engines(from: &Path, to: &Path, trusted: bool, now: &mut Moved) {
                 engine.display(),
                 new.display()
             ));
-        } else if move_item(&engine, &target, &|| ()) {
+        } else if move_item(&engine, &target, still_needs(to, false), &|| ()) {
             now.moved.push(format!(r"{}\{name}", folder::ENGINES));
             continue;
         }
@@ -2029,6 +2067,9 @@ pub fn remove_kit_parts(
             true => left.iter().any(|l| Path::new(l) == folder.join("python")),
             false => !left.is_empty() && ours::goes_last(folder, &part),
         };
+        if waits && environment && in_use == InUse::KeepsItself {
+            sys::remove_all_but(&part, &ours::VENV_MARKS); // (only what tells has to wait, not the 6 GB)
+        }
         let last: &[&str] = if environment { &ours::VENV_MARKS } else { &[] };
         if waits || sys::remove_user_tree_in_order(&part, last, in_use).is_err() {
             left.push(part.display().to_string());
@@ -2262,7 +2303,7 @@ mod tests {
     }
 
     fn move_item(item: &Path, target: &Path) -> bool {
-        super::move_item(item, target, &|| ())
+        super::move_item(item, target, 0, &|| ())
     }
 
     fn remove_kit_parts(folder: &Path, keep: Option<&str>, held: Option<sys::Held>) -> bool {
@@ -2475,6 +2516,12 @@ mod tests {
         kept.set_readonly(true);
         std::fs::set_permissions(&pack, kept).unwrap();
         let items = [r"server\engines\mine", r"models\m", r"server\lexicon.txt"];
+        // (not when that would leave too little room there)
+        let voice = [old, there].map(|dir| dir.join(items[1]));
+        let why = try_move(&voice[0], &voice[1], u64::MAX >> 1, &|| ()).map_err(|e| e.to_string());
+        if !why.is_err_and(|why| why.contains("no room")) || !voice[0].join(r"sub\weights.bin").is_file() {
+            return Err("it takes the room that the install needs".into());
+        }
         for item in items {
             let (from, to) = (old.join(item), there.join(item));
             if !move_item(&from, &to) || from.exists() || !to.exists() {
@@ -2611,6 +2658,23 @@ mod tests {
         drop(in_use);
         assert!(remove_kit_parts(&game, None, None) && !kit_folder(&game));
         assert_eq!(sorted(what_stays(&game, None, "")), stays);
+        // Its Python in use: the environment that says whose that is waits for it. In an uninstall only what says so does
+        let left = |dir: &str| {
+            let files = sys::tree_sizes(&game.join(dir)).into_iter().map(|(file, _)| file);
+            files.collect::<Vec<_>>().join("|")
+        };
+        for (how, whole) in [(InUse::KeepsAll, true), (InUse::KeepsItself, false)] {
+            an_install(&game);
+            let mut open = std::fs::OpenOptions::new();
+            let in_use = open.read(true).share_mode(0).open(game.join(r"python\python.exe"));
+            let uninstall = || super::remove_kit_parts(&game, None, theirs(&game), None, how);
+            assert!(!uninstall() && kit_folder(&game));
+            let tells = left("venv") == r".kafka-ok|pyvenv.cfg";
+            assert!(tells != whole && left("python") == "python.exe", "{}", left("venv"));
+            assert_eq!(sorted(what_stays(&game, None, "")), stays);
+            drop(in_use);
+            assert!(uninstall() && !game.join("python").exists() && !game.join("venv").exists());
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -2822,6 +2886,41 @@ mod tests {
         assert!(!theirs_beside(&left, &game).python);
         put(left.join(r"python\theirs.txt"), "of the game");
         assert!(theirs_beside(&left, &game).python);
+        // What a file in use has left of the kit's Python runs nothing any more, and the environment that was made from it does not
+        // go on with a Python of another program
+        std::fs::remove_dir_all(&game).unwrap();
+        for file in ["Game.exe", r"python\python.exe"] {
+            put(game.join(file), "of the game");
+        }
+        put(game.join("kit-version.txt"), "the kit's");
+        an_install(&new);
+        std::fs::remove_dir_all(new.join("python")).unwrap();
+        put(new.join(r"python\python312.dll"), "was in use");
+        move_all(&new, &game, true);
+        assert_eq!(text(game.join(r"python\python.exe")), "of the game");
+        assert!(theirs(&game).python && !game.join("venv").exists() && !new.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// An environment that names the Python of another install, inside the one that moves, goes on naming that: it has not moved.
+    #[test]
+    fn an_environment_names_the_python_that_is_there() {
+        let root = scratch("names");
+        let (old, new) = (root.join("old"), root.join("new"));
+        let inner = old.join("Koaxia TTS");
+        let from = |python: &Path| put(new.join(r"venv\pyvenv.cfg"), &format!("home = {}", python.display()));
+        let after = |src: &Path| {
+            venv_moved(&new, &src.display().to_string(), &new.display().to_string());
+            text(new.join(r"venv\pyvenv.cfg"))
+        };
+        let names = |python: PathBuf| format!("home = {}", python.display());
+        from(&inner.join("python"));
+        assert_eq!(after(&old), names(inner.join("python")));
+        assert_eq!(after(&inner).trim_end(), names(new.join("python")));
+        from(&old.join("python"));
+        assert_eq!(after(&old).trim_end(), names(new.join("python")));
+        from(Path::new(r"C:\Python312"));
+        assert_eq!(after(&old), names(r"C:\Python312".into()));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
