@@ -23,6 +23,8 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// A client that takes nothing of an answer for this long is dropped (Python's `Writer.finish` gave up after
 /// 120 s; a socket write that blocks is the same client).
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The largest JSON body taken (httpd.MAX_BODY).
+const MAX_BODY: i64 = 64 * 1024;
 /// Connections served at once; more are closed at once (nothing of ours opens more than a few).
 const MAX_CONNECTIONS: usize = 256;
 
@@ -454,6 +456,22 @@ impl Conn {
         let mut body = Vec::with_capacity(n.min(1 << 20));
         let _ = self.reader.by_ref().take(n as u64).read_to_end(&mut body);
         body
+    }
+
+    /// The body as a JSON object (`_read_json_body`), or what is wrong with it. `allow_empty`: none at all is `{}`.
+    pub fn json_body(&mut self, allow_empty: bool) -> Result<Json, &'static str> {
+        let length = self.content_length().ok_or("bad Content-Length")?;
+        if length == 0 && allow_empty {
+            return Ok(Json::obj());
+        }
+        if !(0 < length && length <= MAX_BODY) {
+            return Err("bad Content-Length");
+        }
+        let text = String::from_utf8(self.read_body(length as usize)).map_err(|_| "bad JSON")?;
+        match Json::parse(&text) {
+            Ok(v @ Json::Object(_)) => Ok(v),
+            _ => Err("bad JSON"),
+        }
     }
 
     /// `_skip_body`: what a refused request sent is read before it is answered, at most `limit` bytes:

@@ -28,9 +28,6 @@ use super::textnorm::{self, LexiconFile};
 use super::timings::Timings;
 use super::worker::Worker;
 
-/// The largest JSON body taken (httpd.MAX_BODY).
-pub const MAX_BODY: i64 = 64 * 1024;
-
 /// SAPI rate (-10..10) to a speed factor: 10 is three times as fast, -10 a third (stretch.rate_to_speed).
 pub fn rate_to_speed(rate: i64) -> f64 {
     let rate = rate.clamp(-10, 10) as f64;
@@ -81,7 +78,15 @@ pub fn speak_body(clean: &str, rate: i64) -> String {
         .dumps()
 }
 
-fn first_chars(text: &str, n: usize) -> String {
+/// The text and WoW's rate of a `POST /speak`, or what is wrong with it.
+pub fn read_speak(conn: &mut Conn) -> Result<(String, i64), &'static str> {
+    let line = conn.json_body(false)?;
+    let text = line.get("text").map_or(String::new(), Json::py_str);
+    let rate = line.get("rate").map_or(Some(0), Json::py_int).ok_or("bad JSON")?;
+    Ok((text, rate))
+}
+
+pub fn first_chars(text: &str, n: usize) -> String {
     text.chars().take(n).collect()
 }
 
@@ -136,6 +141,8 @@ struct Voice {
 
 pub struct Supervisor {
     pub worker: Arc<Worker>,
+    /// What a picked model starts.
+    programs: cli::Programs,
     pub piper: Arc<Piper>,
     lexicon: LexiconFile,
     pub models: Option<Arc<ModelManager>>,
@@ -150,14 +157,12 @@ pub struct Supervisor {
     t: Timings,
 }
 
-/// What `_read_json_body` gives: the object, or why not.
-type Body = Result<Json, &'static str>;
-
 impl Supervisor {
     /// `idle_unload_minutes` None: nobody chose one, so each model gets its own default, also after a swap.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         worker: Arc<Worker>,
+        programs: cli::Programs,
         piper: Arc<Piper>,
         lexicon: LexiconFile,
         models: Option<Arc<ModelManager>>,
@@ -171,6 +176,7 @@ impl Supervisor {
         let consistency = consistency.trim().to_lowercase();
         Supervisor {
             worker,
+            programs,
             piper,
             lexicon,
             models,
@@ -461,7 +467,12 @@ impl Supervisor {
             return Err(format!("model {} is not installed yet", spec.id));
         };
         mm.save_active_id(&spec.id);
-        let argv = cli::replace_worker_model_args(&self.worker.argv(), &local.display().to_string(), &spec.backend);
+        let argv = cli::replace_worker_model_args(
+            &self.worker.argv(),
+            &local.display().to_string(),
+            &spec.backend,
+            &self.programs,
+        );
         self.worker.replace_argv(argv);
         self.worker.unpark(&format!("{} was picked", spec.id));
         self.log.info(&format!(
@@ -667,24 +678,7 @@ impl Supervisor {
         let Some((status, reason)) = guard::refusal(method, route, &conn.request.headers) else {
             return false;
         };
-        if let Some(held) = self.refusals.to_log(Instant::now()) {
-            let h = &conn.request.headers;
-            let opt = |v: Option<&str>| v.map_or("None".to_string(), py_repr);
-            let more = if held > 0 {
-                format!(" ({held} more refused since the last note)")
-            } else {
-                String::new()
-            };
-            self.log.warning(&format!(
-                "refused {method} {route} (Host {}, Origin {}): {reason}{more}",
-                opt(h.get("Host")),
-                opt(h.get("Origin"))
-            ));
-        }
-        // Read what the refused request sent before answering it: closing a socket with unread data makes
-        // Windows reset the connection, and the caller then never sees the refusal.
-        conn.skip_body(64 * 1024);
-        conn.send_json(status, &Json::obj().with("ok", false).with("error", reason));
+        guard::turn_away(conn, &self.log, &self.refusals, status, reason);
         true
     }
 
@@ -784,27 +778,6 @@ impl Supervisor {
         }
     }
 
-    /// `_read_json_body`.
-    fn read_json_body(conn: &mut Conn, allow_empty: bool) -> Body {
-        let Some(length) = conn.content_length() else {
-            return Err("bad Content-Length");
-        };
-        if length == 0 && allow_empty {
-            return Ok(Json::obj());
-        }
-        if !(0 < length && length <= MAX_BODY) {
-            return Err("bad Content-Length");
-        }
-        let raw = conn.read_body(length as usize);
-        let Ok(text) = String::from_utf8(raw) else {
-            return Err("bad JSON");
-        };
-        match Json::parse(&text) {
-            Ok(v @ Json::Object(_)) => Ok(v),
-            _ => Err("bad JSON"),
-        }
-    }
-
     fn bad(conn: &mut Conn, err: &str) {
         conn.send_json(400, &Json::obj().with("ok", false).with("error", err));
     }
@@ -817,7 +790,7 @@ impl Supervisor {
                 .unwrap_or_default()
         };
         match route {
-            "/model" | "/model/delete" => match Self::read_json_body(conn, false) {
+            "/model" | "/model/delete" => match conn.json_body(false) {
                 Err(e) => Self::bad(conn, e),
                 Ok(req) => {
                     let id = id_of(&req, "id");
@@ -829,7 +802,7 @@ impl Supervisor {
                     conn.send_json(status, &body);
                 }
             },
-            "/hf/download" => match Self::read_json_body(conn, false) {
+            "/hf/download" => match conn.json_body(false) {
                 Err(e) => Self::bad(conn, e),
                 Ok(req) => match &self.models {
                     None => Self::bad(conn, "model management is not enabled in this mode"),
@@ -839,14 +812,14 @@ impl Supervisor {
                     }
                 },
             },
-            "/hf/cancel" => match Self::read_json_body(conn, true) {
+            "/hf/cancel" => match conn.json_body(true) {
                 Err(e) => Self::bad(conn, e),
                 Ok(_) => {
                     let cancelled = self.models.as_ref().is_some_and(|m| m.cancel_download());
                     conn.send_json(200, &Json::obj().with("ok", true).with("cancelled", cancelled));
                 }
             },
-            "/voice-settings" => match Self::read_json_body(conn, false) {
+            "/voice-settings" => match conn.json_body(false) {
                 Err(e) => Self::bad(conn, e),
                 Ok(req) => {
                     let (status, body) = self.set_voice_settings(
@@ -857,7 +830,7 @@ impl Supervisor {
                     conn.send_json(status, &body);
                 }
             },
-            "/unload" | "/wake" => match Self::read_json_body(conn, true) {
+            "/unload" | "/wake" => match conn.json_body(true) {
                 Err(e) => Self::bad(conn, e),
                 Ok(_) => {
                     let (status, body) = if route == "/unload" {
@@ -890,24 +863,12 @@ impl Supervisor {
     }
 
     fn speak(self: &Arc<Self>, conn: &mut Conn) {
-        let length = conn.content_length().unwrap_or(-1);
-        if !(0 < length && length <= MAX_BODY) {
-            conn.send_json(400, &Json::obj().with("error", "bad Content-Length"));
-            return;
-        }
-        let body = conn.read_body(length as usize);
-        let request = String::from_utf8(body.clone()).ok().and_then(|t| Json::parse(&t).ok());
-        let parsed = request.as_ref().filter(|r| r.as_object().is_some()).and_then(|r| {
-            let text = r.get("text").map_or(String::new(), Json::py_str);
-            let rate = match r.get("rate") {
-                None => Some(0),
-                Some(v) => v.py_int(),
-            }?;
-            Some((text, rate))
-        });
-        let Some((text, rate)) = parsed else {
-            conn.send_json(400, &Json::obj().with("error", "bad JSON"));
-            return;
+        let (text, rate) = match read_speak(conn) {
+            Ok(line) => line,
+            Err(e) => {
+                conn.send_json(400, &Json::obj().with("error", e));
+                return;
+            }
         };
         // One lexicon for every voice: the line is cleaned here, once (WoW markup, then lexicon.txt), and the same
         // text goes to whichever voice says it: the worker (Qwen3-TTS, LuxTTS or an engine added by hand), which
@@ -1141,6 +1102,11 @@ mod tests {
         let (consistency, seed) = (settings::DEFAULT_CONSISTENCY, settings::DEFAULT_SEED);
         Arc::new(Supervisor::new(
             Arc::new(worker),
+            cli::Programs {
+                python: String::new(),
+                script: String::new(),
+                own: String::new(),
+            },
             Arc::new(piper),
             lexicon,
             None,
