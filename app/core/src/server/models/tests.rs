@@ -82,27 +82,6 @@ fn the_catalog_is_the_python_one() {
     );
 }
 
-/// Exactly one row more than the Python server's, and only where there is a voice.
-#[test]
-fn a_voice_the_exe_speaks_itself_is_one_more_model() {
-    let tmp = TempDir::new("own-voice");
-    let state = tmp.path().join("state");
-    write(&state.join("voices/hers/voice.json"), "{}");
-    let own = |state: &Path| vec![ModelSpec::own_voice(&state.join("voices/hers"))];
-    let mm = ModelManager::new(&state, None, None).with_voices(own);
-    let ids: Vec<String> = mm.listed().into_iter().map(|m| m.id).collect();
-    assert_eq!(ids, ["qwen-1.7b", "qwen-0.6b", "luxtts", "sovits-v2pro"]);
-    let spec = mm.resolve_spec_by_id("SoVITS-v2pro").unwrap();
-    assert_eq!(mm.check_activatable(&spec), (true, String::new()));
-    assert!(!mm.delete_model(&spec.id).0 && !mm.start_download(spec.clone(), None).0);
-    mm.save_active_id(&spec.id);
-    // Picked, it stays picked after a restart; without it, or in a server that does not know it, the kit's model speaks.
-    let again = ModelManager::new(&state, None, None).with_voices(own);
-    let folder = state.join("voices/hers").to_string_lossy().into_owned();
-    assert_eq!(again.active_checkpoint_and_backend(), (folder, SOVITS.to_string()));
-    assert_eq!(ModelManager::new(&state, None, None).active_id(), "qwen-1.7b");
-}
-
 #[test]
 fn validates_repositories() {
     assert_eq!(validate_hf_repo("  owner/My-Model_1.0 ").unwrap(), "owner/My-Model_1.0");

@@ -13,6 +13,7 @@ use kafka_app_core::models::{
     self, Answer, HfProgressed, HfSearch, HfSearched, HfView, Line, ModelAction, ModelsPanel, SettingsChange,
     VoiceSettingsView, timeouts,
 };
+use kafka_app_core::server::voices::OwnVoices;
 use kafka_app_core::server_api::{Client, Method};
 use kafka_app_core::sysstats::{self, Monitor, SystemStats};
 use serde::Serialize;
@@ -102,12 +103,20 @@ async fn models_panel(host: State<'_, HostState>) -> Result<ModelsPanel, String>
         match list {
             Some(list) => {
                 tab.models = Some(list.clone());
-                models::models_panel_in(Some(list), &server_state)
+                ModelsPanel {
+                    hint: models::own_voice_hint(Some(list), has_own_voice()),
+                    ..models::models_panel_in(Some(list), &server_state)
+                }
             }
             None => models::models_offline(tab.models.as_ref()),
         }
     })
     .await
+}
+
+/// Whether the player has a voice of their own, whichever server runs.
+fn has_own_voice() -> bool {
+    !OwnVoices::of_this_user(|_| true).specs().is_empty()
 }
 
 /// A card's button: switch to the model (downloading it first when it is not there yet).

@@ -156,6 +156,11 @@ async function refuseOutsideKit(id) {
   if (panel.hf_locked && card && card.locked) throw new Error(panel.hf_locked);
 }
 
+// ?own=offered|active|incomplete: a voice of the player's own among the cards; ?own=python: there is one, and the
+// server that runs cannot speak with it
+const ownVoice = params.get('own');
+const ownPanel = async (which) => (await modelsData).own_voice[which];
+
 const hfMock = { repo: null, cancelled: false, reads: 0, panel: null };   // what a preview's clicks changed
 
 // Server routes: 'METHOD /path' -> (body, query) => body. Missing: the call throws.
@@ -390,10 +395,11 @@ const ANSWERS = {
 
   // The Models tab and the live readout (C5).
   // The cards stay as a Use or a Remove left them (the server's list after it), as the server's would.
-  models_panel: async () => opened(hfMock.panel || (await models()).models_panel),
+  models_panel: async () => opened(hfMock.panel || (ownVoice ? await ownPanel(ownVoice) : (await models()).models_panel)),
   async model_use({ id }) {
     await refuseOutsideKit(id);
-    const answer = pick((await models()).model_use, id);
+    const own = id.startsWith('sovits-v2pro:') && await ownPanel('active');
+    const answer = own ? { ok: true, panel: own, note: null } : pick((await models()).model_use, id);
     if (!answer.panel) return answer;
     hfMock.panel = answer.panel;
     return { ...answer, panel: opened(answer.panel) };

@@ -129,7 +129,7 @@ CUDA as a download and the processor. B2 goes on either way.
 - [ ] **B4.1 Which device, and why.** *After: B2.11.* From `backend` and `worker.status` into one place in core; the
   pages read it from there, with the name of the card the voice chose.
   - Done when: tests cover a card, a processor with a reason, resting, and an older server that says nothing.
-- [ ] **B4.2 A voice folder is a card.** *After: B2.4.* `%LOCALAPPDATA%\KafkaTTS\voices\<name>\`. Its card, badge, words
+- [ ] **B4.2 A voice folder is a card.** *After: B2.4.* `%USERPROFILE%\Koaxia voices\<name>\`. Its card, badge, words
   and rest time. No Remove button, no path shown. `app/core` gets the check of the folder from `app/shell`, which
   passes `kafka_sovits::onnx_status`.
   - Done when: without a folder the list is today's; with one there is one more card, it can be picked and stays picked

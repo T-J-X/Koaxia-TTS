@@ -181,12 +181,26 @@ pub const PACK_ONLY: bool = true;
 /// What a greyed-out control says.
 pub const PACK_ONLY_TIP: &str = "Coming later: only the voices in the kit for now";
 
-/// Whether a model of the server's list (`id`, `repo`) is one of [`ALLOWED_MODELS`], or an engine added by hand.
+/// Whether a model of the server's list is a voice the player trained (`server::voices`): it is on this PC already.
+fn own_voice(m: &Value) -> bool {
+    text(m.get("repo")).starts_with("voices/")
+}
+
+/// What the tab says under its heading when the player has a voice of their own that the server does not list: only
+/// the Rust server can speak with it. `has_own`: there is one in their folder.
+pub fn own_voice_hint(models: Option<&Value>, has_own: bool) -> Option<&'static str> {
+    let list = models.and_then(Value::as_array)?;
+    (has_own && !list.iter().any(own_voice))
+        .then_some("Your own voice needs the Rust server. It shows here once ServerEngine is set to rust.")
+}
+
+/// Whether a model of the server's list (`id`, `repo`) is one of [`ALLOWED_MODELS`], an engine added by hand or a
+/// voice of the player's own.
 pub fn allowed_model(m: &Value) -> bool {
     let (id, repo) = (text(m.get("id")), text(m.get("repo")));
     // An engine added by hand (`server/engines/<id>`, listed with the repo `engines/<id>`) is on this PC already,
     // as the kit's server folder holds it: nothing of it comes from Hugging Face.
-    if repo.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("engines/")) {
+    if repo.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("engines/")) || own_voice(m) {
         return true;
     }
     ALLOWED_MODELS
@@ -275,6 +289,8 @@ pub struct ModelsPanel {
     pub vram_note: String,
     /// Find more voices is greyed out, with this hint (`None`: open).
     pub hf_locked: Option<&'static str>,
+    /// Stands under the heading in place of what the tab is for ([`own_voice_hint`]).
+    pub hint: Option<&'static str>,
 }
 
 const TIP_ACTIVE: &str = "Kafka speaks with this model now";
@@ -282,6 +298,7 @@ const TIP_SELECTED: &str = "Kafka's model: it is not loaded now, so another voic
 const TIP_USE: &str = "Switch to this model live";
 const TIP_DOWNLOAD: &str = "Download from Hugging Face and switch live";
 const TIP_DOWNLOADING: &str = "Downloading from Hugging Face";
+const TIP_INCOMPLETE: &str = "Kafka cannot speak with this voice yet";
 const TIP_OFFLINE: &str = "Start the TTS server to swap models";
 const NO_VRAM: &str = "Piper and the bridge use none.";
 
@@ -290,20 +307,23 @@ fn card(m: &Value) -> Card {
     let id = text(m.get("id"));
     let name = text(m.get("name"));
     let flag = |k: &str| m.get(k).is_some_and(truthy);
-    let mut spec = format!(
-        "{} GB VRAM  {DOT}  {}",
-        text(m.get("vram_gb")),
-        text(m.get("speed_hint"))
-    );
-    if !flag("installed") {
-        spec += &format!("  {DOT}  {} GB HF", text(m.get("size_gb")));
+    let own = own_voice(m);
+    // A model that says no size or speed leaves it out, never "0 GB VRAM" (nobody has measured a voice of the player's
+    // own); and nothing of that one is downloaded.
+    let mut spec = Vec::new();
+    if m.get("vram_gb").and_then(number).is_some_and(|gb| gb > 0.0) {
+        spec.push(format!("{} GB VRAM", text(m.get("vram_gb"))));
+    }
+    spec.extend(Some(text(m.get("speed_hint"))).filter(|s| !s.is_empty()));
+    if !own && !flag("installed") {
+        spec.push(format!("{} GB HF", text(m.get("size_gb"))));
     }
     let mut card = Card {
         badge_tone: badge_tone(&id),
         id,
         badge: text(m.get("badge")),
         desc: text(m.get("tagline")),
-        spec,
+        spec: spec.join(&format!("  {DOT}  ")),
         state: CardState::Download,
         button: "DOWNLOAD".into(),
         enabled: true,
@@ -341,6 +361,12 @@ fn card(m: &Value) -> Card {
         card.button = "USE MODEL".into();
         card.button_tone = Tone::Hi;
         card.button_tip = TIP_USE.into();
+    } else if own {
+        card.state = CardState::Installed;
+        card.button = "INCOMPLETE".into();
+        card.enabled = false;
+        card.button_tone = Tone::Warn;
+        card.button_tip = TIP_INCOMPLETE.into();
     } else {
         let err = text(m.get("download_error"));
         if !err.is_empty() {
@@ -350,6 +376,14 @@ fn card(m: &Value) -> Card {
                 tone: Tone::Warn,
             });
         }
+    }
+    // Also on the card in use: its files may have changed since it was picked.
+    if own && !flag("installed") {
+        card.progress = Some(Progress {
+            pct: 0.0,
+            text: text(m.get("download_error")),
+            tone: Tone::Warn,
+        });
     }
     // Not allowed for now: DOWNLOAD and USE MODEL stay in view, greyed out (one already in use keeps saying so).
     if PACK_ONLY && !allowed_model(m) && matches!(card.state, CardState::Download | CardState::Installed) {
@@ -386,7 +420,7 @@ fn vram_note(list: &[Value]) -> String {
     let mut sized: Vec<(f64, String)> = list
         .iter()
         .filter_map(|m| Some((m.get("vram_gb").and_then(number)?, text(m.get("name")))))
-        .filter(|(_, n)| !n.is_empty())
+        .filter(|(gb, n)| *gb > 0.0 && !n.is_empty())
         .collect();
     if sized.is_empty() {
         return format!("VRAM in use: {NO_VRAM}");
@@ -427,6 +461,7 @@ pub fn models_panel(models: Option<&Value>) -> ModelsPanel {
         cards,
         vram_note: vram_note(list),
         hf_locked: hf_locked(),
+        hint: None,
     }
 }
 
@@ -474,6 +509,7 @@ pub fn models_offline(last: Option<&Value>) -> ModelsPanel {
         cards,
         vram_note: vram_note(list),
         hf_locked: hf_locked(),
+        hint: None,
     }
 }
 
