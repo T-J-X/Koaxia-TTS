@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+use super::cli::SOVITS;
 use super::hardware::{disk_free_bytes, existing_ancestor};
 use super::hf_http::{self, HttpError};
 use super::hooks::{self, HF_SITE};
@@ -163,7 +164,7 @@ pub struct ModelSpec {
     pub badge: String,
     pub tagline: String,
     pub repo: String,
-    /// "qwen" or "luxtts".
+    /// "qwen", "luxtts" or "sovits-v2pro" ([`SOVITS`]), or the id of an engine added by hand.
     pub backend: String,
     pub folder_name: String,
     pub size_gb: f64,
@@ -173,7 +174,8 @@ pub struct ModelSpec {
     pub files: Vec<String>,
     /// The files that prove the local folder is complete.
     pub required_files: Vec<String>,
-    /// An engine added by hand (`server/engines/<folder>`, [`super::engines`]): its weights folder.
+    /// An engine added by hand (`server/engines/<folder>`, [`super::engines`]): its weights folder. Or the folder of a
+    /// voice this exe speaks itself.
     pub engine: Option<PathBuf>,
     /// The commit downloaded (`main`: the repository's head). A curated model from a repository the kit does not
     /// control is fetched at one commit, and each of its files must have its SHA-256 ([`ModelSpec::sha256`]).
@@ -183,6 +185,28 @@ pub struct ModelSpec {
 }
 
 impl ModelSpec {
+    /// GPT-SoVITS v2 Pro with the voice in `folder`. Only this server lists it: the Python one could not start it.
+    pub fn own_voice(folder: &Path) -> ModelSpec {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        ModelSpec {
+            id: SOVITS.into(),
+            name: "GPT-SoVITS v2 Pro".into(),
+            badge: String::new(),
+            tagline: String::new(),
+            repo: format!("voices/{name}"),
+            backend: SOVITS.into(),
+            folder_name: format!("voices--{name}"),
+            size_gb: 0.0,
+            vram_gb: 0.0,
+            speed_hint: String::new(),
+            files: Vec::new(),
+            required_files: vec!["voice.json".into()],
+            engine: Some(folder.to_path_buf()),
+            revision: "main".into(),
+            sha256: Vec::new(),
+        }
+    }
+
     /// The SHA-256 `rel` must have, or `None` when it is not pinned (`pinned_sha256` in models.py).
     pub fn pinned_sha256(&self, rel: &str) -> Option<&str> {
         self.sha256
@@ -1171,6 +1195,8 @@ pub struct ModelManager {
     /// `<server>/engines` (the engines added by hand) and the log their warnings go to
     /// ([`ModelManager::with_engines`]).
     engines: Option<EngineSource>,
+    /// Finds the voices this exe speaks itself from the state folder ([`ModelManager::with_voices`]).
+    voices: fn(&Path) -> Vec<ModelSpec>,
     shared: Arc<Shared>,
 }
 
@@ -1281,6 +1307,7 @@ impl ModelManager {
             bundled_checkpoint,
             bundled_models_dir,
             engines: None,
+            voices: |_| Vec::new(),
             shared: Arc::default(),
         };
         let active = mm.load_active_id();
@@ -1295,6 +1322,15 @@ impl ModelManager {
             dir: dir.to_path_buf(),
             log,
         });
+        let active = self.load_active_id();
+        self.lock().active_id = active;
+        self
+    }
+
+    /// Lists the voices this exe speaks itself after everything else: `voices` finds them from the state folder, on
+    /// every call. The active model is read again, since it may be one of them.
+    pub fn with_voices(mut self, voices: fn(&Path) -> Vec<ModelSpec>) -> Self {
+        self.voices = voices;
         let active = self.load_active_id();
         self.lock().active_id = active;
         self
@@ -1334,15 +1370,23 @@ impl ModelManager {
             .collect()
     }
 
-    /// `catalog()` in models.py: the curated models, then the enabled engines.
+    /// `catalog()` in models.py: the curated models, then the enabled engines; and then, in this server alone, the
+    /// voices this exe speaks itself.
     pub fn listed(&self) -> Vec<ModelSpec> {
-        catalog().iter().cloned().chain(self.engine_specs()).collect()
+        catalog().iter().cloned().chain(self.added_specs()).collect()
     }
 
     /// `get_spec` in models.py: a catalog model or an enabled engine, by id (trimmed, any case).
     fn listed_spec(&self, model_id: &str) -> Option<ModelSpec> {
         let raw = model_id.trim().to_lowercase();
-        get_spec(&raw).or_else(|| self.engine_specs().into_iter().find(|m| m.id == raw))
+        get_spec(&raw).or_else(|| self.added_specs().into_iter().find(|m| m.id == raw))
+    }
+
+    /// What is not in the catalog.
+    fn added_specs(&self) -> Vec<ModelSpec> {
+        let mut added = self.engine_specs();
+        added.extend((self.voices)(&self.state_dir));
+        added
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -1491,7 +1535,7 @@ impl ModelManager {
         let Some(local) = self.resolve_path(spec) else {
             return (false, format!("model {} is not installed yet", spec.id));
         };
-        if spec.backend == "luxtts" || spec.engine.is_some() {
+        if spec.backend == "luxtts" || spec.backend == SOVITS || spec.engine.is_some() {
             return (true, String::new());
         }
         let Some(cfg) = read_config_json(&local) else {
@@ -1722,6 +1766,15 @@ impl ModelManager {
         let Some(spec) = self.resolve_spec_by_id(model_id) else {
             return (false, format!("unknown model '{model_id}'"));
         };
+        if spec.backend == SOVITS {
+            return (
+                false,
+                format!(
+                    "{} speaks with a voice of your own: remove its folder yourself",
+                    spec.name
+                ),
+            );
+        }
         if spec.engine.is_some() {
             return (
                 false,
@@ -1768,6 +1821,15 @@ impl ModelManager {
     /// Starts downloading a catalog model (from `/model`): `(started or already running, message)`. When it is
     /// complete, `on_ready` gets its spec (in the download thread).
     pub fn start_download(&self, spec: ModelSpec, on_ready: Option<OnReady>) -> (bool, String) {
+        if spec.backend == SOVITS {
+            return (
+                false,
+                format!(
+                    "{} speaks with a voice of your own: its files are not all there, and nothing is downloaded",
+                    spec.name
+                ),
+            );
+        }
         if spec.engine.is_some() {
             return (
                 false,

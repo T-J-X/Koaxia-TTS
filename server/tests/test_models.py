@@ -53,6 +53,12 @@ def test_model_manager_resolution_persistence_and_delete(tmp_path):
     assert not lux_dir.exists()
 
 
+def test_a_pick_only_the_rust_server_knows_leaves_the_kits_model(tmp_path):
+    (tmp_path / "active-model.json").write_text('{"model_id": "sovits-v2pro"}', encoding="ascii")
+    assert ModelManager(state_dir=tmp_path).active_id == "qwen-1.7b"
+    assert "sovits-v2pro" in (tmp_path / "active-model.json").read_text(encoding="ascii")  # for the Rust one again
+
+
 def test_replace_worker_model_args():
     argv = ["python", "kafka_server.py", "--worker", "--checkpoint", "old_dir", "--backend=qwen", "--port", "0"]
     out = replace_worker_model_args(argv, "new_lux", "luxtts")
