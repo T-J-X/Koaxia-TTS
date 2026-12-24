@@ -32,6 +32,7 @@ $Again = 'Then paste the same line into PowerShell again: it carries on where it
 # installed, 3 cancelled before it began, anything else failed (the log is %ProgramData%\KafkaTTS\install-live.log)
 $RustInstallerExe = 'app\Koaxia TTS.exe'
 $RustInstallerCancelled = 3
+$RustInstallerWindow = 'install\setup-window.txt'   # in kits whose app has a window for that installer (--setup)
 $RustInstallerNeedsFullKit = 5   # the small update cannot keep this PC's Python environment; nothing was changed
 # Windows PowerShell 5.1, 64-bit, by its own path: this may run in PowerShell 7, whose folder has no powershell.exe
 $WindowsPowerShell = Join-Path $env:SystemRoot "$(if ([Environment]::Is64BitProcess) { 'System32' } else { 'Sysnative' })\WindowsPowerShell\v1.0\powershell.exe"
@@ -670,9 +671,19 @@ try {
         $rustArgs = @('--install', '--kit', "`"$kitFolder`"")
         if ($fastUpdateMode) { $rustArgs += '--fast-update' }
         if ($Unattended) { $rustArgs += '--yes' }
+        $window = -not $Unattended -and (Test-Path -LiteralPath (Join-Path $kitFolder $RustInstallerWindow) -PathType Leaf)
         try {
-            $run = Start-Process -FilePath $rustExe -Verb RunAs -Wait -PassThru -ArgumentList $rustArgs
+            if ($window) {
+                # Its window, not elevated: that one starts the installer, and Windows asks then
+                $rustArgs[0] = '--setup'
+                $run = Start-Process -FilePath $rustExe -PassThru -ArgumentList $rustArgs
+                $null = $run.Handle   # without it there is no exit code
+                $run.WaitForExit()    # not -Wait: that also waits for the app the window opens at the end
+            } else {
+                $run = Start-Process -FilePath $rustExe -Verb RunAs -Wait -PassThru -ArgumentList $rustArgs
+            }
         } catch {
+            if ($window) { Fail "The installer's window did not open: $($_.Exception.Message)" $Again }
             Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
         }
         if ($run.ExitCode -eq $RustInstallerCancelled) {
@@ -688,7 +699,8 @@ try {
         if ($run.ExitCode -ne 0) {
             # The exe's installer logs where only administrators write (it never writes as administrator in a folder the player can)
             $rustLog = Join-Path $env:ProgramData 'KafkaTTS\install-live.log'
-            Fail "The installer stopped (exit code $($run.ExitCode))." "check the installer log ($rustLog). $Again"
+            $code = if ($window) { '' } else { " (exit code $($run.ExitCode))" }   # (the window has said why)
+            Fail "The installer stopped$code." "check the installer log ($rustLog). $Again"
         }
     } else {
         if (-not $Unattended -and (Test-Path -LiteralPath $uiScript)) {
