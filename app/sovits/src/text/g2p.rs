@@ -314,7 +314,7 @@ pub fn tokenize(text: &str) -> Vec<String> {
 const VERB_CUES: &[&str] = &[
     "to", "will", "would", "shall", "should", "can", "could", "may", "might", "must", "do", "does", "did", "dont",
     "don't", "doesn't", "didn't", "won't", "wouldn't", "can't", "cannot", "couldn't", "shouldn't", "i", "you", "we",
-    "they", "please", "let's", "lets", "not", "never", "always", "often", "also", "just", "i'll", "you'll", "we'll",
+    "they", "he", "she", "who", "please", "let's", "lets", "not", "never", "always", "often", "also", "just", "i'll", "you'll", "we'll",
     "they'll", "i'd", "you'd", "we'd", "they'd",
 ];
 /// Words a noun follows.
@@ -342,6 +342,13 @@ const OBJECTS: &[&str] = &[
     "the", "a", "an", "my", "your", "his", "her", "our", "their", "its", "this", "that", "these", "those", "all", "it",
     "me", "us", "him", "them", "yourself", "to",
 ];
+/// Of those, the ones that also follow a verb inside a line ("Everyone use your potions"). The others follow nouns and
+/// adjectives as easily: "close to the wall", "a project that failed".
+#[rustfmt::skip]
+const PLAIN_OBJECTS: &[&str] = &[
+    "the", "a", "an", "my", "your", "his", "her", "our", "their", "its", "this", "these", "those", "it", "me", "you",
+    "us", "him", "them", "yourself",
+];
 /// The homographs that start a line as a command whatever comes next ("Invite Thrall").
 const COMMANDS: &[&str] = &[
     "use", "read", "invite", "excuse", "refuse", "permit", "increase", "decrease", "escort",
@@ -354,20 +361,24 @@ pub fn homograph_reading(pos1: &str, words: &[impl AsRef<str>], at: usize) -> bo
     let word = |i: Option<usize>| i.and_then(|i| words.get(i)).map_or("", AsRef::as_ref);
     let (this, next) = (word(Some(at)), word(Some(at + 1)));
     let (prev, before) = (word(at.checked_sub(1)), word(at.checked_sub(2)));
-    let at_start = matches!(prev, "" | "." | "?" | "!");
+    let at_start = matches!(prev, "" | "." | "?" | "!" | "," | ";" | ":" | "then" | "now");
     let at_end = !next.chars().any(char::is_alphabetic);
     let is = |cues: &[&str], w: &str| cues.contains(&w);
     let verb = if at_start {
         is(OBJECTS, next) || is(COMMANDS, this)
     } else {
-        // "It's not perfect": what follows "be not" is no verb.
-        let described = prev == "not" && is(STATE_CUES, before);
-        is(VERB_CUES, prev) && !described || is(ASKING, before) && is(SUBJECTS, prev)
+        // "It's not perfect", "Is she close": what follows "be not" or a question's subject is no verb.
+        let described = is(STATE_CUES, before) && matches!(prev, "not" | "i" | "you" | "we" | "they" | "he" | "she");
+        let has_object = is(PLAIN_OBJECTS, next) && !is(NOUN_CUES, prev) && !is(STATE_CUES, prev);
+        is(VERB_CUES, prev) && !described || is(ASKING, before) && is(SUBJECTS, prev) || has_object
     };
     let noun = is(NOUN_CUES, prev);
     match (this, pos1) {
-        // "Have you read", "I've never read": the participle, "red".
-        ("read", _) => verb && !is(HAVE, prev) && !is(HAVE, before),
+        // "Have you read", "I've never read": the participle, "red". So is "she read", which would be "reads" today.
+        ("read", _) => {
+            let past = matches!(prev, "he" | "she" | "who") && !is(ASKING, before);
+            verb && !past && !is(HAVE, prev) && !is(HAVE, before)
+        }
         // The adjective sounds like the verb: only "an upset" is the other.
         ("upset", _) => !matches!(prev, "a" | "an" | "the" | "big" | "major"),
         // Nearly always the comparative of "close"; "a good closer" is the other.
@@ -563,6 +574,31 @@ mod tests {
         assert!(!first("VBN", "I used to raid.", "used"));
         assert!(first("V", "Close the portal.", "close"));
         assert!(!first("V", "Close call.", "close"));
+        // Commands and statements after a name, a comma or "then".
+        for (line, word) in [
+            ("Mages, use your cooldowns.", "use"),
+            ("Everyone use your potions.", "use"),
+            ("Then use the portal.", "use"),
+            ("He uses his bow.", "uses"),
+            ("The one who uses frost.", "uses"),
+            ("Now close the door.", "close"),
+            ("Kill the boss and collect the loot.", "collect"),
+            ("This trinket increases your damage.", "increases"),
+            ("Thrall permits you to enter.", "permits"),
+            ("Thrall, invite Jaina.", "invite"),
+        ] {
+            assert!(first("V", line, word), "{line}");
+        }
+        for (line, word) in [
+            ("It is no use to me.", "use"),
+            ("They stand close to the wall.", "close"),
+            ("Is she close?", "close"),
+            ("He is close.", "close"),
+            ("A small increase to crit.", "increase"),
+            ("Look at his new record.", "record"),
+        ] {
+            assert!(!first("V", line, word), "{line}");
+        }
         assert!(!first("V", "It's not perfect.", "perfect"));
         assert!(first("JJ", "A complex system.", "complex"));
         assert!(!first("JJ", "Enter the complex.", "complex"));

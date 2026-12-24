@@ -14,7 +14,15 @@ use serde::{Deserialize, Serialize};
 use crate::config::{SovitsConfig, VOICE_GRAPHS};
 use crate::dsp::{kaldi_fbank, resample_kaiser_best, spectrogram};
 use crate::engine::{f32_out, open};
-use crate::{EngineOptions, Error, Result};
+use crate::{EngineOptions, Error, Result, name_of};
+
+/// The most semantic tokens a clip of 10 s comes to (25 a second and the silence put after it), and some room. The
+/// GPT reads them before every line, and its table of positions ends at 4,000.
+const LONGEST_PROMPT: usize = 300;
+/// More characters than anyone says in 10 s.
+const LONGEST_TRANSCRIPT: usize = 1000;
+/// The most seconds of a clip that only adds to the timbre.
+const LONGEST_AUX: f64 = 60.0;
 
 /// `voice.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,13 +40,19 @@ pub struct Voice {
 
 impl Voice {
     pub fn read(path: &Path) -> Result<Self> {
-        serde_json::from_str(&crate::read_text(path)?)
-            .map_err(|e| Error::Format(format!("{} is not a voice file: {e}", path.display())))
+        // Where it went wrong, not serde's words: they can quote the file, and a voice is private.
+        serde_json::from_str(&crate::read_text(path)?).map_err(|e| {
+            let (line, column) = (e.line(), e.column());
+            Error::Format(format!(
+                "{} is not a voice file (line {line}, column {column})",
+                name_of(path)
+            ))
+        })
     }
 
     pub fn write(&self, path: &Path) -> Result<()> {
         let text = serde_json::to_string(self).map_err(|e| Error::Format(e.to_string()))?;
-        std::fs::write(path, text).map_err(|e| Error::Io(format!("cannot write {}", path.display()), e))
+        std::fs::write(path, text).map_err(|e| Error::Io(format!("cannot write {}", name_of(path)), e))
     }
 
     /// Refuses a voice whose sizes or tokens do not fit this model: the graphs would fail on it, or index out of
@@ -49,6 +63,8 @@ impl Voice {
             format!("its format is {} and this build reads 1", self.format)
         } else if self.transcript.trim().is_empty() {
             "it has no transcript".into()
+        } else if self.transcript.chars().count() > LONGEST_TRANSCRIPT || self.prompt.len() > LONGEST_PROMPT {
+            "it is longer than a clip of 10 s".into()
         } else if self.prompt.is_empty() || self.prompt.iter().any(|&t| t < 0 || t >= cfg.eos() as i64) {
             "its tokens are not this model's".into()
         } else if self.ge.len() != cfg.gin_channels || self.ge.iter().any(|v| !v.is_finite()) {
@@ -76,17 +92,17 @@ impl Voice {
         }
         let clips: Vec<Clip> = clips
             .iter()
-            .map(|p| Clip::prepare(&read_wav(p)?, cfg).map_err(|e| Error::Format(format!("{}: {e}", p.display()))))
+            .enumerate()
+            .map(|(i, p)| {
+                let wav = read_wav(p)?;
+                fits(&wav, i == 0)
+                    .and_then(|()| Clip::prepare(&wav, cfg))
+                    .map_err(|e| Error::Format(format!("{}: {e}", name_of(p))))
+            })
             .collect::<Result<_>>()?;
         let Some(primary) = clips.first() else {
             return Err(Error::Format("a voice needs a reference clip".into()));
         };
-        let seconds = primary.wav16k.len() as f64 / 16000.0;
-        if !(3.0..=10.0).contains(&seconds) {
-            return Err(Error::Format(format!(
-                "the reference clip is {seconds:.2} s: GPT-SoVITS wants 3 to 10 s"
-            )));
-        }
         let (sessions, _) = open(model_dir, &VOICE_GRAPHS, opts)?;
         let [mut hubert, mut vq, mut sv, mut ref_ge] =
             <[Session; 4]>::try_from(sessions).map_err(|_| Error::Runtime("not four voice graphs".into()))?;
@@ -136,6 +152,28 @@ impl Voice {
     }
 }
 
+/// Whether a clip is as long as it may be, before the work on it, which grows with its length.
+fn fits(wav: &Wav, primary: bool) -> Result<()> {
+    let seconds = wav.samples.len() as f64 / f64::from(wav.sample_rate.max(1));
+    if primary && !(3.0..=10.0).contains(&seconds) {
+        return Err(Error::Format(format!(
+            "the reference clip is {seconds:.2} s: GPT-SoVITS wants 3 to 10 s"
+        )));
+    }
+    if seconds > LONGEST_AUX {
+        return Err(Error::Format(format!(
+            "the clip is {seconds:.0} s long: {LONGEST_AUX} s is the most"
+        )));
+    }
+    Ok(())
+}
+
+/// The sample rates audio files really have. The resampler builds a filter for each step of the ratio between two
+/// rates: a few hundred for these, and gigabytes of them for a rate like 44,101.
+const RATES: [u32; 11] = [
+    8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 96_000, 192_000,
+];
+
 /// A reference clip made ready for the voice graphs, in the numbers upstream computes.
 #[derive(Debug, Clone)]
 pub struct Clip {
@@ -150,9 +188,9 @@ pub struct Clip {
 impl Clip {
     /// `TTS._get_ref_spec` and the resampling of `_set_prompt_semantic`.
     pub fn prepare(wav: &Wav, cfg: &SovitsConfig) -> Result<Self> {
-        if !(8_000..=192_000).contains(&wav.sample_rate) {
+        if !RATES.contains(&wav.sample_rate) {
             return Err(Error::Format(format!(
-                "the clip says it has {} samples a second",
+                "the clip says it has {} samples a second: save it at 32000, 44100 or 48000",
                 wav.sample_rate
             )));
         }
@@ -233,6 +271,14 @@ pub(crate) mod tests {
                 format: 2,
                 ..voice.clone()
             },
+            Voice {
+                prompt: vec![3; 3000],
+                ..voice.clone()
+            },
+            Voice {
+                transcript: "word ".repeat(6000),
+                ..voice.clone()
+            },
         ] {
             assert!(matches!(bad.check(&cfg()), Err(Error::Format(_))), "{bad:?}");
         }
@@ -240,6 +286,17 @@ pub(crate) mod tests {
             Voice::read(Path::new("/nonexistent.json")),
             Err(Error::Io(..))
         ));
+        // An error quotes neither the file nor its folder.
+        std::fs::write(
+            &path,
+            r#"{"format":1,"transcript":"PRIVATE WORDS","clips":"PRIVATE WORDS"}"#,
+        )
+        .unwrap();
+        let said = Voice::read(&path).unwrap_err().to_string();
+        std::fs::remove_file(&path).ok();
+        assert!(said.contains("not a voice file (line 1"), "{said}");
+        let folder = path.parent().unwrap().display().to_string();
+        assert!(!said.contains("PRIVATE") && !said.contains(&folder), "{said}");
     }
 
     #[test]
@@ -254,13 +311,16 @@ pub(crate) mod tests {
         assert_eq!(clip.fbank.len() % 80, 0);
         assert_eq!(clip.heard(&cfg()).len(), 64000 + 9600);
         assert!(Clip::prepare(&tone(10), &cfg()).is_err());
-        for sample_rate in [0, 100, 4_000_000] {
+        for sample_rate in [0, 100, 44_101, 191_999, 4_000_000] {
             let damaged = Wav {
                 sample_rate,
                 ..tone(4 * 24000)
             };
             assert!(Clip::prepare(&damaged, &cfg()).is_err(), "{sample_rate}");
         }
+        assert!(fits(&tone(4 * 24000), true).is_ok() && fits(&tone(20 * 24000), false).is_ok());
+        assert!(fits(&tone(2 * 24000), true).is_err() && fits(&tone(11 * 24000), true).is_err());
+        assert!(fits(&tone(61 * 24000), false).is_err());
         let mut bad = tone(4 * 24000);
         bad.samples[7] = f32::NAN;
         assert!(Clip::prepare(&bad, &cfg()).is_err());
