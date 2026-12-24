@@ -40,10 +40,10 @@ def parts(tmp_path, monkeypatch):
     (tmp_path / "say.exe").write_bytes(DLL)
     packages = tmp_path / "python" / "Lib" / "site-packages"
     for name in ("torch/lib/torch_cpu.dll", "torch/lib/torch_cpu.lib", "torch/test/kept.py", "torch/include/a.h", "numpy/testing/x.py",
-                 "numpy/tests/x.py", "pip/x.py", "numba/.keep", "g2p_en/homographs.en"):
+                 "numpy/tests/x.py", "pip/x.py", "numba/.keep", "numba/omppool.cp312-win_amd64.pyd", "g2p_en/homographs.en"):
         (packages / name).parent.mkdir(parents=True, exist_ok=True)
         (packages / name).write_bytes(DLL if name.endswith(".dll") else b"x")
-    for name in ("python.exe", "python3.dll", "python312.dll"):
+    for name in ("python.exe", "python3.dll", "python312.dll", "python-3.12.10-amd64.exe"):
         (tmp_path / "python" / name).write_bytes(DLL)
     for folder in (*bundle.PUBLIC, "GPT_SoVITS/pretrained_models/v2Pro"):
         (tmp_path / "public" / folder).mkdir(parents=True)
