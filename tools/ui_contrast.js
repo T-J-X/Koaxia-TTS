@@ -14,8 +14,8 @@
  * text against the darkest 2%. WCAG 2.2 AA: 4.5:1, or 3:1 from 24 px (18.66 px bold). A disabled control's
  * words are reported, not failed.
  *
- * --guide measures the Setup Guide instead (install/tutorial.html, opened from disk): every section with its own scene, at
- * a desktop and a phone width. --installer measures every screen of the installer's window (installer.html). --voice draws the threads as while she speaks that loudly, --update opens the page with an update ready, --picture takes WebGL2 away (the still
+ * --guide measures the Setup Guide instead (install/tutorial.html, opened from disk): the whole page, every question open,
+ * with each scene of its first screen, at a desktop, a tablet and a phone width. --installer measures every screen of the installer's window (installer.html). --voice draws the threads as while she speaks that loudly, --update opens the page with an update ready, --picture takes WebGL2 away (the still
  * picture that stands in for the stage), --list prints every
  * line instead of the lowest ones. Exits 1 when a line is under its limit. The page is served from disk with the preview
  * answers of app/ui/dev/mock.js, as in tools/shot_app.js. Needs only the playwright package (and its Chromium).
@@ -162,17 +162,32 @@ async function main() {
 
   if (opts.guide) {
     const guide = await browser.newContext({ deviceScaleFactor: opts.scale });
-    for (const width of [1440, 390]) {
-      for (const section of ['wow', 'bridge', 'certs', 'tools', 'models']) {
+    const scenes = ['penthouse', 'chair', 'walk', 'runway'];
+    const pictures = ['voice', 'wow', 'health', 'models'];
+    for (const width of [1440, 1024, 390]) {
+      for (const [n, scene] of scenes.entries()) {
         const page = await guide.newPage();
         await page.setViewportSize({ width, height: 900 });
-        await page.goto(`${pathToFileURL(GUIDE).href}#${section}`, { waitUntil: 'load' });
+        await page.goto(pathToFileURL(GUIDE).href, { waitUntil: 'load' });
         await page.evaluate(() => document.fonts.ready);
-        await page.waitForFunction((id) => document.querySelectorAll('.scene').length === 1 && document.querySelector(`.scene.is-active[data-scene="${id}"]`), section, { timeout: 15000 });
-        // (as high as the page, so every line is on the picture)
-        await page.setViewportSize({ width, height: await page.evaluate(() => document.documentElement.scrollHeight) });
+        await page.click(`.scene-dot[data-scene="${scene}"]`);
+        await page.waitForFunction((id) => document.querySelectorAll('#heroArt .scene').length === 1 && document.querySelector(`#heroArt .scene.is-active[data-scene="${id}"]`), scene, { timeout: 15000 });
+        // (every line is read: each question open, and one of the app's four pictures with its notes per scene)
+        await page.evaluate((picture) => {
+          for (const d of document.querySelectorAll('details')) d.open = true;
+          document.querySelector(`.pick[data-shot="${picture}"]`).click();
+        }, pictures[n % pictures.length]);
+        // (as high as the page, so every line is on the picture, every chapter's band has its scene and every block has eased in)
+        for (let pass = 0; pass < 3; pass++) {
+          await page.setViewportSize({ width, height: await page.evaluate(() => document.documentElement.scrollHeight) });
+          await page.waitForTimeout(300);
+        }
+        await page.waitForFunction(() => !document.querySelector('.reveal:not(.is-in)') &&
+          document.querySelectorAll('.band .scene.is-active').length === document.querySelectorAll('.band').length, null, { timeout: 15000 });
+        // (and what plays once has played: the deadlines' playhead, the memory bars)
+        await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect && a.effect.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => null))));
         await page.waitForTimeout(900);
-        await report(page, `guide-${width}-${section}`);
+        await report(page, `guide-${width}-${scene}`);
       }
     }
     await browser.close();

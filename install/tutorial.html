@@ -372,7 +372,9 @@
   }
   .stage-off .stage .light, .band.is-off .light { animation-play-state: paused !important; }   /* scrolled away: the lights wait */
 
-  /* Without the script there is no drawing: the whole picture stands in, under a shade for the words. */
+  /* Without the script there is no drawing: the whole picture stands in, under a shade for the words, and what
+     only the script can work (the live status, the scene and motion switches, the clips, the copy buttons) is away. */
+  html:not(.js) .chip, html:not(.js) .stage-foot, html:not(.js) .hear, html:not(.js) .live, html:not(.js) [data-copy] { display: none; }
   html:not(.js) .stage-art { background: linear-gradient(90deg, #0A0816 30%, rgba(10, 8, 22, 0) 62%), url("assets/kafka_hero_penthouse.jpg") right top / cover no-repeat; }
 
   .stage-in {
@@ -777,9 +779,9 @@
   .lanes-head i { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: #FFFFFF; box-shadow: 0 0 10px rgba(150, 190, 255, 0.9); opacity: 0; }
   .fx-on .lanes.is-play .lanes-head i { animation: head-run 3.6s linear 0.2s both; }
   @keyframes head-run { 0% { left: 0; opacity: 0; } 4% { opacity: 1; } 96% { opacity: 1; } 100% { left: 100%; opacity: 0; } }
-  .fx-on .lanes.is-armed .lane-mark { opacity: 0.35; box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3); }
-  .fx-on .lanes.is-play .lane-mark { animation: mark-on 0.35s var(--ease) both; animation-delay: calc(0.2s + var(--n) * 3.6s); }
-  @keyframes mark-on { from { opacity: 0.35; box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3); } to { opacity: 1; box-shadow: inset 0 0 0 1px var(--ink), 0 0 14px -2px var(--ink); } }
+  .fx-on .lanes.is-armed .lane-mark { box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3); }
+  .fx-on .lanes.is-play .lane-mark { animation: mark-on 0.6s var(--ease) both; animation-delay: calc(0.2s + var(--n) * 3.6s); }
+  @keyframes mark-on { from { box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3); } 40% { box-shadow: inset 0 0 0 1px var(--ink), 0 0 26px 0 var(--ink); } to { box-shadow: inset 0 0 0 1px var(--ink), 0 0 14px -2px var(--ink); } }
   .lanes-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 20px; margin-top: 2px; padding-top: 14px; border-top: 1px solid rgba(173, 179, 217, 0.12); }
   .lanes-foot .btn-quiet { height: 32px; margin-right: -8px; color: var(--muted); font-weight: 500; font-size: 13.5px; }
   .js .lanes-foot .btn-quiet { display: inline-flex; }
@@ -898,7 +900,10 @@
   @media (forced-colors: active) {
     .card, .cmd, .install, .chip, .clip, .status-pill, .now-chip, .step-num, .band, .btn-primary, .btn-ghost, .picker, details.q, .lane-track, .lane-mark, .mem-track, .window { border: 1px solid CanvasText; }
     .card::before, .btn::before, .edge, .ambient, .window::before, .window::after { display: none; }
-    .stage-in, .band-text { background: Canvas; }
+    .stage-top, .stage-text, .stage-foot, .band-text { background: Canvas; }
+    .stage-text { margin-left: -12px; padding-left: 12px; padding-right: 12px; }
+    /* the drawing keeps its own colours, on its own dark ground */
+    .diagram { forced-color-adjust: none; background: #0B0E24; border-color: #FFFFFF; }
     .chapbar { background: Canvas; border-bottom: 1px solid CanvasText; }
     .btn:focus-visible, .pick:focus-visible, .chap-link:focus-visible, .clip:focus-visible, .name-input:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
     .pick[aria-pressed="true"], .chap-link[aria-current="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; }
@@ -974,9 +979,7 @@
         <div class="scene-dots">
           <button class="scene-dot" type="button" data-scene="penthouse" aria-pressed="true" aria-label="Scene: penthouse" title="Penthouse"></button>
           <button class="scene-dot" type="button" data-scene="chair" aria-pressed="false" aria-label="Scene: gaming chair" title="Gaming chair"></button>
-          <button class="scene-dot" type="button" data-scene="walk" aria-pressed="false" aria-label="Scene: the walk" title="The walk"></button>
-          <button class="scene-dot" type="button" data-scene="mic" aria-pressed="false" aria-label="Scene: studio microphone" title="Studio microphone"></button>
-          <button class="scene-dot" type="button" data-scene="clinic" aria-pressed="false" aria-label="Scene: clinic" title="Clinic"></button>
+          <button class="scene-dot" type="button" data-scene="walk" aria-pressed="false" aria-label="Scene: rooftop" title="Rooftop"></button>
           <button class="scene-dot" type="button" data-scene="runway" aria-pressed="false" aria-label="Scene: runway" title="Runway"></button>
         </div>
       </div>
@@ -1789,7 +1792,8 @@
   /* ---- scenes: a picture is the empty plate, Kafka cut out of the full one by her mask, and her threads.
      scrim: where the shade under the words ends, 40 px before her outline at face height (in the app's 1200 px
      window). The first screen shows one and fades to the next; each chapter's band builds its own when it
-     scrolls near. ---- */
+     scrolls near. The studio and the clinic are for the bands only: there she reaches too far across the
+     picture to leave the first screen's words alone. ---- */
   var SCENES = {
     penthouse: { label: 'Penthouse',    file: 'kafka_hero_penthouse',   scrim: 699 },
     chair:     { label: 'Gaming chair', file: 'kafka_hero_lace_finger', scrim: 610 },

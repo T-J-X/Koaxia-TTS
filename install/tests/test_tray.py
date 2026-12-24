@@ -98,6 +98,33 @@ def test_tutorial_guide_is_present():
     assert tray.PROJECT_NAME == "Koaxia TTS"
     assert tray.PROJECT_AUTHOR == "TJX"
     assert tray.PROJECT_GITHUB == "https://github.com/T-J-X/Koaxia-TTS"
+
+
+def test_tutorial_guide_has_its_files_and_its_landmarks():
+    """The guide opens from the player's disk: every picture, font and clip it names ships beside it."""
+    import re
+    install = Path(__file__).resolve().parents[1]
+    html = (install / "tutorial.html").read_text(encoding="utf-8")
+    named = set(re.findall(r"assets/[A-Za-z0-9_./-]+\.(?:png|jpg|svg|ico|woff2)", html))
+    # the scenes are drawn by the script from three files each, the clips are played from assets/voice
+    scenes = re.findall(r"file: '(kafka_hero_[a-z_]+)'", html)
+    assert len(scenes) >= 4, scenes
+    named |= {f"assets/{scene}{part}" for scene in scenes for part in (".jpg", "_clean.jpg", "_mask.png")}
+    clips = re.findall(r"file: '(Kafka_[A-Za-z0-9_]+\.wav)'", html)
+    assert len(clips) == 4, clips
+    named |= {f"assets/voice/{clip}" for clip in clips}
+    missing = sorted(name for name in named if not (install / name).is_file())
+    assert not missing, f"the guide names files that are not in install/: {missing}"
+    for tab in ("voice", "wow", "health", "models"):   # the app's four tabs, pictured
+        assert f"assets/koaxia_guide_{tab}.jpg" in named, tab
+    # one page for a screen reader: one main landmark, one first heading, and the old links still have a place to land
+    assert html.count("<main ") == 1 and html.count("<h1") == 1
+    for old in ("wow", "bridge", "certs", "tools", "models"):
+        assert f'id="{old}"' in html, f"#{old} has nowhere to land"
+    # the only address the page asks is the TTS server's /health
+    asked = set(re.findall(r"""(?:fetch\(|src=|href=)["']?(https?://[^"'\s)]+)""", html))
+    assert not {a for a in asked if "127.0.0.1" in a}, asked   # the health address is a constant, not written into markup
+    assert "var HEALTH_URL = 'http://127.0.0.1:41729/health';" in html
     # Verify custom avatar tray icon & animated TJX glitch logo frames when Pillow is installed
     if importlib.util.find_spec("PIL") is not None:
         icon_img = tray.make_image(tray.GREEN)

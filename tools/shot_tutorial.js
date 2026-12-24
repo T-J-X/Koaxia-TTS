@@ -50,13 +50,12 @@ const HEALTH = {
   offline: null,   // the request is aborted: nothing is listening
 };
 
-// The six scenes of the first screen, with the app's own layout of each (where her face is).
+// The scenes of the first screen, with the app's own layout of each (where her face is). The chapters' bands show
+// two more (the studio and the clinic).
 const SCENES = [
   { id: 'penthouse', hero: 'studio_penthouse' },
   { id: 'chair', hero: 'studio_wow' },
   { id: 'walk', hero: 'install' },
-  { id: 'mic', hero: 'studio' },
-  { id: 'clinic', hero: 'studio_health' },
   { id: 'runway', hero: 'studio_models' },
 ];
 const CHAPTERS = ['game', 'app', 'help', 'hood'];
