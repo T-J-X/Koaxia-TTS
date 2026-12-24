@@ -415,6 +415,23 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   day". So the speed test became a starter pack (#131): on the owner's PC it makes their voice from their own two files and
   clips, says the same lines with it and with the public voice, and measures both. Nothing of theirs leaves that PC; the
   report names the graphics card, its driver and the Windows version. The owner has had it since 05:06 UTC.
+- **2026-12-24. SoVITS v2 Pro or the bigger one, whichever is better, and English.** Owner: "remember Sovits v2 pro or
+  ultra whichever's better and also the English by default version". No version is called Ultra; it is read as v2 Pro
+  Plus, which #152 measures beside v2 Pro. Settled under the next entry: v2 Pro, unless Plus sounds clearly better to the
+  owner, because the speaker model finds both equally close to the clip and Plus needs about twice the time for its
+  decoder. The voice reads English only. GPT-SoVITS V5 (October 2026) is a later matter.
+- **2026-12-24. The Rust build, without more questions.** Asked for the third time whether to publish Alpha 0.13.8 as a
+  pre-release and to close their pull requests #134 to #137 into `main`, the owner said "You work it out 2 weeks later all I
+  want is rust build". Taken as: the Manager decides both, and what else can be decided without the owner. So:
+  - #134 to #137 are closed; their branches stay.
+  - **Alpha 0.13.8 is the Rust build for the owner's PC,** published as a pre-release as soon as ONNX Runtime is in the kit
+    (#150) and every check is green on the exact commit. It has the Rust server and the pipe, the Rust installer with its
+    window, and SoVITS with the owner's own voice. One line switches all of it on for the owner.
+  - **For everybody else the three switches stay off,** as D6 says, until it has run on the owner's PC with WoW. Then they
+    go on for everyone in the next Alpha.
+  - **D1:** the Beta comes with the public voice copying Kafka's clip. The owner's trained voice stays on their PC unless
+    they say that it may be published.
+  - The owner is asked only for what nobody else can do: running it, and saying how she sounds.
 
 ## Rulings between clusters
 
@@ -464,17 +481,17 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-24 05:20 UTC. Alpha 0.13.7 is published from `main` f1882d2, which the phase branch (6ea9359)
-contains. The next Alpha is not approved yet; what it has so far is in `docs/ALPHA_TODO.md`, section 1. Beta 0.1.0, task by
+Last check: 2026-12-24 07:10 UTC. Alpha 0.13.7 is published from `main` f1882d2, which the phase branch (c62fc85)
+contains. Alpha 0.13.8 comes next, once #150 is in; what it has so far is in `docs/ALPHA_TODO.md`, section 1. Beta 0.1.0, task by
 task: `docs/BETA_TASKS.md`.
 
 | Part | State | PR | Next |
 | :-- | :-- | :-- | :-- |
 | C1 to C8, the app in Rust | Shipped since 0.13.0 | #12 | - |
 | The Stage look | Shipped: finished in 0.13.5, the penthouse in 0.13.6. A third arm in two pictures is gone since 0.13.7 | #95, #109, #120 | - |
-| R1 and R2: the server in Rust and the pipe | In the kit, switched off (`ServerEngine`, `Transport`) | #45, #94, #99, #105 | The owner's ten-minute check on 0.13.7 (0.13.6 does as well). When it passes, both go on for everyone in the Alpha after it |
-| R3: the installer in the exe | In the kit, switched off (`InstallerEngine`). Its window and the last rules are on the phase branch, for the next Alpha | #102, #104, #116, #118, #121, #139 | The owner's check on the next Alpha |
+| R1 and R2: the server in Rust and the pipe | In the kit, switched off (`ServerEngine`, `Transport`) | #45, #94, #99, #105 | On for the owner with Alpha 0.13.8. When it runs well there with WoW, on for everyone in the Alpha after it |
+| R3: the installer in the exe | In the kit, switched off (`InstallerEngine`). Its window and the last rules are on the phase branch | #102, #104, #116, #118, #121, #139 | The same: the owner's PC with Alpha 0.13.8, then everyone |
 | R4: LuxTTS in Rust | The engine is in the tree (`app/lux`), not in the app: LuxTTS still runs in the Python worker | #39 | GPU numbers from the owner's PC; wiring it in comes after R6 |
 | R5: a fast CPU voice in Rust | Not started; may fold into R6 | - | - |
-| R6: SoVITS v2 Pro in Rust, now Beta 0.1.0 | Going. The engine, the model files for graphics cards and the starter pack are in the tree, and so is the voice worker with a stub voice. Nothing players run uses them yet | #83, #125, #127, #129 to #131, #140, #144 | The owner's report from the starter pack (gate A). SoVITS behind the voice worker (#146), the own voice as a card in the Models tab (B4.2), ONNX Runtime in the kit (B5.3): then an Alpha in which the owner hears it in WoW (gate B) |
+| R6: SoVITS v2 Pro in Rust, now Beta 0.1.0 | Going. The engine, the voice worker, the own voice as a card in the Models tab and the starter pack are on the phase branch. Nobody but the owner sees any of it | #83, #125, #127, #129 to #131, #140, #144, #146, #147, #149 | ONNX Runtime in the kit (#150), then Alpha 0.13.8 (gate B). After it: the backup voice without Python (B3), the kit without Python (B5), the proof (B6) |
 | Qwen3-TTS | Stays in the Python worker: there is no Rust version of it | - | - |
