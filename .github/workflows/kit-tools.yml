@@ -6,9 +6,9 @@ name: kit tools
 on:
   push:
     branches: [main]
-    paths: ["tools/**", "get-kafka.ps1", ".github/workflows/kit.yml", ".github/workflows/kit-tools.yml"]
+    paths: ["tools/**", ".gitignore", "get-kafka.ps1", ".github/workflows/kit.yml", ".github/workflows/kit-tools.yml"]
   pull_request:
-    paths: ["tools/**", "get-kafka.ps1", ".github/workflows/kit.yml", ".github/workflows/kit-tools.yml"]
+    paths: ["tools/**", ".gitignore", "get-kafka.ps1", ".github/workflows/kit.yml", ".github/workflows/kit-tools.yml"]
   workflow_dispatch:
 
 # A newer push to a pull request ends the run of the commit it replaces. On main every run is a group of its own, so
