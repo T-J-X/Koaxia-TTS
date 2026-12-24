@@ -632,7 +632,7 @@ pub const TORCH_PROBE: &str = "import torch; ok = torch.cuda.is_available() and 
 pub enum Role {
     /// The app (its speak mode too).
     App,
-    /// The server in Rust, headless.
+    /// The server in Rust, or what speaks for it (the voice worker, the backup voice): headless.
     Server,
     /// An installer or uninstaller.
     Installer,
@@ -643,6 +643,7 @@ pub enum Role {
 /// Its first argument decides, as it does in `main`.
 pub fn role(command_line: &str) -> Role {
     use super::options::{INSTALL_ARG, STEP_ARG, UNINSTALL_ARG, UPDATE_ARG};
+    use crate::launch::{BACKUP_VOICE_ARG, SERVER_ARG, VOICE_WORKER_ARG};
     let line = command_line.trim_start();
     let rest = match line.strip_prefix('"') {
         Some(quoted) => quoted.split_once('"').map_or("", |(_, rest)| rest),
@@ -652,7 +653,7 @@ pub fn role(command_line: &str) -> Role {
         UPDATE_ARG => Role::Updater,
         // (the installer's window is a part of it: it stays while the app is closed)
         INSTALL_ARG | UNINSTALL_ARG | STEP_ARG | crate::setup::choices::SETUP_ARG => Role::Installer,
-        crate::launch::SERVER_ARG => Role::Server,
+        SERVER_ARG | VOICE_WORKER_ARG | BACKUP_VOICE_ARG => Role::Server,
         _ => Role::App,
     }
 }
