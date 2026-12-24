@@ -439,9 +439,11 @@ def test_a_drive_that_is_unplugged_is_said():
 def test_the_room_an_install_needs():
     """A small update wanted 7 GB, and half a copy that goes before anything comes counted as taken."""
     room = function(COMMON, "Get-RoomFor")
-    assert "$SmallKit -and -not $copied -and (& $has 'venv\\.kafka-ok') -and (& $has 'models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base\\model.safetensors')) { 1 }" in room and "Get-HalfCopies $InstallDir" in room
-    # what comes from another drive is copied, and takes room
-    assert "$copied = @($earlier | Where-Object { [IO.Path]::GetPathRoot($_) -ine $drive -and" in room
+    assert "$SmallKit -and (& $has 'venv\\.kafka-ok') -and (& $has \"models\\$kitModel\\model.safetensors\")) { 1 }" in room and "Get-HalfCopies $InstallDir" in room
+    # what the new folder lacks and one on another drive has is copied, and takes room: the player's own models by their size
+    copied = room.index("$copied = [IO.Path]::GetPathRoot($from) -ine $drive")
+    assert room.index("foreach ($from in $earlier) {") < copied < room.index("if ($kits) { $needs = [Math]::Max($needs, $kits + 2) }") < room.index("$needs += [Math]::Round($own / 1GB)")
+    assert "$known -notcontains $_.Name" in room and "Test-WholeVenv (Join-Path $InstallDir 'venv')" in room
     # the window and the installer count it alike
     assert "Get-RoomFor $InstallDir (Test-SmallKit $Kit)" in INSTALL and "Get-RoomFor $cleanDir $smallKit" in UI
 
