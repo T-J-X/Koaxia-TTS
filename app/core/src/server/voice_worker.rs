@@ -202,7 +202,7 @@ impl Service {
             .with("cache_hits", 0)
             .with("consistency", self.consistency())
             .with("seed", self.seed())
-            .with("idle_unload_minutes", Json::Float(st.idle_unload_minutes))
+            .with("idle_unload_minutes", Json::Float(py_round(st.idle_unload_minutes, 2)))
     }
 
     /// These two mean nothing to this voice. The server put them on the command line, and asks for them back.
