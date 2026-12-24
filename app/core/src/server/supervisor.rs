@@ -902,6 +902,9 @@ impl Supervisor {
             waited = true;
             std::thread::sleep(WAKE_LOOK);
         }
+        if waited && !self.worker.ready() {
+            self.worker.waited_in_vain();
+        }
         let voice = self.voice();
         if voice == "none" {
             let mut body = Json::obj().with("error", "no voice ready yet");
@@ -1032,7 +1035,7 @@ impl Supervisor {
         let outcome = loop {
             let now = Instant::now();
             if writer.is_none() && now > by {
-                self.worker.first_sound_after(now.duration_since(started));
+                self.worker.first_sound_after(self.t.first_audio);
                 if came.is_none() {
                     self.worker.line_was_slow(true);
                 }

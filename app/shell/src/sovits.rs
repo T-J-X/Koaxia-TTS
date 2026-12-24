@@ -58,6 +58,7 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
     let mut whys: Vec<String> = picked
         .refused
         .iter()
+        .filter(|r| r.way.device != Device::Cpu)
         .map(|r| format!("{}: {}", r.way.device.name(), r.why))
         .collect();
     whys.dedup();

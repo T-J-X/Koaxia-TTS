@@ -14,9 +14,9 @@ name: sovits
 on:
   push:
     branches: [main]
-    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "bridge/tests/sapi_sovits.ps1", ".github/workflows/sovits.yml"]
+    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "app/core/src/server/worker.rs", "app/core/src/server/supervisor.rs", "app/shell/src/main.rs", "bridge/tests/sapi_common.ps1", "bridge/tests/sapi_sovits.ps1", ".github/workflows/sovits.yml"]
   pull_request:
-    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "bridge/tests/sapi_sovits.ps1", ".github/workflows/sovits.yml"]
+    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "app/core/src/server/worker.rs", "app/core/src/server/supervisor.rs", "app/shell/src/main.rs", "bridge/tests/sapi_common.ps1", "bridge/tests/sapi_sovits.ps1", ".github/workflows/sovits.yml"]
   workflow_dispatch:
 
 concurrency:

@@ -33,6 +33,7 @@ $before = @{ Transport = (Get-Setting 'Transport'); ServerEngine = (Get-Setting 
 $server = $null
 try {
     Register-TestVoice $Dll
+    Set-ItemProperty $TokenKey -Name 'FirstAudioMs' -Value 6000 -Type DWord   # as install.ps1 sets it
     Set-Setting 'ServerEngine' 'rust'
     Set-Setting 'Transport' 'pipe'
     [IO.File]::WriteAllText("$Work\active-model.json", '{"model_id": "sovits-v2pro"}')

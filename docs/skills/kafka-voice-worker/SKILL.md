@@ -91,7 +91,7 @@ hung up while it waited its turn is never begun.
   model: 503, and it **must start the load**.
 - The first line after a rest waits for a voice that the exe speaks itself, when its last load and the slowest first
   sound of its last 8 lines fit in the 4.8 s (`Worker::back_before`, as measured by this server). Else, and as soon as
-  that no longer fits, the backup voice says it. A line that waited is never counted as slow.
+  that no longer fits, the backup voice says it, and the next lines do not wait for that load. A line that waited is never counted as slow.
 - Rest time, when nobody chose one (`--idle-unload-minutes`, else `voice-settings.json`): 10 minutes for Qwen and for
   SoVITS on a card, never for SoVITS on the processor. Only the worker knows which it is, so it reports the time.
 - A driver that never answers cannot be left from inside. The watch ends the process, code 3, when a load takes 20
