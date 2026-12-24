@@ -421,7 +421,9 @@ jobs:
           Get-ChildItem -Recurse -File $voices | ForEach-Object { '{0,12:N0}  {1}' -f $_.Length, $_.FullName.Substring($voices.Length) }
           Get-Content "$voices\GPT 5, SoVITS 8\made.log"
           foreach ($file in 'sovits-onnx.json', 'voice.json', 't2s_int8.onnx', 't2s_step_fp16.onnx') { if (-not (Test-Path "$voices\GPT 5, SoVITS 8\$file")) { throw "the voice has no $file" } }
-          foreach ($who in 'public voice', 'GPT 5, SoVITS 8', "GPT my b$([char]0xF6)st one, SoVITS hers") { if (@(Get-ChildItem "$voices\Listen\$who" -Filter *.wav).Count -ne 6) { throw "$who did not say six lines" } }
+          foreach ($who in 'public voice', 'GPT 5, SoVITS 8', "GPT my b$([char]0xF6)st one, SoVITS hers") { if (@(Get-ChildItem "$voices\Listen\$who" -Filter *.wav).Count -ne 7 -or -not (Test-Path -LiteralPath "$voices\Listen\$who\line5 in one piece.wav")) { throw "$who did not say six lines and the long one in one piece" } }
+          # One extra clip was given: the timbre is of that one alone, and the voice says so.
+          if ((Get-Content "$voices\GPT 5, SoVITS 8\voice.json" -Raw) -notmatch '"clips":\s*2\b' -or (Get-Content "$voices\GPT 5, SoVITS 8\voice.json" -Raw) -notmatch '"timbre":\s*"extra"') { throw 'the voice does not say that its timbre is of the extra clips' }
           if (@(Get-ChildItem "$voices\Measured\own voice, cpu" -Filter *.wav).Count -lt 1) { throw 'what was measured is not in "Koaxia voices"' }
           $now = Get-ChildItem -Recurse -File "$env:AROUND\GPT-SoVITS-v2pro" | ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }
           if (Compare-Object @(Get-Content "$env:RUNNER_TEMP\before.txt" -Encoding UTF8) @($now)) { throw 'the GPT-SoVITS folder changed' }

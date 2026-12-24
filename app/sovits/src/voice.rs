@@ -1,8 +1,7 @@
 //! The voice: what the reference clips come to, encoded once.
 //!
 //! The export tool writes it (`voice.json` beside the graphs), so the engine never runs HuBERT or the speaker
-//! model. A folder exported with `--voice-graphs` can also encode new clips here ([`Voice::encode`]), the
-//! way upstream's `TTS.set_ref_audio` does.
+//! model. A folder exported with `--voice-graphs` can also encode new clips here ([`Voice::encode`]).
 
 use std::path::{Path, PathBuf};
 
@@ -24,18 +23,61 @@ const LONGEST_TRANSCRIPT: usize = 1000;
 /// The most seconds of a clip that only adds to the timbre.
 const LONGEST_AUX: f64 = 60.0;
 
+/// Which clips give the timbre of a voice that is made of more than one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Timbre {
+    /// The extra clips alone, as GPT-SoVITS's own window does: the main clip gives the tokens and the words.
+    #[default]
+    Extra,
+    /// Every clip, the main one too, as GPT-SoVITS's `api_v2` does.
+    All,
+}
+
+impl Timbre {
+    /// The word `voice.json` and the tools use for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Timbre::Extra => "extra",
+            Timbre::All => "all",
+        }
+    }
+
+    /// The clips, of `count` with the main one first, that the voice embedding is averaged over.
+    fn of(self, count: usize) -> std::ops::Range<usize> {
+        match self {
+            Timbre::Extra if count > 1 => 1..count,
+            _ => 0..count,
+        }
+    }
+}
+
+impl std::str::FromStr for Timbre {
+    type Err = String;
+    fn from_str(s: &str) -> std::result::Result<Self, String> {
+        match s {
+            "extra" => Ok(Timbre::Extra),
+            "all" => Ok(Timbre::All),
+            other => Err(format!("unknown timbre {other:?} (extra, all)")),
+        }
+    }
+}
+
 /// `voice.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Voice {
     pub format: u32,
     /// The exact words of the primary clip.
     pub transcript: String,
-    /// How many clips the embedding averages: the primary one and the auxiliary ones.
+    /// How many clips the voice was made of: the primary one and the auxiliary ones.
     pub clips: usize,
     /// The primary clip's semantic tokens: what the GPT continues, so it sets the pace and the delivery.
     pub prompt: Vec<i64>,
-    /// The voice embedding the decoder is conditioned on, averaged over the clips: the timbre.
+    /// The voice embedding the decoder is conditioned on: the timbre.
     pub ge: Vec<f32>,
+    /// Which clips the embedding is averaged over, for a voice of more than one: [`Timbre::name`]. A voice made
+    /// before this was written down has none, and is of every clip. Only a record: nothing reads it to decide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timbre: Option<String>,
 }
 
 impl Voice {
@@ -78,13 +120,14 @@ impl Voice {
     }
 
     /// Encodes clips with the folder's four voice graphs, which are closed again before this returns. The
-    /// first clip is the primary one, 3 to 10 s, and `transcript` its exact words; the others only add to
-    /// the timbre.
+    /// first clip is the primary one, 3 to 10 s, and `transcript` its exact words; the others are for the
+    /// timbre, which `timbre` takes from them alone or from every clip.
     pub fn encode(
         model_dir: &Path,
         cfg: &SovitsConfig,
         clips: &[PathBuf],
         transcript: &str,
+        timbre: Timbre,
         opts: &EngineOptions,
     ) -> Result<Self> {
         if transcript.trim().is_empty() {
@@ -123,7 +166,8 @@ impl Voice {
         drop(outputs);
 
         let mut ge = vec![0f32; cfg.gin_channels];
-        for clip in &clips {
+        let heard = &clips[timbre.of(clips.len())];
+        for clip in heard {
             let outputs = sv.run(ort::inputs![
                 "fbank" => TensorRef::from_array_view(([1, clip.fbank.len() / 80, 80], &clip.fbank[..]))?,
             ])?;
@@ -138,7 +182,7 @@ impl Voice {
             if one.len() != ge.len() {
                 return Err(Error::Format("ref_ge.onnx does not fit sovits-onnx.json".into()));
             }
-            ge.iter_mut().zip(&one).for_each(|(a, b)| *a += b / clips.len() as f32);
+            ge.iter_mut().zip(&one).for_each(|(a, b)| *a += b / heard.len() as f32);
         }
         let voice = Voice {
             format: 1,
@@ -146,6 +190,7 @@ impl Voice {
             clips: clips.len(),
             prompt,
             ge,
+            timbre: (clips.len() > 1).then(|| timbre.name().to_string()),
         };
         voice.check(cfg)?;
         Ok(voice)
@@ -238,7 +283,32 @@ pub(crate) mod tests {
             clips: 2,
             prompt: vec![3, 1023],
             ge: vec![0.5; 1024],
+            timbre: Some("extra".into()),
         }
+    }
+
+    #[test]
+    fn the_timbre_is_of_the_extra_clips_when_there_are_any() {
+        assert_eq!(Timbre::default(), Timbre::Extra);
+        assert_eq!(Timbre::Extra.of(3), 1..3);
+        assert_eq!(Timbre::All.of(3), 0..3);
+        // One clip is all there is, whichever way.
+        assert_eq!(Timbre::Extra.of(1), 0..1);
+        assert_eq!(Timbre::All.of(1), 0..1);
+        for timbre in [Timbre::Extra, Timbre::All] {
+            assert_eq!(timbre.name().parse::<Timbre>(), Ok(timbre));
+        }
+        assert!("main".parse::<Timbre>().is_err());
+        // A voice file from before says nothing of it, and still reads; one of a single clip is written without it.
+        let old: Voice =
+            serde_json::from_str(r#"{"format":1,"transcript":"a","clips":2,"prompt":[3],"ge":[0.5]}"#).unwrap();
+        assert_eq!(old.timbre, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("timbre"));
+        assert!(
+            serde_json::to_string(&voice())
+                .unwrap()
+                .ends_with(r#""timbre":"extra"}"#)
+        );
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
     python -I tools/export_sovits_onnx.py --gpt-sovits <GPT-SoVITS folder> --out <onnx folder> \\
         [--gpt <GPT .ckpt>] [--sovits <SoVITS .pth>] [--ref-wav <clip> --ref-text <transcript>] [--aux-wav <clip>]... \\
+        [--timbre extra|all] \\
         [--two-graphs [--fp16]] [--int8] [--voice-graphs] [--verify] [--fixtures <folder>] [--reference <folder>]
 
 `--gpt-sovits` is a GPT-SoVITS install or checkout. Its data files are read (the symbol table, the English
@@ -20,7 +21,9 @@ What a line needs (float32; the names are the Rust engine's contract):
 - vits.onnx: codes (1, T) int64, phones (1, N) int64, ge (1, gin, 1), noise (1, 192, L), noise_scale () -> audio
   (1, 1, 640 L). L is 2T, or int(2T / speed) + 1 for GPT-SoVITS's speed_factor.
 - voice.json: what the reference clips come to: the semantic tokens of `--ref-wav` and its transcript, and the voice
-  embedding averaged over that clip and each `--aux-wav`. With it the engine never runs HuBERT or the speaker model.
+  embedding (the timbre). With `--aux-wav` clips the embedding is averaged over those alone, as GPT-SoVITS's own window
+  does; `--timbre all` averages the main clip in, as its api_v2 does. With it the engine never runs HuBERT or the
+  speaker model.
 - sovits-onnx.json, symbols.txt, en_dict.txt, en_names.txt, en_homographs.txt, en_g2p.bin, en_unigrams.txt,
   en_bigrams.txt (see `app/sovits/src/text`), LICENSES.txt.
 
@@ -326,15 +329,28 @@ def read_clip(path: Path, rate: int, n_fft: int, hop: int) -> dict:
     }
 
 
-def encode_voice(nets: Networks, clips: list[dict], transcript: str) -> dict:
-    """voice.json: the first clip's tokens and transcript, and the voice embedding averaged over every clip."""
+TIMBRES = ("extra", "all")
+
+
+def timbre_clips(clips: list, timbre: str) -> list:
+    """The clips the voice embedding is averaged over, of all with the main one first. "extra": the extra clips alone
+    when there are any, as GPT-SoVITS's own window does (its `inp_refs`). "all": the main one too, as its api_v2 does."""
+    if timbre not in TIMBRES:
+        raise ValueError(f"unknown timbre {timbre!r}")
+    return clips[1:] if timbre == "extra" and len(clips) > 1 else clips
+
+
+def encode_voice(nets: Networks, clips: list[dict], transcript: str, timbre: str = "extra") -> dict:
+    """voice.json: the first clip's tokens and transcript, and the voice embedding averaged over `timbre_clips`. A voice
+    of more than one clip says which way it was made; one of a single clip is written as it always was."""
     seconds = len(clips[0]["wav16k"]) / 16000
     if not 3 <= seconds <= 10:
         raise SystemExit(f"the reference clip is {seconds:.2f} s: GPT-SoVITS wants 3 to 10 s")
     prompt = nets.sovits.prompt(nets.hubert(clips[0]["heard"]))[0]
-    ge = torch.stack([nets.sovits.voice(c["refer"], nets.speaker(c["fbank"])) for c in clips]).mean(0)
-    return {"format": 1, "transcript": transcript, "clips": len(clips), "prompt": prompt.tolist(),
-            "ge": ge.flatten().tolist()}
+    ge = torch.stack([nets.sovits.voice(c["refer"], nets.speaker(c["fbank"])) for c in timbre_clips(clips, timbre)]).mean(0)
+    voice = {"format": 1, "transcript": transcript, "clips": len(clips), "prompt": prompt.tolist(),
+             "ge": ge.flatten().tolist()}
+    return {**voice, "timbre": timbre} if len(clips) > 1 else voice
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -772,6 +788,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ref-wav", type=Path, default=KIT_CLIP, help="the reference clip, 3 to 10 s (default: the kit's)")
     ap.add_argument("--ref-text", type=Path, default=KIT_WORDS, help="its exact transcript, a file")
     ap.add_argument("--aux-wav", type=Path, action="append", default=[], help="a clip for the timbre only (repeatable)")
+    ap.add_argument("--timbre", choices=TIMBRES, default="extra", help="with --aux-wav: the timbre from those clips alone, "
+                    "as GPT-SoVITS's own window does (the default), or from every clip, as its api_v2 does")
     ap.add_argument("--voice-graphs", action="store_true", help="also write the graphs that encode clips")
     ap.add_argument("--two-graphs", action="store_true", help="also write the GPT as two graphs, for graphics cards")
     ap.add_argument("--fp16", action="store_true", help="with --two-graphs: those and the decoder in half precision too")
@@ -819,7 +837,7 @@ def main(argv: list[str] | None = None) -> int:
 
     clips = [read_clip(p, data["sampling_rate"], data["filter_length"], data["hop_length"])
              for p in [args.ref_wav, *args.aux_wav]]
-    voice = encode_voice(nets, clips, args.ref_text.read_text(encoding="utf-8").strip())
+    voice = encode_voice(nets, clips, args.ref_text.read_text(encoding="utf-8").strip(), args.timbre)
     checked = voice
     if args.verify and args.verify_with:
         checked = {**voice, "prompt": json.loads(args.verify_with.read_text(encoding="utf-8"))["prompt"]}
@@ -836,7 +854,8 @@ def main(argv: list[str] | None = None) -> int:
         (args.out / name).unlink(missing_ok=True)
     write_text_data(text, symbols, args.out)
     (args.out / "voice.json").write_text(json.dumps(voice), encoding="utf-8", newline="\n")
-    print(f"voice.json: {voice['clips']} clip(s), {len(voice['prompt'])} tokens")
+    print(f"voice.json: {voice['clips']} clip(s), {len(voice['prompt'])} tokens" + {
+        "extra": "; the timbre from the extra clips alone", "all": "; the timbre from every clip"}.get(voice.get("timbre"), ""))
 
     names = ["t2s", *(TWO_GRAPHS if args.two_graphs else ()), "vits", *(HALF_GRAPHS if args.fp16 else ()),
              *(VOICE_GRAPHS if args.voice_graphs else ())]

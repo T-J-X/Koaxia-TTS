@@ -329,6 +329,31 @@ def test_a_gpt_that_says_nan_fails_from_whichever_call_on(good):
     assert max(0.0, tool.led([((), s) for s in said], lambda: next(answers))) == float("inf")
 
 
+def test_the_timbre_is_of_the_extra_clips_alone_unless_asked(capsys):
+    """GPT-SoVITS's own window takes the timbre from the extra clips only (the main clip gives the tokens and the
+    words); its api_v2 averages the main clip in. The first is the default, and voice.json says which it was."""
+    clips = [{"wav16k": torch.zeros(5 * 16000), "heard": i, "refer": torch.full((1, 12), float(i)), "fbank": None}
+             for i in (1, 2, 4)]
+    nets = types.SimpleNamespace(hubert=lambda heard: heard, speaker=lambda fbank: None,
+                                 sovits=types.SimpleNamespace(prompt=lambda ssl: torch.tensor([[ssl, 7]]),
+                                                              voice=lambda refer, sv: refer))
+    extra = tool.encode_voice(nets, clips, "words")
+    assert extra["ge"] == [3.0] * 12 and extra["timbre"] == "extra" and extra["clips"] == 3
+    assert extra["prompt"] == [1, 7]  # the main clip's tokens, whichever way
+    every = tool.encode_voice(nets, clips, "words", "all")
+    assert every["ge"] == pytest.approx([7 / 3] * 12) and every["timbre"] == "all" and every["prompt"] == [1, 7]
+    # One clip: nothing changes, and the file is written as it always was.
+    for timbre in tool.TIMBRES:
+        alone = tool.encode_voice(nets, clips[:1], "words", timbre)
+        assert alone == {"format": 1, "transcript": "words", "clips": 1, "prompt": [1, 7], "ge": [1.0] * 12}
+    assert tool.timbre_clips([1, 2, 4], "extra") == [2, 4] and tool.timbre_clips([1, 2, 4], "all") == [1, 2, 4]
+    with pytest.raises(ValueError, match="unknown timbre"):
+        tool.timbre_clips([1, 2], "main")
+    with pytest.raises(SystemExit):
+        tool.main(["--gpt-sovits", "x", "--out", "y", "--timbre", "main"])
+    assert "invalid choice: 'main'" in capsys.readouterr().err
+
+
 def test_a_long_clip_is_refused_before_it_is_read(tmp_path):
     sf = pytest.importorskip("soundfile")
     for package in ("torchaudio", "resampy"):

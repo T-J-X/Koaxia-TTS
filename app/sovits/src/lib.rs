@@ -21,7 +21,7 @@ pub use pick::{Picked, Refused, Way, pick};
 pub use sampler::Sampling;
 pub use stop::Stop;
 pub use text::Split;
-pub use voice::Voice;
+pub use voice::{Timbre, Voice};
 
 /// A file as an error may name it. Its folder stays out: these errors reach the app's window and logs, and the path
 /// of a voice holds the player's name.

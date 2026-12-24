@@ -236,7 +236,11 @@ same lines with it and with the public voice, and measures how fast each way to 
    words, and more clips. The export makes the voice, checked with `--verify`, in "Koaxia voices" in the user's folder,
    some 1.6 GB, one folder for each choice of epochs and clips. A voice that works is never written over. If the int8 or
    the half precision model is over its limit, the voice is made again without it.
-4. **Listen.** Both voices say the six lines on the processor, into "Koaxia voices\Listen".
+4. **Listen.** Both voices say the six lines on the processor, into "Koaxia voices\Listen", and the long one a second
+   time in one piece ("line5 in one piece.wav"): GPT-SoVITS's own window does not cut a line at its full stops, as the
+   game's lines are cut. With extra clips, the timbre is taken from those alone, as that window does, and no longer
+   from the main clip too (`--timbre all` of the export tool and of `sovits-say` is the other way, GPT-SoVITS's
+   `api_v2`); `voice.json` says which (`"timbre"`). A voice of an older pack is made again that way with key 4.
 5. **Measure** (`tools/sovits_speed_test.ps1`): about 9 minutes alone, then twice 5 while the game runs, with the own
    voice. The report is on the clipboard at the end, and in "Koaxia voices\Measured". It names the card, its
    driver and the Windows version, and nothing else about the PC; of the voices it says "public voice" and "own voice".
