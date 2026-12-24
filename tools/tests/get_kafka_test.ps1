@@ -33,6 +33,7 @@ function New-Kit([string]$Version) {
     New-Item -ItemType Directory -Force -Path (Join-Path $top 'install') | Out-Null
     Set-Content -LiteralPath (Join-Path $top 'install\install.ps1') -Value @'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+if (Test-Path -LiteralPath (Join-Path $root 'fake-stop.txt')) { throw 'stopped by the test' }
 Set-Content -LiteralPath (Join-Path $root 'fake-installed.txt') -Value (Split-Path (Split-Path $PSScriptRoot) -Leaf)
 Set-Content -LiteralPath (Join-Path $root 'fake-ps.txt') -Value $PSVersionTable.PSVersion.Major
 Set-Content -LiteralPath (Join-Path $root 'fake-wow.txt') -Value ([bool](Get-Process -Name Wow -ErrorAction SilentlyContinue))
@@ -60,6 +61,7 @@ function Set-GetEnv([hashtable]$Env = @{}) {
     $env:KAFKA_KIT_SETTINGS_KEY = 'HKCU:\Software\KafkaKitTest'
     $env:KAFKA_KIT_VERSION = $null
     $env:KAFKA_UPDATE_CHANNEL = $null
+    $env:KAFKA_KIT_PAUSE = $null
     foreach ($k in $Env.Keys) { Set-Item -Path "env:$k" -Value $Env[$k] }
 }
 function Invoke-Get([hashtable]$Env = @{}, [string]$Exe = 'powershell.exe') {
@@ -137,11 +139,20 @@ try {
     Check 'a kit folder with something else in it: left, and said (exit 1)' ($code -eq 1 -and $out -match 'mine\.txt' -and (Test-Path (Join-Path $root 'kit\mine.txt')) -and (Test-Path (Join-Path $root 'kit\KafkaTTS_vT2'))) "exit $code`n$out"
     Remove-Item -LiteralPath (Join-Path $root 'kit\mine.txt')
 
-    # 5. A pinned version.
+    # 5. A pinned version. Its installer stops the first time.
+    Set-Content -LiteralPath (Join-Path $root 'fake-stop.txt') -Value 'stop'
+    $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1'; KAFKA_KIT_PAUSE = '1' }
+    Check 'the installer stops, started by Download update in the app: the line to paste, on a line of its own (exit 1)' ($code -eq 1 -and $out -match 'The installer stopped' -and
+        $out -match '(?m)^ +irm https://raw\.githubusercontent\.com/T-J-X/True-Kafka-TTS/main/get-kafka\.ps1 \| iex\r?$') "exit $code`n$out"
+    Remove-Item -LiteralPath (Join-Path $root 'fake-stop.txt')
     $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1' }
     Check 'a pinned version is installed' ($code -eq 0 -and (Get-Content (Join-Path $root 'fake-installed.txt')) -eq 'KafkaTTS_vT1') "exit $code`n$out"
     $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'v999' }
     Check 'a version that does not exist: says so (exit 1)' ($code -eq 1 -and $out -match 'No Kafka kit') "exit $code`n$out"
+    $code, $out = Invoke-Get @{ KAFKA_KIT_API = 'http://127.0.0.1:9' }
+    Check 'GitHub cannot be reached: paste the same line again (exit 1)' ($code -eq 1 -and $out -match 'Could not reach GitHub' -and $out -match 'paste the same line') "exit $code`n$out"
+    $code, $out = Invoke-Get @{ KAFKA_KIT_API = 'http://127.0.0.1:9'; KAFKA_KIT_PAUSE = '1' }
+    Check 'the same, started by Download update in the app: its button again, and no line that the player never saw' ($code -eq 1 -and $out -match 'click Try again \(or Download update\) in Koaxia TTS' -and $out -notmatch 'same line') "exit $code`n$out"
 
     # 6. Versions: kit-v0.12.0 (Alpha 0.12.0) is newer than the eleventh kit kit-v11 (0.11.0), whichever was published
     #    last (here the stand-in dates kit-v11 and the test kits later).
@@ -274,7 +285,7 @@ class Wow {
     . ([scriptblock]::Create($common.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'New-AdminOnlyAcl' }, $true).Extent.Text))
     foreach ($d in $now, $earlier) { [void][IO.Directory]::CreateDirectory($d, (New-AdminOnlyAcl)) }
     foreach ($d in "$now\python", "$now\models\Qwen--Qwen3-TTS-12Hz-1.7B-Base", "$earlier\piper", "$earlier\venv\Scripts", "$earlier\venv\Lib\site-packages") { New-Item -ItemType Directory -Force -Path $d | Out-Null }
-    foreach ($f in "$now\kafka_sapi.dll", "$now\python\python.exe", "$now\models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors", "$earlier\kafka_sapi.dll", "$earlier\piper\en_US-kafka-medium.onnx", "$earlier\venv\.kafka-ok") { Set-Content -LiteralPath $f -Value 'x' }
+    foreach ($f in "$now\kafka_sapi.dll", "$now\python\python.exe", "$now\models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors", "$earlier\kafka_sapi.dll", "$earlier\piper\en_US-kafka-medium.onnx", "$earlier\venv\.kafka-ok", "$earlier\venv\Scripts\pythonw.exe") { Set-Content -LiteralPath $f -Value 'x' }
     [IO.File]::WriteAllText("$earlier\venv\pyvenv.cfg", "home = $now\python`r`n")   # (UTF-8 without a mark, as Python writes it)
     $pins = & ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$pins' }, $true).Right.Extent.Text))
     $has = @($pins.Keys | ForEach-Object { "$_=$($pins[$_])" }) -join ';'
@@ -298,6 +309,7 @@ class Wow {
         $parts = @(Get-Requests | Where-Object { $_ -match '\.zip\.\d{3} ' }).Count
         Check $name ($code -eq 0 -and (Get-Content (Join-Path $root 'fake-installed.txt')) -eq $expected -and ($parts -eq 0) -eq ($expected -eq 'KafkaTTS_update')) "exit $code, $parts parts downloaded`n$out"
     }
+    Check 'and it says so before it downloads the whole kit (it asks, when somebody is there)' ($out.IndexOf("installed in $gone, and drive $($gone.Substring(0, 3)) is not there now") -ge 0) $out
 
     # 15. A first install that stopped has its folder in the settings and nothing else. The note is still there of the same kit, which
     #     was installed once and has been uninstalled since: it is not installed now, and the run goes on.
@@ -313,7 +325,7 @@ class Wow {
     if ($wow -and -not $wow.HasExited) { Stop-Process -Id $wow.Id -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $there -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path 'HKCU:\Software\KafkaKitTest' -Recurse -Force -ErrorAction SilentlyContinue
-    foreach ($k in 'KAFKA_KIT_API', 'KAFKA_KIT_DIR', 'KAFKA_KIT_NONINTERACTIVE', 'KAFKA_KIT_SETTINGS_KEY', 'KAFKA_KIT_VERSION', 'KAFKA_UPDATE_CHANNEL') { Set-Item -Path "env:$k" -Value $null }
+    foreach ($k in 'KAFKA_KIT_API', 'KAFKA_KIT_DIR', 'KAFKA_KIT_NONINTERACTIVE', 'KAFKA_KIT_SETTINGS_KEY', 'KAFKA_KIT_VERSION', 'KAFKA_UPDATE_CHANNEL', 'KAFKA_KIT_PAUSE') { Set-Item -Path "env:$k" -Value $null }
 }
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed" -ForegroundColor Red; exit 1 }
