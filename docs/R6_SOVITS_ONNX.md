@@ -89,14 +89,17 @@ decoder's error is 2 % of the audio's loudness (limit 5 %). `sovits-say --fp16` 
 ### Which device speaks
 
 `kafka_sovits::pick` tries the devices in order, half precision before full on a card, int8 before full on the processor.
-Each loads the model and says "Keep your voice down."; a card says it twice, because DirectML builds its programs the
-first time. A card is refused when it cannot load, gives values that are not numbers, has not said the line in 20 s, or
-then needs more than a second of work for a second of speech. The processor comes last and is only refused when it fails.
-Every refusal keeps its reason (`sovits-say --pick` prints them).
+Each loads the model and says "Keep your voice down."; a card then says an ordinary line of another length, and that one
+is timed, because DirectML builds its programs the first time and the decoder's for a new length. A card is refused when
+it cannot load, gives values that are not numbers, does not end the line or gives silence, has not said a line in 20 s,
+or needs more than a second of work for a second of speech. One that is lost or too slow is not tried again in full
+precision. When a card needs more than 0.4 s for a second of speech, the processor says the line too, and the faster one
+speaks. The processor comes last and is only refused when it fails. Every refusal keeps its reason (`sovits-say --pick`
+prints them). A driver that never answers cannot be left from inside: whoever calls `pick` ends the process then.
 
 For whoever drives the engine: `Error::NothingToSay`, `Error::Stopped` and `Error::CardLost` are told apart. A `Stop` ends a
 line within one token, and the engine is ready for the next at once. After `CardLost` nothing loaded on the card works
-again: load once more. `warm_up` says a line nobody hears; `set_seed` needs no reload.
+again: drop the engine, then load once more. `warm_up` says a line nobody hears; `set_seed` needs no reload.
 
 ## Does it say the same as GPT-SoVITS
 

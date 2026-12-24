@@ -28,7 +28,7 @@ pub const FILES: [&str; 7] = [
 ];
 
 /// One line's phonemes: what upstream prints as the normalised text, the symbols and their ids.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Phones {
     pub norm: String,
     pub symbols: Vec<String>,

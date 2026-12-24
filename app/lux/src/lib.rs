@@ -38,7 +38,8 @@ pub enum Error {
     /// ONNX Runtime refused or failed.
     Runtime(String),
     /// The graphics card is gone from under the engine: its driver restarted, or the card was reset or taken away.
-    /// Nothing loaded on it works again; loading once more may.
+    /// Nothing loaded on it works again. Loading once more may, after every engine on that card has been dropped:
+    /// Windows gives no new device while the lost one is held.
     CardLost(String),
     /// The phonemizer process failed.
     Phonemizer(String),
@@ -98,6 +99,17 @@ fn failure(said: &str) -> Error {
     }
 }
 
+/// A file as an error may name it: without its folder, which can hold the player's name.
+pub(crate) fn file_name(path: &std::path::Path) -> std::borrow::Cow<'_, str> {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy()
+}
+
+/// [`failure`] for a graph that did not load, by the file's name alone: ONNX Runtime writes the whole path.
+fn load_failure(path: &std::path::Path, said: &str) -> Error {
+    let name = file_name(path);
+    failure(&format!("{name}: {}", said.replace(&*path.to_string_lossy(), &name)))
+}
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 pub(crate) fn read_file(path: &std::path::Path) -> Result<Vec<u8>> {
@@ -117,6 +129,13 @@ mod tests {
             panic!("a CUDA process that can do nothing more")
         };
         assert!(!said.contains("SOMEONES") && said.contains("; file=x.cc"), "{said}");
+        // The card can go while a graph is loading too; then only the file is named.
+        let path = std::path::Path::new("/home/someone/voice/t2s.onnx");
+        let Error::CardLost(said) = load_failure(path, "Load model from /home/someone/voice/t2s.onnx failed: 887A0005")
+        else {
+            panic!("a card lost while loading")
+        };
+        assert_eq!(said, "t2s.onnx: Load model from t2s.onnx failed: 887A0005");
         // Out of memory, and a shape it cannot take: the card is still there.
         for other in [
             "CUDA failure 2: out of memory ; GPU=0 ; hostname=X",
