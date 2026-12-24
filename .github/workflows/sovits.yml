@@ -593,15 +593,30 @@ jobs:
           $other = $one | Select-Object *; $other.clip = 'e.wav'
           $third = $one | Select-Object *; $third.gpt = 'D:\b\x-e5.ckpt'
           $half = $other | Select-Object *; $half.name = 'half'
-          # v2 Pro Plus by GPT-SoVITS's folder and by nothing else; and a voice that an older pack made of such files, which
-          # did not say Plus, keeps its name when it is made again.
+          # v2 Pro Plus by the SoVITS file's folder in GPT-SoVITS and by nothing else; and a voice that an older pack made
+          # of such files, which did not say Plus, keeps its name when it is made again, also a second time.
           $plus = $one | Select-Object *; $plus.sovits = 'D:\a\SoVITS_weights_v2ProPlus\x_e8_s320.pth'
           $elsewhere = $one | Select-Object *; $elsewhere.gpt = 'D:\Kafka Plus\x-e5.ckpt'; $elsewhere.sovits = 'D:\Kafka Plus\x_e8_s320.pth'
+          $slash = $one | Select-Object *; $slash.gpt = 'D:/a/GPT_weights_v2ProPlus/x-e5.ckpt'; $slash.sovits = 'D:/a/SoVITS_weights_v2ProPlus/x_e8_s320.pth'
+          $gptOnly = $one | Select-Object *; $gptOnly.gpt = 'D:\a\GPT_weights_v2ProPlus\x-e5.ckpt'
+          $plusClips = $plus | Select-Object *; $plusClips.clip = 'e.wav'
+          New-Item -ItemType Directory -Force "$voicesFolder\GPT 5, SoVITS 8, made again" | Out-Null
+          New-Item "$voicesFolder\GPT 5, SoVITS 8, made again\sovits-onnx.json" | Out-Null
+          $again = $plus | Select-Object *; $again.name = 'GPT 5, SoVITS 8, made again'
           $names = (Get-VoiceName $one @()), (Get-VoiceName $one @($one)), (Get-VoiceName $other @($one)), (Get-VoiceName $third @($one)), (Get-VoiceName $other @($one, $half)), (Get-VoiceName $plus @($one)),
-            (Get-VoiceName $plus @($plus)), (Get-VoiceName $elsewhere @())
+            (Get-VoiceName $plus @($plus)), (Get-VoiceName $elsewhere @()), (Get-VoiceName $slash @()), (Get-VoiceName $gptOnly @()),
+            (Get-VoiceName $plusClips @($plus)), (Get-VoiceName $plus @($again, $plus))
           $want = 'GPT 5, SoVITS 8', 'GPT 5, SoVITS 8, made again', 'GPT 5, SoVITS 8, other clips', 'GPT 5, SoVITS 8, other files', 'half', 'GPT 5, SoVITS 8 Plus',
-            'GPT 5, SoVITS 8, made again', 'GPT 5, SoVITS 8'
+            'GPT 5, SoVITS 8, made again', 'GPT 5, SoVITS 8', 'GPT 5, SoVITS 8 Plus', 'GPT 5, SoVITS 8',
+            'GPT 5, SoVITS 8, other clips', 'GPT 5, SoVITS 8, made again 2'
           if (Compare-Object $names $want -SyncWindow 0) { throw "the names are $($names -join ' / ')" }
+          # The list marks each epoch with its version, the newest first, with one of the two folders or none as well.
+          $place = "$env:RUNNER_TEMP\listed"
+          New-Item -ItemType Directory -Force "$place\GPT_weights_v2Pro", "$place\GPT_weights_v2ProPlus", "$place\SoVITS_weights_v2ProPlus" | Out-Null
+          New-Item "$place\GPT_weights_v2Pro\x-e5.ckpt", "$place\GPT_weights_v2ProPlus\x-e7.ckpt", "$place\SoVITS_weights_v2ProPlus\x_e8_s320.pth" | Out-Null
+          (Get-Item "$place\GPT_weights_v2Pro\x-e5.ckpt").LastWriteTime = (Get-Date).AddDays(-1)
+          $listed = @(Get-Weights $place 'GPT' $gptPattern) + @(Get-Weights $place 'SoVITS' $sovitsPattern) | ForEach-Object { "$($_.Epoch) $($_.Version)" }
+          if (($listed -join ', ') -ne '7 v2 Pro Plus, 5 v2 Pro, 8 v2 Pro Plus' -or @(Get-Weights "$place\none" 'GPT' $gptPattern).Count) { throw "the list is $($listed -join ', ')" }
           $tried = $one | Select-Object *; $tried.name = 'tried last'
           if ((Get-Last @($tried, $one, $half)).name -ne 'GPT 5, SoVITS 8' -or (Get-Last @($tried, $half)).name -ne 'tried last' -or (Get-Last @())) { throw 'the menu is about another voice' }
           if ($now.Count -ne $was.Count + 1 -or "$($now[0].extra)" -ne "$($was[0].extra)" -or @($now[0].extra).Count -ne 1 -or @($now[-1].extra).Count) { throw "the choices came back as $(Get-Content $choicesFile -Raw)" }
