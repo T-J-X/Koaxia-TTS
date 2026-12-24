@@ -10,12 +10,12 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::cli;
+use super::frames::{FrameEnd, SAMPLE_RATE, Writer, watch_hangup};
 use super::guard::{self, RefusalLog};
 use super::hardware::detect_hardware;
 use super::http::{self, Conn};
@@ -27,13 +27,6 @@ use super::settings;
 use super::textnorm::{self, LexiconFile};
 use super::timings::Timings;
 use super::worker::Worker;
-
-/// The bridge's sample rate.
-pub const SAMPLE_RATE: u32 = 24_000;
-/// The largest JSON body taken (httpd.MAX_BODY).
-pub const MAX_BODY: i64 = 64 * 1024;
-/// The end frame: a zero length.
-pub const END: [u8; 4] = [0, 0, 0, 0];
 
 /// SAPI rate (-10..10) to a speed factor: 10 is three times as fast, -10 a third (stretch.rate_to_speed).
 pub fn rate_to_speed(rate: i64) -> f64 {
@@ -85,107 +78,16 @@ pub fn speak_body(clean: &str, rate: i64) -> String {
         .dumps()
 }
 
-fn first_chars(text: &str, n: usize) -> String {
+/// The text and WoW's rate of a `POST /speak`, or what is wrong with it.
+pub fn read_speak(conn: &mut Conn) -> Result<(String, i64), &'static str> {
+    let line = conn.json_body(false)?;
+    let text = line.get("text").map_or(String::new(), Json::py_str);
+    let rate = line.get("rate").map_or(Some(0), Json::py_int).ok_or("bad JSON")?;
+    Ok((text, rate))
+}
+
+pub fn first_chars(text: &str, n: usize) -> String {
     text.chars().take(n).collect()
-}
-
-/// Follows the frames a reply carries, to tell whether its end frame came (`FrameEnd`).
-#[derive(Default)]
-pub struct FrameEnd {
-    buf: Vec<u8>,
-    left: u64,
-    pub done: bool,
-}
-
-impl FrameEnd {
-    /// Follows `data`; returns how many of its bytes belong to the reply (all, or up to the end frame's last).
-    pub fn feed(&mut self, data: &[u8]) -> usize {
-        let mut i = 0;
-        while i < data.len() && !self.done {
-            if self.left > 0 {
-                let take = self.left.min((data.len() - i) as u64);
-                self.left -= take;
-                i += take as usize;
-                continue;
-            }
-            let need = 4 - self.buf.len();
-            let end = (i + need).min(data.len());
-            self.buf.extend_from_slice(&data[i..end]);
-            i = end;
-            if self.buf.len() == 4 {
-                let length = u32::from_le_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]);
-                self.buf.clear();
-                if length == 0 {
-                    self.done = true;
-                }
-                self.left = u64::from(length);
-            }
-        }
-        i
-    }
-}
-
-/// Writes to the client from a thread of its own, and tells whether the client is still there (`Writer`).
-struct Writer {
-    tx: Option<Sender<Vec<u8>>>,
-    failed: Arc<AtomicBool>,
-    gone: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Writer {
-    fn new(stream: &dyn http::Duplex, gone: Arc<AtomicBool>) -> io::Result<Writer> {
-        let mut out = stream.try_clone()?;
-        let failed = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = mpsc::channel::<Vec<u8>>();
-        let f = failed.clone();
-        let thread = std::thread::Builder::new()
-            .name("kafkatts-writer".into())
-            .spawn(move || {
-                for data in rx {
-                    if f.load(Ordering::SeqCst) {
-                        continue;
-                    }
-                    if out.write_all(&data).and_then(|()| out.flush()).is_err() {
-                        f.store(true, Ordering::SeqCst);
-                    }
-                }
-            })?;
-        Ok(Writer {
-            tx: Some(tx),
-            failed,
-            gone,
-            thread: Some(thread),
-        })
-    }
-
-    fn write(&self, data: &[u8]) -> io::Result<()> {
-        if self.failed.load(Ordering::SeqCst) {
-            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the client hung up"));
-        }
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(data.to_vec());
-        }
-        Ok(())
-    }
-
-    /// False once the client has closed the connection (it sends nothing after its request).
-    fn alive(&self) -> bool {
-        !self.failed.load(Ordering::SeqCst) && !self.gone.load(Ordering::SeqCst)
-    }
-
-    fn finish(&mut self) {
-        self.tx = None;
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
-}
-
-impl Drop for Writer {
-    fn drop(&mut self) {
-        self.finish();
-    }
 }
 
 /// Reads `sock` to its end on a thread of its own: each chunk as it comes, an empty one at the end, or the error.
@@ -211,13 +113,6 @@ fn read_on_a_thread(mut sock: TcpStream) -> mpsc::Receiver<io::Result<Vec<u8>>> 
             }
         });
     rx
-}
-
-/// Watches the client's side of the connection: the bridge sends nothing after its request, so input ending
-/// (or failing) means it hung up. The watch ends when the line does.
-fn watch_hangup(conn: &Conn) -> http::Watch {
-    conn.end_of_request();
-    conn.stream.watch_hangup()
 }
 
 /// Whether the connection may take another request after a clean line: only the pipe, and only for an
@@ -246,6 +141,8 @@ struct Voice {
 
 pub struct Supervisor {
     pub worker: Arc<Worker>,
+    /// What a picked model starts.
+    programs: cli::Programs,
     pub piper: Arc<Piper>,
     lexicon: LexiconFile,
     pub models: Option<Arc<ModelManager>>,
@@ -260,14 +157,12 @@ pub struct Supervisor {
     t: Timings,
 }
 
-/// What `_read_json_body` gives: the object, or why not.
-type Body = Result<Json, &'static str>;
-
 impl Supervisor {
     /// `idle_unload_minutes` None: nobody chose one, so each model gets its own default, also after a swap.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         worker: Arc<Worker>,
+        programs: cli::Programs,
         piper: Arc<Piper>,
         lexicon: LexiconFile,
         models: Option<Arc<ModelManager>>,
@@ -281,6 +176,7 @@ impl Supervisor {
         let consistency = consistency.trim().to_lowercase();
         Supervisor {
             worker,
+            programs,
             piper,
             lexicon,
             models,
@@ -571,7 +467,12 @@ impl Supervisor {
             return Err(format!("model {} is not installed yet", spec.id));
         };
         mm.save_active_id(&spec.id);
-        let argv = cli::replace_worker_model_args(&self.worker.argv(), &local.display().to_string(), &spec.backend);
+        let argv = cli::replace_worker_model_args(
+            &self.worker.argv(),
+            &local.display().to_string(),
+            &spec.backend,
+            &self.programs,
+        );
         self.worker.replace_argv(argv);
         self.worker.unpark(&format!("{} was picked", spec.id));
         self.log.info(&format!(
@@ -777,24 +678,7 @@ impl Supervisor {
         let Some((status, reason)) = guard::refusal(method, route, &conn.request.headers) else {
             return false;
         };
-        if let Some(held) = self.refusals.to_log(Instant::now()) {
-            let h = &conn.request.headers;
-            let opt = |v: Option<&str>| v.map_or("None".to_string(), py_repr);
-            let more = if held > 0 {
-                format!(" ({held} more refused since the last note)")
-            } else {
-                String::new()
-            };
-            self.log.warning(&format!(
-                "refused {method} {route} (Host {}, Origin {}): {reason}{more}",
-                opt(h.get("Host")),
-                opt(h.get("Origin"))
-            ));
-        }
-        // Read what the refused request sent before answering it: closing a socket with unread data makes
-        // Windows reset the connection, and the caller then never sees the refusal.
-        conn.skip_body(64 * 1024);
-        conn.send_json(status, &Json::obj().with("ok", false).with("error", reason));
+        guard::turn_away(conn, &self.log, &self.refusals, status, reason);
         true
     }
 
@@ -894,27 +778,6 @@ impl Supervisor {
         }
     }
 
-    /// `_read_json_body`.
-    fn read_json_body(conn: &mut Conn, allow_empty: bool) -> Body {
-        let Some(length) = conn.content_length() else {
-            return Err("bad Content-Length");
-        };
-        if length == 0 && allow_empty {
-            return Ok(Json::obj());
-        }
-        if !(0 < length && length <= MAX_BODY) {
-            return Err("bad Content-Length");
-        }
-        let raw = conn.read_body(length as usize);
-        let Ok(text) = String::from_utf8(raw) else {
-            return Err("bad JSON");
-        };
-        match Json::parse(&text) {
-            Ok(v @ Json::Object(_)) => Ok(v),
-            _ => Err("bad JSON"),
-        }
-    }
-
     fn bad(conn: &mut Conn, err: &str) {
         conn.send_json(400, &Json::obj().with("ok", false).with("error", err));
     }
@@ -927,7 +790,7 @@ impl Supervisor {
                 .unwrap_or_default()
         };
         match route {
-            "/model" | "/model/delete" => match Self::read_json_body(conn, false) {
+            "/model" | "/model/delete" => match conn.json_body(false) {
                 Err(e) => Self::bad(conn, e),
                 Ok(req) => {
                     let id = id_of(&req, "id");
@@ -939,7 +802,7 @@ impl Supervisor {
                     conn.send_json(status, &body);
                 }
             },
-            "/hf/download" => match Self::read_json_body(conn, false) {
+            "/hf/download" => match conn.json_body(false) {
                 Err(e) => Self::bad(conn, e),
                 Ok(req) => match &self.models {
                     None => Self::bad(conn, "model management is not enabled in this mode"),
@@ -949,14 +812,14 @@ impl Supervisor {
                     }
                 },
             },
-            "/hf/cancel" => match Self::read_json_body(conn, true) {
+            "/hf/cancel" => match conn.json_body(true) {
                 Err(e) => Self::bad(conn, e),
                 Ok(_) => {
                     let cancelled = self.models.as_ref().is_some_and(|m| m.cancel_download());
                     conn.send_json(200, &Json::obj().with("ok", true).with("cancelled", cancelled));
                 }
             },
-            "/voice-settings" => match Self::read_json_body(conn, false) {
+            "/voice-settings" => match conn.json_body(false) {
                 Err(e) => Self::bad(conn, e),
                 Ok(req) => {
                     let (status, body) = self.set_voice_settings(
@@ -967,7 +830,7 @@ impl Supervisor {
                     conn.send_json(status, &body);
                 }
             },
-            "/unload" | "/wake" => match Self::read_json_body(conn, true) {
+            "/unload" | "/wake" => match conn.json_body(true) {
                 Err(e) => Self::bad(conn, e),
                 Ok(_) => {
                     let (status, body) = if route == "/unload" {
@@ -1000,24 +863,12 @@ impl Supervisor {
     }
 
     fn speak(self: &Arc<Self>, conn: &mut Conn) {
-        let length = conn.content_length().unwrap_or(-1);
-        if !(0 < length && length <= MAX_BODY) {
-            conn.send_json(400, &Json::obj().with("error", "bad Content-Length"));
-            return;
-        }
-        let body = conn.read_body(length as usize);
-        let request = String::from_utf8(body.clone()).ok().and_then(|t| Json::parse(&t).ok());
-        let parsed = request.as_ref().filter(|r| r.as_object().is_some()).and_then(|r| {
-            let text = r.get("text").map_or(String::new(), Json::py_str);
-            let rate = match r.get("rate") {
-                None => Some(0),
-                Some(v) => v.py_int(),
-            }?;
-            Some((text, rate))
-        });
-        let Some((text, rate)) = parsed else {
-            conn.send_json(400, &Json::obj().with("error", "bad JSON"));
-            return;
+        let (text, rate) = match read_speak(conn) {
+            Ok(line) => line,
+            Err(e) => {
+                conn.send_json(400, &Json::obj().with("error", e));
+                return;
+            }
         };
         // One lexicon for every voice: the line is cleaned here, once (WoW markup, then lexicon.txt), and the same
         // text goes to whichever voice says it: the worker (Qwen3-TTS, LuxTTS or an engine added by hand), which
@@ -1091,7 +942,7 @@ impl Supervisor {
             Said::Samples(n) => {
                 // Counted before the end frame goes out: once the bridge has it, /health already names the line
                 self.said("piper", &text);
-                let _ = writer.write(&END);
+                let _ = writer.end();
                 conn.keep = may_keep(conn);
                 self.log.info(&format!(
                     "line {shown}: piper, {:.1} s of speech in {:.0} ms{said_as}",
@@ -1251,6 +1102,11 @@ mod tests {
         let (consistency, seed) = (settings::DEFAULT_CONSISTENCY, settings::DEFAULT_SEED);
         Arc::new(Supervisor::new(
             Arc::new(worker),
+            cli::Programs {
+                python: String::new(),
+                script: String::new(),
+                own: String::new(),
+            },
             Arc::new(piper),
             lexicon,
             None,
@@ -1350,22 +1206,6 @@ mod tests {
         assert!(ask(&sup, false, settings).starts_with("HTTP/1.1 403"));
         assert!(ask(&sup, true, health).contains("a word to a friend"));
         assert!(ask(&sup, true, settings).starts_with("HTTP/1.1 200"));
-    }
-
-    #[test]
-    fn frame_end_is_found_across_chunks() {
-        let mut data = 3u32.to_le_bytes().to_vec();
-        data.extend_from_slice(b"abc");
-        data.extend_from_slice(&2u32.to_le_bytes());
-        data.extend_from_slice(b"de");
-        data.extend_from_slice(&END);
-        for cut in 0..data.len() {
-            let mut end = FrameEnd::default();
-            end.feed(&data[..cut]);
-            assert!(!end.done);
-            end.feed(&data[cut..]);
-            assert!(end.done);
-        }
     }
 
     #[test]

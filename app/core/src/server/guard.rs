@@ -15,8 +15,10 @@ use std::time::{Duration, Instant};
 
 use fancy_regex::Regex;
 
-use super::http::Headers;
+use super::http::{Conn, Headers};
+use super::log::Log;
 use super::pyjson::Json;
+use super::supervisor::py_repr;
 
 pub const LOOPBACK_NAMES: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
 
@@ -145,6 +147,30 @@ impl RefusalLog {
         *g = (Some(now), 0);
         Some(held)
     }
+}
+
+/// Answers a refused request: `status` with `reason`, and a note in the log, once a minute.
+pub fn turn_away(conn: &mut Conn, log: &Log, refusals: &RefusalLog, status: u16, reason: &str) {
+    if let Some(held) = refusals.to_log(Instant::now()) {
+        let h = &conn.request.headers;
+        let opt = |v: Option<&str>| v.map_or("None".to_string(), py_repr);
+        let more = if held > 0 {
+            format!(" ({held} more refused since the last note)")
+        } else {
+            String::new()
+        };
+        log.warning(&format!(
+            "refused {} {} (Host {}, Origin {}): {reason}{more}",
+            conn.request.method,
+            conn.request.route(),
+            opt(h.get("Host")),
+            opt(h.get("Origin"))
+        ));
+    }
+    // Read what the refused request sent before answering it: closing a socket with unread data makes Windows
+    // reset the connection, and the caller then never sees the refusal.
+    conn.skip_body(64 * 1024);
+    conn.send_json(status, &Json::obj().with("ok", false).with("error", reason));
 }
 
 /// The /health a web page gets: the guide's fields, with no file paths in the error.

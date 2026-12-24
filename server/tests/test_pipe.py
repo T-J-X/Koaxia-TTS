@@ -17,7 +17,7 @@ import sys
 import pytest
 
 from kafka_server import PLACE_TAKEN
-from supervisors import LEXICON, SERVER, SERVER_DIR, call, rust_exe, skip_unless_available, start, wait_for
+from supervisors import LEXICON, SERVER, SERVER_DIR, call, make_voice, rust_exe, skip_unless_available, start, wait_for
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="named pipes are Windows only")
 
@@ -62,11 +62,16 @@ def speak(pipe, text: str, connection: str = "keep-alive") -> tuple[int, dict, i
     return status, headers, samples
 
 
-def test_everything_goes_over_the_pipe_and_tcp_answers_only_health(tmp_path, monkeypatch):
+@pytest.mark.parametrize("own_voice", [False, True], ids=["python-worker", "own-worker"])
+def test_everything_goes_over_the_pipe_and_tcp_answers_only_health(tmp_path, monkeypatch, own_voice):
     name = rf"\\.\pipe\KafkaTTS-test-{os.getpid()}"
     monkeypatch.setenv("KAFKA_TTS_TEST_TRANSPORT", "pipe")
     monkeypatch.setenv("KAFKA_TTS_TEST_PIPE", name)
-    sup = start("rust", tmp_path, monkeypatch)
+    if own_voice:
+        voice = make_voice(tmp_path / "a-voice", tmp_path / "state")
+        sup = start("rust", tmp_path, monkeypatch, worker=("--stub-speed", "20"), checkpoint=voice, voice=voice)
+    else:
+        sup = start("rust", tmp_path, monkeypatch)
     try:
         port = sup.port
         wait_for(lambda: (sup.health() or {}).get("state") == "ready", 60, "the stub worker over TCP /health")

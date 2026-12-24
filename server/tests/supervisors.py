@@ -8,7 +8,8 @@ the test build app/target/debug/kafka_supervisor that `cargo build -p kafka_app_
 --bin kafka_supervisor` makes. Without either its tests are skipped, unless KAFKA_TTS_REQUIRE_RUST is set (CI).
 It reads the test stand-ins only when built with the test-hooks feature: shorter times (KAFKA_TTS_TEST_TIMINGS),
 a Hugging Face server (KAFKA_TTS_TEST_HF_ENDPOINT), the hardware (KAFKA_TTS_TEST_HARDWARE) and the free disk
-space (KAFKA_TTS_TEST_DISK_FREE). The Python one gets the same through monkeypatch.
+space (KAFKA_TTS_TEST_DISK_FREE). The Python one gets the same through monkeypatch. KAFKA_TTS_TEST_VOICE is a voice
+folder for the model that only the Rust one has.
 """
 
 from __future__ import annotations
@@ -237,14 +238,27 @@ class RustSupervisor(Running):
             self.proc.wait(10)
 
 
+def make_voice(folder: Path, state: Optional[Path] = None) -> Path:
+    """A voice folder for `start(voice=...)`, with nothing in it that a stub would read. `state`: also the model that a
+    supervisor with that state folder starts with."""
+    folder.mkdir(parents=True)
+    (folder / "voice.json").write_text("{}", encoding="ascii")
+    if state is not None:
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "active-model.json").write_text(json.dumps({"model_id": "sovits-v2pro"}), encoding="ascii")
+    return folder
+
+
 def start(kind: str, tmp_path: Path, monkeypatch=None, *, worker: tuple = ("--stub", "--stub-speed", "20"),
           piper: bool = False, fake_worker: Optional[str] = None, models: bool = False,
           checkpoint: Optional[Path] = None, timings: Optional[dict] = None, hf_endpoint: Optional[str] = None,
           hardware: Optional[dict] = None, disk_free: Optional[int] = None, start_worker: bool = True,
-          idle_unload_minutes: Optional[float] = None, state_dir: Optional[Path] = None) -> Running:
+          idle_unload_minutes: Optional[float] = None, state_dir: Optional[Path] = None,
+          voice: Optional[Path] = None) -> Running:
     """Starts a supervisor of `kind` with a worker of `kind`'s own making: kafka_server.py --worker with the
     options in `worker`, or fake_worker.py in mode `fake_worker`. Its logs and state go in `tmp_path/state`.
-    `start_worker=False` (Python only): the worker is never started, as a Supervisor without start()."""
+    `start_worker=False` (Python only): the worker is never started, as a Supervisor without start().
+    `voice`: a voice folder (`make_voice`) for the model that only the Rust one lists and speaks with itself."""
     skip_unless_available(kind)
     state = state_dir or tmp_path / "state"
     state.mkdir(parents=True, exist_ok=True)
@@ -301,6 +315,8 @@ def start(kind: str, tmp_path: Path, monkeypatch=None, *, worker: tuple = ("--st
     env["LOCALAPPDATA"] = str(tmp_path)  # nothing of the real install's is read or written
     if timings:
         env["KAFKA_TTS_TEST_TIMINGS"] = ",".join(f"{k}={v}" for k, v in timings.items())
+    if voice is not None:
+        env["KAFKA_TTS_TEST_VOICE"] = str(voice)
     if hf_endpoint is not None:
         env["KAFKA_TTS_TEST_HF_ENDPOINT"] = hf_endpoint
     if hardware is not None:
