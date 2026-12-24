@@ -394,8 +394,13 @@ impl Worker {
     }
 
     /// Swaps the command line and ends the running worker at once, so all its VRAM and RAM is free before the
-    /// new model starts.
-    pub fn replace_argv(&self, argv: Vec<String>) {
+    /// new model starts. `another_model`: the old one's failed loads say nothing about it, so it does not wait for them.
+    pub fn replace_argv(&self, argv: Vec<String>, another_model: bool) {
+        let forget = || {
+            if let Some(record) = self.restarts_file.as_deref().filter(|_| another_model) {
+                let _ = std::fs::remove_file(record);
+            }
+        };
         let (child, was_ready, tries) = {
             let mut st = self.lock();
             st.argv = argv;
@@ -412,6 +417,8 @@ impl Worker {
             // has gone.
             if child.is_some() {
                 st.swapping = true;
+            } else {
+                forget();
             }
             (child, was_ready, st.tries_before.clone())
         };
@@ -423,6 +430,7 @@ impl Worker {
                 ));
                 self.end_on_purpose(child, was_ready, tries);
             }
+            forget();
             self.lock().swapping = false;
         }
         self.wake_up();
@@ -794,7 +802,10 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])
     fn a_parked_worker_stays_down_until_unparked() {
         let w = worker(vec![python(), "-c".into(), "pass".into()], None, Timings::default());
         w.park("test", None);
-        w.replace_argv(vec![python(), "-c".into(), "pass".into(), "--seed".into(), "7".into()]);
+        w.replace_argv(
+            vec![python(), "-c".into(), "pass".into(), "--seed".into(), "7".into()],
+            false,
+        );
         assert!(w.parked() && w.peek(|s| s.next_start.is_none()));
         w.tick();
         assert!(w.peek(|s| s.proc.is_none()));
@@ -819,7 +830,10 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])
             s.swapping = false;
             s.proc = Some(sleeper());
         });
-        w.replace_argv(vec![python(), "-c".into(), "pass".into(), "--seed".into(), "7".into()]);
+        w.replace_argv(
+            vec![python(), "-c".into(), "pass".into(), "--seed".into(), "7".into()],
+            false,
+        );
         assert!(w.peek(|s| s.proc.is_none() && !s.swapping));
         w.tick();
         assert!(
@@ -856,6 +870,20 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])
             std::fs::write(&record, "3 1700000100 logon\n").unwrap(); // it started loading: one more try noted
             assert_eq!(w.park("Free VRAM now", None), Some(pid));
             assert_eq!(std::fs::read(&record).ok(), before);
+        }
+        // Another model does not wait for the tries of the one before, whether that one still ran or not.
+        for (another, left) in [(false, true), (true, false)] {
+            for runs in [true, false] {
+                let record = dir.join("restarts.txt");
+                std::fs::write(&record, "3 1700000100 logon\n").unwrap();
+                let w = worker(vec!["unused".into()], Some(record.clone()), Timings::default());
+                w.peek(|s| {
+                    s.tries_before = Some(b"2 1700000000 logon\n".to_vec());
+                    s.proc = runs.then(sleeper);
+                });
+                w.replace_argv(vec!["unused".into()], another);
+                assert_eq!(record.exists(), left, "another model: {another}, runs: {runs}");
+            }
         }
         // test_a_worker_that_loaded_keeps_its_cleared_record_when_ended
         let record = dir.join("restarts.txt");

@@ -104,6 +104,19 @@ pub fn append_log(log: &Path, stamp: &str, text: &str) -> std::io::Result<()> {
     file.write_all(format!("{stamp} {text}\r\n").as_bytes())
 }
 
+/// The time of day in `wait` from now, `HH:MM`, on the clock the logs use.
+pub fn clock_in(wait: std::time::Duration) -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    #[cfg(windows)]
+    let ahead = u64::try_from(crate::win::time::utc_offset_minutes()).unwrap_or(0);
+    #[cfg(not(windows))]
+    let ahead = 0;
+    let minute = ((secs + wait.as_secs()) / 60 + ahead) % (24 * 60);
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
 /// Local time as the logs write it, `yyyy-MM-dd HH:mm:ss` (UTC where the local time is not known).
 pub fn log_stamp() -> String {
     #[cfg(windows)]

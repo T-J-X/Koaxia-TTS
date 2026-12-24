@@ -11,6 +11,7 @@ pub mod hardware;
 pub mod hf_http;
 pub(crate) mod hooks;
 pub mod http;
+pub mod load_tries;
 pub mod log;
 pub mod models;
 pub mod piper;
