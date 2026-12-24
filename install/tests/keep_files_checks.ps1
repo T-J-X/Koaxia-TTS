@@ -114,12 +114,6 @@ try {
     foreach ($rel in 'server\kafka_server.py', 'server\kafkatts', 'server\lexicon - Copy.txt') { Remove-Item -LiteralPath (Join-Path $kept $rel) -Recurse -Force }
     $why = Get-InstallFolderProblem $kept
     Check 'a folder with only what an install keeps (models, voices, clips, the lexicon, voice engines) is fine' ($why -eq '' -and -not (Test-KitFolder $kept)) "[$why]"
-    # (an uninstall while the kit's Python was in use left that, with the player's models)
-    foreach ($rel in 'venv\Scripts\python.exe', 'python\python.exe', 'python\python312.dll') { Write-Stub (Join-Path $kept $rel) 'was in use' }
-    $why = Get-InstallFolderProblem $kept
-    Write-Stub (Join-Path $kept 'venv\pyvenv.cfg') "home = $kept\python`r`n"
-    $theirs = Get-InstallFolderProblem $kept
-    Check "so is one with what is left of the kit's environment and its Python, but not one with an environment that is no kit's" ($why -eq '' -and $theirs -like 'has other things in it (*' -and $theirs -match 'python' -and $theirs -match 'venv') "[$why] [$theirs]"
     $other = Join-Path $pf 'Other voices'
     Write-Stub (Join-Path $other 'models\checkpoints\big.safetensors') 'of another program'
     $why = Get-InstallFolderProblem $other
@@ -776,6 +770,14 @@ try {
     Write-Stub (Join-Path $earlier 'python\python3.dll') 'was in use'
     Check "Get-KitParts: what is left of the environment is the kit's; of python\ only where that is known" ((@(Get-KitParts $earlier) -join '|') -ieq "$earlier\venv|$earlier\kit-version.txt" -and
         (@(Get-KitParts $earlier -KitsPython) -join '|') -ieq "$earlier\python|$earlier\venv|$earlier\kit-version.txt") (@(Get-KitParts $earlier) -join '|')
+    Remove-KitTree $earlier
+    # An uninstall left that of the environment and its Python, with the player's models: an install may go there again
+    foreach ($rel in 'models\My--Voice\model.safetensors', 'venv\Scripts\python.exe', 'python\python.exe', 'python\python312.dll') { Write-Stub (Join-Path $earlier $rel) 'x' }
+    Reset-Known
+    $why = Get-InstallFolderProblem $earlier
+    Write-Stub (Join-Path $earlier 'venv\pyvenv.cfg') "home = $earlier\python`r`n"
+    $theirs = Get-InstallFolderProblem $earlier
+    Check "a folder with the player's models and what an uninstall left of the kit's environment is fine, one with another program's environment is not" ($why -eq '' -and $theirs -like 'has other things in it (python, venv)*') "[$why] [$theirs]"
     Remove-KitTree $earlier
 
     # ---- Another program's python\ in a folder that moves whole ----------------------------------------------------------------
