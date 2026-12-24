@@ -1,7 +1,7 @@
 # Koaxia TTS: what is left (Alpha)
 
-As of 2026-12-23, with everything for Alpha 0.13.7 in the phase branch. The owner's dated decisions in
-`PHASE2_DECISIONS.md` win over this file.
+As of 2026-12-24, after Alpha 0.13.7 (published that day). The owner's dated decisions in `PHASE2_DECISIONS.md` win
+over this file.
 
 ## Start here
 
@@ -23,25 +23,25 @@ As of 2026-12-23, with everything for Alpha 0.13.7 in the phase branch. The owne
     (administrator). Both take `-Engine ps` or `-Engine rust`.
   - `bridge\tests\sapi_smoke.ps1 -Dll <kafka_sapi.dll>`: Windows speaking through the voice (administrator).
 
-## 1. Alpha 0.13.7: what is in it
+## 1. The next Alpha: what it has so far
 
-- **The installer keeps more, and downloads less** (#122). The player's own voice model in the place of the kit's
-  stays, or is set aside and named when the kit's goes there. So is another program's Python. A file in use, or a
-  window closed at any moment of a move, no longer costs the Python environment. A first install that stops goes on
-  where it was, and an uninstall that was closed can be started again. A folder with letters outside ASCII gets the
-  small update again, and a drive that is gone no longer stops the one-line installer.
-- **Kafka has two arms** (#120) in the penthouse on the Voice tab and in the installer's walk.
-- **The tools and the app give a next step that works** (#115). Kafka Doctor's report holds the address to send it to, a
-  second model download says to wait for the first, a failed download shows only at its own model and says when the drive
-  is full, Simulate WoW says which voice spoke, and the Setup Guide says where to paste the install line.
-- **The installer in the exe** stays switched off. It keeps what is not the kit's (#118), by the rules the PowerShell
-  installer has since #106. It installs only the kit it came with (#121), and its Start menu entry is whole at every
-  moment (#117).
-- **The plan for Beta 0.1.0** (#119, #123): `BETA_PLAN.md` and `BETA_TASKS.md`. Nothing of it is in this kit.
+- **The installer in the exe has its own window** (#116). It stays switched off, so a player sees nothing of it.
+- **Voice models and voices stay out of this repository and its kits** (#124). A pull request that adds one fails, and
+  the kit tools refuse it. Someone's own trained voice is private.
 
-The bridge is the one of 0.13.6, and the three settings below stay at their defaults. The owner said on 23 December to
-publish it once #121 and #122 are in, for this release only. That also needs every check green on the exact commit
-released. What Alpha 0.13.6 brought is in this file's history (5447634) and in the pull requests #99 to #111.
+On their way, each as one small pull request:
+
+- **The PowerShell installer.** The points of section 4 from the review of #122, and these, all rare:
+  - An uninstall still deletes the player's own weights when they are in the kit's model folder under a name like
+    `model.safetensors.bak`. Until this is in: copy them out first.
+  - In a folder shared with another program, several rare steps in a row can delete that program's `venv`.
+  - An uninstall while something still runs the kit's Python, with a file of the player's in the folder, leaves about
+    6 GB of Python packages, and names them. A full install after that keeps a Python environment without `pythonw.exe`:
+    the voice works, and each start of its server takes about 20 s longer.
+- **The installer in the exe**: the same rules for another program's `venv` and for the player's weights.
+
+It needs the owner's OK for that release, and every check green on the exact commit released. What Alpha 0.13.7 brought
+is in this file's history (e6047cc) and in the pull requests #115 and #117 to #123.
 
 ## 2. Next: the full Rust build
 
@@ -52,9 +52,9 @@ Each one needs its findings fixed, green Windows CI with all three on, the owner
 | :-- | :-- | :-- | :-- |
 | `ServerEngine` | `python` | `rust` | Never tried on a real PC with WoW: the owner's check in section 10. The audit's findings are fixed in 0.13.6 |
 | `Transport` | `http` | `pipe` | The same. Only from 0.13.6 on: the bridge up to 0.13.4 has no pipe, and with 0.13.5 a Rust server that cannot run leaves only the backup voice |
-| `InstallerEngine` | `ps` | `rust` | From the kit after 0.13.6 on it keeps what is not the kit's, as `ps` does. It has a window of its own (`R3_INSTALLER.md`). Never tried on a real PC: the owner's check there |
+| `InstallerEngine` | `ps` | `rust` | Since 0.13.7 it keeps what is not the kit's, as `ps` does. From the next kit on it has a window of its own (`R3_INSTALLER.md`). Never tried on a real PC: the owner's check there |
 
-`get-kafka.ps1` on `main` changes its default only after a kit with the fixed installer is out.
+`get-kafka.ps1` on `main` changes its default only after a kit with that window is out.
 
 **SoVITS is Beta 0.1.0** (owner, 23 December): GPT-SoVITS v2 Pro inside the app, with no Python and no second server.
 `BETA_PLAN.md` and `BETA_TASKS.md` say what is built, in which order, and what the owner is asked. Until then
