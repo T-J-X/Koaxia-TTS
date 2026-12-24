@@ -577,13 +577,15 @@ def tour(shots: Path, narrow: bool = False) -> str:
                    f'style="animation-delay:{i * 4}s"/>')
         cx = seg * i + seg / 2
         words += (t.draw("semi", name, name_size, cx, win_h + foot * 0.4, "#ADB3D9", anchor="middle")
-                  + f'<g class="w" style="animation-delay:{i * 4}s">' + t.draw("semi", name, name_size, cx, win_h + foot * 0.4, "#FFFFFF", anchor="middle")
+                  + f'<g class="w w{i}" style="animation-delay:{i * 4}s">' + t.draw("semi", name, name_size, cx, win_h + foot * 0.4, "#FFFFFF", anchor="middle")
                   + f'<rect class="p" x="{n(cx - 70)}" y="{n(win_h + foot * 0.4 + 18)}" width="140" height="4" rx="2" fill="url(#voice)" style="animation-delay:{i * 4}s"/></g>'
-                  + f'<g class="w cap" style="animation-delay:{i * 4}s">' + t.draw("text", caption, cap_size, width / 2, win_h + foot * 0.86, "#ADB3D9", anchor="middle") + "</g>")
+                  + f'<g class="w w{i} cap" style="animation-delay:{i * 4}s">' + t.draw("text", caption, cap_size, width / 2, win_h + foot * 0.86, "#ADB3D9", anchor="middle") + "</g>")
     half = f"translate({n(width / 2)}px,0)", f"translate(0,{n(win_h / 2)}px)", f"translate({n(width / 2)}px,{n(win_h / 2)}px)"
     css = ("@keyframes f{0%{opacity:0}2.5%,25%{opacity:1}27.5%,100%{opacity:0}}"
-           ".f{opacity:0;animation:f 16s linear infinite}.f0{opacity:1}"
-           ".w{opacity:0;animation:f 16s linear infinite}"
+           # the first tab is there from the start, so the frame is never empty
+           "@keyframes f0{0%,25%{opacity:1}27.5%,97.5%{opacity:0}100%{opacity:1}}"
+           ".f{opacity:0;animation:f 16s linear infinite}.f0{opacity:1;animation-name:f0}"
+           ".w{opacity:0;animation:f 16s linear infinite}.w0{animation-name:f0}"
            "@keyframes p{0%{transform:scaleX(0)}25%,100%{transform:scaleX(1)}}"
            ".p{transform-box:fill-box;transform-origin:left;animation:p 16s linear infinite}"
            # standing still, the four tabs lie side by side, two by two

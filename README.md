@@ -30,16 +30,14 @@ irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
   <img src="docs/design/readme/flow.svg" width="100%" alt="A line of World of Warcraft chat goes to the voice Spoken Players Kafka, the voice you pick with /sp, and Kafka says it aloud." />
 </picture>
 
-Four lines in her voice (`.wav`):
-
-<table>
-  <tr>
-    <td align="center" width="25%"><a href="outputs/kafka_voice_lines/Kafka_03_dungeon_run.wav"><strong>&#9654; Dungeon run</strong></a></td>
-    <td align="center" width="25%"><a href="outputs/kafka_voice_lines/Kafka_07_boss_was_brutal.wav"><strong>&#9654; After a boss</strong></a></td>
-    <td align="center" width="25%"><a href="outputs/kafka_voice_lines/Kafka_08_molten_core.wav"><strong>&#9654; Molten Core</strong></a></td>
-    <td align="center" width="25%"><a href="outputs/kafka_voice_lines/Kafka_10_gg_everyone.wav"><strong>&#9654; GG everyone</strong></a></td>
-  </tr>
-</table>
+<p align="center">
+  Four lines in her voice (<code>.wav</code>):
+  <br />
+  <a href="outputs/kafka_voice_lines/Kafka_03_dungeon_run.wav"><strong>&#9654; Dungeon run</strong></a> &middot;
+  <a href="outputs/kafka_voice_lines/Kafka_07_boss_was_brutal.wav"><strong>&#9654; After a boss</strong></a> &middot;
+  <a href="outputs/kafka_voice_lines/Kafka_08_molten_core.wav"><strong>&#9654; Molten Core</strong></a> &middot;
+  <a href="outputs/kafka_voice_lines/Kafka_10_gg_everyone.wav"><strong>&#9654; GG everyone</strong></a>
+</p>
 
 ## The app
 
