@@ -5,6 +5,7 @@
 
 pub mod cli;
 pub mod engines;
+pub mod frames;
 pub mod guard;
 pub mod hardware;
 pub mod hf_http;

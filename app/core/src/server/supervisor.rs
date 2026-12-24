@@ -10,12 +10,12 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::cli;
+use super::frames::{FrameEnd, SAMPLE_RATE, Writer, watch_hangup};
 use super::guard::{self, RefusalLog};
 use super::hardware::detect_hardware;
 use super::http::{self, Conn};
@@ -28,12 +28,8 @@ use super::textnorm::{self, LexiconFile};
 use super::timings::Timings;
 use super::worker::Worker;
 
-/// The bridge's sample rate.
-pub const SAMPLE_RATE: u32 = 24_000;
 /// The largest JSON body taken (httpd.MAX_BODY).
 pub const MAX_BODY: i64 = 64 * 1024;
-/// The end frame: a zero length.
-pub const END: [u8; 4] = [0, 0, 0, 0];
 
 /// SAPI rate (-10..10) to a speed factor: 10 is three times as fast, -10 a third (stretch.rate_to_speed).
 pub fn rate_to_speed(rate: i64) -> f64 {
@@ -89,105 +85,6 @@ fn first_chars(text: &str, n: usize) -> String {
     text.chars().take(n).collect()
 }
 
-/// Follows the frames a reply carries, to tell whether its end frame came (`FrameEnd`).
-#[derive(Default)]
-pub struct FrameEnd {
-    buf: Vec<u8>,
-    left: u64,
-    pub done: bool,
-}
-
-impl FrameEnd {
-    /// Follows `data`; returns how many of its bytes belong to the reply (all, or up to the end frame's last).
-    pub fn feed(&mut self, data: &[u8]) -> usize {
-        let mut i = 0;
-        while i < data.len() && !self.done {
-            if self.left > 0 {
-                let take = self.left.min((data.len() - i) as u64);
-                self.left -= take;
-                i += take as usize;
-                continue;
-            }
-            let need = 4 - self.buf.len();
-            let end = (i + need).min(data.len());
-            self.buf.extend_from_slice(&data[i..end]);
-            i = end;
-            if self.buf.len() == 4 {
-                let length = u32::from_le_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]);
-                self.buf.clear();
-                if length == 0 {
-                    self.done = true;
-                }
-                self.left = u64::from(length);
-            }
-        }
-        i
-    }
-}
-
-/// Writes to the client from a thread of its own, and tells whether the client is still there (`Writer`).
-struct Writer {
-    tx: Option<Sender<Vec<u8>>>,
-    failed: Arc<AtomicBool>,
-    gone: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Writer {
-    fn new(stream: &dyn http::Duplex, gone: Arc<AtomicBool>) -> io::Result<Writer> {
-        let mut out = stream.try_clone()?;
-        let failed = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = mpsc::channel::<Vec<u8>>();
-        let f = failed.clone();
-        let thread = std::thread::Builder::new()
-            .name("kafkatts-writer".into())
-            .spawn(move || {
-                for data in rx {
-                    if f.load(Ordering::SeqCst) {
-                        continue;
-                    }
-                    if out.write_all(&data).and_then(|()| out.flush()).is_err() {
-                        f.store(true, Ordering::SeqCst);
-                    }
-                }
-            })?;
-        Ok(Writer {
-            tx: Some(tx),
-            failed,
-            gone,
-            thread: Some(thread),
-        })
-    }
-
-    fn write(&self, data: &[u8]) -> io::Result<()> {
-        if self.failed.load(Ordering::SeqCst) {
-            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the client hung up"));
-        }
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(data.to_vec());
-        }
-        Ok(())
-    }
-
-    /// False once the client has closed the connection (it sends nothing after its request).
-    fn alive(&self) -> bool {
-        !self.failed.load(Ordering::SeqCst) && !self.gone.load(Ordering::SeqCst)
-    }
-
-    fn finish(&mut self) {
-        self.tx = None;
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
-}
-
-impl Drop for Writer {
-    fn drop(&mut self) {
-        self.finish();
-    }
-}
-
 /// Reads `sock` to its end on a thread of its own: each chunk as it comes, an empty one at the end, or the error.
 fn read_on_a_thread(mut sock: TcpStream) -> mpsc::Receiver<io::Result<Vec<u8>>> {
     let (tx, rx) = mpsc::channel();
@@ -211,13 +108,6 @@ fn read_on_a_thread(mut sock: TcpStream) -> mpsc::Receiver<io::Result<Vec<u8>>> 
             }
         });
     rx
-}
-
-/// Watches the client's side of the connection: the bridge sends nothing after its request, so input ending
-/// (or failing) means it hung up. The watch ends when the line does.
-fn watch_hangup(conn: &Conn) -> http::Watch {
-    conn.end_of_request();
-    conn.stream.watch_hangup()
 }
 
 /// Whether the connection may take another request after a clean line: only the pipe, and only for an
@@ -1091,7 +981,7 @@ impl Supervisor {
             Said::Samples(n) => {
                 // Counted before the end frame goes out: once the bridge has it, /health already names the line
                 self.said("piper", &text);
-                let _ = writer.write(&END);
+                let _ = writer.end();
                 conn.keep = may_keep(conn);
                 self.log.info(&format!(
                     "line {shown}: piper, {:.1} s of speech in {:.0} ms{said_as}",
@@ -1350,22 +1240,6 @@ mod tests {
         assert!(ask(&sup, false, settings).starts_with("HTTP/1.1 403"));
         assert!(ask(&sup, true, health).contains("a word to a friend"));
         assert!(ask(&sup, true, settings).starts_with("HTTP/1.1 200"));
-    }
-
-    #[test]
-    fn frame_end_is_found_across_chunks() {
-        let mut data = 3u32.to_le_bytes().to_vec();
-        data.extend_from_slice(b"abc");
-        data.extend_from_slice(&2u32.to_le_bytes());
-        data.extend_from_slice(b"de");
-        data.extend_from_slice(&END);
-        for cut in 0..data.len() {
-            let mut end = FrameEnd::default();
-            end.feed(&data[..cut]);
-            assert!(!end.done);
-            end.feed(&data[cut..]);
-            assert!(end.done);
-        }
     }
 
     #[test]
