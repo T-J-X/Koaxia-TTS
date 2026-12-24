@@ -2747,14 +2747,16 @@ function Get-PlayersThings([string]$Folder) {
 function Test-KitsVenv([string]$Folder) {
     # Whether venv\ in an install folder is the kit's environment: it has the kit's mark, it is what was left of one when a file in
     # it was in use (no pyvenv.cfg any more, as in one that conda or an old virtualenv makes, but those have a Python in them), or it
-    # is not finished yet: made from the python\ there, where the kit is installed or nothing else is. In a folder that the kit has
-    # left, a program that shares it may have made one of its own
+    # is not finished yet: made from the Python of the installed kit (also when a move that stopped has told it so), or from the one
+    # beside it with nothing else there. In a folder that the kit has left, a program that shares it may have made one of its own
     $venv = Join-Path $Folder 'venv'
     $has = { param([string[]]$Names) @($Names | Where-Object { Test-Path -LiteralPath (Join-Path $venv $_) }).Count -gt 0 }
     if (& $has '.kafka-ok') { return $true }
     if (-not (& $has 'pyvenv.cfg')) { return ((& $has 'Scripts', 'Lib') -and -not (& $has 'python.exe', 'conda-meta', 'Lib\os.py')) }
-    if ((Get-VenvHome $venv).TrimEnd('\') -ine (Join-Path $Folder 'python')) { return $false }
-    return ("$(Get-RegValue $SettingsKey 'InstallDir')".TrimEnd('\') -ieq $Folder.TrimEnd('\') -or -not @(Get-OthersInside $Folder | Where-Object { $_ -ne $SetAsideName }).Count)
+    $python = (Get-VenvHome $venv).TrimEnd('\')
+    $installed = "$(Get-RegValue $SettingsKey 'InstallDir')".TrimEnd('\')
+    if ($installed -and $python -ieq "$installed\python") { return $true }
+    return ($python -ieq (Join-Path $Folder 'python') -and -not @(Get-OthersInside $Folder | Where-Object { $_ -ne $SetAsideName }).Count)
 }
 
 function Test-KitProgram([string]$Folder) { return (Test-Path -LiteralPath (Join-Path $Folder 'server\kafka_server.py')) }

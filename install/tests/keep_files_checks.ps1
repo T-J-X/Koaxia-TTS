@@ -748,8 +748,11 @@ try {
     $own = Test-KitsVenv $earlier
     Write-Stub (Join-Path $earlier 'Another.exe') 'of another program'
     $beside = Test-KitsVenv $earlier
+    Write-Stub (Join-Path $earlier 'venv\pyvenv.cfg') "home = $new\python`r`n"   # (its Python has moved, and a run that stopped has told it so)
+    $told = Test-KitsVenv $earlier
+    Write-Stub (Join-Path $earlier 'venv\pyvenv.cfg') "home = $earlier\python`r`n"
     Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $earlier
-    Check "an unfinished environment is the kit's where nothing else is, or where the kit is installed" ($own -and -not $beside -and (Test-KitsVenv $earlier)) "$own $beside $(Test-KitsVenv $earlier)"
+    Check "an unfinished environment is the kit's where nothing else is, where the kit is installed, or when it names the Python of the installed kit" ($own -and -not $beside -and $told -and (Test-KitsVenv $earlier)) "$own $beside $told $(Test-KitsVenv $earlier)"
     Remove-KitTree $earlier
     # The Python that an environment names is only looked for on this PC
     New-Kit $new
