@@ -169,8 +169,16 @@ try {
     [IO.File]::WriteAllBytes($weights, $bytes)
     $KitContent[$model] = @("$($bytes.Length) $((Get-FileHash -LiteralPath $weights -Algorithm SHA256).Hash)")
     & $whose "the kit's weights" $true
-    foreach ($rel in 'speech_tokenizer\model.safetensors', '.cache\huggingface\download\x.bin', 'README.md', 'model.safetensors.new') { Write-Stub (Join-Path $alone "$model\$rel") 'of the model' }
-    & $whose "the kit's weights and all that comes with them (and half a copy that the app's own installer left)" $true
+    foreach ($rel in 'speech_tokenizer\model.safetensors', '.cache\huggingface\download\x.bin', 'README.md') { Write-Stub (Join-Path $alone "$model\$rel") 'of the model' }
+    & $whose "the kit's weights and all that comes with them" $true
+    # (the app's own installer copies them under this name first, and was closed)
+    $half = [byte[]]$bytes.Clone()
+    [Array]::Clear($half, 1048576, 1048576)
+    [IO.File]::WriteAllBytes("$weights.new", $half)
+    & $whose "the kit's weights and half a copy of them as model.safetensors.new" $true
+    Write-Stub "$weights.new" 'a fine-tune of mine'
+    & $whose "the kit's weights and a model.safetensors.new of the player's own" $false $true
+    Remove-Item -LiteralPath "$weights.new" -Force
     foreach ($rel in 'my-lora.safetensors', 'last.ckpt', 'checkpoint-500\model.safetensors', 'my run\checkpoint-500\model.safetensors', 'model.safetensors.bak', 'model.safetensors_old', 'my run.zip') {
         $theirs = Join-Path $alone "$model\$rel"
         Write-Stub $theirs $(if ($rel -like '*.zip') { 'a fine-tune of mine' * 1MB } else { 'a fine-tune of mine' })
