@@ -1,6 +1,6 @@
 ---
 name: kafka-onnx-voice
-description: Export, check, measure and change the Koaxia TTS voices that run on ONNX Runtime from Rust (GPT-SoVITS v2 Pro in app/sovits, LuxTTS in app/lux, Piper's model). Use before touching those crates or an export tool, when a voice is slow or sounds wrong, when choosing between DirectML, CUDA and the processor, and whenever voice files or trained weights are handled.
+description: Export, check, measure and change the Koaxia TTS voices that run on ONNX Runtime from Rust (GPT-SoVITS v2 Pro in app/sovits, LuxTTS in app/lux, and Piper's model once task B3.2 moves it to Rust; today Python runs it, server/kafkatts/piper_proc.py). Use before touching those crates or an export tool, when a voice is slow or sounds wrong, when choosing between DirectML, CUDA and the processor, and whenever voice files or trained weights are handled.
 ---
 
 # Voices on ONNX Runtime
@@ -35,8 +35,15 @@ Always in this order, and stop at the first step that fails:
 
 1. The export's `--verify`: every graph against PyTorch.
 2. `app/sovits/tests/parity.rs`: Rust against PyTorch on the real public weights. Tokens must be equal, not close.
-3. `tools/compare_wavs.py` on the six lines of `app/sovits/tests/data/lines.txt`.
+3. `tools/compare_wavs.py` on the six lines of `app/sovits/tests/data/lines.txt`. The tool reads 24 kHz files only
+   (its `SR`), and `sovits-say` and the reference write 32 kHz: resample both takes to 24 kHz the same way first.
 4. A listen. Say in the PR who listened, or that nobody did. A number never replaces it.
+
+Step 2 passes without comparing anything when its inputs are not set. Set `KAFKA_SOVITS_MODEL` (the export's `--out`),
+`KAFKA_SOVITS_FIXTURES` (its `--fixtures`) and `ORT_DYLIB_PATH`, then from `app/`:
+`cargo test --release -p kafka_sovits --locked --test parity --test packages -- --nocapture`. For LuxTTS:
+`KAFKA_LUX_ONNX`, `KAFKA_LUX_FIXTURES` and `cargo test --release -p kafka_lux --locked --test parity -- --nocapture`.
+The whole order, with the export before it, is in `sovits.yml` and `lux.yml`.
 
 The GPT has two layouts: `t2s.onnx` (caches that grow, for the processor) and `t2s_start.onnx` with `t2s_step.onnx`
 (caches of a fixed length, for cards; also as `_fp16`). A change to one goes into the other, and the export refuses a step
@@ -75,8 +82,8 @@ Judge by the greedy take (top_k 1) for equality only. In use, top_k 1 is not all
 
 ## Measuring
 
-- Lines: the six, then the owner's listening line. After one warm-up, 20 takes; report the middle and the 95th
-  percentile.
+- Lines: the six of `app/sovits/tests/data/lines.txt` (the last one is the owner's listening line). After one
+  warm-up, 20 takes; report the middle and the 95th percentile.
 - States: idle, game with a frame limit, game without one, first line after a load.
 - Report first sound, time for a second of speech (lower is better), time for a token, start of line, decoder, memory,
   graphics memory, and the device, card, driver and runtime version. The app shows the inverse ("2.4x real time" is 0.42

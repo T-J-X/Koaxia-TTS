@@ -6,7 +6,9 @@ description: Prove Windows-only behaviour of the Koaxia TTS app from a Linux mac
 # Windows behaviour through CI
 
 The work machine is Linux. Windows-only code is checked locally by cross-compiling, and proven by the
-`windows` job of `.github/workflows/app.yml` (and `bridge-windows` in `bridge.yml`, `screens` in `ui.yml`).
+`windows` job of `.github/workflows/app.yml`, and by `bridge-windows` in `bridge.yml`, `screens` in `ui.yml`,
+`windows` in `lux.yml`, `pickers`, `windows`, `server` and `starter-pack` in `sovits.yml`, and `joiner-windows` in
+`kit-tools.yml`. Three jobs are named `windows`: the run id in `details_url` tells them apart.
 
 ## Locally first
 
@@ -20,6 +22,10 @@ cargo build --release -p true_kafka_tts --target x86_64-pc-windows-gnu --locked
 
 This catches type and API errors in `cfg(windows)` code. It does not run it.
 
+For `bridge/` (its own workspace): `cd bridge && cargo clippy --release --target x86_64-pc-windows-gnu -- -D warnings`.
+After a change in `bridge/src`, run `python tools/bridge_dll.py build` and commit `bridge/dist`: the Windows
+end-to-end steps load that committed DLL, and `bridge-linux` fails when it is not built from the source beside it.
+
 ## Tests that run on Windows
 
 - Put a Windows behaviour test where the `windows` job runs it: `cargo test --workspace` (unit and
@@ -27,6 +33,10 @@ This catches type and API errors in `cfg(windows)` code. It does not run it.
 - Drive the exe with test-only switches and environment variables (the port, the registry values, a stub
   server), never an installed kit. The stub server is a tiny Python script named `kafka_server.py` so that
   command-line matching works as it would for the real one.
+- Test variables (`KAFKA_APP_TEST_*`, `KAFKA_TTS_TEST_*`) are read only under `#[cfg(feature = "test-hooks")]`; CI
+  fails when the exe players get holds their names. Steps that use them go after the "Test build" step of `app.yml`.
+  Locally: `cargo clippy -p kafka_app_core --all-targets --locked --features test-hooks -- -D warnings`; hooks
+  inside `win` are compiled with the feature only in Windows CI.
 - Assert outcomes the owner's live checks care about: one instance, the show and exit events, Quit leaves
   `app-quit.flag` and no server process, killing the exe kills its children (Job Object), no Visual C++
   runtime DLL needed.
@@ -36,7 +46,9 @@ This catches type and API errors in `cfg(windows)` code. It does not run it.
 Once for every push to an open pull request; a newer push ends the runs of the commit it replaces, so push as often as
 you like and look at the newest commit only. `main` is checked on every push. A branch without a pull request gets no
 checks, and nor does a merge into the phase branch: start them there by hand (`app.yml`, `bridge.yml`, `ui.yml`,
-`kit-tools.yml`; `hygiene.yml` needs an open pull request):
+`kit-tools.yml`, `lux.yml`, `sovits.yml`; `hygiene.yml` needs an open pull request). Each of these six runs on a pull
+request only when it touches the workflow's `paths`: start `sovits.yml` by hand when a change to the pipe or the
+bridge's source reaches its `server` job. To start one:
 
 ```
 gh api -X POST repos/T-J-X/True-Kafka-TTS/actions/workflows/app.yml/dispatches -f ref=<branch>
@@ -46,11 +58,15 @@ gh api -X POST repos/T-J-X/True-Kafka-TTS/actions/workflows/app.yml/dispatches -
 
 ```
 gh api "repos/T-J-X/True-Kafka-TTS/commits/<sha>/check-runs?per_page=100" --jq '.check_runs[] | [.name,.status,.conclusion,.details_url] | @tsv'
-gh api "repos/T-J-X/True-Kafka-TTS/actions/runs?branch=<branch>&per_page=5" --jq '.workflow_runs[] | [.id,.name,.conclusion] | @tsv'
+gh api "repos/T-J-X/True-Kafka-TTS/actions/runs?head_sha=<sha>&per_page=100" --jq '.workflow_runs[] | [.id,.name,.event,.status,.conclusion] | @tsv'
 gh api "repos/T-J-X/True-Kafka-TTS/actions/runs/<run_id>/jobs" --jq '.jobs[] | [.id,.name,.conclusion] | @tsv'
 gh api "repos/T-J-X/True-Kafka-TTS/actions/jobs/<job_id>/logs" | tail -200
 gh api "repos/T-J-X/True-Kafka-TTS/actions/runs/<run_id>/artifacts" --jq '.artifacts[] | [.name,.archive_download_url] | @tsv'
 ```
+
+The list of artifacts always works; the zip behind `archive_download_url` comes from a storage host that the work
+machine's network may refuse. Job logs are not affected: the WPF screens are printed into the log of `ui.yml` and
+read back with `python3 tools/ui_shots.py --out <scratch folder>`.
 
 A re-run of failed jobs, at most once, only to tell a flake from a real failure:
 `gh api -X POST repos/T-J-X/True-Kafka-TTS/actions/runs/<run_id>/rerun-failed-jobs`.
