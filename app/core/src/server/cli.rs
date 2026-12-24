@@ -1,6 +1,7 @@
 //! `Koaxia TTS.exe --server [--python <interpreter>] <kafka_server.py> <the server's options>`: the options
 //! of `kafka_server.py` (`parse_args`), the checks it makes, and the worker's command line built from them
-//! (`worker_command`, `replace_worker_model_args`, `replace_worker_voice_args` in supervisor.py).
+//! (`worker_command`, `replace_worker_model_args`, `replace_worker_voice_args` in supervisor.py). Which program the
+//! worker is follows its model: see [`Programs`].
 //!
 //! With `--server` alone the install's own command is used (`ServerPythonw` and `ServerArgs` under
 //! `HKLM\SOFTWARE\KafkaTTS`, the values `install.ps1` writes for the Python server), so the switch from the
@@ -8,6 +9,12 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::launch::VOICE_WORKER_ARG;
+
+/// GPT-SoVITS v2 Pro, the model this exe speaks with itself: its id, and its `--backend`.
+pub const SOVITS: &str = "sovits-v2pro";
+/// What makes `kafka_server.py` the worker.
+const PYTHON_WORKER_ARG: &str = "--worker";
 pub const DEFAULT_PORT: u16 = 41729;
 pub const PORT_ENV: &str = "KAFKA_TTS_PORT";
 
@@ -277,6 +284,45 @@ pub fn parse(args: &[String], env_port: Option<&str>) -> Result<Args, String> {
     })
 }
 
+/// The options of a worker's command line, read by name: their order changes with the player's settings, and those meant
+/// for another model are there too.
+pub struct Options(Vec<(String, String)>);
+
+impl Options {
+    pub fn read(args: &[String]) -> Options {
+        let mut out = Vec::new();
+        let mut args = args.iter().peekable();
+        while let Some(arg) = args.next() {
+            if !arg.starts_with("--") {
+                continue;
+            }
+            out.push(match arg.split_once('=') {
+                Some((name, value)) => (name.to_string(), value.to_string()),
+                None => {
+                    let value = args.next_if(|v| !v.starts_with("--"));
+                    (arg.clone(), value.cloned().unwrap_or_default())
+                }
+            });
+        }
+        Options(out)
+    }
+
+    /// The value of `name`, the last one given; `None` when it is not there or has none.
+    pub fn get(&self, name: &str) -> Option<&str> {
+        let (_, value) = self.0.iter().rev().find(|(n, _)| n == name)?;
+        (!value.is_empty()).then_some(value)
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.0.iter().any(|(n, _)| n == name)
+    }
+
+    /// The value of `name` as a number, `None` for anything else.
+    pub fn number<T: std::str::FromStr>(&self, name: &str) -> Option<T> {
+        self.get(name)?.trim().parse().ok()
+    }
+}
+
 /// Drops `names` (with their values, unless given as `--name=value`) from `argv`.
 fn drop_options(argv: &[String], names: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
@@ -296,18 +342,48 @@ fn drop_options(argv: &[String], names: &[&str]) -> Vec<String> {
     out
 }
 
-/// `worker_command`: the worker's command line, this server's own options without those that are the
+/// The programs that can speak for the server: the Python worker, and this exe itself for the model that is ported.
+#[derive(Debug, Clone)]
+pub struct Programs {
+    pub python: String,
+    /// `kafka_server.py`.
+    pub script: String,
+    /// This exe, which `--voice-worker` starts as the voice worker.
+    pub own: String,
+}
+
+impl Programs {
+    /// The command line's start for `backend`, up to the argument that makes it a worker.
+    fn worker(&self, backend: &str) -> Vec<String> {
+        if backend == SOVITS {
+            vec![self.own.clone(), VOICE_WORKER_ARG.into()]
+        } else {
+            vec![self.python.clone(), self.script.clone(), PYTHON_WORKER_ARG.into()]
+        }
+    }
+}
+
+/// `worker_command`: the Python worker's command line, this server's own options without those that are the
 /// supervisor's.
-pub fn worker_command(argv: &[String], script: &str, python: &str) -> Vec<String> {
+pub fn worker_command(argv: &[String], programs: &Programs) -> Vec<String> {
     let kept = drop_options(argv, &["--piper", "--port", "--log", "--parent-pid", "--host"]);
-    let mut out = vec![python.to_string(), script.to_string(), "--worker".to_string()];
-    out.extend(kept.into_iter().filter(|a| a.split('=').next() != Some("--worker")));
+    let mut out = programs.worker("qwen");
+    out.extend(
+        kept.into_iter()
+            .filter(|a| a.split('=').next() != Some(PYTHON_WORKER_ARG)),
+    );
     out
 }
 
-/// `replace_worker_model_args`: `--checkpoint` and `--backend` replaced, at the end.
-pub fn replace_worker_model_args(argv: &[String], checkpoint: &str, backend: &str) -> Vec<String> {
-    let mut out = drop_options(argv, &["--checkpoint", "--backend"]);
+/// `replace_worker_model_args`: `--checkpoint` and `--backend` replaced, at the end, and the program that speaks for
+/// that backend at the start. The other options stay, those the new program has no use for too: the next model may.
+pub fn replace_worker_model_args(argv: &[String], checkpoint: &str, backend: &str, programs: &Programs) -> Vec<String> {
+    let options = argv
+        .iter()
+        .position(|a| a == PYTHON_WORKER_ARG || a == VOICE_WORKER_ARG)
+        .map_or(argv, |at| &argv[at + 1..]);
+    let mut out = programs.worker(backend);
+    out.extend(drop_options(options, &["--checkpoint", "--backend"]));
     out.extend([
         "--checkpoint".into(),
         checkpoint.into(),
@@ -422,6 +498,14 @@ mod tests {
         v.iter().map(|x| x.to_string()).collect()
     }
 
+    fn programs() -> Programs {
+        Programs {
+            python: "pythonw.exe".into(),
+            script: "kafka_server.py".into(),
+            own: "Koaxia TTS.exe".into(),
+        }
+    }
+
     #[test]
     fn worker_command_drops_the_supervisors_options() {
         let argv = s(&[
@@ -436,7 +520,7 @@ mod tests {
             "r.wav",
         ]);
         assert_eq!(
-            worker_command(&argv, "kafka_server.py", "pythonw.exe"),
+            worker_command(&argv, &programs()),
             s(&[
                 "pythonw.exe",
                 "kafka_server.py",
@@ -461,7 +545,7 @@ mod tests {
             "--port",
             "0",
         ]);
-        let out = replace_worker_model_args(&argv, "new_lux", "luxtts");
+        let out = replace_worker_model_args(&argv, "new_lux", "luxtts", &programs());
         assert!(!out.contains(&"old_dir".to_string()) && !out.contains(&"--backend=qwen".to_string()));
         assert_eq!(
             out[out.len() - 4..],
@@ -511,6 +595,51 @@ mod tests {
             replace_worker_voice_args(&s(&["py"]), "consistent", 1, Some(10.0), true)[5..],
             s(&["--idle-unload-minutes", "10.0"])
         );
+    }
+
+    #[test]
+    fn the_program_follows_the_model_and_the_other_options_stay() {
+        let options = ["--ref-audio", "k.wav", "--seed", "7", "--log", "qwen.log"];
+        let mut python = s(&["pythonw.exe", "kafka_server.py", "--worker", "--checkpoint", "C:\\q"]);
+        python.extend(s(&options));
+        let with = |program: &[&str], checkpoint: &str, backend: &str| {
+            let model = ["--checkpoint", checkpoint, "--backend", backend];
+            s(&[program, &options, &model].concat())
+        };
+        let own = replace_worker_model_args(&python, "C:\\v", SOVITS, &programs());
+        assert_eq!(own, with(&["Koaxia TTS.exe", "--voice-worker"], "C:\\v", SOVITS));
+        // A voice setting changed meanwhile keeps the program.
+        assert_eq!(
+            replace_worker_voice_args(&own, "consistent", 7, None, true)[..2],
+            own[..2]
+        );
+        let again = replace_worker_model_args(&own, "C:\\w", SOVITS, &programs());
+        assert_eq!(again, with(&["Koaxia TTS.exe", "--voice-worker"], "C:\\w", SOVITS));
+        let back = replace_worker_model_args(&own, "C:\\q", "qwen", &programs());
+        assert_eq!(
+            back,
+            with(&["pythonw.exe", "kafka_server.py", "--worker"], "C:\\q", "qwen")
+        );
+    }
+
+    #[test]
+    fn a_workers_options_are_read_by_name() {
+        let o = Options::read(&s(&[
+            "--seed",
+            "1",
+            "--stub",
+            "--unheard-of=x",
+            "--air-db",
+            "-2.5",
+            "--seed=9",
+            "--port",
+            "5",
+            "--log",
+        ]));
+        assert_eq!((o.get("--seed"), o.number::<u16>("--port")), (Some("9"), Some(5)));
+        assert_eq!(o.number::<f64>("--air-db"), Some(-2.5));
+        assert!(o.has("--stub") && o.get("--stub").is_none() && o.get("--log").is_none());
+        assert!(!o.has("--piper") && o.number::<u16>("--unheard-of").is_none());
     }
 
     #[test]

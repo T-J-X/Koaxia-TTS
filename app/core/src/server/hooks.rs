@@ -4,7 +4,8 @@
 //! - `KAFKA_TTS_TEST_HF_ENDPOINT`: the base URL that takes `https://huggingface.co`'s place in every Hugging Face
 //!   request (search, model details, files);
 //! - `KAFKA_TTS_TEST_HARDWARE`: a JSON object that `detect_hardware` returns as it is;
-//! - `KAFKA_TTS_TEST_DISK_FREE`: the free bytes the disk space check (and `disk_free_gb`) sees.
+//! - `KAFKA_TTS_TEST_DISK_FREE`: the free bytes the disk space check (and `disk_free_gb`) sees;
+//! - `KAFKA_TTS_TEST_VOICE`: a voice folder, listed as the model this exe speaks with itself.
 
 /// Hugging Face, as the user sees it in messages and links.
 pub(crate) const HF_SITE: &str = "https://huggingface.co";

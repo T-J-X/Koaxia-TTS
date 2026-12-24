@@ -247,6 +247,8 @@ pub fn may_be_server(image_name: &str) -> bool {
 pub const APP_IMAGES: [&str; 3] = ["koaxia tts.exe", "true kafka tts.exe", "true_kafka_tts.exe"];
 /// The argument that runs the app's exe as the server (the supervisor in Rust), headless.
 pub const SERVER_ARG: &str = "--server";
+/// The first argument of the exe as the server's voice worker (`server::voice_worker`).
+pub const VOICE_WORKER_ARG: &str = "--voice-worker";
 /// Which supervisor runs: `ServerEngine` under `HKCU` or `HKLM\SOFTWARE\KafkaTTS`, `python` (the default) or `rust`.
 pub const SERVER_ENGINE_VALUE: &str = "ServerEngine";
 

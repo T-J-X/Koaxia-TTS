@@ -46,8 +46,9 @@ ENGINES_DIR = Path(__file__).resolve().parent.parent / "engines"
 # Comma-separated engine ids to list even when their engine.json says "enabled": false (CI turns on the stand-in).
 ENABLE_ENV = "KAFKA_TTS_ENABLE_ENGINES"
 ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
-# Ids an engine cannot take: the curated models' ids and backends, and the Hugging Face prefix.
-RESERVED = frozenset({"qwen", "luxtts", "qwen-1.7b", "qwen-0.6b", "stub", "piper", "hf"})
+# Ids an engine cannot take: the curated models' ids and backends, the model that only the Rust server can start, and
+# the Hugging Face prefix.
+RESERVED = frozenset({"qwen", "luxtts", "qwen-1.7b", "qwen-0.6b", "sovits-v2pro", "stub", "piper", "hf"})
 # What "text_rules" may name (kafkatts/textnorm.py TEXT_RULES; app/core/src/server/engines.rs checks the same list).
 TEXT_RULES = ("initials", "plain_punctuation", "split_at_periods")
 PROSODY = ("clone", "plain")
