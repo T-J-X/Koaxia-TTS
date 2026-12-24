@@ -348,7 +348,7 @@ pub fn session_with(
     sizes: &[(&str, i64)],
 ) -> Result<Session> {
     if !path.is_file() {
-        return Err(Error::Format(format!("missing {}", path.display())));
+        return Err(Error::Format(format!("missing {}", crate::file_name(path))));
     }
     let mut b = Session::builder(env)?
         .with_optimization_level(GraphOptimizationLevel::All)
@@ -371,7 +371,7 @@ pub fn session_with(
         Device::DirectMlSoftware => on_software(b.with_memory_pattern(false).map_err(rt)?)?,
     };
     b.commit_from_file(path)
-        .map_err(|e| Error::Runtime(format!("{}: {e}", path.display())))
+        .map_err(|e| crate::load_failure(path, &e.to_string()))
 }
 
 /// The devices to try, in order, for a provider choice.
