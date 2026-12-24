@@ -497,9 +497,11 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-24 07:10 UTC. Alpha 0.13.7 is published from `main` f1882d2, which the phase branch (c62fc85)
-contains. Alpha 0.13.8 comes next, once #150 is in; what it has so far is in `docs/ALPHA_TODO.md`, section 1. Beta 0.1.0, task by
-task: `docs/BETA_TASKS.md`.
+Last check: 2026-12-24 18:00 UTC. Alpha 0.13.8 is published from `main` 0e51302 (14:19 UTC); what it has is in
+`docs/ALPHA_TODO.md`, section 1. The phase branch is merged into `main` and gone: work goes into a branch and a pull
+request against `main`. In 0.13.8 the Rust server and the pipe are the default (9fe0069, the first step of B2.12); the
+installer's default is still `ps`. The rows below are as of 07:10 UTC and do not say that yet (`docs/TASKS.md`, T6).
+Beta 0.1.0, task by task: `docs/BETA_TASKS.md`. What the handover from the owner's PC left to do: `docs/TASKS.md`.
 
 | Part | State | PR | Next |
 | :-- | :-- | :-- | :-- |

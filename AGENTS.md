@@ -1,7 +1,8 @@
 # Working on Koaxia TTS (for coding agents)
 
-Read this first, then `SKILLS.md`. It holds for every session that touches this repo, and above all for the
-Rust app (`app/`).
+Read this first, then `docs/CONTEXT.md` (the whole picture: what this is, how it got here, where it stands, the bar
+work is held to), `SKILLS.md` and `docs/TASKS.md`. It holds for every session that touches this repo, and above all
+for the Rust app (`app/`).
 
 Read both from the checkout, after you fetch and check out the branch you work on: the copy a session was shown
 when it started can be older, and lack rules that are below. In a brief for an agent you start, quote the rules it
@@ -42,6 +43,9 @@ otherwise.
 6. `docs/RUST_PLAN.md`: why the Rust app and server look the way they do.
 7. `docs/BETA_PLAN.md` and `docs/BETA_TASKS.md`: what Beta 0.1.0 is (SoVITS in Rust, no Python), its order, gates and
    tasks.
+8. `docs/TASKS.md`: what came out of the handover from the owner's PC (24 December), and the two pastes that are the
+   owner's: the work branches from the PC, and the signed merge.
+9. `docs/CONTEXT.md`: the whole picture for a session that starts from a clone. It decides nothing.
 
 What a feature must do comes from `install/helper-ui.ps1`, which the app was ported from. How everything looks, the
 installer's screens too, comes from `docs/REDESIGN.md`. The `KIT` and `HERO` blocks in the `.ps1` screens are shared
@@ -49,35 +53,67 @@ code now, not the look to copy.
 
 ## Rules (the owner's; no exceptions)
 
+- **The end product is Rust only** (owner, 2026-12-24: "The end product is rust only don't forget that ever"). What a
+  player installs and runs is `Koaxia TTS.exe` and the voice bridge: no Python, and nothing that needs one. Beta 0.1.0
+  is that kit (`docs/BETA_PLAN.md`). So anything a player's PC would run is written in Rust: a feature, a fix, a check
+  on a clip, a tool. Python is for the build side alone (exporting a voice, building a kit, the tests, measuring), and
+  a script used to find something out stays in scratch. Never add a Python file that a kit would need, and never make
+  the Rust code wait on one. What the decisions log already keeps outside Rust stays as decided there: the page in
+  WebView2, the one line players paste (`get-kafka.ps1`) with the small `install.ps1` that older updaters ask for, and
+  the phoneme helper, which is GPL code in a program of its own.
 - Commit as `TJX <TJX@Ngage.com>`:
   `git -c user.name=TJX -c user.email=TJX@Ngage.com commit ...`. No `Co-Authored-By` or any other trailer.
-- Merges too: merge locally with the same `-c user.name=TJX -c user.email=TJX@Ngage.com` and push. Never
-  GitHub's merge button or merge API: GitHub authors those commits with the account's personal email.
+  On the owner's own PC commits are GPG-signed as `TJX` with the account's GitHub noreply address. `tools/hygiene.py`
+  passes these two identities and no other. Never re-author one into the other, and never rewrite a signed commit.
+- Never push to `main`. Work goes into your own branch and a pull request against `main`. When every check is green
+  on its head, the owner squashes it into `main` on their PC, signed with their key (owner, 2026-12-24), so that every
+  commit on `main` is verified: `docs/TASKS.md` has the lines to paste. A session has no key of the owner's and asks
+  for none. Never GitHub's merge button or merge API from a session: GitHub authors those commits with the account's
+  personal email. Close the pull request with the squash's id once it is on `main`.
 - Committed files contain no real names, no `C:\Users\<name>` paths and no AI tool names. That includes branch
-  names that start with one: write "the phase branch".
+  names that start with one: write "the work branch".
 - `.ps1` files are pure ASCII with LF endings. `KIT:BEGIN..KIT:END` and `HERO:BEGIN..HERO:END` stay identical
   in `helper-ui.ps1`, `installer-ui.ps1` and `download-ui.ps1` (`install/tests/test_ui_design.py`).
 - The installer and `get-kafka.ps1` stay Windows PowerShell 5.1.
 - The server's HTTP API and `guard.py` do not change. The web page never calls the server: every call goes through a
   Tauri command and `core::server_api`.
 - Piper and espeak-ng (GPL-3.0) stay in their own process; nothing of theirs is linked into the exe.
-- Never push to `main`. Work goes into the phase branch by PR. Nothing goes to `main`, and no kit is published,
-  without the owner's OK for that release (`docs/ALPHA_TODO.md` section 10 has the checks before it).
+- No kit is published without the owner's OK for that release (`docs/ALPHA_TODO.md` section 10 has the checks before
+  it). `get-kafka.ps1` on `main` is read by every player's one-line install: a change to it is live when it lands.
 - The owner is hands-off: review your own work with the skills in `SKILLS.md`. Ask the owner only for what they
   alone can do (money, accounts, physical access such as live checks on their Windows PC with an RTX GPU).
 - Rust work (`app/`, `bridge/`) uses the best Rust skills, in every session and every agent it starts (owner,
   2026-12-15): the project's `kafka-rust-app` before writing code in `app/` and `kafka-bridge` in `bridge/`,
   `kafka-rust-review` before a PR leaves draft, `kafka-windows-ci` for `cfg(windows)` code and red CI,
   `kafka-onnx-voice` for `app/sovits`, `app/lux` and the export tools, `kafka-voice-worker` for whatever starts,
-  asks, stops or replaces a process that speaks, and the Rust CLI Skills plugin's skills for the kind of work
+  asks, stops or replaces a process that speaks, `kafka-hot-path` before a change that is meant to be faster,
+  `kafka-shm-ring` for memory shared between processes and the `unsafe` around it, `kafka-installer-ux` for the
+  installer and its window, and the Rust CLI Skills plugin's skills for the kind of work
   (`SKILLS.md`, "Rust skills"), with `rust-analyzer` when the session has it. A subagent doing Rust work is told in
   its brief which of them to use. When a plugin skill is not loaded in a session, follow the project skills and run
   that review as an agent with the same focus; say so in the PR body.
+- A change to how a voice sounds is not done until the owner has heard it. A session that cannot listen says "not
+  heard", names the takes to compare and what differs between them, and leaves the verdict open
+  (`kafka-voice-listen`). Trained weights, clips and takes stay on the owner's PC or in scratch outside the checkout.
 - No reward-driven, self-scoring or evaluator-loop prompt optimisation.
 - Push your branch at least hourly (WIP commits as TJX are fine): a usage-limit stop or a reclaimed container
   must not lose work.
 - Scratch files go outside the repo. The model worker needs `NUMBA_CACHE_DIR` set or it hangs importing
   `librosa`.
+
+## On the owner's Windows PC
+
+A session in the cloud runs Linux and bash. A session on the owner's PC follows these as well:
+
+- Ask the owner for every path: the checkout, the scratch and target folder, the voice files, the tools. None of them
+  is written into a committed file.
+- Nothing is built or written on the system drive. Set `CARGO_TARGET_DIR` to the scratch folder the owner names, on
+  their second drive, and `CARGO_BUILD_JOBS=4`. Scratch renders and temporary files go there too.
+- The shell is Windows PowerShell 5.1: no `&&` and no `||`. Separate commands with `;` and check `$LASTEXITCODE`.
+- Commit there GPG-signed, as the rules above say. Tested work that is not ready for `main` goes to a `wip/` branch
+  the same day (`docs/TASKS.md`, T0): work that exists on one PC only is one disk failure from gone.
+- That PC is the only place with a real graphics card, WoW and the owner's ear. Say exactly what was run there and
+  what was heard, so that a session elsewhere does not have to guess.
 
 ## Commands
 
