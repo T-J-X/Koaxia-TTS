@@ -153,18 +153,18 @@ try {
         $out -match 'Do this: .*close it.*paste the same line' -and @(Get-Requests | Where-Object { $_ -match '/dl/.*zip' }).Count -eq 0) "exit $code`n$out`n$((Get-Requests) -join "`n")"
     Check 'and the kit that window installs is whole' ($whole.Count -ge 4 -and $lost.Count -eq 0) ($lost -join "`n")
 
-    # 5. A pinned version. Its installer stops the first time.
+    # 5. A pinned version. Its installer stops the first time. (The app runs from its own folder meanwhile, as it does at every
+    #    update: the same name as the setup window's, and nothing to close.)
     Set-Content -LiteralPath (Join-Path $root 'fake-stop.txt') -Value 'stop'
-    $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1'; KAFKA_KIT_PAUSE = '1' }
+    $app = Join-Path $work 'installed\Koaxia TTS.exe'
+    New-Item -ItemType Directory -Force -Path (Split-Path $app) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') $app
+    $runs = Start-Process -FilePath $app -ArgumentList '-n', '900', '127.0.0.1' -PassThru -WindowStyle Hidden
+    try { $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1'; KAFKA_KIT_PAUSE = '1' } } finally { Stop-Process -Id $runs.Id -Force; $runs.WaitForExit() }
     Check 'the installer stops, started by Download update in the app: the line to paste, on a line of its own (exit 1)' ($code -eq 1 -and $out -match 'The installer stopped' -and
         $out -match '(?m)^ +irm https://raw\.githubusercontent\.com/T-J-X/True-Kafka-TTS/main/get-kafka\.ps1 \| iex\r?$') "exit $code`n$out"
     Remove-Item -LiteralPath (Join-Path $root 'fake-stop.txt')
-    # (the app runs from its own folder meanwhile, as it does at every update: the same name, and nothing to close)
-    $app = Join-Path $work 'installed\Koaxia TTS.exe'
-    New-Item -ItemType Directory -Force -Path (Split-Path $app) | Out-Null
-    Copy-Item -LiteralPath $window $app
-    $runs = Start-Process -FilePath $app -ArgumentList '-n', '900', '127.0.0.1' -PassThru -WindowStyle Hidden
-    try { $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1' } } finally { Stop-Process -Id $runs.Id -Force; $runs.WaitForExit() }
+    $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1' }
     Check 'a pinned version is installed' ($code -eq 0 -and (Get-Content (Join-Path $root 'fake-installed.txt')) -eq 'KafkaTTS_vT1') "exit $code`n$out"
     $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'v999' }
     Check 'a version that does not exist: says so (exit 1)' ($code -eq 1 -and $out -match 'No Kafka kit') "exit $code`n$out"
