@@ -254,6 +254,7 @@ jobs:
               @("cannot load $env:USERPROFILE\My games\x.dll: 0x7e", 'cannot load x.dll: 0x7e'),
               @('D:\a\_work\1\s\dml\factory.cc(12) Exception(1) 887A0005 gone', 'factory.cc(12) Exception(1) 887A0005 gone'),
               @('no "\\server\share\voice.json" here', 'no "voice.json" here'),
+              @('CUDA failure 2: out of memory ; GPU=0 ; hostname=PC ; file=x.cc', 'CUDA failure 2: out of memory ; GPU=0 ; hostname=<name> ; file=x.cc'),
               @("$env:USERPROFILE is locked", '<name> is locked'))) {
             $said = Hide-Private $case[0]
             if ($said -cne $case[1]) { throw "Hide-Private: '$said', not '$($case[1])'" }
