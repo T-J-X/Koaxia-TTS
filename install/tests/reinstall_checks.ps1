@@ -704,7 +704,18 @@ try {
     Confirm-Key $SettingsKey
     Set-ItemProperty $SettingsKey -Name 'InstallDir' -Value $dir
     Set-ItemProperty $SettingsKey -Name 'TokenKey' -Value $tokenKey
-    if ($Runtime) { Install-KitRuntime -Kit $kit -InstallDir $dir }
+    if ($Runtime) {
+        Install-KitRuntime -Kit $kit -InstallDir $dir
+        # Beside another program: its DirectML.dll stays as it is, with one it was still writing, and the kit's ONNX Runtime comes in
+        $beside = Join-Path $root 'beside a game'
+        New-Item -ItemType Directory -Force -Path $beside | Out-Null
+        [IO.File]::WriteAllText((Join-Path $beside 'DirectML.dll'), 'the DirectML of a game')
+        [IO.File]::WriteAllText((Join-Path $beside 'DirectML.dll.new'), 'one the game was writing')
+        Install-KitRuntime -Kit $kit -InstallDir $beside
+        $theirsStayed = [IO.File]::ReadAllText((Join-Path $beside 'DirectML.dll')) -eq 'the DirectML of a game' -and [IO.File]::ReadAllText((Join-Path $beside 'DirectML.dll.new')) -eq 'one the game was writing'
+        $kitsCame = (Test-Path -LiteralPath (Join-Path $beside 'onnxruntime.dll')) -and (Get-FileHash -LiteralPath (Join-Path $beside 'onnxruntime.dll')).Hash -eq (Get-FileHash -LiteralPath (Join-Path $kit 'app\onnxruntime.dll')).Hash
+        Check "beside another program its DirectML.dll stays as it is, with one it was writing, and the kit's ONNX Runtime comes in" ($theirsStayed -and $kitsCame) (@(Get-ChildItem -LiteralPath $beside | ForEach-Object { "$($_.Name) $($_.Length)" }) -join ', ')
+    }
     $runtimeNames = @(if ($Runtime) { Get-ChildItem -LiteralPath $Runtime -File | ForEach-Object { $_.Name } })
     $runtimeWas = @($runtimeNames | Where-Object { Test-Path -LiteralPath (Join-Path $dir $_) }).Count
     $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'

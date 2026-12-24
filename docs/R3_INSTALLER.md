@@ -160,6 +160,13 @@ another program's:
   it) is the kit's only where nothing else is in the folder. That `python\` is the kit's when the kit's environment was made from
   it (`ours::theirs`). It is asked before anything moves or goes (`steps::theirs`). What is not the kit's stays in an earlier
   folder and is named, and is set aside where the kit's own goes (`steps::make_room`).
+- **ONNX Runtime and DirectML beside the app** (`onnxruntime.dll`, `DirectML.dll`) are the kit's by content alone
+  (`ours::kits_file`, `Test-KitRuntime`): games have files by these names beside their exe. Another program's stays where it
+  is, with a warning, and the kit's own is then not put there (`steps::install_runtime`, `Install-KitRuntime`). It is not set
+  aside, as that program runs with it. A file with the kit's very bytes goes at an uninstall, whoever put it there. That is
+  accepted: the file in ONNX Runtime's package is not the one Microsoft gives out for other programs (the same size, other
+  bytes), and a kit shares a folder with another program only where a kit up to 0.13.5 was installed into one. A copy that
+  fails only warns: the voice in the exe needs them, nothing else does. `onnxruntime-licenses.txt` is the kit's by name.
 - **The old kit's code** goes by name. Other files in `server\`, such as a copy of the lexicon, stay
   (`steps::remove_kit_code`). An environment that is not kept goes after its `python\`, whose owner it names. Half copies of a
   move to here that nothing went on with, up to all the voice models, go too (`ours::half_copies`).
@@ -279,7 +286,7 @@ earlier one (`steps::earlier_note`, `steps::aside_note`).
 | `Suspend-ServerTask`, `Stop-VoiceStudio`, `Remove-KitTasks`, `Stop-KafkaTray`, `Stop-KafkaServer`, `Clear-AppQuitFlag` | `steps::stop_all`, the DLL in use: stop with nothing removed; `steps::remove_kit_tasks`, `steps::clear_quit_flag_and_tries` | reinstall checks: "uninstall: no app process", "both tasks are gone" (both) |
 | `Remove-KitShortcuts`, the Start menu folder | `steps::remove_kit_shortcuts`, both Start menu folders | reinstall checks: "the Start menu entry is gone" (both) |
 | The voice removed and the other engine's put back (while it can still speak; one its setup has put back since stays), the COM class, `Remove-BridgeCertificates`, the settings key | `run::uninstall_inner`, `sign::remove_certificates` (the settings keep `InstallDir`, or `MovedFrom` for an earlier folder, while one could not go) | update checks: "The uninstall" |
-| The exe (even with `-KeepFiles`) | `run::remove_install`: the exe under its new and earlier names; the one that runs is renamed out of the folder (into `%ProgramData%\KafkaTTS`, or from another disk beside the folder) and goes at the next restart (`run::set_aside`) | reinstall checks: "the exe is gone (even with -KeepFiles)" (both); update checks, by the installed exe itself |
+| The exe, and ONNX Runtime, DirectML and their licences beside it when they are the kit's (even with `-KeepFiles`) | `run::remove_install`: the exe under its new and earlier names; the one that runs is renamed out of the folder (into `%ProgramData%\KafkaTTS`, or from another disk beside the folder) and goes at the next restart (`run::set_aside`) | reinstall checks: "the exe is gone (even with -KeepFiles)" (both); update checks, by the installed exe itself |
 | The install folder (after exit when run from inside it), `Get-PlayersThings`, `Remove-KitParts`, `Remove-InstallerData` | `run::remove_install`: held in place, looked through, then emptied when nothing in it is the player's (`ours::players_things`); else only the kit's own things go (`steps::remove_kit_parts`) and the rest is named. The updater's folder too (`fetch::remove_all`) | reinstall checks: "-KeepFiles: the models stay" (both); update checks; keep-files checks (both) |
 
 ## get-kafka.ps1, as the updater does it

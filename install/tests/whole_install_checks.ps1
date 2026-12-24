@@ -42,9 +42,9 @@ function Write-Stub([string]$Path, [string]$Text) {
     New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
     [IO.File]::WriteAllText($Path, $Text)
 }
-function Write-Random([string]$Path) {
+function Write-Random([string]$Path, [int]$Seed = 5) {
     $bytes = New-Object byte[] 65536
-    (New-Object Random 5).NextBytes($bytes)
+    (New-Object Random $Seed).NextBytes($bytes)
     New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
     [IO.File]::WriteAllBytes($Path, $bytes)
 }
@@ -83,7 +83,8 @@ try {
     Write-Stub (Join-Path $kit 'server\kafkatts\__init__.py') '# the kit stand-in'
     $kitClip = Join-Path $kit 'refs\kafka_ref_clean.wav'
     Write-Random (Join-Path $kit 'piper\en_US-kafka-medium.onnx')
-    foreach ($f in $KitRuntimeNames) { Write-Random (Join-Path $kit "app\$f") }
+    $seed = 11   # (each its own bytes: one under the other's name would be seen)
+    foreach ($f in $KitRuntimeNames) { Write-Random (Join-Path $kit "app\$f") $seed; $seed++ }
     Write-Stub (Join-Path $kit 'app\onnxruntime-licenses.txt') 'their licences'
     $model = Join-Path $kit 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
     Write-Stub (Join-Path $model 'config.json') '{"tts_model_type": "base"}'
