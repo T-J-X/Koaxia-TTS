@@ -286,8 +286,8 @@ def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
     assert earlier.index("[void](Protect-InstallFolder $InstallDir)") < earlier.index("Remove-KitCode $InstallDir")
     protect = function(COMMON, "Protect-InstallFolder")
     # icacls /T follows a junction: none may be in the tree when it runs (refused before, removed if made since)
-    assert protect.index("Remove-KitTree $code") < protect.index("Get-LinksInside $full") < protect.index("/setowner")
-    assert "(Join-Path $full 'venv'), $(if (-not $theirPython) { $python })" in protect
+    assert protect.index("Remove-KitTree (Join-Path $full $code)") < protect.index("Get-LinksInside $full") < protect.index("/setowner")
+    assert "foreach ($code in 'venv', 'python') { if ($theirs -notcontains $code -and" in protect
     # nothing is moved to another place in there either, while a link may be in the way
     assert protect.index("if ($late.Count) { throw") < protect.index("Move-Aside")
     assert "Get-LinksInside $full @('venv', 'python')" in function(COMMON, "Get-InstallFolderProblem")

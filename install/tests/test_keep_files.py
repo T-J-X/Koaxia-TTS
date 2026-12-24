@@ -236,7 +236,7 @@ def test_what_a_player_adds_in_server_stays():
     assert "Where-Object { Test-KitName $_.Name $KitServerNames }" in clean and "keeping what is not the kit's in $($path)" in clean
     # the first lock of a folder others could change: out of the way of anything that runs, and named at the end
     lock = function(COMMON, "Protect-InstallFolder")
-    assert "Move-Aside $item.FullName $full" in lock and "if ($theirPython) { Move-Aside $python $full " in lock
+    assert "Move-Aside $item.FullName $full" in lock and "foreach ($code in $theirs) { Move-Aside (Join-Path $full $code) $full " in lock
     aside = function(COMMON, "Move-Aside")
     assert "Remove-" not in aside and "for ($n = 2; Test-Path -LiteralPath $free; $n++)" in aside
     # each is said as it happens, and the end of the install reads the folder: one that stopped has told nobody
@@ -383,8 +383,15 @@ def test_whose_a_venv_is():
     # one that is not finished is the kit's when it was made from the Python beside it, where the kit is installed or nothing else is
     own = kits.index("if ((Get-VenvHome $venv).TrimEnd('\\') -ine (Join-Path $Folder 'python')) { return $false }")
     assert own < kits.index("\"$(Get-RegValue $SettingsKey 'InstallDir')\".TrimEnd('\\') -ieq $Folder.TrimEnd('\\') -or -not @(Get-OthersInside $Folder")
+    # any other may be another program's beside other things, or where the kit has been: it is set aside, never deleted
     theirs = function(COMMON, "Test-TheirVenv")
-    assert "-not (Test-KitProgram $Folder) -and -not (Test-KitsVenv $Folder)" in theirs
+    assert "-or (Test-KitsVenv $Folder)) { return $false }" in theirs
+    assert "(-not (Test-KitProgram $Folder) -and @(Get-MovedFrom) -contains $Folder) -or @(Get-OthersInside $Folder" in theirs
+    protect = function(COMMON, "Protect-InstallFolder")
+    asked = protect.index("$theirs = @(if (Test-TheirPython $full) { 'python' }) + @(if (Test-TheirVenv $full) { 'venv' })")
+    assert asked < protect.index("Remove-KitTree (Join-Path $full $code)") < protect.index("$late = @(Get-LinksInside $full)") < protect.index("foreach ($code in $theirs) { Move-Aside")
+    code = function(COMMON, "Remove-KitCode")
+    assert code.index("if ($dir -eq 'venv' -and (Test-TheirVenv $full)) { Move-Aside $path $full") < code.index("Remove-KitTree $path")
     assert "(Test-KitsVenv $Folder) -and (Get-VenvHome " in function(COMMON, "Test-TheirPython")
 
 
@@ -459,7 +466,12 @@ def test_an_environment_with_a_python_of_its_own_is_not_told():
     """D:\\Games\\Kafka TTS counted as a place in D:\\Games\\Kafka: its environment named a Python that never was, and went."""
     move = function(COMMON, "Move-EarlierKitFolder")
     told = move[move.index("$venvMoved = {"):move.index("$driveThere = {")]
-    assert "if ($In -notin $src, $dst -and (" in told and "(Get-VenvHome $venv).TrimEnd('\\') -ine \"$src\\python\")) { return }" in told
+    assert 'if ($In -notin $src, $dst -and -not (Test-VenvWaits $In "$src\\python")) { return }' in told
+    waits = function(COMMON, "Test-VenvWaits")
+    assert '(Test-Path -LiteralPath $venv) -and (Test-NoReparsePoint $venv) -and (Test-OnlyAdminsChange $Folder) -and (Get-VenvHome $venv).TrimEnd(\'\\\') -ieq $Python' in waits
+    # nor is its Python left behind for one that the new folder has already
+    places = function(COMMON, "Clear-VenvPlaces")
+    assert places.index("(Test-VenvWaits $_ $python) -and (Test-WholeVenv ") < places.index("} elseif ($needed -or -not (Test-Path")
     # one that names the Python of a folder that moves as a whole is, wherever a run that stopped left it
     whole = move.index("[IO.Directory]::Move($src, $dst)")
     assert whole < move.index("& $tellVenvs\n", whole) < move.index("$script:TheirPython = $theirPython\n")
