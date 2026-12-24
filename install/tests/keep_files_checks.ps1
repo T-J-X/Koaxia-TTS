@@ -45,7 +45,7 @@ function Write-Stub([string]$Path, [string]$Text) {
 function Get-Text([string]$Path) { if (Test-Path -LiteralPath $Path -PathType Leaf) { [IO.File]::ReadAllText($Path) } else { '(not there)' } }
 function New-Kit([string]$Folder, [string]$Version = 'kit-v0.13.4') {
     # An install as a kit leaves it, small
-    foreach ($name in 'kafka_sapi.dll', 'common.ps1', 'uninstall.ps1', 'doctor.ps1', 'Uninstall.cmd', 'start-server.cmd', 'kafka_tray.py', 'tutorial.html', 'Koaxia TTS.exe') { Write-Stub (Join-Path $Folder $name) "the kit's $name" }
+    foreach ($name in 'kafka_sapi.dll', 'common.ps1', 'uninstall.ps1', 'doctor.ps1', 'Uninstall.cmd', 'start-server.cmd', 'kafka_tray.py', 'tutorial.html', 'Koaxia TTS.exe', 'onnxruntime.dll', 'DirectML.dll', 'onnxruntime-licenses.txt') { Write-Stub (Join-Path $Folder $name) "the kit's $name" }
     Write-Stub (Join-Path $Folder 'kit-version.txt') $Version
     foreach ($rel in 'server\kafka_server.py', 'server\requirements.txt', 'server\kafkatts\engine.py', "$model\config.json", "$model\model.safetensors", 'piper\en_US-kafka-medium.onnx',
                      'piper\en_US-kafka-medium.onnx.json', 'refs\kafka_ref_clean.wav', 'refs\kafka_ref_clean.txt', 'assets\kafka_hero.png', 'assets\voice\Kafka_03_dungeon_run.wav',
