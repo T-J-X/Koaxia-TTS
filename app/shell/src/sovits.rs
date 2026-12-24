@@ -9,6 +9,7 @@ use kafka_app_core::server::cli::Options;
 use kafka_app_core::server::frames::SAMPLE_RATE;
 use kafka_app_core::server::phrase_cache::content_of;
 use kafka_app_core::server::voice_worker::{SayError, Spoken, Voice};
+use kafka_lux::Card;
 use kafka_lux::dsp::resample;
 use kafka_sovits::config::VOICE_FILE;
 use kafka_sovits::text::FILES;
@@ -21,6 +22,9 @@ struct Sovits {
     engine: SovitsEngine,
     device: Device,
     device_reason: Option<String>,
+    card_refused: bool,
+    /// Seconds of work for a second of the test line it was picked by.
+    cost: f64,
     identity: String,
 }
 
@@ -74,13 +78,16 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
         .map(|f| folder.join(f))
         .collect();
     let content = content_of(&files).map_err(|e| format!("the voice's files cannot be read again: {e}"))?;
+    let device_reason = (picked.way.device == Device::Cpu && !whys.is_empty()).then(|| whys.join("; "));
     Ok(Box::new(Sovits {
         identity: format!(
             "sovits {SOUND} {:?} {:?} {:?} {content}",
             picked.way, opts.seed, picked.engine.settings
         ),
         device: picked.way.device,
-        device_reason: (picked.way.device == Device::Cpu && !whys.is_empty()).then(|| whys.join("; ")),
+        card_refused: device_reason.is_some() && worth_another_try(Card::fast().map(|card| card.memory_mb)),
+        device_reason,
+        cost: picked.cost,
         engine: picked.engine,
     }))
 }
@@ -102,6 +109,12 @@ fn runtime(exe: Option<&Path>) -> Result<PathBuf, String> {
 /// of the speech on a slow one, and more than four gain little.
 fn threads(logical: usize) -> usize {
     (logical / 4).clamp(2, 4)
+}
+
+/// Whether a card that failed, or was slower than the processor, may do better the next time, by its own memory: a game
+/// had filled it. Graphics inside a processor has hardly any memory of its own, and is as slow with the game closed.
+fn worth_another_try(card_mb: Option<u64>) -> bool {
+    card_mb.is_some_and(|mb| mb >= 2000)
 }
 
 /// What a line's sound comes from: the graphs that run, the voice, and the front end's data.
@@ -127,6 +140,14 @@ impl Voice for Sovits {
 
     fn device_reason(&self) -> Option<String> {
         self.device_reason.clone()
+    }
+
+    fn card_refused(&self) -> bool {
+        self.card_refused
+    }
+
+    fn speed(&self) -> Option<f64> {
+        Some(1.0 / self.cost).filter(|speed| speed.is_finite() && *speed > 0.0)
     }
 
     fn identity(&self) -> String {
@@ -193,6 +214,12 @@ mod tests {
         std::fs::write(dir.join(name), b"").unwrap();
         assert_eq!(runtime(Some(&exe)).unwrap(), dir.join(name));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_card_that_a_game_had_filled_is_tried_again_and_no_graphics_inside_the_processor() {
+        assert!(worth_another_try(Some(8018)) && worth_another_try(Some(2002)));
+        assert!(!worth_another_try(Some(128)) && !worth_another_try(None));
     }
 
     #[test]
