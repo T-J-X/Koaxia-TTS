@@ -357,15 +357,15 @@ impl Gpt {
         cfg: &SovitsConfig,
         given: usize,
     ) -> Result<Self> {
-        let end = match opts {
-            crate::EngineOptions { fp16: true, .. } => "_fp16.onnx",
-            crate::EngineOptions { int8: true, .. } => "_int8.onnx",
-            _ => ".onnx",
-        };
+        let end = if opts.fp16 { "_fp16.onnx" } else { ".onnx" };
         let files = ["t2s_start", "t2s_step"].map(|name| folder.join(format!("{name}{end}")));
         let there = files.iter().all(|f| f.is_file());
-        // Half precision has no other layout.
-        let asked = if opts.fp16 { Some(true) } else { opts.fixed_cache };
+        // Half precision has no other layout, and int8 is for the processor, which is faster with caches that grow.
+        let asked = match opts {
+            crate::EngineOptions { fp16: true, .. } => Some(true),
+            crate::EngineOptions { int8: true, .. } => Some(false),
+            _ => opts.fixed_cache,
+        };
         let fixed = match asked {
             Some(true) if !there => {
                 let [start, step] = files.each_ref().map(|f| crate::name_of(f));
@@ -381,7 +381,8 @@ impl Gpt {
             let usual = given + USUAL_LINE + token_limit(USUAL_LINE);
             Graphs::Fixed(Fixed::new(files, env, device, opts.threads, cfg, usual)?)
         } else {
-            let session = session_with(env, &folder.join(format!("t2s{end}")), device, opts.threads, &[])?;
+            let file = if opts.int8 { "t2s_int8.onnx" } else { "t2s.onnx" };
+            let session = session_with(env, &folder.join(file), device, opts.threads, &[])?;
             Graphs::Growing(Growing::new(session, device, cfg)?)
         };
         Ok(Gpt {

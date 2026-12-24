@@ -38,6 +38,10 @@ Always in this order, and stop at the first step that fails:
 3. `tools/compare_wavs.py` on the six lines of `app/sovits/tests/data/lines.txt`.
 4. A listen. Say in the PR who listened, or that nobody did. A number never replaces it.
 
+The GPT has two layouts: `t2s.onnx` (caches that grow, for the processor) and `t2s_start.onnx` with `t2s_step.onnx`
+(caches of a fixed length, for cards; also as `_fp16`). A change to one goes into the other, and the export refuses a step
+graph that DirectML would build again.
+
 Judge by the greedy take (top_k 1) for equality only. In use, top_k 1 is not allowed: one line ran on for 23 s.
 
 ## Devices

@@ -124,4 +124,13 @@ fn rust_matches_pytorch() {
             assert!(far < 5e-3, "line {i}: the audio drifted by {far}");
         }
     }
+
+    // Half precision may pick another token now and then: the export holds it to PyTorch. Here, that it speaks.
+    if model.join("t2s_step_fp16.onnx").is_file() {
+        let opts = EngineOptions { fp16: true, ..opts };
+        let mut engine = SovitsEngine::load_with_voice(&model, voice, &opts).unwrap();
+        let said = engine.say("Keep your voice down.").unwrap();
+        assert!(engine.fixed_cache() && said.seconds() > 0.5 && said.seconds() < 8.0);
+        eprintln!("half precision: {} tokens, {:.1} s", said.tokens(), said.seconds());
+    }
 }
