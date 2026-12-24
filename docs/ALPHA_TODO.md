@@ -40,6 +40,7 @@ over this file.
   - A small update asks for 1 GB of free space, not 7, and half copies count as free. A move to another drive asks for
     what it copies there, the player's own voice models too, before anything changes.
   - After a Download update that stopped, the player is told which button to click, or gets the line to paste.
+- **The update bar** says how far a download is from its first moment on (#142).
 
 It needs the owner's OK for that release, and every check green on the exact commit released. What Alpha 0.13.7 brought
 is in this file's history (e6047cc) and in the pull requests #115 and #117 to #123.
