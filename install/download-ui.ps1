@@ -2842,7 +2842,7 @@ $pollTimer.Add_Tick({
         $window.Close()
         return
     }
-    if ($st.PSObject.Properties['version'] -and $st.version) { Show-VersionBadge ("$($st.version)" -replace '^Alpha\s+', '') }
+    if ($st.PSObject.Properties['version'] -and $st.version) { Show-VersionBadge ("$($st.version)" -replace '^(Alpha|Beta)\s+', '') }
 
     $stage = if ($st.PSObject.Properties['stage'] -and $st.stage) { [int]$st.stage } else { 1 }
     $isErr = ($st.PSObject.Properties['error'] -and $st.error)

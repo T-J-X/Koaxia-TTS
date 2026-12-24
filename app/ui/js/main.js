@@ -116,7 +116,7 @@ function showCaption() {
   const { caption } = TABS[current];
   $('studio-caption').textContent = kitVersion ? `${caption}  ${DOT}  ${kitVersion}` : caption;
   // The version shows as the logo's holographic badge and in Settings (docs/REDESIGN.md, section 11).
-  const version = kitVersion.replace(/^Alpha\s+/i, '');
+  const version = kitVersion.replace(/^(Alpha|Beta)\s+/i, '');
   $('logo-version').textContent = version;
   $('logo-version').hidden = !version;
   $('settings-version').textContent = kitVersion ? `${DOT} ${kitVersion}` : '';

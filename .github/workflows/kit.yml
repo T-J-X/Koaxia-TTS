@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "The new version as 0.MINOR.PATCH, e.g. 0.14.0 (every 0.x.y reads as Alpha 0.x.y): the release is kit-v0.14.0, the kit folder KafkaTTS_v0.14.0. A version that is already published is overwritten"
+        description: "The new version as 0.MINOR.PATCH, e.g. 0.14.0 (it reads as Alpha 0.14.0; 0.100.0 as Beta 0.1.0, docs/VERSIONING.md): the release is kit-v0.14.0, the kit folder KafkaTTS_v0.14.0. A version that is already published is overwritten"
         required: true
       channel:
         description: "Release channel (alpha publishes as a GitHub pre-release; stable publishes as Latest)"
