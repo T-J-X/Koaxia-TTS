@@ -81,6 +81,13 @@ pub fn window_of(exe: &Path, run: &str) -> bool {
     })
 }
 
+/// Whether the installer's window that follows the install called `run` is there: it opens the app again at the end.
+pub fn window_follows(run: &str) -> bool {
+    of_the_exe(Role::Installer)
+        .iter()
+        .any(|p| command_line(p.pid).is_some_and(|line| crate::install::rules::window_follows(&line, run)))
+}
+
 /// The app: the exe (its speak mode too), and `helper-ui.ps1` under Windows PowerShell or pwsh. Never the server in
 /// Rust or what speaks for it, an installer or the updater, which are the exe too.
 pub fn app_processes() -> Vec<Proc> {

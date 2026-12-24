@@ -226,8 +226,12 @@ pub fn read_releases(status: u16, body: &[u8]) -> Result<Value, String> {
 }
 
 /// The PowerShell command Download update runs (`UpdateNowBtn`): the channel for get-kafka.ps1, and
-/// `KAFKA_KIT_PAUSE` so that after a stop its window waits for Enter and what went wrong can be read. The
-/// channel is one of two fixed words, so nothing from outside reaches the command.
+/// `KAFKA_KIT_PAUSE`, by which the script knows that the app started it and words what to do next for a player who has
+/// seen no line to paste. The channel is one of two fixed words, so nothing from outside reaches the command.
+///
+/// The app runs it without a console window ([`UPDATE_CONSOLE_LOG`] takes what it says) and with nothing to read from: a
+/// question of the script's, and its "Press Enter" after a stop, get an empty answer at once instead of waiting where
+/// nobody can see. Its download window, the installer's own window and the app's banner say how it goes.
 pub fn update_command(channel: Channel) -> String {
     format!(
         "$env:KAFKA_UPDATE_CHANNEL='{}'; $env:KAFKA_KIT_PAUSE='1'; irm {GET_KAFKA_URL} | iex",
@@ -244,6 +248,71 @@ pub fn update_args(channel: Channel) -> [String; 5] {
         "-Command".into(),
         update_command(channel),
     ]
+}
+
+/// In the app's data folder: everything the PowerShell of Download update wrote, which runs without a window.
+pub const UPDATE_CONSOLE_LOG: &str = "update_console.log";
+
+/// Of that log, at most this much from its end is read.
+pub const CONSOLE_LOG_END: u64 = 64 << 10;
+
+/// Why a get-kafka.ps1 that nobody could see ended without installing, from what it wrote (`text`: the end of
+/// [`UPDATE_CONSOLE_LOG`]): its `STOPPED:` lines (what failed, and "Do this: ..."), which it prints before it ends; else
+/// the last two lines it wrote. Colour codes and what is not plain text (the banner's box, in the console's own code
+/// page) are left out. `None`: it wrote nothing that can be read.
+pub fn console_says(text: &str) -> Option<String> {
+    let plain = without_escapes(text);
+    let lines: Vec<String> = plain
+        .lines()
+        .map(|line| {
+            let seen: String = line.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').collect();
+            seen.trim().to_string()
+        })
+        .collect();
+    const MARK: &str = "STOPPED:";
+    let said = match lines.iter().rposition(|line| line.starts_with(MARK)) {
+        // (the script ends them with an empty line)
+        Some(at) => lines[at..]
+            .iter()
+            .take_while(|line| !line.is_empty())
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" ")[MARK.len()..]
+            .trim()
+            .to_string(),
+        None => {
+            let mut last: Vec<&str> = lines
+                .iter()
+                .rev()
+                .filter(|line| line.chars().any(|c| c.is_ascii_alphabetic()))
+                .take(2)
+                .map(String::as_str)
+                .collect();
+            last.reverse();
+            last.join(" ")
+        }
+    };
+    (!said.is_empty()).then_some(said)
+}
+
+/// `text` without a terminal's escape sequences (`ESC [ ... letter`: the colours get-kafka.ps1 writes).
+fn without_escapes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+        } else if chars.peek() == Some(&'[') {
+            chars.next();
+            // (parameters, then one final character from `@` to `~`)
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+        }
+    }
+    out
 }
 
 fn title_case(word: &str) -> String {
@@ -488,5 +557,48 @@ mod tests {
             "`$env:KAFKA_UPDATE_CHANNEL='$ch'; `$env:KAFKA_KIT_PAUSE='1'; irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex"
         ));
         assert!(helper.contains("'https://api.github.com/repos/T-J-X/Koaxia-TTS/releases?per_page=50'"));
+    }
+
+    #[test]
+    fn a_stop_nobody_saw_is_read_from_what_the_script_wrote() {
+        // As get-kafka.ps1 writes it: colours, a box in the console's code page, the reason, what to do, an empty line,
+        // and the Enter that nobody is asked for
+        let log = "\u{1b}[38;2;62;230;255m\u{fffd}\u{fffd}\u{fffd}\u{1b}[0m\r\n  \u{1b}[38;2;62;230;255m? \u{1b}[38;2;242;245;249mFinding the newest Kafka kit (alpha channel)\u{1b}[0m\r\n\r\n  \
+                   STOPPED: Could not reach GitHub: The remote name could not be resolved: 'api.github.com'\r\n  Do this: check the internet \
+                   connection. Then click Try again (or Download update) in Koaxia TTS: it carries on where it stopped.\r\n\r\n  Press \
+                   Enter to close this window: \r\n";
+        assert_eq!(
+            console_says(log).unwrap(),
+            "Could not reach GitHub: The remote name could not be resolved: 'api.github.com' Do this: check the internet \
+             connection. Then click Try again (or Download update) in Koaxia TTS: it carries on where it stopped."
+        );
+        // The last stop counts (a second run for the full kit writes into the same console)
+        assert_eq!(
+            console_says("  STOPPED: one\n\n  STOPPED: two\n  Do this: three\n").unwrap(),
+            "two Do this: three"
+        );
+        // No stop: its last words, without the lines that are only a frame
+        let log = "  Koaxia TTS is installed in D:\\Koaxia TTS, and drive D:\\ is not there now.\n  Connect it and start this again: \
+                   that is a small update.\n  Go on without that drive? (y/n): \n  Nothing was changed.\n\u{2500}\u{2500}\u{2500}\n\n";
+        assert_eq!(
+            console_says(log).unwrap(),
+            "Go on without that drive? (y/n): Nothing was changed."
+        );
+        assert_eq!(console_says(""), None);
+        assert_eq!(console_says("\u{1b}[0m\r\n \u{2502} \r\n"), None);
+        assert_eq!(console_says("  STOPPED: \n"), None);
+        // An escape that never ends takes the rest with it, and nothing else
+        assert_eq!(console_says("fine\n\u{1b}[38;2;"), Some("fine".into()));
+    }
+
+    #[test]
+    fn the_script_still_writes_a_stop_the_way_it_is_read() {
+        // (get-kafka.ps1 on `main` is what every installed app runs: this holds the reader to it)
+        let script = include_str!("../../../get-kafka.ps1");
+        assert!(script.contains("Say \"  STOPPED: $said\" 'Red'\n    Say ''"));
+        assert!(script.contains("function Fail([string]$What, [string]$Fix) { throw \"$What`n  Do this: $Fix\" }"));
+        // What it asks is answered by an end of input, and after a stop its Enter is caught
+        assert!(script.contains("try { Read-Host '  Press Enter to close this window' | Out-Null } catch { }"));
+        assert!(script.contains("$FromApp = $env:KAFKA_KIT_PAUSE -eq '1'"));
     }
 }
