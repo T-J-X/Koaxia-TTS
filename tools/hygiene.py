@@ -3,8 +3,8 @@
 
     python tools/hygiene.py BASE HEAD
 
-- Every commit is authored and committed as TJX <TJX@Ngage.com> (merges too: GitHub's merge button and merge
-  API author with the account's personal email, so merges are made locally).
+- Every commit is authored and committed as TJX <255649804+T-J-X@users.noreply.github.com> or TJX <TJX@Ngage.com>
+  (merges too: GitHub's merge button and merge API author with the account's personal email, so merges are made locally).
 - No attribution trailers (Co-Authored-By and the like) in commit messages.
 - Lines the range adds contain no AI tool names and no C:\\Users\\<name> paths.
 - No voice model or voice file is added: someone's own trained voice is private and this repository is public.
@@ -26,6 +26,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 KNOWN = ROOT / "tools" / "hygiene-known-commits.txt"
 IDENTITY = ("TJX", "TJX@Ngage.com")
+IDENTITIES = frozenset({
+    IDENTITY,
+    ("TJX", "255649804+T-J-X@users.noreply.github.com"),
+})
 
 # Kept in rot13 so that this file does not itself name them.
 _NAMES_ROT13 = ("pynhqr", "nagucebcvp", "pbcvybg", "pungtcg", "bcranv", "trzvav", "pbqrk")
@@ -66,10 +70,10 @@ def known_commits(path: Path = KNOWN) -> set[str]:
 
 def commit_problems(sha: str, author: tuple[str, str], committer: tuple[str, str], message: str) -> list[str]:
     problems = []
-    if author != IDENTITY:
-        problems.append(f"{sha[:10]}: author is {author[0]} <{author[1]}>, not TJX <TJX@Ngage.com>")
-    if committer != IDENTITY:
-        problems.append(f"{sha[:10]}: committer is {committer[0]} <{committer[1]}>, not TJX <TJX@Ngage.com>")
+    if author not in IDENTITIES:
+        problems.append(f"{sha[:10]}: author is {author[0]} <{author[1]}>, not TJX")
+    if committer not in IDENTITIES:
+        problems.append(f"{sha[:10]}: committer is {committer[0]} <{committer[1]}>, not TJX")
     m = TRAILER_RE.search(message)
     if m:
         problems.append(f"{sha[:10]}: message has a trailer ({m.group(0)})")

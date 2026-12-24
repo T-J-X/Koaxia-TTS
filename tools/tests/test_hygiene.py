@@ -12,10 +12,12 @@ hygiene = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hygiene)
 
 TJX = ("TJX", "TJX@Ngage.com")
+TJX_NOREPLY = ("TJX", "255649804+T-J-X@users.noreply.github.com")
 
 
 def test_a_tjx_commit_passes():
     assert hygiene.commit_problems("a" * 40, TJX, TJX, "Models tab: fit badges\n") == []
+    assert hygiene.commit_problems("a" * 40, TJX_NOREPLY, TJX_NOREPLY, "Models tab: fit badges\n") == []
 
 
 def test_a_merge_made_through_github_fails_on_both_identities():
@@ -100,7 +102,7 @@ def test_git_ignores_the_same_files():
 def test_a_model_added_and_deleted_again_still_fails(tmp_path, monkeypatch):
     # What a pushed commit holds stays readable on GitHub after a later commit deletes it.
     def git(*args):
-        who = ["-c", "user.name=TJX", "-c", "user.email=TJX@Ngage.com"]
+        who = ["-c", "user.name=TJX", "-c", "user.email=TJX@Ngage.com", "-c", "commit.gpgsign=false"]
         return subprocess.run(["git", *who, *args], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
 
     git("init", "-q")
@@ -122,7 +124,7 @@ def test_a_model_added_and_deleted_again_still_fails(tmp_path, monkeypatch):
 
 def test_a_model_added_by_a_merge_itself_fails(tmp_path, monkeypatch):
     def git(*args):
-        who = ["-c", "user.name=TJX", "-c", "user.email=TJX@Ngage.com"]
+        who = ["-c", "user.name=TJX", "-c", "user.email=TJX@Ngage.com", "-c", "commit.gpgsign=false"]
         return subprocess.run(["git", *who, *args], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
 
     git("init", "-q", "-b", "base")
