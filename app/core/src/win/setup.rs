@@ -76,8 +76,8 @@ pub fn folder_choice(path: &str, fast: bool) -> (Folder, Vec<Drive>) {
     let drives = if chosen.ok {
         Vec::new()
     } else {
-        // (what a fast update keeps is not on another drive)
-        choices::drives_with_room(&fixed_drives(), steps::room_for(path, &earlier, false).needs_gb)
+        // (nothing of what an install keeps is on another drive)
+        choices::drives_with_room(&fixed_drives(), crate::install::rules::install_needs_gb(false, false))
     };
     (chosen, drives)
 }

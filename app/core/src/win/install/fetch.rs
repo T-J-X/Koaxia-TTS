@@ -715,7 +715,8 @@ fn get_kit(
             // The installer itself wants room on the install folder's disk; without it, it would stop after all this
             let root_of = |p: &Path| folder::path_root(&p.display().to_string());
             let same_disk = root_of(install_dir).eq_ignore_ascii_case(&root_of(root));
-            let install = steps::room_for(&install_dir.display().to_string(), &[], false).needs_gb << 30;
+            let its = steps::room_for(&install_dir.display().to_string(), &[], false);
+            let install = (its.needs_gb << 30).saturating_sub(its.comes_free);
             if !same_disk {
                 room(install_dir, install)?;
             }

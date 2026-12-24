@@ -886,14 +886,13 @@ pub fn names_folder(engine_json: &str, from: &str, to: &str) -> bool {
     plain.match_indices(&from).any(|(at, _)| !there(&plain[at..]))
 }
 
-/// The free space an install needs on its disk, in GB (`Get-RoomFor`): `has_models` when voice models are there already, and
-/// `keeps_all` when a fast update finds the kit's voice model and a Python environment to keep.
-pub fn install_needs_gb(has_models: bool, keeps_all: bool) -> u64 {
-    match (has_models, keeps_all) {
-        (false, _) => 13,
-        (true, false) => 7,
-        (true, true) => 1,
-    }
+/// The free space an install needs on its disk, in GB (`Get-RoomFor`): 1, and 6 more for the kit's voice model unless that is there
+/// already, and for the Python environment unless one is there that it keeps.
+pub fn install_needs_gb(has_model: bool, keeps_venv: bool) -> u64 {
+    [has_model, keeps_venv]
+        .iter()
+        .filter(|there| !**there)
+        .fold(1, |gb, _| gb + 6)
 }
 
 /// What the voice test waits for, `waited` seconds in, from the server's `/health`.
@@ -1486,7 +1485,7 @@ mod tests {
     #[test]
     fn room_for_the_install_itself() {
         assert_eq!((install_needs_gb(false, false), install_needs_gb(true, false)), (13, 7));
-        assert_eq!((install_needs_gb(false, true), install_needs_gb(true, true)), (13, 1));
+        assert_eq!((install_needs_gb(false, true), install_needs_gb(true, true)), (7, 1));
     }
 
     #[test]

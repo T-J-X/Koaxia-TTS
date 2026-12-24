@@ -1007,6 +1007,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             console::line(
                 "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)",
             );
+            if ours::own_new(&model_dir) {
+                let why = "the kit's own is copied under that name first";
+                e(steps::set_aside(&model_dir.join(ours::WEIGHTS_NEW), &dir, why))?;
+            }
             e(sys::copy_tree_files(&bundled, &model_dir))?;
             if let Some(why) = checkpoint_problem(&model_dir, &o.speaker) {
                 return Err(format!("copying the model to {} failed: {why}", model_dir.display()).into());
