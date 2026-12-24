@@ -94,10 +94,10 @@ CUDA as a download and the processor. B2 goes on either way.
   `app/core/src/server/models/tests.rs`) allow exactly this difference.
   - Done when: switching Python, Rust, Python changes the program and keeps the other options, and both servers' tests
     are green.
-- [ ] **B2.5 Text rules in Rust.** *After: M1.* Initials, plain punctuation, one sentence at a time, and a voice's own
+- [x] **B2.5 Text rules in Rust.** *After: M1.* Initials, plain punctuation, one sentence at a time, and a voice's own
   word list, for this voice only.
   - Done when: Rust and Python give the same answer on shared cases ("LGD", Roman numerals, "3:30").
-- [ ] **B2.6 Sound out.** *After: B2.1.* 32 to 24 kHz, 16-bit, frames; WoW's speed setting by a port of
+- [x] **B2.6 Sound out.** *After: B2.1.* 32 to 24 kHz, 16-bit, frames; WoW's speed setting by a port of
   `server/kafkatts/stretch.py`.
   - Done when: speeds -10, 0 and 10 give 0.4, 1 and 2.5 times the pace at the same pitch, against shared vectors.
 - [ ] **B2.7 SoVITS behind the worker.** *After: B1.9, B1.10, B2.3 to B2.6.* `--voice-worker` in

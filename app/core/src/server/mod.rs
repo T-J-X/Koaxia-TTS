@@ -19,6 +19,7 @@ pub mod proc;
 pub mod pyjson;
 pub mod run;
 pub mod settings;
+pub mod stretch;
 pub mod supervisor;
 pub mod textnorm;
 pub mod timings;

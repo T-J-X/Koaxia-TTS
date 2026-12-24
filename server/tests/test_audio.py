@@ -102,3 +102,29 @@ def test_speed_meter():
     assert meter.value == pytest.approx(2.0)
     meter.add(25, 2.0)
     assert meter.value == pytest.approx(0.7 * 2.0 + 0.3 * 1.0)
+
+
+def stretch_vector(rate):
+    """A second of sound that is never the same twice, so that only one place fits best, at one of WoW's speeds."""
+    noise, sound = 1, []
+    for i in range(SR):
+        noise = (noise * 1103515245 + 12345) & 0x7FFFFFFF
+        t = i / SR
+        voice = math.sin(2 * math.pi * (120 + 60 * t) * t) * (0.5 + 0.4 * math.sin(2 * math.pi * 3 * t))
+        sound.append(0.5 * voice + 0.1 * (noise / (1 << 30) - 1))
+    x = np.array(sound, dtype=np.float32)
+    w = Wsola(rate_to_speed(rate))
+    y = np.concatenate([w.push(x[i:i + 1111]) for i in range(0, len(x), 1111)] + [w.flush()])
+    return {"rate": rate, "length": len(y), "every_499th": [round(float(v), 5) for v in y[::499]]}
+
+
+def test_the_stretch_is_the_same_in_rust():
+    """tests/voice_vectors.json, which app/core/src/server/stretch.rs reads in its tests too."""
+    import json
+    from pathlib import Path
+    cases = json.loads((Path(__file__).parent / "voice_vectors.json").read_text(encoding="utf-8"))["stretch"]
+    assert [c["rate"] for c in cases] == [-10, -5, 5, 10]
+    for case in cases:
+        now = stretch_vector(case["rate"])
+        assert now["length"] == case["length"]
+        assert now["every_499th"] == pytest.approx(case["every_499th"], abs=1e-3), case["rate"]
