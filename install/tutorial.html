@@ -104,6 +104,8 @@
     transform: translateY(-200%);
   }
   .skip:focus { transform: none; }
+  [id] { scroll-margin-top: 72px; }
+  .chapter { scroll-margin-top: 0; }
 
   /* ---- BACKDROP: the open scene's empty plate, far out of focus, under the app's edge light ---- */
   .ambient { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; background: var(--void); }
@@ -132,14 +134,12 @@
       linear-gradient(180deg, rgba(8, 10, 26, 0.36), rgba(8, 10, 26, 0.62));
   }
 
-  .shell {
-    position: relative; z-index: 1;
-    max-width: 1248px; margin: 0 auto;
-    padding: 20px var(--s-5) 64px;
-  }
+  .wrap { position: relative; z-index: 1; max-width: 1248px; margin: 0 auto; padding: 0 var(--s-5); }
+  .anchor { display: block; height: 0; }
+  .mono { font-family: var(--mono); }
 
-  /* ---- CARDS: the app's smoked glass. The backdrop is already out of focus, so there is no second blur, and
-     the glass buttons on a card bend and lift what is behind them. ---- */
+  /* ---- GLASS: the app's smoked panel. The backdrop is already out of focus, so there is no second blur, and the
+     glass buttons on a panel bend and lift what is behind them. ---- */
   .card {
     position: relative; min-width: 0;
     padding: 20px 22px;
@@ -156,9 +156,8 @@
     -webkit-mask-composite: xor;
     mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   }
-  .card h3 { margin-bottom: 6px; color: var(--white); font: 600 17px/1.35 var(--display); letter-spacing: -0.01em; }
-  .card p { color: var(--text); font-size: 14.5px; }
-  .card p + p { margin-top: var(--s-3); }
+  h3 { color: var(--white); font: 600 20px/1.3 var(--display); letter-spacing: -0.015em; }
+  .card h3 { font-size: 17px; letter-spacing: -0.01em; }
 
   /* ---- LIQUID GLASS BUTTONS (app/ui/css/kit.css, without its lens script): a light blur, saturation and lift of
      what is behind, a curved sheen, a two-tone rim. Primary is violet to blue, ghost is clear, quiet is bare
@@ -235,23 +234,23 @@
     overflow-wrap: anywhere;
     -webkit-box-decoration-break: clone; box-decoration-break: clone;
   }
-
-  /* ---- THE STAGE: the scene behind, Kafka on the right, the words on a scrim that lies under her ---- */
+  /* ---- THE STAGE: the first screen. The scene behind, Kafka on the right with her threads, the words on a scrim
+     that lies under her. Its height follows the width as well as the window, so she never grows under the words. ---- */
   .stage {
-    position: relative; isolation: isolate; z-index: 0;
-    display: flex; min-height: 420px;
-    border-radius: var(--r-4);
+    position: relative; isolation: isolate; z-index: 1;
+    display: flex; min-height: 560px;
+    min-height: clamp(560px, min(100vh - 56px, 61vw), 880px);     /* the chapter bar closes the first screen */
+    min-height: clamp(560px, min(100svh - 56px, 61vw), 880px);
     background: radial-gradient(700px 420px at 82% 30%, rgba(139, 92, 246, 0.16), transparent 70%), #0A0816;
-    box-shadow: 0 26px 60px -22px rgba(1, 3, 10, 0.9);
     overflow: hidden;
     overflow: clip;
   }
-  /* A hairline of light over everything, brightest at the top. */
+  /* The stage's lower edge: one still hairline. */
   .stage::after {
-    content: ""; position: absolute; inset: 0; z-index: 5; pointer-events: none; border-radius: inherit;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 0 0 1px rgba(173, 179, 217, 0.14);
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; z-index: 5; pointer-events: none;
+    background: rgba(173, 179, 217, 0.22);
   }
-  .stage-art { position: absolute; inset: 0; z-index: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+  .stage-art { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
   /* A scene is a stack of drawings on the same 1920x1080 picture, back to front: the empty plate with the scrim,
      the edge light, the threads behind her, Kafka through her mask, the threads in front of her. The two still
      pictures are drawings of their own, so the lights that move never make the browser paint them again. */
@@ -289,12 +288,6 @@
       radial-gradient(320px 260px at 100% 100%, rgba(110, 100, 255, 0.22), transparent 70%);
   }
 
-  .stage-text {
-    position: relative; z-index: 3;
-    display: flex; flex-direction: column; align-items: flex-start;
-    width: 47%; min-width: 0;
-    padding: 22px 0 18px 30px;
-  }
   .logo { display: inline-flex; align-items: center; gap: 9px; height: 48px; padding: 0 13px 0 9px; border-radius: var(--r-pill);
     background: linear-gradient(150deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02) 45%), rgba(10, 12, 32, 0.55);
     box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 26px -14px rgba(0, 0, 0, 0.7);
@@ -318,14 +311,7 @@
     background: repeating-linear-gradient(115deg, rgba(255, 255, 255, 0) 0 2px, rgba(255, 255, 255, 0.55) 2px 3px, rgba(60, 20, 120, 0.25) 3px 4px);
   }
 
-  .title { margin-top: 22px; color: var(--white); font: 600 46px/1.08 var(--display); letter-spacing: -0.02em; }
-  .lede { max-width: 520px; margin-top: 10px; color: var(--text); font-size: 15.5px; line-height: 1.55; text-wrap: pretty; }
-  .cta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; margin: 18px -48px 0 0; }
-  .cta-row .btn-primary { margin-right: 4px; padding: 0 19px; }
-  .cta-links { display: flex; flex-wrap: wrap; gap: 4px; }
-  .cta-row .btn-quiet { padding: 0 10px; }
-
-  .stage-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; align-self: stretch; margin-top: auto; padding-top: 14px; }
+  .stage-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; width: 46%; min-width: min(100%, 440px); }
   .scene-picker { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .scene-label { order: 2; color: var(--muted); font-size: 13.5px; white-space: nowrap; }
   .scene-dots { display: flex; align-items: center; margin-left: -4px; }
@@ -343,7 +329,7 @@
 
   /* ---- BY TJX: the app's signature, bottom right over the art, with its glitch burst (0.26 s every 3.77 s) ---- */
   .tjx-badge {
-    position: absolute; right: 20px; bottom: 12px; z-index: 4;
+    position: absolute; right: max(20px, calc(50% - 604px)); bottom: 14px; z-index: 4;
     display: flex; align-items: center; gap: 10px; padding: 2px 4px; border-radius: var(--r-2);
     text-decoration: none;
   }
@@ -384,12 +370,65 @@
     25% { opacity: 0.78; transform: translateX(-9px); clip-path: inset(66.7% 0 14.8% 0); }
     50%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
   }
-  .stage-off .light { animation-play-state: paused !important; }   /* scrolled away: the lights wait */
+  .stage-off .stage .light, .band.is-off .light { animation-play-state: paused !important; }   /* scrolled away: the lights wait */
 
-  /* ---- CONSOLE ROW: the server's live state and four clips ---- */
-  .console { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); margin-top: var(--s-4); }
-  .status { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: start; }
-  .portrait { display: block; width: 88px; height: 88px; margin: -2px 0 0 -4px; }
+  /* Without the script there is no drawing: the whole picture stands in, under a shade for the words, and what
+     only the script can work (the live status, the scene and motion switches, the clips, the copy buttons) is away. */
+  html:not(.js) .chip, html:not(.js) .stage-foot, html:not(.js) .hear, html:not(.js) .live, html:not(.js) [data-copy] { display: none; }
+  html:not(.js) .stage-art { background: linear-gradient(90deg, #0A0816 30%, rgba(10, 8, 22, 0) 62%), url("assets/kafka_hero_penthouse.jpg") right top / cover no-repeat; }
+
+  .stage-in {
+    position: relative; z-index: 3;
+    display: flex; flex-direction: column;
+    width: 100%; max-width: 1248px; margin: 0 auto;
+    padding: 22px var(--s-5) 16px;
+  }
+  .stage-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; max-width: 56%; }
+  /* The status chip, as in the app's top bar: a state dot, what it is bright, what follows muted. It leads to the live block. */
+  .chip {
+    display: inline-flex; align-items: center; gap: 9px; min-width: 0; max-width: 100%;
+    height: 36px; padding: 0 15px 0 13px; border-radius: var(--r-pill);
+    background: rgba(10, 12, 32, 0.55);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    color: var(--muted); font: 500 13.5px/1 var(--sans); text-decoration: none; white-space: nowrap;
+    transition: box-shadow 0.14s var(--ease), background-color 0.14s var(--ease);
+  }
+  .chip:hover { background: rgba(150, 160, 255, 0.13); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.16); }
+  .chip-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink, var(--muted)); box-shadow: 0 0 8px var(--ink, transparent); }
+  .chip[data-state="blue"] { --ink: #7CC4FF; }
+  .chip[data-state="amber"] { --ink: var(--amber); }
+  .chip[data-state="red"] { --ink: var(--red-soft); }
+  .chip-state { color: var(--white); font-weight: 600; }
+  .chip-more { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+  .stage-text { width: 46%; max-width: 600px; min-width: 0; margin: auto 0; padding: 28px 0 24px; }
+  .nw { white-space: nowrap; }
+  @media (max-width: 479.98px) { .nw { white-space: normal; } }
+  .eyebrow { color: var(--muted); font: 500 15px/1.2 var(--sans); }
+  .title {
+    margin-top: 14px; color: var(--white);
+    font: 600 34px/1.06 var(--display); font-size: clamp(34px, 3.95vw, 58px);
+    letter-spacing: -0.025em; text-shadow: 0 2px 24px rgba(4, 6, 14, 0.6);
+  }
+  .lede { max-width: 500px; margin-top: 16px; color: var(--text); font-size: 17px; line-height: 1.5; text-wrap: pretty; }
+
+  /* THE action: the install line in a dark glass well, and the one primary button of the first screen. */
+  .install {
+    display: flex; align-items: center; gap: 14px;
+    margin-top: 26px; padding: 12px 12px 12px 18px; border-radius: 18px;
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.01) 40%), rgba(5, 6, 15, 0.66);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 18px 40px -20px rgba(0, 0, 0, 0.8);
+  }
+  .install-line { display: flex; flex: 1; min-width: 0; gap: 10px; font: 400 13.5px/1.55 var(--mono); }
+  .install-ps { flex: none; color: var(--faint); -webkit-user-select: none; user-select: none; }
+  .install code { flex: 1; min-width: 0; padding: 0; border-radius: 0; background: none; font-size: inherit; -webkit-user-select: all; user-select: all; }
+  .install .btn-primary { flex: none; min-width: 104px; }
+  .install-note { margin-top: 12px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+  .hero-links { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 14px; font-size: 14px; }
+  .hero-links a { display: inline-flex; align-items: center; gap: 7px; color: var(--text); text-decoration-color: rgba(173, 179, 217, 0.4); }
+  .hero-links a:hover { color: #FFFFFF; }
+  .hero-links .ic { width: 14px; height: 14px; }
+
   .status-main { min-width: 0; }
   .status-pill {
     display: inline-flex; align-items: center; gap: 9px;
@@ -403,10 +442,6 @@
   .status-pill.amber { --ink: var(--amber); }
   .status-pill.red { --ink: var(--red-soft); }
   .status-title { display: block; margin-top: 10px; color: var(--white); font: 600 17px/1.35 var(--display); letter-spacing: -0.01em; overflow-wrap: anywhere; }
-  .card .status-quote {
-    margin-top: 4px; color: var(--text); overflow-wrap: anywhere;
-    min-height: 3.2em; min-height: 2lh;   /* two lines from the start, so the first answer does not push the page down */
-  }
   .eta-track { margin-top: var(--s-3); height: 10px; border-radius: 5px; background: rgba(150, 160, 255, 0.1); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.14), inset 0 1px 2px rgba(0, 0, 0, 0.4); overflow: hidden; }
   .eta-fill {
     height: 100%; width: 10%; border-radius: inherit; transition: width 0.5s ease;
@@ -432,9 +467,6 @@
   .name-input:focus-visible { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
   .name-hint { display: block; margin-top: 7px; color: var(--muted); font-size: 13px; line-height: 1.45; }
 
-  .deck { display: flex; flex-direction: column; }
-  .deck .deck-title { margin: 0; color: var(--white); font: 600 17px/1.35 var(--display); letter-spacing: -0.01em; }
-  .card .deck-note { margin-top: 2px; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
   .clips { display: grid; gap: var(--s-2); margin-top: 14px; }
   .clip {
     display: grid; grid-template-columns: 16px minmax(0, 118px) minmax(0, 1fr) auto; align-items: center; column-gap: 14px;
@@ -464,64 +496,90 @@
   .clip.is-error { box-shadow: inset 0 0 0 1px rgba(255, 92, 119, 0.45); }
   .clip.is-error .clip-time { color: var(--red-soft); }
 
-  /* ---- SECTION TABS: one segmented track, words only, the open one clear glass ---- */
-  .tabbar {
-    display: flex; align-items: center; gap: 4px; margin-top: var(--s-5); padding: 4px;
-    border-radius: 24px; scroll-margin-top: var(--s-3);
-    background: rgba(10, 12, 30, 0.66); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16);
+  /* ---- CHAPTER BAR: slim glass that stays at the top once the stage has gone ---- */
+  .chapbar {
+    position: -webkit-sticky; position: sticky; top: 0; z-index: 10;
+    background: rgba(8, 10, 26, 0.78);
+    -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5);
+    box-shadow: inset 0 -1px 0 rgba(173, 179, 217, 0.16);
   }
-  .tablist { display: flex; flex: 1; gap: 4px; min-width: 0; }
-  .tab {
-    height: 40px; padding: 0 20px; border: 0; border-radius: var(--r-pill);
-    background: transparent; color: var(--muted);
-    font: 500 14.5px/1 var(--sans); white-space: nowrap;
+  .chapbar-in { display: flex; align-items: center; gap: var(--s-2); max-width: 1248px; height: 56px; margin: 0 auto; padding: 0 var(--s-5); }
+  .chaps { display: flex; flex: 1; gap: 4px; min-width: 0; margin: 0 -12px; padding: 4px 0; overflow-x: auto; scrollbar-width: none; }
+  .chaps::-webkit-scrollbar { display: none; }
+  .chap-link {
+    display: inline-flex; flex: none; align-items: center; gap: 9px; height: 40px; padding: 0 14px; border-radius: var(--r-pill);
+    color: var(--muted); font: 500 14.5px/1 var(--sans); text-decoration: none; white-space: nowrap;
     transition: color 0.14s var(--ease), background-color 0.14s var(--ease);
   }
-  .tab:hover { color: var(--text); background-color: rgba(150, 160, 255, 0.08); }
-  .tab[aria-selected="true"] {
+  .chap-link .n { color: var(--faint); font: 500 12.5px/1 var(--mono); }
+  .chap-link:hover { color: var(--white); background-color: rgba(150, 160, 255, 0.08); }
+  .chap-link[aria-current="true"] {
     color: var(--white);
     background: linear-gradient(150deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03)), rgba(79, 120, 255, 0.16);
     box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 0 14px rgba(99, 120, 255, 0.3);
   }
-  .tab[aria-selected="true"]:focus-visible { box-shadow: var(--ring); }
-  .show-all .tab[aria-selected="true"] { background: rgba(150, 160, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.2); }
-  .tabbar .btn-quiet { flex: none; height: 40px; padding: 0 18px; color: var(--muted); font-weight: 500; }
-  .tabbar .btn-quiet:hover { color: #FFFFFF; }
+  .chap-link[aria-current="true"] .n { color: #7CC4FF; }
+  .chap-link:focus-visible { outline: none; box-shadow: var(--ring); }
+  .chapbar .btn-quiet { flex: none; height: 38px; color: var(--muted); font-weight: 500; }
+  .chapbar .btn-quiet:hover { color: #FFFFFF; }
 
-  /* ---- PANELS ---- */
-  .panel { margin-top: 28px; border-radius: var(--r-3); }
-  .panel:focus-visible { outline-offset: 8px; }
-  .js .panel { display: none; }
-  .js .panel.is-active, .js .show-all .panel { display: block; }
-  .show-all .panel + .panel { margin-top: var(--s-7); }
-  .fx-on .panel.is-active { animation: panel-in 0.2s var(--ease); }
-  .fx-on.show-all .panel { animation: none; }
-  @keyframes panel-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
+  /* ---- CHAPTERS: each opens with a band of its own scene, then pictures; words are captions ---- */
+  main { display: block; padding-bottom: var(--s-7); }
+  .chapter { padding-top: 72px; scroll-margin-top: 0; }
+  .chapter:focus { outline: none; }
+  .band {
+    position: relative; isolation: isolate; display: flex; align-items: flex-end;
+    min-height: 260px; min-height: clamp(260px, 27vw, 340px);
+    border-radius: var(--r-4);
+    background: radial-gradient(600px 300px at 82% 30%, rgba(139, 92, 246, 0.16), transparent 70%), #0A0816;
+    box-shadow: 0 26px 60px -22px rgba(1, 3, 10, 0.9);
+    overflow: hidden; overflow: clip;
+  }
+  .band::after {
+    content: ""; position: absolute; inset: 0; z-index: 5; pointer-events: none; border-radius: inherit;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 0 0 1px rgba(173, 179, 217, 0.14);
+  }
+  .band-art { position: absolute; inset: 0; z-index: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+  html:not(.js) .band-art { background: linear-gradient(90deg, #0A0816 34%, rgba(10, 8, 22, 0) 66%), var(--art) right top / cover no-repeat; }
+  .band-text { position: relative; z-index: 3; width: 50%; min-width: 0; padding: 30px 0 30px 36px; }
+  .chap-num { display: block; color: #7CC4FF; font: 500 14px/1 var(--mono); }
+  .band h2 {
+    margin-top: 12px; color: var(--white);
+    font: 600 30px/1.1 var(--display); font-size: clamp(30px, 3.3vw, 46px); letter-spacing: -0.025em;
+    text-shadow: 0 2px 18px rgba(4, 6, 14, 0.7);
+  }
+  .chap-lede { max-width: 440px; margin-top: 10px; color: var(--text); font-size: 16.5px; line-height: 1.45; text-wrap: pretty; }
+  .block { margin-top: var(--s-7); }
+  .block-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 18px; }
+  .block-head p { color: var(--muted); font-size: 14.5px; }
+  .caption { color: var(--muted); font-size: 14.5px; line-height: 1.5; }
 
-  .sec-head { margin-bottom: var(--s-4); }
-  .sec-head h2 { color: var(--white); font: 600 26px/1.25 var(--display); letter-spacing: -0.02em; text-shadow: 0 2px 14px rgba(4, 6, 14, 0.8); }
+  /* What eases in, once, as it scrolls into view (only with motion on; the script marks it). */
+  .fx-on .reveal { opacity: 0; transform: translateY(12px); }
+  .fx-on .reveal.is-in { opacity: 1; transform: none; transition: opacity 0.25s ease, transform 0.25s var(--ease); }
 
-  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--s-4); }
-  .stack { margin-top: var(--s-4); }
-  .aside { margin: var(--s-5) 2px 0; color: var(--text); }
-
-  /* ---- STEPS: the app's round markers joined by a line, one card for the four of them ---- */
+  /* ---- STEPS: the app's round markers joined by a line; one short line each ---- */
   .steps { display: grid; }
-  .step { position: relative; display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 14px; padding-bottom: 20px; }
+  .step { position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 14px; padding-bottom: 22px; }
   .step:last-child { padding-bottom: 0; }
   .step:not(:last-child)::before {
-    content: ""; position: absolute; left: 14.5px; top: 35px; bottom: 5px; width: 1px;
+    content: ""; position: absolute; left: 16.5px; top: 39px; bottom: 5px; width: 1px;
     background: linear-gradient(180deg, rgba(79, 178, 255, 0.5), rgba(173, 179, 217, 0.22));
   }
   .step-num {
-    grid-row: 1 / span 2; display: grid; place-items: center;
-    width: 30px; height: 30px; border-radius: 50%;
-    background: rgba(10, 12, 30, 0.62);
-    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.1);
-    color: var(--text); font: 600 14px/1 var(--display);
+    grid-row: 1 / span 3; display: grid; place-items: center;
+    width: 34px; height: 34px; border-radius: 50%;
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.02)), rgba(79, 120, 255, 0.16);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 14px rgba(99, 120, 255, 0.22);
+    color: var(--white); font: 600 15px/1 var(--display);
   }
-  .step h3 { grid-column: 2; margin: 0 0 4px; padding-top: 3px; }
-  .step p { grid-column: 2; }
+  .step h3 { grid-column: 2; margin: 0 0 4px; padding-top: 5px; font-size: 18px; }
+  .step p { grid-column: 2; color: var(--text); font-size: 15px; line-height: 1.5; }
+  .step .caption { margin-top: 6px; font-size: 13.5px; }
+  .pills { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .copy-pill .btn-text { font: 500 13.5px/1 var(--mono); letter-spacing: 0; }
+
+
 
   /* ---- COMMANDS: a dark well with a copy pill ---- */
   .cmd {
@@ -531,7 +589,7 @@
     background: rgba(5, 6, 15, 0.72);
     box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16), inset 0 2px 8px rgba(0, 0, 0, 0.35);
   }
-  .card .cmd { padding-left: 14px; border-radius: var(--r-2); }
+  .q-body .cmd { padding-left: 14px; border-radius: var(--r-2); }
   .cmd-label { flex: none; min-width: 92px; color: var(--muted); font: 500 13.5px/1.5 var(--sans); }
   .cmd-text {
     flex: 1; min-width: 0; padding: 0; border-radius: 0; background: none;
@@ -540,149 +598,351 @@
   }
   .cmd .btn { flex: none; margin-left: auto; }
 
-  /* ---- ARCHITECTURE DIAGRAM ---- */
-  .diagram { padding: var(--s-4) var(--s-4) 14px; margin-bottom: var(--s-4); }
-  .dg { display: block; width: 100%; height: auto; }
-  .dg-wide { display: none; }
-  .dg-tall { max-width: 440px; margin: 0 auto; }
-  .dg text { font: 400 12px var(--sans); fill: var(--text); text-anchor: middle; }
-  .dg-tall text { font-size: 14px; }
-  .dg .t-title { font-family: var(--display); font-weight: 600; font-size: 13.5px; letter-spacing: -0.01em; }
-  .dg-tall .t-title { font-size: 15px; }
-  .dg .t-strong { font-weight: 600; }
-  .dg .t-start { text-anchor: start; }
-  .dg .t-mono { font-family: var(--mono); }
-  .dg .t-white { fill: var(--white); }
-  .dg .t-muted { fill: var(--muted); }
-  .dg .t-blue { fill: #7CC4FF; }
-  .dg .t-green { fill: #7FE6BC; }
-  .dg .t-amber { fill: var(--amber); }
-  .dg .t-red { fill: var(--red-soft); }
-  .dg .node { fill: rgba(150, 160, 255, 0.08); stroke: rgba(173, 179, 217, 0.26); stroke-width: 1; transition: fill 0.3s ease, stroke 0.3s ease; }
-  .dg .node-frame { fill: rgba(5, 6, 15, 0.4); stroke: rgba(173, 179, 217, 0.18); }
-  .dg .node-bridge { fill: rgba(79, 120, 255, 0.14); stroke: rgba(124, 196, 255, 0.6); }
-  .dg .wire { fill: none; stroke: rgba(173, 179, 217, 0.5); stroke-width: 1.5; }
-  .dg .arrow { fill: var(--muted); }
-  .dg .packet { fill: none; stroke: var(--cyan); stroke-width: 4; stroke-linecap: round; opacity: 0; }
-  .dg .packet.p2 { stroke-dasharray: 0.1 49.9; }
-  .dg .packet.p4 { stroke-dasharray: 0.1 24.9; stroke: var(--red-soft); }
-  .fx-on .dg .packet { opacity: 1; animation: packet-run 1.5s linear infinite; }
-  .fx-on .dg .packet.p4 { animation-duration: 3.2s; }
-  @keyframes packet-run { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
-  .dg .badge { display: none; }
-  .dg .badge rect { fill: #161A3C; stroke: var(--ink); stroke-width: 1; }
-  .dg .badge text { font-size: 12px; font-weight: 600; fill: var(--ink); }
-  .dg-tall .badge text { font-size: 13.5px; }
+  /* ---- THE PIPELINE: five stops and what joins them. A chat line goes out along the upper wire (blue); the sound
+     comes back along the lower one, in her colour, as it is made. The stop that is speaking right now is lit. ---- */
+  .diagram { padding: 26px 24px 16px; }
+  .flow {
+    display: grid; grid-template-columns: minmax(0, 0.9fr) 44px minmax(0, 1fr) 156px minmax(0, 1.05fr) 44px minmax(0, 1.55fr);
+    align-items: stretch; row-gap: 0; margin: 0; padding: 0; list-style: none;
+  }
+  .node {
+    position: relative; display: grid; gap: 3px; align-content: center; min-width: 0; min-height: 124px; padding: 14px 16px;
+    border-radius: var(--r-3); background: rgba(150, 160, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.26);
+  }
+  .node.is-ours { background: rgba(79, 120, 255, 0.14); box-shadow: inset 0 0 0 1px rgba(124, 196, 255, 0.6); }
+  .node-k { color: var(--muted); font: 500 13px/1.35 var(--sans); overflow-wrap: anywhere; }
+  .node-k code { padding: 0; background: none; color: #A9D8FF; font: 500 13px/1.35 var(--mono); }
+  .node b { display: block; color: var(--white); font: 600 16px/1.25 var(--display); letter-spacing: -0.01em; }
+  .node small { display: block; color: var(--text); font-size: 13.5px; line-height: 1.4; }
+  .link { display: grid; justify-items: center; align-self: center; gap: 7px; min-width: 0; text-align: center; }
+  .wire { position: relative; width: 100%; height: 30px; }
+  .wire i { position: absolute; left: 0; right: 0; height: 2px; border-radius: 1px; background: rgba(173, 179, 217, 0.5); }
+  .wire .out { top: 8px; }
+  .wire .back { bottom: 8px; }
+  /* arrowheads: out to the right, back to the left */
+  .wire i::before { content: ""; position: absolute; top: -4px; border: 5px solid transparent; }
+  .wire .out::before { right: -1px; border-right-width: 0; border-left-color: var(--muted); }
+  .wire .back::before { left: -1px; border-left-width: 0; border-right-color: var(--muted); }
+  /* what travels: a line of chat out, sound back */
+  .wire i::after { content: ""; position: absolute; top: -3px; left: 0; width: 8px; height: 8px; margin: 0 0 0 -4px; border-radius: 50%; opacity: 0; }
+  .wire .out::after { background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+  .wire .back::after { background: var(--magenta); box-shadow: 0 0 10px var(--magenta); }
+  .fx-on .wire .out::after { animation: hop-out 1.8s linear infinite; animation-delay: calc(var(--i) * 0.45s); }
+  .fx-on .wire .back::after { animation: hop-back 1.8s linear infinite; animation-delay: calc((2 - var(--i)) * 0.45s + 1.35s); }
+  @keyframes hop-out { 0% { left: 0; opacity: 0; } 12% { opacity: 1; } 86% { opacity: 1; } 100% { left: 100%; opacity: 0; } }
+  @keyframes hop-back { 0% { left: 100%; opacity: 0; } 12% { opacity: 1; } 86% { opacity: 1; } 100% { left: 0; opacity: 0; } }
+  .tube { height: 30px; border-radius: 15px; background: rgba(79, 120, 255, 0.12); box-shadow: inset 0 0 0 1px rgba(124, 196, 255, 0.6); }
+  .tube i { left: 12px; right: 12px; }
+  .link b { color: #A9D8FF; font: 600 14px/1.2 var(--sans); }
+  .link small { color: var(--muted); font-size: 13px; line-height: 1.35; }
+
+  /* the voices inside the worker, and the backup under the bridge */
+  .voices { display: grid; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+  .tier { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: baseline; padding: 8px 11px; border-radius: 10px; box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.18); }
+  .tier b { font-size: 14.5px; }
+  .tier small { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
+  .tier .runs { color: var(--faint); font: 400 12.5px/1 var(--mono); }
   .tier[data-tier="qwen"] { --ink: #7CC4FF; --lit: rgba(79, 120, 255, 0.22); }
   .tier[data-tier="piper"] { --ink: var(--amber); --lit: rgba(255, 184, 77, 0.12); }
   .tier[data-tier="backup"] { --ink: var(--red-soft); --lit: rgba(255, 92, 119, 0.12); }
+  .tier small { grid-row: 2; }
+  .badge {
+    display: none; grid-column: 2; grid-row: 1; align-self: center; height: 20px; padding: 0 9px; border-radius: 6px;
+    background: #161A3C; box-shadow: inset 0 0 0 1px var(--ink); color: var(--ink); font: 600 12px/20px var(--sans);
+  }
+  .diagram[data-live="qwen"] .tier[data-tier="qwen"],
+  .diagram[data-live="piper"] .tier[data-tier="piper"],
+  .diagram[data-live="backup"] .tier[data-tier="backup"] { background: var(--lit); box-shadow: inset 0 0 0 1px var(--ink); }
   .diagram[data-live="qwen"] .tier[data-tier="qwen"] .badge,
   .diagram[data-live="piper"] .tier[data-tier="piper"] .badge,
   .diagram[data-live="backup"] .tier[data-tier="backup"] .badge { display: block; }
-  .diagram[data-live="qwen"] .tier[data-tier="qwen"] .node,
-  .diagram[data-live="piper"] .tier[data-tier="piper"] .node,
-  .diagram[data-live="backup"] .tier[data-tier="backup"] .node { fill: var(--lit); stroke: var(--ink); }
-  /* packets only run on the route that is carrying speech right now */
-  .diagram[data-live="qwen"] .packet[data-wire="fallback"],
-  .diagram[data-live="piper"] .packet[data-wire="fallback"],
-  .diagram[data-live="backup"] .packet[data-wire="http"] { display: none; }
-  .card .route {
+  .diagram[data-live="qwen"] .tier[data-tier="qwen"] .runs,
+  .diagram[data-live="piper"] .tier[data-tier="piper"] .runs { display: none; }
+  .fallback { grid-column: 3 / span 3; margin-top: 30px; min-height: 0; padding: 12px 16px; border-radius: var(--r-3); background: rgba(150, 160, 255, 0.06); align-items: start; }
+  .fallback::before { content: ""; position: absolute; left: 44px; top: -30px; height: 30px; width: 2px; border-radius: 1px; background: rgba(173, 179, 217, 0.5); }
+  .fallback b { font: 600 16px/1.25 var(--display); }
+  .fallback small { font-size: 13.5px; color: var(--text); }
+  /* the wires only carry what is really travelling: with the server off, nothing goes down the pipe */
+  .diagram[data-live="backup"] .link-pipe .wire i::after, .diagram[data-live="backup"] .link-worker .wire i::after { display: none; }
+  .diagram.is-off .wire i::after, .is-hidden .wire i::after, .is-hidden .light { animation-play-state: paused !important; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 26px; margin: 22px 2px 0; padding: 0; list-style: none; color: var(--text); font-size: 14px; }
+  .legend li { display: flex; align-items: center; gap: 9px; }
+  .legend li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 8px var(--ink); }
+  .legend .lg-out { --ink: var(--cyan); }
+  .legend .lg-back { --ink: var(--magenta); }
+  .diagram .route {
     display: flex; align-items: center; gap: 10px;
-    margin-top: 14px; padding: var(--s-3) 6px 0;
+    margin-top: 16px; padding: 14px 2px 0;
     border-top: 1px solid rgba(173, 179, 217, 0.12);
+    color: var(--text); font-size: 14.5px;
   }
   .route .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
   .diagram[data-live="qwen"] .route .dot { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
   .diagram[data-live="piper"] .route .dot { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
   .diagram[data-live="backup"] .route .dot { background: var(--red); box-shadow: 0 0 8px var(--red); }
+  /* narrower than the row needs: the same stops, top to bottom */
+  @media (max-width: 1139.98px) {
+    .flow { grid-template-columns: minmax(0, 1fr); max-width: 520px; margin: 0 auto; }
+    .node { min-height: 0; }
+    .link { grid-template-columns: 30px minmax(0, 1fr); justify-items: start; align-items: center; gap: 0 14px; padding-left: 26px; text-align: left; }
+    .link b { grid-column: 2; grid-row: 1; align-self: end; }
+    .link small { grid-column: 2; grid-row: 2; align-self: start; }
+    .wire { grid-column: 1; grid-row: 1 / span 2; width: 30px; height: 40px; }
+    .wire i { top: 0; bottom: 0; left: 8px; right: auto; width: 2px; height: auto; }
+    .wire .out { top: 0; }
+    .wire .back { left: auto; right: 8px; bottom: 0; }
+    .wire i::before { top: auto; }
+    .wire .out::before { left: -4px; right: auto; bottom: -1px; border: 5px solid transparent; border-bottom-width: 0; border-top-color: var(--muted); }
+    .wire .back::before { left: -4px; top: -1px; border: 5px solid transparent; border-top-width: 0; border-bottom-color: var(--muted); }
+    .wire i::after { top: 0; left: -3px; margin: -4px 0 0; }
+    .fx-on .wire .out::after { animation-name: hop-down; }
+    .fx-on .wire .back::after { animation-name: hop-up; }
+    .tube { width: 30px; height: 56px; }
+    .tube i { left: 8px; top: 12px; bottom: 12px; }
+    .tube .back { left: auto; right: 8px; top: 12px; bottom: 12px; }
+    .fallback { grid-column: 1; margin-top: 18px; }
+    .fallback::before { display: none; }
+  }
+  @keyframes hop-down { 0% { top: 0; opacity: 0; } 12% { opacity: 1; } 86% { opacity: 1; } 100% { top: 100%; opacity: 0; } }
+  @keyframes hop-up { 0% { top: 100%; opacity: 0; } 12% { opacity: 1; } 86% { opacity: 1; } 100% { top: 0; opacity: 0; } }
 
-  /* ---- TIERS AND SIZES: one card, a row each; the live row is a clear glass tile ---- */
-  .tier-list { display: grid; gap: 4px; margin-top: var(--s-4); padding: 10px; }
-  .tier-row { display: flex; align-items: flex-start; gap: var(--s-2) 18px; padding: 13px 14px; border-radius: var(--r-2); }
-  .tier-row .status-pill { min-width: 150px; }
-  .status-pill.size { min-width: 86px; justify-content: center; padding: 0 12px; color: var(--text); font: 500 13px/1 var(--mono); }
-  .tier-row .status-pill.size { min-width: 86px; }
-  .status-pill.size::before, .status-pill.no-dot::before { display: none; }
-  .tier-body { flex: 1; min-width: 0; padding-top: 2px; }
-  .tier-row strong { display: block; color: var(--white); font: 600 15.5px/1.4 var(--display); letter-spacing: -0.01em; }
-  .tier-row p { margin-top: 2px; color: var(--text); overflow-wrap: anywhere; }
+  /* ---- TODAY AND COMING: two tiles, kept apart ---- */
+  .road { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: var(--s-4); align-items: stretch; }
+  .road-k { display: block; margin-bottom: 10px; color: #7CC4FF; font: 500 14px/1 var(--mono); }
+  .is-next .road-k { color: var(--amber); }
+  .road b { display: block; margin-bottom: 8px; color: var(--white); font: 600 20px/1.25 var(--display); letter-spacing: -0.015em; }
+  .road ul { display: grid; gap: 7px; margin: 0; padding: 0 0 0 20px; color: var(--text); font-size: 15px; line-height: 1.5; }
+  .road li { padding-left: 4px; overflow-wrap: anywhere; }
+  .road li::marker { color: #7CC4FF; }
+
+  /* Hear Kafka: four tiles, the waveform as the picture; it fills in her colour as she speaks. */
+  .hear .clips { grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: var(--s-3); margin-top: 0; }
+  .hear .clip { grid-template-columns: 18px minmax(0, 128px) minmax(0, 1fr) auto; height: 68px; padding: 0 24px; column-gap: 18px; }
+  .hear .clip-wave { height: 36px; }
+  .hear .clip-play .ic { width: 18px; height: 18px; }
+
+  /* ---- THE APP: real pictures of its four tabs in the window's own shape, with two still echoes of the frame ---- */
+  .picker { display: none; gap: 4px; width: -moz-fit-content; width: fit-content; max-width: 100%; margin-bottom: 20px; padding: 4px; border-radius: 24px;
+    background: rgba(10, 12, 30, 0.66); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16); }
+  .js .picker { display: flex; }
+  .pick {
+    height: 40px; padding: 0 20px; border: 0; border-radius: var(--r-pill);
+    background: transparent; color: var(--muted); font: 500 14.5px/1 var(--sans); white-space: nowrap;
+    transition: color 0.14s var(--ease), background-color 0.14s var(--ease);
+  }
+  .pick:hover { color: var(--text); background-color: rgba(150, 160, 255, 0.08); }
+  .pick[aria-pressed="true"] {
+    color: var(--white);
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03)), rgba(79, 120, 255, 0.16);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 0 14px rgba(99, 120, 255, 0.3);
+  }
+  .pick:focus-visible { outline: none; box-shadow: var(--ring); }
+  .shots { position: relative; }
+  .shot { margin: 0; }
+  .shot + .shot { margin-top: var(--s-7); }
+  .js .shot { display: none; margin-top: 0; }
+  .js .shot.is-on { display: block; }
+  .fx-on .shot.is-on { animation: shot-in 0.3s var(--ease); }
+  @keyframes shot-in { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: none; } }
+  .window {
+    position: relative; margin: 10px;
+    border-radius: 1.667% / 2.959%;   /* the window's own 20 px corners at any size */
+    box-shadow: 0 50px 90px -40px rgba(0, 0, 0, 0.95), 0 0 90px -30px rgba(124, 107, 255, 0.5), -40px 0 90px -60px rgba(240, 80, 159, 0.55), 40px 0 90px -60px rgba(79, 178, 255, 0.55);
+  }
+  .window::before, .window::after { content: ""; position: absolute; border-radius: inherit; pointer-events: none; }
+  .window::before { inset: -4px; border: 1px solid rgba(169, 139, 255, 0.3); }
+  .window::after { inset: -9px; border: 1px solid rgba(79, 178, 255, 0.16); }
+  .window img { display: block; width: 100%; height: auto; border-radius: inherit; }
+  .notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 14px 28px; margin: 26px 10px 0; padding: 0; list-style: none; }
+  .notes li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; color: var(--text); font-size: 15px; line-height: 1.45; }
+  .notes li::before { content: ""; width: 7px; height: 7px; margin-top: 8px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 8px rgba(79, 178, 255, 0.7); }
+  .notes strong { display: block; }
+
+  /* ---- THE ICON BY THE CLOCK: its three states as it draws them, the live one a clear glass tile ---- */
+  .icon-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); align-items: start; }
+  .states { display: grid; gap: 6px; padding: 10px; }
+  .state { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 4px 18px; padding: 12px 14px; border-radius: var(--r-2); }
+  .state img { display: block; width: 64px; height: 64px; }
+  .state strong { display: block; color: var(--white); font: 600 17px/1.35 var(--display); letter-spacing: -0.01em; }
+  .state p { margin-top: 2px; color: var(--muted); font-size: 14.5px; line-height: 1.45; overflow-wrap: anywhere; }
+  .state.is-live {
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02) 60%), rgba(79, 120, 255, 0.1);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.34);
+  }
   .now-chip {
     display: none; flex: none; align-items: center; height: 26px; padding: 0 12px; border-radius: var(--r-pill);
     background: rgba(79, 178, 255, 0.14); box-shadow: inset 0 0 0 1px rgba(79, 178, 255, 0.5);
     color: var(--white); font: 600 12.5px/1 var(--sans); white-space: nowrap;
   }
-  .tier-row.is-live {
-    background: linear-gradient(150deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02) 60%), rgba(79, 120, 255, 0.1);
-    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.34);
-  }
-  .tier-row.is-live .now-chip { display: inline-flex; }
+  .state.is-live .now-chip { display: inline-flex; }
+  .live { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: start; }
+  .portrait { display: block; width: 88px; height: 88px; margin: -2px 0 0 -4px; }
+  .tray-shot { margin: 0; justify-self: center; text-align: center; }
+  .tray-shot img { display: block; width: 100%; max-width: 306px; height: auto; margin: 0 auto; filter: drop-shadow(0 30px 40px rgba(0, 0, 0, 0.6)); }
+  .tray-shot figcaption { margin-top: 10px; }
 
-  footer {
+  /* ---- QUESTIONS: one line to open, a short list inside ---- */
+  .faq { display: grid; gap: var(--s-2); }
+  .faq.two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; }
+  details.q {
+    border-radius: var(--r-3);
+    background: linear-gradient(180deg, var(--fill-a), var(--fill-b));
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  }
+  details.q[open] { box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.18); }
+  .q > summary {
+    display: flex; align-items: center; gap: 14px; min-height: 58px; padding: 12px 20px; border-radius: inherit;
+    color: var(--white); font: 600 16.5px/1.35 var(--display); letter-spacing: -0.01em;
+    cursor: pointer; list-style: none;
+  }
+  .q > summary::-webkit-details-marker { display: none; }
+  .q > summary::after {
+    content: ""; flex: none; width: 9px; height: 9px; margin: -4px 4px 0 auto;
+    border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+    transform: rotate(45deg); transition: transform 0.2s var(--ease);
+  }
+  .q[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
+  .q > summary:hover::after { border-color: #FFFFFF; }
+  .q > summary:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+  .q-body { padding: 0 20px 18px; color: var(--text); font-size: 15px; line-height: 1.5; }
+  .q-body ul, .q-body ol { display: grid; gap: 7px; margin: 0; padding: 0 0 0 20px; }
+  .q-body ol { list-style: decimal; }
+  .q-body li::marker { color: #7CC4FF; }
+  .q-body li { padding-left: 4px; overflow-wrap: anywhere; }
+  .q-body .cmd { margin-top: 14px; }
+
+  /* ---- THREE VOICES DEEP: who has the line, and by when. The playhead crosses once; no light passes over anything. ---- */
+  .lanes { position: relative; display: grid; gap: 18px; padding: 22px 24px 20px; }
+  .lane { display: grid; grid-template-columns: minmax(0, 270px) minmax(0, 1fr); align-items: center; gap: 6px 20px; }
+  .lane-name b { display: block; color: var(--white); font: 600 15.5px/1.3 var(--display); letter-spacing: -0.01em; }
+  .lane-name small { display: block; margin-top: 2px; color: var(--muted); font: 400 13.5px/1.4 var(--sans); letter-spacing: 0; }
+  .lane-track { position: relative; height: 30px; border-radius: 9px; background: rgba(150, 160, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.14), inset 0 1px 2px rgba(0, 0, 0, 0.4); }
+  .lane-wait { position: absolute; left: 0; top: 0; bottom: 0; width: var(--at); border-radius: inherit;
+    background: repeating-linear-gradient(115deg, rgba(173, 179, 217, 0.16) 0 6px, rgba(173, 179, 217, 0.05) 6px 12px); }
+  .lane-mark {
+    position: absolute; left: var(--at); top: 50%; display: grid; place-items: center; min-width: 58px; height: 30px; padding: 0 12px;
+    border-radius: 9px; transform: translate(-50%, -50%);   /* a label, not a button: no pill */
+    background: #12163A; box-shadow: inset 0 0 0 1px var(--ink), 0 0 14px -2px var(--ink);
+    color: var(--white); font: 500 13px/1 var(--mono); white-space: nowrap;
+  }
+  .lane[data-tier="qwen"] .lane-mark { left: 0; transform: translate(0, -50%); }
+  .lane[data-tier="backup"] .lane-mark { left: auto; right: 0; transform: translate(0, -50%); }
+  .lane[data-tier="qwen"] { --ink: #7CC4FF; }
+  .lane[data-tier="piper"] { --ink: var(--amber); }
+  .lane[data-tier="backup"] { --ink: var(--red-soft); }
+  .lane.is-live .lane-name b::after { content: "Live now"; display: inline-flex; align-items: center; height: 22px; margin-left: 10px; padding: 0 10px; border-radius: var(--r-pill);
+    background: rgba(79, 178, 255, 0.14); box-shadow: inset 0 0 0 1px rgba(79, 178, 255, 0.5); color: var(--white); font: 600 12px/1 var(--sans); vertical-align: 2px; }
+  .lanes-axis { display: grid; grid-template-columns: minmax(0, 270px) minmax(0, 1fr); gap: 20px; margin-top: -4px; }
+  .ticks { display: flex; justify-content: space-between; color: var(--faint); font: 400 12.5px/1 var(--mono); }
+  .lanes-head { position: absolute; top: 18px; bottom: 44px; left: calc(24px + 270px + 20px); right: 24px; pointer-events: none; }
+  .lanes-head i { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: #FFFFFF; box-shadow: 0 0 10px rgba(150, 190, 255, 0.9); opacity: 0; }
+  .fx-on .lanes.is-play .lanes-head i { animation: head-run 3.6s linear 0.2s both; }
+  @keyframes head-run { 0% { left: 0; opacity: 0; } 4% { opacity: 1; } 96% { opacity: 1; } 100% { left: 100%; opacity: 0; } }
+  .fx-on .lanes.is-armed .lane-mark { box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3); }
+  .fx-on .lanes.is-play .lane-mark { animation: mark-on 0.6s var(--ease) both; animation-delay: calc(0.2s + var(--n) * 3.6s); }
+  @keyframes mark-on { from { box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3); } 40% { box-shadow: inset 0 0 0 1px var(--ink), 0 0 26px 0 var(--ink); } to { box-shadow: inset 0 0 0 1px var(--ink), 0 0 14px -2px var(--ink); } }
+  .lanes-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 20px; margin-top: 2px; padding-top: 14px; border-top: 1px solid rgba(173, 179, 217, 0.12); }
+  .lanes-foot .btn-quiet { height: 32px; margin-right: -8px; color: var(--muted); font-weight: 500; font-size: 13.5px; }
+  .js .lanes-foot .btn-quiet { display: inline-flex; }
+  .lanes-foot .btn-quiet { display: none; }
+
+  /* ---- MEMORY: how much of an 8 GB graphics card each voice keeps; the bars fill like the app's liquid ---- */
+  .mem { display: grid; gap: 14px; padding: 22px 24px; }
+  .mem-row { display: grid; grid-template-columns: minmax(0, 270px) minmax(0, 1fr) 76px; align-items: center; gap: 6px 20px; }
+  .mem-name b { display: block; color: var(--white); font: 600 15.5px/1.3 var(--display); letter-spacing: -0.01em; }
+  .mem-name small { display: block; margin-top: 2px; color: var(--muted); font: 400 13.5px/1.4 var(--sans); letter-spacing: 0; }
+  .mem-track { height: 16px; border-radius: 8px; background: rgba(150, 160, 255, 0.1); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.14), inset 0 1px 2px rgba(0, 0, 0, 0.4); overflow: hidden; }
+  .mem-fill {
+    display: block; height: 100%; width: var(--w); min-width: 0; border-radius: inherit;
+    background: linear-gradient(180deg, rgba(200, 232, 255, 0.95) 0 1.5px, rgba(150, 205, 255, 0.55) 2.5px, rgba(96, 150, 255, 0.7) 40%, rgba(112, 96, 250, 0.8) 75%, rgba(139, 92, 246, 0.85));
+    box-shadow: 0 0 12px rgba(96, 150, 255, 0.5);
+  }
+  .fx-on .mem.is-armed .mem-fill { width: 0; }
+  .fx-on .mem.is-play .mem-fill { width: var(--w); transition: width 0.9s var(--ease); }
+  .mem-val { color: var(--text); font: 500 14px/1 var(--mono); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px 28px; margin: 22px 2px 0; padding: 0; list-style: none; }
+  .facts li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; color: var(--text); font-size: 15px; line-height: 1.45; }
+  .facts li::before { content: ""; width: 7px; height: 7px; margin-top: 8px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 8px rgba(79, 178, 255, 0.7); }
+
+  footer.foot {
     display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-2) var(--s-4);
-    margin-top: var(--s-7); padding-top: 20px;
+    margin-top: 80px; padding: 20px 0 48px;
     border-top: 1px solid rgba(173, 179, 217, 0.16);
     color: var(--muted); font-size: 13.5px;
   }
-  footer a { overflow-wrap: anywhere; }
+  footer.foot a { overflow-wrap: anywhere; }
 
   /* ---- LAYOUT BY WIDTH ---- */
   @media (min-width: 1024px) {
-    .console { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
-    .dg-wide { display: block; }
-    .dg-tall { display: none; }
     /* four steps side by side, the line running from marker to marker */
-    .steps { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 28px; }
+    .steps { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 32px; }
     .step { display: block; padding: 0; }
-    .step:not(:last-child)::before { left: 40px; right: -18px; top: 14.5px; bottom: auto; width: auto; height: 1px; background: linear-gradient(90deg, rgba(79, 178, 255, 0.5), rgba(173, 179, 217, 0.22)); }
-    .step h3 { margin: 12px 0 4px; padding: 0; }
-    /* the long card reads in two columns, never one line across the page */
-    .prose-text { columns: 2; column-gap: 44px; }
+    .step:not(:last-child)::before { left: 46px; right: -22px; top: 16.5px; bottom: auto; width: auto; height: 1px; background: linear-gradient(90deg, rgba(79, 178, 255, 0.5), rgba(173, 179, 217, 0.22)); }
+    .step h3 { margin: 14px 0 4px; padding: 0; }
+    .icon-grid { grid-template-columns: minmax(0, 1fr) 330px; gap: var(--s-6); }
   }
-  @media (max-width: 1099.98px) {
-    .title { font-size: 40px; margin-top: 16px; }
-    .lede { font-size: 15px; line-height: 1.5; }
-    .tab { padding: 0 15px; font-size: 14px; }
+  @media (max-width: 1199.98px) {
+    .install { flex-wrap: wrap; }
+    .install-line { flex-basis: 100%; }
+    .install .btn-primary { flex: 1 1 100%; }
   }
   @media (max-width: 899.98px) {
     /* the picture on top, nothing over it but the signature; the words below it */
-    .stage { --art-h: clamp(250px, 58vw, 440px); display: block; min-height: 0; padding-top: var(--art-h); }
-    .stage-art { inset: 0 0 auto; height: var(--art-h); border-radius: var(--r-4) var(--r-4) 0 0; }
+    .stage { --art-h: clamp(230px, 56vw, 430px); display: block; min-height: 0; padding-top: var(--art-h); }
+    .stage-art { inset: 0 0 auto; height: var(--art-h); }
     .scene .scrim { display: none; }
-    .stage-text { width: auto; padding: 18px 22px 16px; border-top: 1px solid rgba(173, 179, 217, 0.14); }
-    .stage-foot { margin-top: 0; }
+    .stage-in { padding: 16px var(--s-5) 14px; border-top: 1px solid rgba(173, 179, 217, 0.14); }
+    .stage-top, .stage-text, .stage-foot { width: auto; max-width: none; }
+    .stage-text { margin: 0; padding: 20px 0 14px; }
     .tjx-badge { right: 12px; bottom: auto; top: calc(var(--art-h) - 8px); transform: translateY(-100%); }
-    .tabbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .tablist { display: contents; }
-    .tab, .tabbar .btn-quiet { width: 100%; padding: 0 8px; }
+    .band { --art-h: clamp(170px, 42vw, 320px); display: block; min-height: 0; padding-top: var(--art-h); }
+    .band-art { inset: 0 0 auto; height: var(--art-h); border-radius: var(--r-4) var(--r-4) 0 0; }
+    .band-text { width: auto; padding: 20px 22px 22px; border-top: 1px solid rgba(173, 179, 217, 0.14); }
+    .chapter { padding-top: 48px; }
+    .block { margin-top: 40px; }
+    .chapbar .btn-quiet { display: none; }
   }
   @media (max-width: 719.98px) {
-    .cmd, .card .cmd { flex-wrap: wrap; padding: 12px 14px 14px; }
+    .cmd { flex-wrap: wrap; padding: 12px 14px 14px; }
     .cmd-label { flex-basis: 100%; }
     .cmd-text { flex-basis: 100%; }
     .cmd .btn { margin-left: 0; }
-    .tier-row { flex-wrap: wrap; }
-    .tier-row .status-pill { min-width: 0; }
-    .tier-body { flex-basis: 100%; order: 3; }
-    .sizes .tier-row { flex-wrap: nowrap; }
-    .sizes .tier-body { flex-basis: 0; }
-    .now-chip { margin-left: auto; }
+    .install { padding: 14px; }
+    .lane, .lanes-axis, .mem-row { grid-template-columns: minmax(0, 1fr); }
+    .lanes-axis > span:first-child { display: none; }
+    .lanes-head { left: 24px; top: auto; bottom: 44px; height: 0; }
+    .lanes-head i { display: none; }
+    .mem-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .mem-name { grid-column: 1 / -1; }
+    .state { grid-template-columns: 52px minmax(0, 1fr); }
+    .state img { width: 52px; height: 52px; }
+    .state .now-chip { grid-column: 2; justify-self: start; }
+    .window { margin: 6px; }
+    .window::after { display: none; }
+    .notes { margin: 20px 2px 0; }
   }
   @media (max-width: 599.98px) {
-    .shell { padding: var(--s-4) var(--s-4) 48px; }
+    .wrap, .chapbar-in { padding-left: var(--s-4); padding-right: var(--s-4); }
+    .stage-in { padding: 14px var(--s-4) 12px; }
     .card { padding: 18px; }
-    .diagram { padding: var(--s-3) var(--s-2); }
-    .tier-list { padding: 8px; }
-    .status { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .diagram { padding: 18px 14px 14px; }
+    .link { padding-left: 14px; }
+    .states { padding: 8px; }
+    .lanes, .mem { padding: 18px 16px; }
+    .lanes-head { left: 16px; right: 16px; }
+    .live { grid-template-columns: minmax(0, 1fr); gap: 12px; }
     .portrait { width: 72px; height: 72px; }
-    .stage-text { padding: 16px 18px 14px; }
-    .title { font-size: 34px; }
-    .cta-row { margin-right: 0; }
-    .cta-row .btn-primary { flex: 1 1 100%; margin-right: 0; }
     .stage-foot { justify-content: space-between; }
-    .cta-links { margin-left: -6px; }
     .scene-label { display: none; }
-    .sec-head h2 { font-size: 22px; }
     .name-input { width: 100%; }
+    .pick { padding: 0 14px; }
+    /* a phone shows the window's working side, large enough to read; she is on the first screen already */
+    .window { border-radius: 12px; overflow: hidden; }
+    .window img { width: 172%; max-width: none; border-radius: 0; }
+    .hear .clip { grid-template-columns: 18px minmax(0, 104px) minmax(0, 1fr) auto; padding: 0 16px; column-gap: 12px; }
+    .q > summary { padding: 12px 16px; font-size: 15.5px; }
+    .q-body { padding: 0 16px 16px; }
+    .chap-link { padding: 0 12px; }
   }
 
   /* Reduced motion: the page starts with motion off (see the switch in the script) and, while it is off,
@@ -692,16 +952,28 @@
       animation: none !important; transition: none !important;
     }
   }
+  @media print {
+    .chapbar, .ambient, .stage-foot, .picker { display: none !important; }
+    .js .shot { display: block; }
+    .reveal { opacity: 1 !important; transform: none !important; }
+  }
   /* Contrast themes drop shadows and fills: real borders and outlines there. */
   @media (forced-colors: active) {
-    .card, .cmd, .tabbar, .clip, .status-pill, .now-chip, .step-num, .stage, .btn-primary, .btn-ghost { border: 1px solid CanvasText; }
-    .card::before, .btn::before, .edge, .ambient { display: none; }
-    .stage-text { background: Canvas; }
-    .btn:focus-visible, .tab:focus-visible, .clip:focus-visible, .name-input:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
-    .tab[aria-selected="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; }
-    .scene-dot::before { forced-color-adjust: none; background: CanvasText; }
+    .card, .cmd, .install, .chip, .clip, .status-pill, .now-chip, .step-num, .band, .btn-primary, .btn-ghost, .picker, details.q, .lane-track, .lane-mark, .mem-track, .window { border: 1px solid CanvasText; }
+    .card::before, .btn::before, .edge, .ambient, .window::before, .window::after { display: none; }
+    .stage-top, .stage-text, .stage-foot, .band-text { background: Canvas; }
+    .stage-text { margin-left: -12px; padding-left: 12px; padding-right: 12px; }
+    /* the drawing keeps its own colours, on its own dark ground */
+    .diagram { forced-color-adjust: none; background: #0B0E24; border-color: #FFFFFF; }
+    .chapbar { background: Canvas; border-bottom: 1px solid CanvasText; }
+    .btn:focus-visible, .pick:focus-visible, .chap-link:focus-visible, .clip:focus-visible, .name-input:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+    .pick[aria-pressed="true"], .chap-link[aria-current="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; }
+    .chap-link[aria-current="true"] .n { color: SelectedItemText; }
+    .scene-dot::before, .chip-dot, .notes li::before, .facts li::before { forced-color-adjust: none; background: CanvasText; }
     .scene-dot[aria-pressed="true"]::before { background: Highlight; }
     .step:not(:last-child)::before { background: CanvasText; }
+    .mem-fill, .lane-wait { forced-color-adjust: none; background: Highlight; }
+    .state.is-live { border: 2px solid Highlight; }
   }
 </style>
 </head>
@@ -718,16 +990,15 @@
   <symbol id="i-play" viewBox="0 0 256 256"><path d="M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z"/></symbol>
   <symbol id="i-pause" viewBox="0 0 256 256"><path d="M200,32H160a16,16,0,0,0-16,16V208a16,16,0,0,0,16,16h40a16,16,0,0,0,16-16V48A16,16,0,0,0,200,32Zm0,176H160V48h40ZM96,32H56A16,16,0,0,0,40,48V208a16,16,0,0,0,16,16H96a16,16,0,0,0,16-16V48A16,16,0,0,0,96,32Zm0,176H56V48H96Z"/></symbol>
 </svg>
-<a class="skip" href="#sections">Skip to the setup steps</a>
+<a class="skip" href="#guide">Skip to the guide</a>
 <div id="liveRegion" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
-<div class="shell">
+<!-- THE STAGE: the first screen. Kafka and her threads (built by the script), the headline, the install line -->
+<header class="stage" id="hero">
+  <div class="stage-art" id="heroArt" aria-hidden="true"></div>
 
-  <!-- THE STAGE: five scenes with Kafka's threads (built by the script), the title, the install command -->
-  <header class="stage" id="hero">
-    <div class="stage-art" id="heroArt" aria-hidden="true"></div>
-
-    <div class="stage-text">
+  <div class="stage-in">
+    <div class="stage-top">
       <div class="logo">
         <span class="logo-name" role="img" aria-label="KOAXIA TTS">
           <img class="logo-live" src="assets/koaxia_lockup.svg" alt="">
@@ -736,74 +1007,119 @@
         </span>
         <span class="holo" id="heroChip">Alpha</span>
       </div>
-
-      <h1 class="title">Setup guide</h1>
-      <p class="lede">
-        Kafka reads World of Warcraft's chat aloud, in her own voice, made on your NVIDIA graphics card. For the <strong>Spoken Players - Chat TTS</strong> addon.
-      </p>
-      <div class="cta-row">
-        <button class="btn btn-primary" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy the install command</span></button>
-        <span class="cta-links">
-          <a class="btn btn-quiet" href="https://github.com/T-J-X/Koaxia-TTS" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-out"/></svg>GitHub &middot; T-J-X</a>
-          <a class="btn btn-quiet" href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-out"/></svg>Spoken Players</a>
-        </span>
-      </div>
-
-      <div class="stage-foot">
-        <div class="scene-picker" role="group" aria-label="Background scene">
-          <span class="scene-label" id="sceneLabel" aria-hidden="true">WoW setup</span>
-          <div class="scene-dots">
-            <button class="scene-dot" type="button" data-scene="wow" aria-pressed="true" aria-label="Scene: WoW Setup" title="WoW setup"></button>
-            <button class="scene-dot" type="button" data-scene="bridge" aria-pressed="false" aria-label="Scene: Rust SAPI Bridge" title="Rust SAPI bridge"></button>
-            <button class="scene-dot" type="button" data-scene="certs" aria-pressed="false" aria-label="Scene: Signed Certs and Tray" title="Signed certs &amp; tray"></button>
-            <button class="scene-dot" type="button" data-scene="tools" aria-pressed="false" aria-label="Scene: Lexicon and Doctor" title="Lexicon &amp; Doctor"></button>
-            <button class="scene-dot" type="button" data-scene="models" aria-pressed="false" aria-label="Scene: Models and Memory" title="Models &amp; memory"></button>
-          </div>
-        </div>
-        <button class="btn btn-quiet" id="fxBtn" type="button" aria-pressed="false">Motion: off</button>
-      </div>
+      <a class="chip" id="chip" href="#status" data-state="">
+        <span class="chip-dot" aria-hidden="true"></span>
+        <span class="sr-only">TTS server now: </span>
+        <span class="chip-state" id="chipState">Checking</span>
+        <span class="chip-more" id="chipMore">the TTS server</span>
+      </a>
     </div>
 
-    <a class="tjx-badge" href="https://github.com/T-J-X/Koaxia-TTS" target="_blank" rel="noopener" aria-label="By TJX on GitHub">
-      <span class="by">BY</span>
-      <span class="tjx" id="tjx">
-        <img class="tjx-cyan" src="assets/tjx_logo_cyan.png" alt="">
-        <img class="tjx-mag" src="assets/tjx_logo_mag.png" alt="">
-        <img class="tjx-base" src="assets/tjx_logo.png" alt="TJX">
-        <img class="tjx-tear" src="assets/tjx_logo.png" alt="">
-      </span>
-    </a>
-  </header>
+    <div class="stage-text">
+      <p class="eyebrow">Setup guide</p>
+      <h1 class="title">Koaxia TTS reads your <span class="nw">World of Warcraft</span> chat aloud.</h1>
+      <p class="lede">A voice engine made for the game, running on this PC. Its first voice is <strong>Kafka</strong>. For the <strong>Spoken Players - Chat TTS</strong> addon.</p>
 
-  <!-- CONSOLE ROW: live status + Hear Kafka -->
-  <div class="console">
-    <section class="status card" id="statusCard" aria-labelledby="statusHeading">
-      <h2 class="sr-only" id="statusHeading">Live server status</h2>
-      <img class="portrait" id="avatarRing" src="assets/kafka_avatar_frame.png" alt="Kafka avatar" width="88" height="88">
-      <div class="status-main">
-        <div class="status-top" aria-live="polite" aria-atomic="true">
-          <span class="status-pill" id="statusPill">Scanning</span>
-          <span class="status-title" id="statusTitle">Checking the TTS server (127.0.0.1:41729)...</span>
-        </div>
-        <p class="status-quote" id="statusQuote">"Hi there, checking the TTS server..."</p>
-        <div class="eta-track" id="etaTrack" role="progressbar" aria-label="GPU model loading" aria-valuemin="0" aria-valuemax="100" hidden><div class="eta-fill" id="etaFill"></div></div>
-        <dl class="stats">
-          <div class="stat"><dt>Voice</dt><dd id="mVoice">--</dd></div>
-          <div class="stat"><dt>Speed</dt><dd id="mSpeed">--</dd></div>
-          <div class="stat"><dt>Qwen</dt><dd id="mQwen">0</dd></div>
-          <div class="stat"><dt>Piper</dt><dd id="mPiper">0</dd></div>
-        </dl>
-        <div class="name-row">
-          <label for="guideNameInput">Your name</label>
-          <input id="guideNameInput" class="name-input" type="text" value="" placeholder="Your name" autocomplete="off" spellcheck="false">
-          <span class="name-hint">Only for this page. The name Kafka says is in Koaxia TTS &rarr; Settings</span>
+      <div class="install">
+        <span class="install-line">
+          <span class="install-ps" aria-hidden="true">PS&gt;</span>
+          <code id="installLine">irm https://<wbr>raw.githubusercontent.com/<wbr>T-J-X/<wbr>Koaxia-TTS/<wbr>main/<wbr>get-kafka.ps1 | iex</code>
+        </span>
+        <button class="btn btn-primary" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex" aria-describedby="installNote"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy</span></button>
+      </div>
+      <p class="install-note" id="installNote">Paste it into Windows PowerShell. It installs, updates and repairs.</p>
+      <p class="hero-links">
+        <a href="https://github.com/T-J-X/Koaxia-TTS" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-out"/></svg>Koaxia TTS on GitHub</a>
+        <a href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-out"/></svg>Spoken Players on CurseForge</a>
+      </p>
+    </div>
+
+    <div class="stage-foot">
+      <div class="scene-picker" role="group" aria-label="Background scene">
+        <span class="scene-label" id="sceneLabel" aria-hidden="true">Penthouse</span>
+        <div class="scene-dots">
+          <button class="scene-dot" type="button" data-scene="penthouse" aria-pressed="true" aria-label="Scene: penthouse" title="Penthouse"></button>
+          <button class="scene-dot" type="button" data-scene="chair" aria-pressed="false" aria-label="Scene: gaming chair" title="Gaming chair"></button>
+          <button class="scene-dot" type="button" data-scene="walk" aria-pressed="false" aria-label="Scene: rooftop" title="Rooftop"></button>
+          <button class="scene-dot" type="button" data-scene="runway" aria-pressed="false" aria-label="Scene: runway" title="Runway"></button>
         </div>
       </div>
-    </section>
+      <button class="btn btn-quiet" id="fxBtn" type="button" aria-pressed="false">Motion: off</button>
+    </div>
+  </div>
 
-    <section class="deck card" aria-labelledby="deckTitle">
-      <h2 class="deck-title" id="deckTitle">Hear Kafka</h2>
-      <p class="deck-note">Four lines in her real voice. No TTS server needed.</p>
+  <a class="tjx-badge" href="https://github.com/T-J-X/Koaxia-TTS" target="_blank" rel="noopener" aria-label="By TJX on GitHub">
+    <span class="by">BY</span>
+    <span class="tjx" id="tjx">
+      <img class="tjx-cyan" src="assets/tjx_logo_cyan.png" alt="">
+      <img class="tjx-mag" src="assets/tjx_logo_mag.png" alt="">
+      <img class="tjx-base" src="assets/tjx_logo.png" alt="TJX">
+      <img class="tjx-tear" src="assets/tjx_logo.png" alt="">
+    </span>
+  </a>
+</header>
+
+<!-- CHAPTER BAR -->
+<nav class="chapbar" id="chapters" aria-label="Chapters">
+  <div class="chapbar-in">
+    <div class="chaps">
+      <a class="chap-link" href="#game" data-chap="game"><span class="n" aria-hidden="true">01</span>In the game</a>
+      <a class="chap-link" href="#app" data-chap="app"><span class="n" aria-hidden="true">02</span>The app</a>
+      <a class="chap-link" href="#help" data-chap="help"><span class="n" aria-hidden="true">03</span>When it goes quiet</a>
+      <a class="chap-link" href="#hood" data-chap="hood"><span class="n" aria-hidden="true">04</span>Under the hood</a>
+    </div>
+    <button class="btn btn-quiet" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy install line</span></button>
+  </div>
+</nav>
+
+<main id="guide" tabindex="-1">
+<div class="wrap">
+
+  <!-- 01: IN THE GAME -->
+  <section class="chapter" id="game" aria-labelledby="h-game">
+    <span class="anchor" id="wow"></span>
+    <header class="band" data-band="chair" style="--art: url('assets/kafka_hero_lace_finger.jpg')">
+      <div class="band-art" aria-hidden="true"></div>
+      <div class="band-text">
+        <span class="chap-num" aria-hidden="true">01</span>
+        <h2 id="h-game">In the game</h2>
+        <p class="chap-lede">Four steps, once. Then every chat you pick is read aloud.</p>
+      </div>
+    </header>
+
+    <ol class="steps block reveal">
+      <li class="step">
+        <span class="step-num" aria-hidden="true">1</span>
+        <h3>Get Spoken Players</h3>
+        <p>Install <a href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener">Spoken Players - Chat TTS</a> from CurseForge.</p>
+      </li>
+      <li class="step">
+        <span class="step-num" aria-hidden="true">2</span>
+        <h3>Voicepack first</h3>
+        <p>Want the <a href="https://spokenplayers.sahnet.ee" target="_blank" rel="noopener">Voicepack</a> too? Install it before Koaxia TTS.</p>
+      </li>
+      <li class="step">
+        <span class="step-num" aria-hidden="true">3</span>
+        <h3>Restart WoW fully</h3>
+        <p>WoW looks for voices only when it starts.</p>
+      </li>
+      <li class="step">
+        <span class="step-num" aria-hidden="true">4</span>
+        <h3>Pick the voice</h3>
+        <p>Type <code>/sp</code> in chat and choose Kafka.</p>
+        <div class="pills">
+          <button class="btn btn-ghost btn-sm copy-pill" type="button" data-copy="/sp" aria-label="Copy /sp"><span class="btn-text">/sp</span><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg></button>
+          <button class="btn btn-ghost btn-sm copy-pill" type="button" data-copy="Spoken Players Kafka" aria-label="Copy the voice name, Spoken Players Kafka"><span class="btn-text">Spoken Players Kafka</span><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg></button>
+        </div>
+        <p class="caption">Also under Options &rarr; Accessibility &rarr; Text to Speech.</p>
+      </li>
+    </ol>
+
+    <section class="hear block reveal" aria-labelledby="deckTitle">
+      <div class="block-head">
+        <h3 id="deckTitle">Hear it</h3>
+        <p>Four lines in Kafka's voice, the first voice in Koaxia TTS.</p>
+      </div>
       <div class="clips" id="clipList">
         <button class="clip" type="button" data-clip="0" aria-label="Play Dungeon run, 5 seconds">
           <span class="clip-play" aria-hidden="true"><svg class="ic i-play"><use href="#i-play"/></svg><svg class="ic i-pause"><use href="#i-pause"/></svg></span>
@@ -832,346 +1148,495 @@
       </div>
       <audio id="deckAudio" preload="none"></audio>
     </section>
-  </div>
-
-  <!-- SECTION TABS -->
-  <nav class="tabbar" id="sections" aria-label="Setup guide">
-    <div class="tablist" role="tablist" aria-label="Setup guide sections">
-      <button class="tab" type="button" role="tab" id="tab-wow" data-tab="wow" aria-controls="panel-wow" aria-selected="true">WoW setup</button>
-      <button class="tab" type="button" role="tab" id="tab-bridge" data-tab="bridge" aria-controls="panel-bridge" aria-selected="false">Rust SAPI bridge</button>
-      <button class="tab" type="button" role="tab" id="tab-certs" data-tab="certs" aria-controls="panel-certs" aria-selected="false">Signed certs &amp; tray</button>
-      <button class="tab" type="button" role="tab" id="tab-tools" data-tab="tools" aria-controls="panel-tools" aria-selected="false">Lexicon &amp; Doctor</button>
-      <button class="tab" type="button" role="tab" id="tab-models" data-tab="models" aria-controls="panel-models" aria-selected="false">Models &amp; memory</button>
-    </div>
-    <button class="btn btn-quiet" id="allBtn" type="button" aria-pressed="false">Show all</button>
-  </nav>
-
-  <!-- 01: WOW SETUP -->
-  <section class="panel is-active" id="panel-wow" role="tabpanel" aria-labelledby="tab-wow" tabindex="0">
-    <div class="sec-head">
-      <h2>Using Koaxia TTS with Spoken Players - Chat TTS</h2>
-    </div>
-    <ol class="steps card">
-      <li class="step">
-        <span class="step-num" aria-hidden="true">1</span>
-        <h3>Install Spoken Players</h3>
-        <p>Install <a href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener">Spoken Players - Chat TTS</a> on CurseForge (or search <code>Spoken Players Chat TTS</code> in the CurseForge app). <strong>Already installed?</strong> Skip to step 3 and restart WoW.</p>
-      </li>
-      <li class="step">
-        <span class="step-num" aria-hidden="true">2</span>
-        <h3>The Voicepack goes first</h3>
-        <p>Want voices for the other races too? Install the <a href="https://spokenplayers.sahnet.ee" target="_blank" rel="noopener">Spoken Players Voicepack</a> <em>before</em> Koaxia TTS. If you install or update it later, install <strong>Koaxia TTS</strong> again afterwards: the Voicepack puts its own Kafka voice back.</p>
-      </li>
-      <li class="step">
-        <span class="step-num" aria-hidden="true">3</span>
-        <h3>Restart WoW fully</h3>
-        <p>WoW looks for voices only when it starts. Close it completely and start it again after installing.</p>
-      </li>
-      <li class="step">
-        <span class="step-num" aria-hidden="true">4</span>
-        <h3>Type <code>/sp</code> and pick Kafka</h3>
-        <p>In WoW chat, type <code>/sp</code> and select <code>Spoken Players Kafka</code> for a player, channel, or yourself (also under <code>Options &rarr; Accessibility &rarr; Text to Speech</code>).</p>
-      </li>
-    </ol>
-
-    <div class="cmd">
-      <span class="cmd-label">WoW chat</span>
-      <code class="cmd-text">/sp</code>
-      <button class="btn btn-ghost btn-sm" type="button" data-copy="/sp"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy /sp</span></button>
-    </div>
-    <p class="aside">To install, update or repair Koaxia TTS: click Start, type <strong>PowerShell</strong> and press Enter. Paste this line and press Enter:</p>
-    <div class="cmd">
-      <span class="cmd-label">PowerShell</span>
-      <code class="cmd-text">irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex</code>
-      <button class="btn btn-ghost btn-sm" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy 1-line installer</span></button>
-    </div>
-    <p class="aside">If you have the newest version already, the PowerShell window asks whether to install it again. To repair it, type <code>y</code> and press Enter.</p>
   </section>
 
-  <!-- 02: RUST SAPI BRIDGE -->
-  <section class="panel" id="panel-bridge" role="tabpanel" aria-labelledby="tab-bridge" tabindex="0">
-    <div class="sec-head">
-      <h2>The Rust SAPI 5 bridge and its three voices</h2>
-    </div>
-    <div class="diagram card" id="diagram">
-      <!-- wide layout -->
-      <svg class="dg dg-wide" viewBox="0 0 940 278" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dgTitleW dgDescW">
-        <title id="dgTitleW">Koaxia TTS architecture diagram</title>
-        <desc id="dgDescW">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge streams over HTTP on port 41729 to the TTS server, which runs tier 1, Qwen3-TTS 1.7B on the NVIDIA GPU, and tier 2, Kafka Piper ONNX on the CPU. If the server is off, or brings no audio within 6 seconds, the bridge speaks with tier 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
-
-        <!-- World of Warcraft -->
-        <rect class="node" x="8" y="86" width="176" height="98" rx="14"/>
-        <text class="t-title t-white" x="96" y="118">World of Warcraft</text>
-        <text class="t-blue" x="96" y="140">Spoken Players addon</text>
-        <text class="t-muted" x="96" y="160">64-bit SAPI 5</text>
-
-        <path class="wire" d="M184 135 H232"/>
-        <path class="arrow" d="M240 135 l-9 -4.5 v9 z"/>
-        <path class="packet p2" data-wire="in" pathLength="100" d="M184 135 H238"/>
-
-        <!-- Rust bridge -->
-        <rect class="node node-bridge" x="240" y="62" width="222" height="146" rx="14"/>
-        <text class="t-title t-white" x="351" y="98">kafka_sapi.dll (Rust)</text>
-        <text x="351" y="121">ISpTTSEngine COM engine</text>
-        <text class="t-green" x="351" y="142">Signed on this PC (Valid)</text>
-        <text class="t-muted t-mono" x="351" y="163">{sp:N} &middot; spmap &middot; spwho</text>
-        <text class="t-blue" x="351" y="184">Streams 24 kHz PCM</text>
-
-        <path class="wire" d="M462 112 H512"/>
-        <path class="arrow" d="M520 112 l-9 -4.5 v9 z"/>
-        <path class="packet p2" data-wire="http" pathLength="100" d="M462 112 H518"/>
-        <text class="t-blue" x="490" y="101">HTTP</text>
-        <text class="t-muted t-mono" x="490" y="131">:41729</text>
-
-        <!-- Local supervisor -->
-        <rect class="node node-frame" x="520" y="12" width="412" height="170" rx="16"/>
-        <text class="t-white t-strong" x="726" y="36">TTS server (127.0.0.1:41729, started by the app)</text>
-
-        <g class="tier" data-tier="qwen">
-          <rect class="node" x="532" y="58" width="188" height="112" rx="12"/>
-          <text class="t-title t-blue" x="626" y="87">1. Qwen3-TTS 1.7B</text>
-          <text x="626" y="109">On your NVIDIA card</text>
-          <text class="t-muted" x="626" y="130">Kafka's real voice (~0.2 s)</text>
-          <text class="t-blue t-strong" x="626" y="153">Tray: no dot</text>
-          <g class="badge"><rect x="654" y="48" width="58" height="21" rx="10.5"/><text x="683" y="62.5">Active</text></g>
-        </g>
-        <g class="tier" data-tier="piper">
-          <rect class="node" x="732" y="58" width="188" height="112" rx="12"/>
-          <text class="t-title t-amber" x="826" y="87">2. Kafka Piper ONNX</text>
-          <text x="826" y="109">On the processor, at once</text>
-          <text class="t-muted" x="826" y="130">While she loads or rests</text>
-          <text class="t-amber t-strong" x="826" y="153">Tray: amber dot</text>
-          <g class="badge"><rect x="854" y="48" width="58" height="21" rx="10.5"/><text x="883" y="62.5">Active</text></g>
-        </g>
-
-        <!-- Tier 3: the bridge's own backup -->
-        <path class="wire" d="M351 208 V236 H512"/>
-        <path class="arrow" d="M520 236 l-9 -4.5 v9 z"/>
-        <path class="packet p4" data-wire="fallback" pathLength="100" d="M351 208 V236 H518"/>
-        <text class="t-red" x="436" y="227">if the server is off</text>
-
-        <g class="tier" data-tier="backup">
-          <rect class="node" x="520" y="200" width="412" height="70" rx="14"/>
-          <text class="t-title t-red" x="726" y="230">3. Windows / Voicepack backup (in Rust bridge)</text>
-          <text x="726" y="252">Speaks at once and wakes the server &middot; <tspan class="t-red t-strong">Tray: red dot</tspan></text>
-          <g class="badge"><rect x="866" y="190" width="58" height="21" rx="10.5"/><text x="895" y="204.5">Active</text></g>
-        </g>
-      </svg>
-
-      <!-- tall layout for narrow windows -->
-      <svg class="dg dg-tall" viewBox="0 0 360 704" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dgTitleT dgDescT">
-        <title id="dgTitleT">Koaxia TTS architecture diagram</title>
-        <desc id="dgDescT">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge streams over HTTP on port 41729 to the TTS server, which runs tier 1, Qwen3-TTS 1.7B on the NVIDIA GPU, and tier 2, Kafka Piper ONNX on the CPU. If the server is off, or brings no audio within 6 seconds, the bridge speaks with tier 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
-
-        <rect class="node" x="30" y="6" width="322" height="76" rx="14"/>
-        <text class="t-title t-white" x="191" y="37">World of Warcraft</text>
-        <text x="191" y="61"><tspan class="t-blue">Spoken Players addon</tspan><tspan class="t-muted"> &middot; 64-bit SAPI 5</tspan></text>
-
-        <path class="wire" d="M191 82 V106"/>
-        <path class="arrow" d="M191 114 l-4.5 -9 h9 z"/>
-        <path class="packet p2" data-wire="in" pathLength="100" d="M191 82 V112"/>
-
-        <rect class="node node-bridge" x="30" y="114" width="322" height="138" rx="14"/>
-        <text class="t-title t-white" x="191" y="144">kafka_sapi.dll (Rust)</text>
-        <text x="191" y="168">ISpTTSEngine COM engine</text>
-        <text class="t-green" x="191" y="190">Signed on this PC (Valid)</text>
-        <text class="t-muted t-mono" x="191" y="212">{sp:N} &middot; spmap &middot; spwho</text>
-        <text class="t-blue" x="191" y="234">Streams 24 kHz PCM</text>
-
-        <path class="wire" d="M191 252 V292"/>
-        <path class="arrow" d="M191 300 l-4.5 -9 h9 z"/>
-        <path class="packet p2" data-wire="http" pathLength="100" d="M191 252 V298"/>
-        <text class="t-start" x="205" y="281"><tspan class="t-blue">HTTP</tspan><tspan class="t-muted t-mono"> :41729</tspan></text>
-
-        <rect class="node node-frame" x="30" y="300" width="322" height="266" rx="16"/>
-        <text class="t-white t-strong" x="191" y="325">TTS server</text>
-        <text class="t-muted" x="191" y="345">(127.0.0.1:41729, started by the app)</text>
-
-        <g class="tier" data-tier="qwen">
-          <rect class="node" x="42" y="362" width="298" height="96" rx="12"/>
-          <text class="t-title t-blue" x="191" y="387">1. Qwen3-TTS 1.7B</text>
-          <text x="191" y="407">On your NVIDIA card</text>
-          <text class="t-muted" x="191" y="426">Kafka's real voice (~0.2 s)</text>
-          <text class="t-blue t-strong" x="191" y="446">Tray: no dot</text>
-          <g class="badge"><rect x="272" y="352" width="60" height="22" rx="11"/><text x="302" y="367.5">Active</text></g>
-        </g>
-        <g class="tier" data-tier="piper">
-          <rect class="node" x="42" y="466" width="298" height="92" rx="12"/>
-          <text class="t-title t-amber" x="191" y="490">2. Kafka Piper ONNX</text>
-          <text x="191" y="509">On the processor, at once</text>
-          <text class="t-muted" x="191" y="528">While she loads or rests</text>
-          <text class="t-amber t-strong" x="191" y="548">Tray: amber dot</text>
-          <g class="badge"><rect x="272" y="456" width="60" height="22" rx="11"/><text x="302" y="471.5">Active</text></g>
-        </g>
-
-        <path class="wire" d="M30 183 H12 V648 H22"/>
-        <path class="arrow" d="M30 648 l-9 -4.5 v9 z"/>
-        <path class="packet p4" data-wire="fallback" pathLength="100" d="M30 183 H12 V648 H28"/>
-        <text class="t-red" x="191" y="586">if the server is off</text>
-
-        <g class="tier" data-tier="backup">
-          <rect class="node" x="30" y="600" width="322" height="98" rx="14"/>
-          <text class="t-title t-red" x="191" y="626">3. Windows / Voicepack backup</text>
-          <text class="t-red t-strong" x="191" y="645">(in Rust bridge)</text>
-          <text x="191" y="665">Speaks at once and wakes the server</text>
-          <text class="t-red t-strong" x="191" y="685">Tray: red dot</text>
-          <g class="badge"><rect x="284" y="590" width="60" height="22" rx="11"/><text x="314" y="605.5">Active</text></g>
-        </g>
-      </svg>
-
-      <p class="route"><i class="dot"></i><span id="routeText">Checking which voice is speaking right now...</span></p>
-    </div>
-
-    <div class="grid-2">
-      <div class="card">
-        <h3>It speaks the addon's language</h3>
-        <p><code>kafka_sapi.dll</code> strips <code>{sp:N}</code> prefixes, caches <code>spmap:</code> raid voice maps silently, routes <code>spwho:</code> hidden boss-fight chat to muted or delegated player voices, and wakes the server on silent volume-0 warm-ups.</p>
+  <!-- 02: THE APP -->
+  <section class="chapter" id="app" aria-labelledby="h-app">
+    <header class="band" data-band="mic" style="--art: url('assets/kafka_hero_lace_mic.jpg')">
+      <div class="band-art" aria-hidden="true"></div>
+      <div class="band-text">
+        <span class="chap-num" aria-hidden="true">02</span>
+        <h2 id="h-app">The app</h2>
+        <p class="chap-lede">One program: a window, and an icon by the clock.</p>
       </div>
-      <div class="card">
-        <h3>Fast, while the graphics card has room</h3>
-        <p>She starts about 0.2 seconds after a line arrives, and lines she has said before play at once from a 64 MB cache. If lines start late in raids, WoW is using the whole graphics card: limit its frame rate (<strong>Max Foreground FPS</strong> in WoW's graphics options) or pick a lighter model.</p>
+    </header>
+
+    <div class="block reveal">
+      <div class="picker" role="group" aria-label="Show a tab of the app">
+        <button class="pick" type="button" data-shot="voice" aria-pressed="true">Voice</button>
+        <button class="pick" type="button" data-shot="wow" aria-pressed="false">WoW</button>
+        <button class="pick" type="button" data-shot="health" aria-pressed="false">Health</button>
+        <button class="pick" type="button" data-shot="models" aria-pressed="false">Models</button>
+      </div>
+      <div class="shots" id="shots">
+        <figure class="shot is-on" id="shot-voice">
+          <div class="window"><img src="assets/koaxia_guide_voice.jpg" width="1600" height="901" alt="The Voice tab: Kafka's greeting, a Play greeting button, four quick tests and a bar to type a line for her to say, beside Kafka in the penthouse."></div>
+          <figcaption>
+            <ul class="notes">
+              <li><span><strong>Type a line, press Enter</strong>She says it the way WoW would.</span></li>
+              <li><span><strong>Up and Esc</strong>Up brings back your last line. Esc stops her.</span></li>
+              <li><span><strong>Play greeting</strong>She greets you by the name in Settings.</span></li>
+              <li><span><strong>Below the tabs</strong>This Guide, Restart for the TTS server, and Settings.</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <figure class="shot" id="shot-wow">
+          <div class="window"><img src="assets/koaxia_guide_wow.jpg" width="1600" height="901" loading="lazy" alt="The WoW tab: three steps (addon ready, restart WoW, pick Kafka) with Copy /sp, the voice name to copy, and Edit lexicon."></div>
+          <figcaption>
+            <ul class="notes">
+              <li><span><strong>The steps, ticked</strong>It shows whether Spoken Players is installed.</span></li>
+              <li><span><strong>Copy /sp</strong>And the voice's name, ready to paste.</span></li>
+              <li><span><strong>Edit lexicon</strong>Teach her names and guild slang.</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <figure class="shot" id="shot-health">
+          <div class="window"><img src="assets/koaxia_guide_health.jpg" width="1600" height="901" loading="lazy" alt="The Health tab: which voice is speaking (Kafka on the GPU, Piper on the CPU, or Auto-wake), six Windows voice checks all passed, and the buttons Kafka Doctor, Voice console, Open logs and Simulate WoW."></div>
+          <figcaption>
+            <ul class="notes">
+              <li><span><strong>Which voice is speaking</strong>Kafka, Piper, or the backup.</span></li>
+              <li><span><strong>Six checks</strong>That WoW can find and use the voice.</span></li>
+              <li><span><strong>Kafka Doctor</strong>Finds what is wrong and says what to do.</span></li>
+              <li><span><strong>Simulate WoW</strong>Tests the voice without the game.</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <figure class="shot" id="shot-models">
+          <div class="window"><img src="assets/koaxia_guide_models.jpg" width="1600" height="901" loading="lazy" alt="The Models tab: meters for CPU, GPU and VRAM, the three voice models with Download and Use model, Voice stability, and Unload when idle."></div>
+          <figcaption>
+            <ul class="notes">
+              <li><span><strong>This PC now</strong>CPU, GPU and graphics memory.</span></li>
+              <li><span><strong>Pick a model</strong>The kit's three, and a voice of your own.</span></li>
+              <li><span><strong>Unload when idle</strong>She leaves the card so WoW has it.</span></li>
+              <li><span><strong>Free VRAM now</strong>Does it at once.</span></li>
+            </ul>
+          </figcaption>
+        </figure>
       </div>
     </div>
   </section>
 
-  <!-- 03: SIGNED CERTS & TRAY -->
-  <section class="panel" id="panel-certs" role="tabpanel" aria-labelledby="tab-certs" tabindex="0">
-    <div class="sec-head">
-      <h2>Signed on your PC, one app, and what its icon tells you</h2>
-    </div>
-    <div class="grid-2">
-      <div class="card">
-        <h3>Signed on this PC</h3>
-        <p>WoW silently mutes unsigned SAPI engines. During install, Koaxia TTS creates a unique RSA-3072 SHA-256 certificate for <em>this PC only</em>, trusts it in <strong>Trusted Root</strong> and <strong>Trusted Publishers</strong>, signs <code>kafka_sapi.dll</code>, the app (<code>Koaxia TTS.exe</code>) and the PowerShell helper scripts, then <strong>deletes the private key immediately</strong>.</p>
+  <!-- 03: WHEN IT GOES QUIET -->
+  <section class="chapter" id="help" aria-labelledby="h-help">
+    <span class="anchor" id="tools"></span>
+    <header class="band" data-band="clinic" style="--art: url('assets/kafka_hero_lace_exam.jpg')">
+      <div class="band-art" aria-hidden="true"></div>
+      <div class="band-text">
+        <span class="chap-num" aria-hidden="true">03</span>
+        <h2 id="h-help">When it goes quiet</h2>
+        <p class="chap-lede">Look at the icon by the clock first.</p>
       </div>
-      <div class="card">
-        <h3>Starts with Windows, waits by the clock</h3>
-        <p>When you sign in to Windows, <strong>Koaxia TTS</strong> starts hidden by the clock and makes sure the TTS server is running. Its icon, the Koaxia K, shows how Kafka is doing: with <strong>no dot</strong> her real voice is ready, with an <strong>amber dot</strong> her Piper voice speaks for now, and with a <strong>red dot</strong> the TTS server is off or has a problem. The scheduled task <strong>KafkaTTS Tray</strong> runs <code>Koaxia TTS.exe --minimized</code>; the server's task (<strong>KafkaTTS Server</strong>) has no trigger and only runs on demand.</p>
-      </div>
-    </div>
+    </header>
 
-    <div class="card stack">
-      <h3>One app: the window and the icon by the clock</h3>
-      <div class="prose-text">
-        <p>Koaxia TTS is <strong>one app</strong>: its window and its icon by the clock are the same program. Click the icon, or <strong>Koaxia TTS</strong> in the Start menu, to open it. That also starts the TTS server if it is off.</p>
-        <p><strong>Voice</strong>: type a line and she says it (<code>Enter</code> speaks, the <code>Up</code> arrow brings back your last line, <code>Esc</code> stops her). <strong>WoW</strong>: the steps in the game, with Copy /sp and Edit lexicon. <strong>Health</strong>: six checks that WoW can use the voice, and the tools. <strong>Models</strong>: which voice model speaks, and how much memory it keeps. Below the tabs are this <strong>Guide</strong>, <strong>Restart</strong> for the TTS server, and <strong>Settings</strong> with the name Kafka calls you.</p>
-        <p>Closing the window with <strong>X</strong> only hides it to the tray; Kafka keeps talking. Right-click the tray icon for the menu: <strong>Open Koaxia TTS</strong>, <strong>Test voice</strong>, <strong>Start TTS server</strong> (<strong>Restart TTS server</strong> while it runs), <strong>Free VRAM now</strong>, <strong>Check for updates</strong>, <strong>Run Kafka Doctor</strong>, <strong>Open logs folder</strong> and <strong>Quit Koaxia TTS</strong>. Quit ends the app, the TTS server and the voice model: nothing is left in Task Manager and the graphics memory is free. WoW then uses the backup voice until you open Koaxia TTS or sign in to Windows again. If WoW is running, the app asks before quitting (tick <strong>Don't ask again</strong> to skip that next time).</p>
-        <p>Koaxia TTS is the new name of <strong>True Kafka TTS</strong>. An update moves an install from <code>C:\Program Files\KafkaTTS</code> to <code>C:\Program Files\Koaxia TTS</code> with everything it keeps. The voice is still called <strong>Spoken Players Kafka</strong>, so nothing changes in WoW.</p>
+    <section class="block reveal" id="status" aria-labelledby="statusHeading">
+      <div class="block-head">
+        <h3 id="statusHeading">What its icon tells you</h3>
+        <p>The live one is marked.</p>
       </div>
-    </div>
+      <div class="icon-grid">
+        <div>
+          <div class="states card">
+            <div class="state" data-tier="qwen">
+              <img src="assets/kafka_ring_green.png" width="64" height="64" alt="">
+              <div><strong>No dot: Kafka's real voice is ready</strong><p id="tierQuoteGreen">"Hi there, I've been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."</p></div>
+              <span class="now-chip">Live now</span>
+            </div>
+            <div class="state" data-tier="piper">
+              <img src="assets/kafka_ring_amber.png" width="64" height="64" alt="">
+              <div><strong>Amber dot: Piper, her stand-in, speaks for now</strong><p id="tierQuoteAmber">"Hi there, take your time, relax, and the TTS server will be on in about 2 minutes."</p></div>
+              <span class="now-chip">Live now</span>
+            </div>
+            <div class="state" data-tier="backup">
+              <img src="assets/kafka_ring_red.png" width="64" height="64" alt="">
+              <div><strong>Red dot: the TTS server is off</strong><p id="tierQuoteRed">"Hi there, the TTS server is not running yet. Open Koaxia TTS to start it, or run Kafka Doctor to see why."</p></div>
+              <span class="now-chip">Live now</span>
+            </div>
+          </div>
+          <div class="live card" style="margin-top: 16px">
+            <img class="portrait" id="avatarRing" src="assets/kafka_avatar_frame.png" alt="" width="88" height="88">
+            <div class="status-main">
+              <div class="status-top" aria-live="polite" aria-atomic="true">
+                <span class="status-pill" id="statusPill">Scanning</span>
+                <span class="status-title" id="statusTitle">Checking the TTS server (127.0.0.1:41729)...</span>
+              </div>
+              <div class="eta-track" id="etaTrack" role="progressbar" aria-label="Voice model loading" aria-valuemin="0" aria-valuemax="100" hidden><div class="eta-fill" id="etaFill"></div></div>
+              <dl class="stats">
+                <div class="stat"><dt>Voice</dt><dd id="mVoice">--</dd></div>
+                <div class="stat"><dt>Speed</dt><dd id="mSpeed">--</dd></div>
+                <div class="stat"><dt>Qwen</dt><dd id="mQwen">0</dd></div>
+                <div class="stat"><dt>Piper</dt><dd id="mPiper">0</dd></div>
+              </dl>
+              <div class="name-row">
+                <label for="guideNameInput">Your name</label>
+                <input id="guideNameInput" class="name-input" type="text" value="" placeholder="Your name" autocomplete="off" spellcheck="false" aria-describedby="nameHint">
+                <span class="name-hint" id="nameHint">Only for this page. The name Kafka says is in Koaxia TTS &rarr; Settings</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <figure class="tray-shot">
+          <img src="assets/koaxia_guide_tray.png" width="612" height="1058" loading="lazy" alt="The tray menu: Open Koaxia TTS, Test voice, Restart TTS server, Free VRAM now, Check for updates, Run Kafka Doctor, Open logs folder and Quit Koaxia TTS.">
+          <figcaption class="caption">Right-click the icon for its menu.</figcaption>
+        </figure>
+      </div>
+    </section>
 
-    <div class="grid-2 stack">
-      <div class="card">
-        <h3>Updates</h3>
-        <p>The app looks for a new kit when you open its window, every 30 minutes while the window is open, and when you ask (the download arrow at the top right, or <strong>Check for updates</strong> in the tray menu). Hidden by the clock it does not look, so open it now and then. When there is one, a card at the top of the window says <strong>Update ready</strong>: close WoW and press <strong>Download update</strong>. It runs in its own window; click <strong>Yes</strong> when Windows asks, then <strong>Update</strong>. The app closes for it and opens again when it is done. A normal update is about 35 MB. If it stops, the card says why and offers <strong>Try again</strong>. Leave the card on <strong>Alpha channel</strong>: every kit so far is an Alpha, so Stable has nothing new.</p>
+    <section class="block reveal" aria-labelledby="h-fix">
+      <div class="block-head">
+        <h3 id="h-fix">What to try</h3>
       </div>
-      <div class="card">
-        <h3>What an update removes and keeps</h3>
-        <p>Every install and update first closes Koaxia TTS, then removes what earlier kits left: the old windows and tray icons, the server, both scheduled tasks, old shortcuts and the old program files. It <strong>keeps</strong> your downloaded voice models, a voice engine you added by hand, your name and settings, your <code>lexicon.txt</code> edits and the logs. The window needs the <strong>Microsoft Edge WebView2 Runtime</strong>, which Windows 11 and most Windows 10 PCs have. If it is missing, the installer downloads it. The voice in WoW works without it. If the window will not open, <a href="https://go.microsoft.com/fwlink/p/?LinkId=2124703" target="_blank" rel="noopener">install the runtime</a> and open Koaxia TTS again.</p>
+      <div class="faq two">
+        <details class="q" open>
+          <summary>I hear nothing in WoW</summary>
+          <div class="q-body"><ol>
+            <li>Close WoW completely and start it again.</li>
+            <li>Type <code>/sp</code> and pick <code>Spoken Players Kafka</code>.</li>
+            <li>Open Koaxia TTS &rarr; <strong>Health</strong>: all six checks should pass.</li>
+            <li>Still silent? Right-click the tray icon &rarr; <strong>Run Kafka Doctor</strong>.</li>
+          </ol></div>
+        </details>
+        <details class="q">
+          <summary>The voice sounds different, or like a robot</summary>
+          <div class="q-body"><ul>
+            <li><strong>Amber dot:</strong> Piper speaks while her real voice is loading (1 to 8 minutes after you sign in), resting or failed.</li>
+            <li><strong>Red dot:</strong> WoW uses the Windows or Voicepack backup voice. Open Koaxia TTS to start the TTS server.</li>
+            <li>Her real voice rests after 10 quiet minutes: change <strong>Unload when idle</strong> on the Models tab.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>Lines start late in raids</summary>
+          <div class="q-body"><ul>
+            <li>WoW is using the whole graphics card.</li>
+            <li>Limit its frame rate: <strong>Max Foreground FPS</strong> in WoW's graphics options.</li>
+            <li>Or pick a lighter model on the Models tab.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>A name or a word sounds wrong</summary>
+          <div class="q-body"><ul>
+            <li>Koaxia TTS &rarr; <strong>WoW</strong> &rarr; <strong>Edit lexicon</strong> opens <code>lexicon.txt</code>. Click <strong>Yes</strong> when Windows asks, or it cannot be saved.</li>
+            <li>One line each, without brackets or quotes: <code>YourName = how it sounds</code>, <code>gg = good game</code>, <code>brb = be right back</code>.</li>
+            <li>It counts from the next chat line, for every voice.</li>
+          </ul>
+          <div class="cmd">
+            <code class="cmd-text">C:\Program Files\Koaxia TTS\server\lexicon.txt</code>
+            <button class="btn btn-ghost btn-sm" type="button" data-copy="C:\Program Files\Koaxia TTS\server\lexicon.txt" aria-label="Copy the lexicon file path"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy</span></button>
+          </div></div>
+        </details>
+        <details class="q">
+          <summary>Kafka is gone after a Voicepack install or update</summary>
+          <div class="q-body"><ul>
+            <li>The Voicepack puts its own Kafka voice back.</li>
+            <li>Install Koaxia TTS again: paste the install line into PowerShell, then restart WoW.</li>
+          </ul>
+          <div class="cmd">
+            <code class="cmd-text">irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex</code>
+            <button class="btn btn-ghost btn-sm" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex" aria-label="Copy the install line"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy</span></button>
+          </div></div>
+        </details>
+        <details class="q">
+          <summary>Update or repair Koaxia TTS</summary>
+          <div class="q-body"><ul>
+            <li>Click Start, type <strong>PowerShell</strong>, press Enter, and paste the install line.</li>
+            <li>With the newest version installed already, it asks whether to install again: type <code>y</code> and press Enter.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>The window will not open</summary>
+          <div class="q-body"><ul>
+            <li>The voice in WoW works without the window.</li>
+            <li>The window needs the <strong>Microsoft Edge WebView2 Runtime</strong>. Windows 11 and most Windows 10 PCs have it; if not, the installer downloads it.</li>
+            <li><a href="https://go.microsoft.com/fwlink/p/?LinkId=2124703" target="_blank" rel="noopener">Install the runtime</a> and open Koaxia TTS again.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>Kafka Doctor and the logs</summary>
+          <div class="q-body"><ul>
+            <li>Right-click the tray icon &rarr; <strong>Run Kafka Doctor</strong>.</li>
+            <li>It checks the voice, its signature, the leftover Wine registry key that hides every Windows voice from WoW, the graphics card and the TTS server.</li>
+            <li>It says what to do, and saves <code>KafkaDoctor.txt</code> on your desktop.</li>
+            <li>Still stuck? Attach that file to a <a href="https://github.com/T-J-X/Koaxia-TTS/issues" target="_blank" rel="noopener">new issue on GitHub</a>.</li>
+            <li>Everyone can read an issue, so read the file first and delete what you do not want to share: it names your PC and your Windows user, and holds the last chat lines she read.</li>
+            <li>The logs: <code>server.log</code> has every chat line and which voice said it, <code>qwen.log</code> her real voice, <code>bridge.log</code> what WoW asked for (in UTC), <code>app.log</code> the app, <code>start.log</code> when a line from WoW started the server.</li>
+          </ul>
+          <div class="cmd">
+            <code class="cmd-text">%LOCALAPPDATA%\KafkaTTS</code>
+            <button class="btn btn-ghost btn-sm" type="button" data-copy="%LOCALAPPDATA%\KafkaTTS" aria-label="Copy the KafkaTTS folder path"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy</span></button>
+          </div></div>
+        </details>
+        <details class="q">
+          <summary>Try the voice without the game</summary>
+          <div class="q-body"><ul>
+            <li>Koaxia TTS &rarr; <strong>Health</strong> &rarr; <strong>Simulate WoW</strong> does what WoW does with the voice.</li>
+            <li>Or paste this into PowerShell:</li>
+          </ul>
+          <div class="cmd">
+            <code class="cmd-text">powershell -ExecutionPolicy Bypass -File "C:\Program Files\Koaxia TTS\simulate-wow.ps1"</code>
+            <button class="btn btn-ghost btn-sm" type="button" data-copy="powershell -ExecutionPolicy Bypass -File &quot;C:\Program Files\Koaxia TTS\simulate-wow.ps1&quot;" aria-label="Copy the simulator command"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy</span></button>
+          </div></div>
+        </details>
       </div>
-    </div>
-
-    <div class="tier-list card">
-      <div class="tier-row" data-tier="qwen">
-        <span class="status-pill blue no-dot">No dot</span>
-        <div class="tier-body">
-          <strong>Kafka's real voice is ready</strong>
-          <p class="tier-quote" id="tierQuoteGreen">"Hi there, I've been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."</p>
-        </div>
-        <span class="now-chip">Live now</span>
-      </div>
-      <div class="tier-row" data-tier="piper">
-        <span class="status-pill amber">Amber dot</span>
-        <div class="tier-body">
-          <strong>Her Piper voice speaks for now: the real one is loading (1 to 8 minutes after you sign in), resting or failed</strong>
-          <p class="tier-quote" id="tierQuoteAmber">"Hi there, take your time, relax, and the TTS server will be on in about 2 minutes."</p>
-        </div>
-        <span class="now-chip">Live now</span>
-      </div>
-      <div class="tier-row" data-tier="backup">
-        <span class="status-pill red">Red dot</span>
-        <div class="tier-body">
-          <strong>The TTS server is off or has a problem, so WoW uses the backup voice</strong>
-          <p class="tier-quote" id="tierQuoteRed">"Hi there, the TTS server is not running yet. Open Koaxia TTS to start it, or run Kafka Doctor to see why."</p>
-        </div>
-        <span class="now-chip">Live now</span>
-      </div>
-    </div>
+    </section>
   </section>
 
-  <!-- 04: LEXICON & DOCTOR -->
-  <section class="panel" id="panel-tools" role="tabpanel" aria-labelledby="tab-tools" tabindex="0">
-    <div class="sec-head">
-      <h2>How she says names, and what to do when something is wrong</h2>
-    </div>
-    <div class="grid-2">
-      <div class="card">
-        <h3>A name sounds wrong?</h3>
-        <p>Teach her in <code>lexicon.txt</code>, one line each, without brackets or quotes: <code>YourName = how it sounds</code>, <code>gg = good game</code>, <code>brb = be right back</code>. Koaxia TTS &rarr; <strong>WoW</strong> &rarr; <strong>Edit lexicon</strong> opens it; click <strong>Yes</strong> when Windows asks, or it cannot be saved. It counts from the next chat line, for every voice. The file is:</p>
-        <div class="cmd">
-          <code class="cmd-text">C:\Program Files\Koaxia TTS\server\lexicon.txt</code>
-          <button class="btn btn-ghost btn-sm" type="button" data-copy="C:\Program Files\Koaxia TTS\server\lexicon.txt" aria-label="Copy the lexicon file path"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy</span></button>
+  <!-- 04: UNDER THE HOOD -->
+  <section class="chapter" id="hood" aria-labelledby="h-hood">
+    <span class="anchor" id="bridge"></span>
+    <header class="band" data-band="runway" style="--art: url('assets/kafka_hero_lace_runway.jpg')">
+      <div class="band-art" aria-hidden="true"></div>
+      <div class="band-text">
+        <span class="chap-num" aria-hidden="true">04</span>
+        <h2 id="h-hood">Under the hood</h2>
+        <p class="chap-lede">How a chat line becomes a voice.</p>
+      </div>
+    </header>
+
+    <section class="block reveal" aria-labelledby="h-path">
+      <div class="block-head">
+        <h3 id="h-path">The path a line takes</h3>
+        <p>Our own pipeline, in Rust. The pipe hop takes 0.03 to 0.04 ms in our tests: what you wait for is the voice.</p>
+      </div>
+      <div class="diagram card" id="diagram">
+        <ol class="flow">
+          <li class="node">
+            <span class="node-k">World of Warcraft</span>
+            <b>The speech call</b>
+            <small>Spoken Players asks 64-bit SAPI 5</small>
+          </li>
+          <li class="link" aria-hidden="true" style="--i: 0"><span class="wire"><i class="out"></i><i class="back"></i></span></li>
+          <li class="node is-ours">
+            <span class="node-k"><code>kafka_sapi.dll</code></span>
+            <b>Our Rust SAPI voice</b>
+            <small>Signed on this PC. Plays the sound.</small>
+          </li>
+          <li class="link link-pipe" style="--i: 1">
+            <b>Named pipe</b>
+            <span class="wire tube" aria-hidden="true"><i class="out"></i><i class="back"></i></span>
+            <small>Per Windows user. About 0.03 ms a line.</small>
+          </li>
+          <li class="node is-ours">
+            <span class="node-k"><code>Koaxia TTS.exe</code></span>
+            <b>The Rust TTS server</b>
+            <small>Word list, cache, deadlines</small>
+          </li>
+          <li class="link link-worker" aria-hidden="true" style="--i: 2"><span class="wire"><i class="out"></i><i class="back"></i></span></li>
+          <li class="node">
+            <span class="node-k">The voice worker makes the sound</span>
+            <ul class="voices">
+              <li class="tier" data-tier="qwen"><b>Qwen3-TTS or LuxTTS</b><span class="runs">Python</span><small>Kafka's real voice, on the graphics card</small><span class="badge">Active</span></li>
+              <li class="tier" data-tier="piper"><b>Piper</b><span class="runs">Python</span><small>Her stand-in, on the processor</small><span class="badge">Active</span></li>
+              <li class="tier"><b>A voice of your own</b><span class="runs">Rust</span><small>ONNX Runtime: DirectML, else the processor</small></li>
+            </ul>
+          </li>
+          <li class="node fallback tier" data-tier="backup">
+            <b>The backup: the Windows or Voicepack voice</b>
+            <small>The bridge speaks it when the server is off, or 6 s pass without sound. It wakes the server too.</small>
+            <span class="badge">Active</span>
+          </li>
+        </ol>
+        <ul class="legend">
+          <li class="lg-out">A chat line goes out</li>
+          <li class="lg-back">Sound comes back down the pipe as it is made</li>
+        </ul>
+        <p class="route"><i class="dot"></i><span id="routeText">Checking which voice is speaking right now...</span></p>
+      </div>
+    </section>
+
+    <section class="block reveal" aria-labelledby="h-deep">
+      <div class="block-head">
+        <h3 id="h-deep">Three voices deep</h3>
+        <p>A line is never left unspoken. Who has it, and by when:</p>
+      </div>
+      <div class="lanes card" id="lanes">
+        <div class="lanes-head" aria-hidden="true"><i></i></div>
+        <div class="lane" data-tier="qwen" style="--at: 3.4%; --n: 0.034">
+          <span class="lane-name"><b>1. Kafka's real voice</b><small>First sound with a free graphics card</small></span>
+          <span class="lane-track"><span class="lane-wait"></span><span class="lane-mark">about 0.2 s</span></span>
+        </div>
+        <div class="lane" data-tier="piper" style="--at: 80%; --n: 0.8">
+          <span class="lane-name"><b>2. Piper, her stand-in</b><small>The server gives the line to Piper</small></span>
+          <span class="lane-track"><span class="lane-wait"></span><span class="lane-mark">4.8 s</span></span>
+        </div>
+        <div class="lane" data-tier="backup" style="--at: 100%; --n: 1">
+          <span class="lane-name"><b>3. The backup voice</b><small>The bridge stops waiting for the server</small></span>
+          <span class="lane-track"><span class="lane-wait"></span><span class="lane-mark">6 s</span></span>
+        </div>
+        <div class="lanes-axis" aria-hidden="true">
+          <span></span>
+          <span class="ticks"><span>0 s</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6 s</span></span>
+        </div>
+        <div class="lanes-foot">
+          <p class="caption">0.2 s was measured on an RTX 3070 Ti with the card free. Lines said before play at once.</p>
+          <button class="btn btn-quiet" id="lanesReplay" type="button">Play again</button>
         </div>
       </div>
-      <div class="card">
-        <h3>Kafka Doctor and the logs</h3>
-        <p>Right-click the tray icon &rarr; <strong>Run Kafka Doctor</strong>. It checks the voice, its signature, the leftover Wine registry key that hides every Windows voice from WoW, the graphics card and the TTS server, says what to do, and saves <code>KafkaDoctor.txt</code> on your desktop. Still stuck? Attach that file to a <a href="https://github.com/T-J-X/Koaxia-TTS/issues" target="_blank" rel="noopener">new issue on GitHub</a>. Everyone can read an issue, so read the file first and delete what you do not want to share: it names your PC and your Windows user, and holds the last chat lines she read.</p>
-        <p>The logs: <code>server.log</code> has every chat line and which voice said it, <code>qwen.log</code> her real voice (loading, speed, errors), <code>bridge.log</code> what WoW asked for (in UTC), <code>app.log</code> the app, and <code>start.log</code> when a line from WoW started the server. They are in:</p>
-        <div class="cmd">
-          <code class="cmd-text">%LOCALAPPDATA%\KafkaTTS</code>
-          <button class="btn btn-ghost btn-sm" type="button" data-copy="%LOCALAPPDATA%\KafkaTTS" aria-label="Copy the KafkaTTS folder path"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy</span></button>
+    </section>
+
+    <section class="block reveal" aria-labelledby="h-mem">
+      <span class="anchor" id="models"></span>
+      <div class="block-head">
+        <h3 id="h-mem">Models and memory</h3>
+        <p>How much of an 8 GB graphics card each voice keeps.</p>
+      </div>
+      <div class="mem card" id="mem">
+        <div class="mem-row" style="--w: 52.5%">
+          <span class="mem-name"><b>Qwen3-TTS 1.7B</b><small>The richest Kafka. Comes with the kit.</small></span>
+          <span class="mem-track"><span class="mem-fill"></span></span>
+          <span class="mem-val" data-val="4.2">~4.2 GB</span>
+        </div>
+        <div class="mem-row" style="--w: 27.5%">
+          <span class="mem-name"><b>Qwen3-TTS 0.6B</b><small>About half the memory. A 2.4 GB download.</small></span>
+          <span class="mem-track"><span class="mem-fill"></span></span>
+          <span class="mem-val" data-val="2.2">~2.2 GB</span>
+        </div>
+        <div class="mem-row" style="--w: 6.25%">
+          <span class="mem-name"><b>LuxTTS Turbo</b><small>The fastest. A 0.6 GB download.</small></span>
+          <span class="mem-track"><span class="mem-fill"></span></span>
+          <span class="mem-val" data-val="0.5">~0.5 GB</span>
+        </div>
+        <div class="mem-row" style="--w: 0%">
+          <span class="mem-name"><b>Piper and the Rust bridge</b><small>On the processor. No graphics memory.</small></span>
+          <span class="mem-track"><span class="mem-fill"></span></span>
+          <span class="mem-val">0 GB</span>
         </div>
       </div>
-    </div>
-    <p class="aside">To check what WoW does with the voice without the game, open Koaxia TTS &rarr; <strong>Health</strong> &rarr; <strong>Simulate WoW</strong>. Or paste this into PowerShell:</p>
-    <div class="cmd">
-      <span class="cmd-label">WoW simulator</span>
-      <code class="cmd-text">powershell -ExecutionPolicy Bypass -File "C:\Program Files\Koaxia TTS\simulate-wow.ps1"</code>
-      <button class="btn btn-ghost btn-sm" type="button" data-copy="powershell -ExecutionPolicy Bypass -File &quot;C:\Program Files\Koaxia TTS\simulate-wow.ps1&quot;"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy simulator cmd</span></button>
-    </div>
+      <ul class="facts">
+        <li>One model is loaded at a time. Piper speaks while it loads.</li>
+        <li>After 10 quiet minutes Qwen3-TTS leaves the card, so WoW has it.</li>
+        <li><span><strong>Unload when idle</strong>: Never, 5, 10 or 30 minutes.</span></li>
+        <li>Lines said before play at once from a 64 MB cache.</li>
+      </ul>
+    </section>
+
+    <section class="block reveal" aria-labelledby="h-road">
+      <div class="block-head">
+        <h3 id="h-road">Today, and what is coming</h3>
+      </div>
+      <div class="road">
+        <div class="card">
+          <span class="road-k">Today</span>
+          <b>One voice ships: Kafka</b>
+          <ul>
+            <li>A voice of your own works as a GPT-SoVITS v2 Pro voice exported to ONNX. English only.</li>
+            <li>It shows on the Models tab as <strong>Your voice</strong>.</li>
+            <li>A whole voice engine can be added by hand.</li>
+          </ul>
+        </div>
+        <div class="card is-next">
+          <span class="road-k">Coming, not released</span>
+          <b>Beta 0.1.0</b>
+          <ul>
+            <li>Kafka's voice on ONNX, in Rust.</li>
+            <li>No Python on your PC.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="block reveal" aria-labelledby="h-more">
+      <span class="anchor" id="certs" data-open="q-signed"></span>
+      <div class="block-head">
+        <h3 id="h-more">The fine print</h3>
+      </div>
+      <div class="faq two">
+        <details class="q">
+          <summary>What you need</summary>
+          <div class="q-body"><ul>
+            <li>Windows 10 or 11, and World of Warcraft with Spoken Players.</li>
+            <li>An NVIDIA graphics card: RTX 20 series, GTX 16 series or newer. The installer stops without one.</li>
+            <li>Her default voice, Qwen3-TTS 1.7B, is made on that card.</li>
+            <li>Piper, and a voice of your own set to the processor, do not use the card.</li>
+          </ul></div>
+        </details>
+        <details class="q" id="q-signed">
+          <summary>Signed on this PC</summary>
+          <div class="q-body"><ul>
+            <li>WoW silently mutes a voice that is not signed.</li>
+            <li>The installer makes one RSA-3072 SHA-256 certificate, for this PC only.</li>
+            <li>It trusts it in <strong>Trusted Root</strong> and <strong>Trusted Publishers</strong>.</li>
+            <li>It signs <code>kafka_sapi.dll</code>, <code>Koaxia TTS.exe</code> and the PowerShell helper scripts.</li>
+            <li>Then it <strong>deletes the private key</strong> at once.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>One app: the window, the icon and its menu</summary>
+          <div class="q-body"><ul>
+            <li>The window and the icon by the clock are one program. Click the icon, or <strong>Koaxia TTS</strong> in the Start menu, to open it; that also starts the TTS server.</li>
+            <li><strong>X</strong> only hides the window. Kafka keeps talking.</li>
+            <li>The menu: Open Koaxia TTS, Test voice, Start TTS server (Restart TTS server while it runs), Free VRAM now, Check for updates, Run Kafka Doctor, Open logs folder, Quit Koaxia TTS.</li>
+            <li><strong>Quit</strong> ends the app, the TTS server and the voice model. Nothing is left in Task Manager, and the graphics memory is free.</li>
+            <li>WoW then uses the backup voice until you open Koaxia TTS or sign in to Windows again.</li>
+            <li>With WoW running, it asks before quitting.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>What starts with Windows</summary>
+          <div class="q-body"><ul>
+            <li>When you sign in, Koaxia TTS starts hidden by the clock and makes sure the TTS server runs.</li>
+            <li>The scheduled task <strong>KafkaTTS Tray</strong> runs <code>Koaxia TTS.exe --minimized</code>.</li>
+            <li><strong>KafkaTTS Server</strong> has no trigger: it runs only when a line from WoW needs the server.</li>
+            <li>Her real voice then loads for 1 to 8 minutes. Piper speaks until it has.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>Updates</summary>
+          <div class="q-body"><ul>
+            <li>The app looks for a new kit when its window opens, every 30 minutes while you can see the window, and when you ask: the download arrow at the top right, or <strong>Check for updates</strong> in the tray menu.</li>
+            <li>Hidden by the clock it does not look, so open it now and then.</li>
+            <li>A card at the top of the window says <strong>Update ready</strong>. The download can run while you play.</li>
+            <li>Close WoW to install it. Click <strong>Yes</strong> when Windows asks; the app closes and opens again when it is done.</li>
+            <li>A normal update is about 35 MB. If it stops, the card says why and offers <strong>Try again</strong>.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>What an update keeps</summary>
+          <div class="q-body"><ul>
+            <li><strong>Kept:</strong> your downloaded voice models, a voice or engine you added, your name and settings, your <code>lexicon.txt</code> and the logs.</li>
+            <li><strong>Replaced:</strong> the program files, both scheduled tasks and the shortcuts, with whatever earlier kits left behind.</li>
+            <li>Koaxia TTS is the new name of <strong>True Kafka TTS</strong>. An update moves an install from <code>C:\Program Files\KafkaTTS</code> to <code>C:\Program Files\Koaxia TTS</code> with everything it keeps.</li>
+            <li>The voice is still called <strong>Spoken Players Kafka</strong>, so nothing changes in WoW.</li>
+            <li>To remove it all: <code>C:\Program Files\Koaxia TTS\Uninstall.cmd</code>.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>Voice stability</summary>
+          <div class="q-body"><ul>
+            <li>How alike she sounds from line to line, on the Qwen3-TTS models.</li>
+            <li><strong>Steady</strong>: the same every time. <strong>Balanced</strong>: the default. <strong>Expressive</strong>: more variety.</li>
+            <li>A change reloads the voice.</li>
+            <li>The kit's three models copy Kafka from one short clip, each a little differently.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>A voice of your own</summary>
+          <div class="q-body"><ul>
+            <li>The app can speak a <strong>GPT-SoVITS v2 Pro</strong> voice exported to ONNX. English only.</li>
+            <li>Put its folder in <code>%USERPROFILE%\Koaxia voices\&lt;name&gt;\</code>. It shows on the Models tab as <strong>Your voice</strong>.</li>
+            <li>It runs on the graphics card through DirectML, or on the processor.</li>
+            <li>No such voice comes with the kit.</li>
+            <li>A whole voice engine can still be added by hand: <a href="https://github.com/T-J-X/Koaxia-TTS/blob/main/docs/ADD_AN_ENGINE.md" target="_blank" rel="noopener">the guide on GitHub</a> shows how.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>What stays on this PC</summary>
+          <div class="q-body"><ul>
+            <li>The voice is made here. No chat line leaves your PC.</li>
+            <li>The internet is used to look for an update, and to download a kit or a model you ask for (GitHub and Hugging Face).</li>
+            <li>The pipe belongs to your Windows user. Port <code>41729</code> answers this page's status check and nothing else from a browser.</li>
+            <li><code>kafka_sapi.dll</code> also reads the addon's marks: <code>{sp:N}</code>, <code>spmap:</code> voice maps and <code>spwho:</code> lines.</li>
+          </ul></div>
+        </details>
+      </div>
+    </section>
   </section>
 
-  <!-- 05: MODELS & MEMORY -->
-  <section class="panel" id="panel-models" role="tabpanel" aria-labelledby="tab-models" tabindex="0">
-    <div class="sec-head">
-      <h2>The Models tab: which voice model speaks</h2>
-    </div>
-    <div class="grid-2">
-      <div class="card">
-        <h3>Three models to choose from</h3>
-        <p><strong>Qwen3-TTS 1.7B</strong> comes with the kit and sounds the richest. <strong>Qwen3-TTS 0.6B</strong> (a 2.4 GB download) and <strong>LuxTTS Turbo</strong> (0.6 GB) are for cards with less memory. Press <strong>Download</strong> and Kafka switches to it once it is there; <strong>Use model</strong> switches back. Piper speaks while a model loads.</p>
-      </div>
-      <div class="card">
-        <h3>More voices later</h3>
-        <p><strong>Find more voices</strong>, a search on Hugging Face, is greyed out for now. A voice engine of your own, such as GPT-SoVITS, can be added by hand: <a href="https://github.com/T-J-X/Koaxia-TTS/blob/main/docs/ADD_AN_ENGINE.md" target="_blank" rel="noopener">this guide on GitHub</a> shows how. All three models here copy Kafka from one short clip: Qwen3-TTS from 9.5 seconds of it, LuxTTS from the first 4.75.</p>
-      </div>
-    </div>
-
-    <div class="grid-2 stack">
-      <div class="card">
-        <h3>Memory: she makes room for WoW</h3>
-        <p>Only one model is loaded at a time. After 10 quiet minutes Qwen3-TTS leaves the graphics card by itself, so that WoW gets its memory back. The icon by the clock then gets its amber dot, Piper says the next line, and her real voice is back once it has loaded again. To change that, use <strong>Unload when idle</strong> (Never, 5, 10 or 30 min); LuxTTS stays loaded unless you pick a time. <strong>Free VRAM now</strong> does it at once.</p>
-      </div>
-      <div class="card">
-        <h3>Voice stability</h3>
-        <p>How alike Kafka sounds from line to line, for the Qwen3-TTS models: <strong>Steady</strong> (the same every time), <strong>Balanced</strong> (the default) or <strong>Expressive</strong> (more variety). A change reloads the voice. The models read her clip a little differently, so she sounds slightly different on each.</p>
-      </div>
-    </div>
-
-    <div class="tier-list sizes card">
-      <div class="tier-row"><span class="status-pill size">0 GB</span><div class="tier-body"><strong>The Rust SAPI bridge and Kafka's Piper voice</strong><p>No graphics memory at all.</p></div></div>
-      <div class="tier-row"><span class="status-pill size">~0.5 GB</span><div class="tier-body"><strong>LuxTTS Turbo</strong><p>The fastest, and the kindest to WoW on small cards.</p></div></div>
-      <div class="tier-row"><span class="status-pill size">~2.2 GB</span><div class="tier-body"><strong>Qwen3-TTS 0.6B</strong><p>The Qwen voice with about half the memory, for 8 GB cards.</p></div></div>
-      <div class="tier-row"><span class="status-pill size">~4.2 GB</span><div class="tier-body"><strong>Qwen3-TTS 1.7B</strong><p>The richest Kafka; it comes with the kit. Of each figure, 400 to 500 MB is what any voice model needs just to use the card.</p></div></div>
-    </div>
-  </section>
-
-  <footer>
+  <footer class="foot">
     <span>Koaxia TTS &middot; Alpha &middot; by TJX &middot; Qwen3-TTS + Piper CPU fallback</span>
     <span><a href="https://github.com/T-J-X/Koaxia-TTS" target="_blank" rel="noopener">https://github.com/T-J-X/Koaxia-TTS</a></span>
   </footer>
 
 </div>
+</main>
 
 <script>
 (function () {
@@ -1226,11 +1691,12 @@
      where the light rests. front: the stretches in front of her, as pairs of shares of the way round. Then a
      ring's outline in thousandths of its radius, or a helix's turns and its number of lights. ---- */
   var THREADS = {
-    wow: [[[[1411,699.9,426.4,70,-6]],[12,1,0.34,4.4,0.2],[0,0.4986],[995,992,992,996,1004,1019,1038,1061,1087,1112,1136,1155,1168,1174,1171,1161,1145,1123,1097,1070,1044,1019,997,978,962,948,936,925,914,904,893,884,875,869,867,869,875,886,900,918,937,955,972,985,994,999,1000,998]],[[[1378,470.8,378,61.3,-2]],[15,-1,0.28,4,0.3],[0.0056,0.1444,0.2611,0.3556,0.3958,0.5556,0.5917,0.6056],[1043,1050,1058,1069,1079,1087,1093,1096,1095,1091,1085,1077,1071,1067,1066,1069,1075,1083,1091,1097,1098,1092,1078,1055,1023,984,940,896,854,818,791,780,780,780,800,829,863,899,935,966,992,1012,1025,1032,1035,1036,1037,1039]],[[[1082,420,39.8,12.1,0.5]],[7,1,0.5,2.8,0.4],[0,0.5,0.9972,1],[]]],
-    bridge: [[[[1389,438.7,276.6,45.5,-3]],[14,1,0.32,4.4,0.2],[0.1681,0.4972],[1085,1109,1120,1120,1109,1092,1071,1052,1036,1027,1026,1034,1048,1067,1088,1107,1121,1129,1129,1121,1106,1086,1064,1043,1023,1008,997,990,985,981,975,966,951,930,903,874,843,816,795,783,784,798,825,862,908,957,1006,1050]],[[[1355,299.8,209,36.8,2]],[18,-1,0.26,3.6,0.3],[0.0056,0.5236],[910,943,973,996,1013,1022,1027,1030,1034,1041,1053,1070,1092,1115,1137,1152,1157,1150,1129,1094,1048,994,940,891,852,829,825,841,876,924,981,1039,1092,1133,1157,1162,1146,1112,1065,1010,954,903,863,837,826,832,850,878]],[[[1478,292,38,11,-20]],[9,-1,0.45,2.6,0.4],[0,0.5],[]]],
-    certs: [[[[1353.9,571.9,321.3,52.2,8]],[13,1,0.32,4.4,0.2],[0.0458,0.1278,0.1861,0.3194,0.3264,0.3542,0.4014,0.5486],[793,780,780,780,780,797,841,900,971,1052,1138,1226,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1194,1091,989,893,809,780,780,780,780,780,780,780,803,856,908,953,988,1012,1022,1019,1003,977,943,905,864,826]],[[[1434.7,412,183.2,31.7,-4]],[17,-1,0.26,3.6,0.3],[0.0014,0.0944,0.2111,0.4903],[1053,1111,1164,1211,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1227,1200,1176,1155,1138,1122,1106,1088,1066,1037,999,953,898,836,780,780,780,780,780,780,780,780,780,780,780,780,780,780,852,922,990]],[[[1605,445,70,20,-80]],[9,1,0.45,2.8,0.4],[0,0.5],[]],[[[1191.9,319.2,38.5,9.2,9.6]],[6,-1,0.5,2.6,0.5],[0,0.4958,0.9889,1],[]]],
-    tools: [[[[1488.9,657.7,310.9,54.5,4]],[14,1,0.32,4.4,0.2],[0.0042,0.1306,0.1917,0.6167],[780,798,828,853,875,894,913,935,963,1003,1054,1117,1191,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1239,1138,1042,959,894,850,827,824,835,856,878,896,906,903,888,861,827,789,780,780,780,780,780,780,780]],[[[1445,480.2,271.4,46.2,-1]],[18,-1,0.26,3.6,0.3],[0,0.1236,0.1861,0.325,0.3958,0.4986],[1014,1022,1030,1039,1047,1055,1062,1067,1070,1069,1066,1059,1049,1038,1026,1013,1003,995,990,989,991,997,1004,1011,1018,1022,1024,1021,1014,1004,991,975,960,945,933,924,918,917,920,927,936,946,957,969,979,989,998,1006]],[[[1290,378,50,15,10]],[9,-1,0.45,2.8,0.4],[0,0.5],[]]],
-    models: [[[[1397.1,625,298.3,50.7,5],[1403.4,605,298.3,50.7,5],[1407.7,585,293.9,50,5],[1411.1,565,288,49,5],[1413.2,545,283.2,48.1,5],[1417.8,525,278.7,47.4,5],[1422.3,505,274.2,46.6,5],[1424,485,271.8,46.2,5],[1425.1,465,272.9,46.4,5],[1427.4,445,268.9,45.7,4.7],[1429.2,425,256.4,43.6,3.2],[1430.3,405,238.7,40.6,3.2],[1431,385,220.8,37.5,4.4],[1431.1,365,203.9,34.7,4.3],[1431.4,345,188.4,32,4.2],[1432.8,325,178.9,30.4,4.4],[1437.4,305,177.1,30.1,4.9],[1439.6,285,177.4,30.2,5]],[12,1,0.3,4.2,0.35],[0,0.1741,0.3759,0.4292,0.4384,0.5097,0.6611,0.7046,0.7116,0.763,0.7755,0.8338],3,2]]
+    penthouse: [[[[1411.1,802.0,283.9,47.9,-4.0]],[14.0,1,0.32,4.4,0.2],[0.0014,0.3431,0.3972,0.4972],[986,1010,1034,1057,1079,1098,1114,1126,1135,1140,1142,1141,1137,1131,1124,1115,1105,1094,1082,1069,1056,1041,1026,1011,995,979,964,949,936,924,914,906,899,893,888,885,882,880,879,879,880,884,890,899,910,925,943,964]],[[[1389.8,551.7,247.5,44.0,7.0]],[18.0,-1,0.26,3.6,0.3],[0.0,0.4986],[1051,1068,1083,1094,1103,1109,1111,1111,1108,1103,1094,1084,1072,1059,1046,1034,1024,1017,1013,1012,1015,1020,1026,1032,1037,1038,1036,1028,1015,997,975,949,923,897,873,854,841,835,836,844,858,878,901,927,954,981,1007,1030]],[[[1189.4,871.4,37.2,10.9,20.1]],[8.0,1,0.5,2.8,0.4],[0.0,0.5028,0.9958,1.0],[]]],
+    chair: [[[[1411,699.9,426.4,70,-6]],[12,1,0.34,4.4,0.2],[0,0.4986],[995,992,992,996,1004,1019,1038,1061,1087,1112,1136,1155,1168,1174,1171,1161,1145,1123,1097,1070,1044,1019,997,978,962,948,936,925,914,904,893,884,875,869,867,869,875,886,900,918,937,955,972,985,994,999,1000,998]],[[[1378,470.8,378,61.3,-2]],[15,-1,0.28,4,0.3],[0.0056,0.1444,0.2611,0.3556,0.3958,0.5556,0.5917,0.6056],[1043,1050,1058,1069,1079,1087,1093,1096,1095,1091,1085,1077,1071,1067,1066,1069,1075,1083,1091,1097,1098,1092,1078,1055,1023,984,940,896,854,818,791,780,780,780,800,829,863,899,935,966,992,1012,1025,1032,1035,1036,1037,1039]],[[[1082,420,39.8,12.1,0.5]],[7,1,0.5,2.8,0.4],[0,0.5,0.9972,1],[]]],
+    walk: [[[[1389,438.7,276.6,45.5,-3]],[14,1,0.32,4.4,0.2],[0.1681,0.4972],[1085,1109,1120,1120,1109,1092,1071,1052,1036,1027,1026,1034,1048,1067,1088,1107,1121,1129,1129,1121,1106,1086,1064,1043,1023,1008,997,990,985,981,975,966,951,930,903,874,843,816,795,783,784,798,825,862,908,957,1006,1050]],[[[1355,299.8,209,36.8,2]],[18,-1,0.26,3.6,0.3],[0.0056,0.5236],[910,943,973,996,1013,1022,1027,1030,1034,1041,1053,1070,1092,1115,1137,1152,1157,1150,1129,1094,1048,994,940,891,852,829,825,841,876,924,981,1039,1092,1133,1157,1162,1146,1112,1065,1010,954,903,863,837,826,832,850,878]],[[[1478,292,38,11,-20]],[9,-1,0.45,2.6,0.4],[0,0.5],[]]],
+    mic: [[[[1353.9,571.9,321.3,52.2,8]],[13,1,0.32,4.4,0.2],[0.0458,0.1278,0.1861,0.3194,0.3264,0.3542,0.4014,0.5486],[793,780,780,780,780,797,841,900,971,1052,1138,1226,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1194,1091,989,893,809,780,780,780,780,780,780,780,803,856,908,953,988,1012,1022,1019,1003,977,943,905,864,826]],[[[1434.7,412,183.2,31.7,-4]],[17,-1,0.26,3.6,0.3],[0.0014,0.0944,0.2111,0.4903],[1053,1111,1164,1211,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1227,1200,1176,1155,1138,1122,1106,1088,1066,1037,999,953,898,836,780,780,780,780,780,780,780,780,780,780,780,780,780,780,852,922,990]],[[[1605,445,70,20,-80]],[9,1,0.45,2.8,0.4],[0,0.5],[]],[[[1191.9,319.2,38.5,9.2,9.6]],[6,-1,0.5,2.6,0.5],[0,0.4958,0.9889,1],[]]],
+    clinic: [[[[1488.9,657.7,310.9,54.5,4]],[14,1,0.32,4.4,0.2],[0.0042,0.1306,0.1917,0.6167],[780,798,828,853,875,894,913,935,963,1003,1054,1117,1191,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1239,1138,1042,959,894,850,827,824,835,856,878,896,906,903,888,861,827,789,780,780,780,780,780,780,780]],[[[1445,480.2,271.4,46.2,-1]],[18,-1,0.26,3.6,0.3],[0,0.1236,0.1861,0.325,0.3958,0.4986],[1014,1022,1030,1039,1047,1055,1062,1067,1070,1069,1066,1059,1049,1038,1026,1013,1003,995,990,989,991,997,1004,1011,1018,1022,1024,1021,1014,1004,991,975,960,945,933,924,918,917,920,927,936,946,957,969,979,989,998,1006]],[[[1290,378,50,15,10]],[9,-1,0.45,2.8,0.4],[0,0.5],[]]],
+    runway: [[[[1397.1,625,298.3,50.7,5],[1403.4,605,298.3,50.7,5],[1407.7,585,293.9,50,5],[1411.1,565,288,49,5],[1413.2,545,283.2,48.1,5],[1417.8,525,278.7,47.4,5],[1422.3,505,274.2,46.6,5],[1424,485,271.8,46.2,5],[1425.1,465,272.9,46.4,5],[1427.4,445,268.9,45.7,4.7],[1429.2,425,256.4,43.6,3.2],[1430.3,405,238.7,40.6,3.2],[1431,385,220.8,37.5,4.4],[1431.1,365,203.9,34.7,4.3],[1431.4,345,188.4,32,4.2],[1432.8,325,178.9,30.4,4.4],[1437.4,305,177.1,30.1,4.9],[1439.6,285,177.4,30.2,5]],[12,1,0.3,4.2,0.35],[0,0.1741,0.3759,0.4292,0.4384,0.5097,0.6611,0.7046,0.7116,0.763,0.7755,0.8338],3,2]]
   };
   var TAU = Math.PI * 2;
   function outlineAt(outline, angle) {
@@ -1325,14 +1791,18 @@
     return [back, front];
   }
 
-  /* ---- scenes: one picture per section, built when first needed. scrim: where the shade under the words ends,
-     40 px before her outline at face height (in the app's 1200 px window). ---- */
+  /* ---- scenes: a picture is the empty plate, Kafka cut out of the full one by her mask, and her threads.
+     scrim: where the shade under the words ends, 40 px before her outline at face height (in the app's 1200 px
+     window). The first screen shows one and fades to the next; each chapter's band builds its own when it
+     scrolls near. The studio and the clinic are for the bands only: there she reaches too far across the
+     picture to leave the first screen's words alone. ---- */
   var SCENES = {
-    wow:    { label: 'WoW setup',           art: 'finger', scrim: 610 },
-    bridge: { label: 'Rust SAPI bridge',    art: 'walk',   scrim: 614 },
-    certs:  { label: 'Signed certs & tray', art: 'mic',    scrim: 708 },
-    tools:  { label: 'Lexicon & Doctor',    art: 'exam',   scrim: 807 },
-    models: { label: 'Models & memory',     art: 'runway', scrim: 835 }
+    penthouse: { label: 'Penthouse',    file: 'kafka_hero_penthouse',   scrim: 699 },
+    chair:     { label: 'Gaming chair', file: 'kafka_hero_lace_finger', scrim: 610 },
+    walk:      { label: 'Rooftop',      file: 'kafka_hero_lace_walk',   scrim: 614 },
+    mic:       { label: 'Studio',       file: 'kafka_hero_lace_mic',    scrim: 708 },
+    clinic:    { label: 'Clinic',       file: 'kafka_hero_lace_exam',   scrim: 807 },
+    runway:    { label: 'Runway',       file: 'kafka_hero_lace_runway', scrim: 835 }
   };
   var heroArt = $('heroArt');
   var sceneLabel = $('sceneLabel');
@@ -1343,31 +1813,32 @@
   var sceneToken = 0;
   var scenePrevTimer = 0;
 
-  function sceneFile(key, part) { return 'assets/kafka_hero_lace_' + SCENES[key].art + part; }
+  function sceneFile(key, part) { return 'assets/' + SCENES[key].file + part; }
   function picture(cls, inner) {
     return '<svg class="' + cls + '" viewBox="0 0 1920 1080" preserveAspectRatio="xMaxYMin slice" focusable="false">' + inner + '</svg>';
   }
   /* The shade's falloff: a long ease with no visible edge ([place, strength] in percent). */
   var EASE = [[0, 100], [8, 94.5], [15, 88.3], [22, 81.5], [29, 74.3], [35, 66.7], [41, 58.9], [46, 50.9], [52, 42.9], [57, 34.8], [63, 26.9], [69, 19.3], [75, 12.1], [83, 5.9], [91, 1.5], [100, 0]];
-  function buildScene(key) {
+  /* uid keeps the drawing's ids apart when the same scene is on the first screen and in a band. */
+  function buildScene(key, uid) {
     var scene = SCENES[key];
     var end = scene.scrim * 1.6;
     var start = Math.min(640, scene.scrim - 140) * 1.6;
     var image = function (file, more) { return '<image href="' + file + '" width="1920" height="1080" preserveAspectRatio="none"' + (more || '') + '/>'; };
     var stops = EASE.map(function (e) { return '<stop offset="' + e[0] + '%" stop-color="#0A0816" stop-opacity="' + (e[1] * 0.009).toFixed(3) + '"/>'; }).join('');
-    var ink = 'ink-' + key;
+    var ink = 'ink-' + uid;
     var threads = threadMarkup(THREADS[key], ink);
     var el = doc.createElement('div');
     el.className = 'scene';
     el.setAttribute('data-scene', key);
     el.innerHTML =
-      picture('plate', '<defs><linearGradient id="shade-' + key + '" gradientUnits="userSpaceOnUse" x1="' + start + '" x2="' + end + '" y1="0" y2="0">' + stops + '</linearGradient></defs>' +
-        image(sceneFile(key, '_clean.jpg')) + '<rect class="scrim" width="1920" height="1080" fill="url(#shade-' + key + ')"/>') +
+      picture('plate', '<defs><linearGradient id="shade-' + uid + '" gradientUnits="userSpaceOnUse" x1="' + start + '" x2="' + end + '" y1="0" y2="0">' + stops + '</linearGradient></defs>' +
+        image(sceneFile(key, '_clean.jpg')) + '<rect class="scrim" width="1920" height="1080" fill="url(#shade-' + uid + ')"/>') +
       '<div class="edge"></div>' +
       picture('behind', '<defs><linearGradient id="' + ink + '" gradientUnits="userSpaceOnUse" x1="950" x2="1900" y1="0" y2="0">' +
         '<stop offset="0" stop-color="#FF5FB4"/><stop offset="0.55" stop-color="#B48CFF"/><stop offset="1" stop-color="#4FC3FF"/></linearGradient></defs>' + threads[0]) +
-      picture('her', '<defs><mask id="mask-' + key + '" maskUnits="userSpaceOnUse" x="0" y="0" width="1920" height="1080">' + image(sceneFile(key, '_mask.png')) + '</mask></defs>' +
-        image(sceneFile(key, '.jpg'), ' mask="url(#mask-' + key + ')"')) +
+      picture('her', '<defs><mask id="mask-' + uid + '" maskUnits="userSpaceOnUse" x="0" y="0" width="1920" height="1080">' + image(sceneFile(key, '_mask.png')) + '</mask></defs>' +
+        image(sceneFile(key, '.jpg'), ' mask="url(#mask-' + uid + ')"')) +
       picture('before', threads[1]);
     return el;
   }
@@ -1379,15 +1850,18 @@
       img.src = src;
     });
   }
-  function loadScene(key) {
+  function loadFiles(key) {
     var scene = SCENES[key];
-    if (!scene.ready) {
-      scene.ready = Promise.all(['_clean.jpg', '_mask.png', '.jpg'].map(function (part) { return loadImage(sceneFile(key, part)); })).then(function (images) {
+    if (!scene.files) {
+      scene.files = Promise.all(['_clean.jpg', '_mask.png', '.jpg'].map(function (part) { return loadImage(sceneFile(key, part)); })).then(function (images) {
         scene.images = images;   // kept, so the pictures stay decoded for the drawing
-        scene.el = buildScene(key);
-        return scene.el;
       });
     }
+    return scene.files;
+  }
+  function loadScene(key) {
+    var scene = SCENES[key];
+    if (!scene.ready) scene.ready = loadFiles(key).then(function () { scene.el = buildScene(key, key); return scene.el; });
     return scene.ready;
   }
 
@@ -1438,68 +1912,124 @@
     dot.addEventListener('click', function () { showScene(dot.getAttribute('data-scene')); });
   });
 
-  /* ---- sections as tabs: roving focus, hash deep links, Show all ---- */
-  var TAB_IDS = ['wow', 'bridge', 'certs', 'tools', 'models'];
-  var tabbar = $('sections');
-  var allBtn = $('allBtn');
-  var tabs = {};
-  var panels = {};
-  var currentTab = 'wow';
-  var showAll = false;
-  TAB_IDS.forEach(function (id) { tabs[id] = $('tab-' + id); panels[id] = $('panel-' + id); });
-
-  function hashTab() {
-    var id = String(window.location.hash || '').replace(/^#/, '').toLowerCase();
-    return panels[id] ? id : null;
+  /* ---- chapter bands: each builds its scene when it scrolls near, and its lights wait while it is away ---- */
+  var watch = window.IntersectionObserver ? function (items, options, seen) {
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) { seen(entry.target, entry.isIntersecting, observer); });
+    }, options);
+    items.forEach(function (item) { observer.observe(item); });
+  } : null;
+  function fillBand(band) {
+    if (band.getAttribute('data-built')) return;
+    band.setAttribute('data-built', 'yes');
+    var key = band.getAttribute('data-band');
+    loadFiles(key).then(function () {
+      var el = buildScene(key, 'band-' + key);
+      band.querySelector('.band-art').appendChild(el);
+      void el.offsetWidth;
+      el.classList.add('is-active');
+    }, function () { /* the picture is not in this install: the band stays plain */ });
   }
-  function writeHash(id) {
-    try { window.history.replaceState(null, '', '#' + id); }
-    catch (e) { window.location.hash = id; }
-  }
-  function syncPanels() {
-    TAB_IDS.forEach(function (id) {
-      var selected = id === currentTab;
-      tabs[id].setAttribute('aria-selected', selected ? 'true' : 'false');
-      tabs[id].tabIndex = selected ? 0 : -1;
-      panels[id].classList.toggle('is-active', selected);
-      panels[id].hidden = !(selected || showAll);
+  var bands = all('.band');
+  if (watch) {
+    bands.forEach(function (band) { band.classList.add('is-off'); });
+    watch(bands, { rootMargin: '240px 0px' }, function (band, near) {
+      if (near) fillBand(band);
+      band.classList.toggle('is-off', !near);
     });
-  }
-  function setShowAll(on) {
-    showAll = !!on;
-    body.classList.toggle('show-all', showAll);
-    allBtn.textContent = showAll ? 'Tabbed view' : 'Show all';
-    allBtn.setAttribute('aria-pressed', showAll ? 'true' : 'false');
-    syncPanels();
-  }
-  function selectTab(id, opts) {
-    if (!panels[id]) return;
-    opts = opts || {};
-    currentTab = id;
-    if (showAll) setShowAll(false); else syncPanels();
-    showScene(id);
-    if (opts.hash !== false) writeHash(id);
-    if (opts.focus) tabs[id].focus();
-    if (opts.reveal) tabbar.scrollIntoView({ block: 'start' });
+  } else {
+    bands.forEach(fillBand);
   }
 
-  TAB_IDS.forEach(function (id, index) {
-    tabs[id].addEventListener('click', function () { selectTab(id); });
-    tabs[id].addEventListener('keydown', function (event) {
-      var target = -1;
-      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') target = (index + 1) % TAB_IDS.length;
-      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') target = (index + TAB_IDS.length - 1) % TAB_IDS.length;
-      else if (event.key === 'Home') target = 0;
-      else if (event.key === 'End') target = TAB_IDS.length - 1;
-      if (target < 0) return;
-      event.preventDefault();
-      selectTab(TAB_IDS[target], { focus: true });
+  /* ---- the chapter bar: the chapter being read is marked; old links (#wow, #certs ...) open what they point at ---- */
+  var chapLinks = all('.chap-link');
+  var chapters = chapLinks.map(function (link) { return $(link.getAttribute('data-chap')); });
+  var chapTrack = doc.querySelector('.chaps');
+  var chapNow = -2;
+  var spyFrame = 0;
+  function spy() {
+    spyFrame = 0;
+    var current = -1;
+    var line = window.innerHeight * 0.4;
+    chapters.forEach(function (chapter, i) { if (chapter.getBoundingClientRect().top <= line) current = i; });
+    if (current === chapNow) return;
+    chapNow = current;
+    chapLinks.forEach(function (link, i) {
+      if (i === current) link.setAttribute('aria-current', 'true'); else link.removeAttribute('aria-current');
     });
+    if (current >= 0) chapTrack.scrollLeft = Math.max(0, chapLinks[current].offsetLeft - 16);
+  }
+  function spySoon() { if (!spyFrame) spyFrame = window.requestAnimationFrame(spy); }
+  window.addEventListener('scroll', spySoon, { passive: true });
+  window.addEventListener('resize', spySoon);
+  function hashTarget() {
+    var id = String(window.location.hash || '').replace(/^#/, '');
+    return id ? $(id) : null;
+  }
+  function openForHash() {
+    var target = hashTarget();
+    var opens = target && target.getAttribute('data-open');
+    if (opens && $(opens)) $(opens).open = true;
+    if (target && target.tagName === 'DETAILS') target.open = true;
+  }
+  window.addEventListener('hashchange', openForHash);
+
+  /* ---- the app's four tabs: one picture at a time ---- */
+  var picks = all('.pick');
+  var shots = all('.shot');
+  function showShot(name) {
+    picks.forEach(function (pick) { pick.setAttribute('aria-pressed', pick.getAttribute('data-shot') === name ? 'true' : 'false'); });
+    shots.forEach(function (shot) { shot.classList.toggle('is-on', shot.id === 'shot-' + name); });
+  }
+  picks.forEach(function (pick) {
+    pick.addEventListener('click', function () { showShot(pick.getAttribute('data-shot')); });
   });
-  allBtn.addEventListener('click', function () { setShowAll(!showAll); });
-  window.addEventListener('hashchange', function () {
-    var id = hashTab();
-    if (id) selectTab(id, { hash: false, reveal: true });
+  window.addEventListener('load', function () {
+    all('.shot img').forEach(function (img) { img.loading = 'eager'; });   // the other three are there before they are asked for
+  });
+
+  /* ---- what moves once: blocks ease in as they are reached, the playhead crosses the deadlines, the memory
+     bars fill and their numbers count. With motion off everything simply stands there. ---- */
+  var lanes = $('lanes');
+  var mem = $('mem');
+  function countUp() {
+    if (!fxOn || !window.requestAnimationFrame) return;
+    var values = all('.mem-val[data-val]');
+    var began = 0;
+    function step(now) {
+      if (!began) began = now;
+      var k = Math.min(1, (now - began) / 900);
+      var eased = 1 - Math.pow(1 - k, 3);
+      values.forEach(function (el) { el.textContent = '~' + (Number(el.getAttribute('data-val')) * eased).toFixed(1) + ' GB'; });
+      if (k < 1) window.requestAnimationFrame(step);
+    }
+    window.requestAnimationFrame(step);
+  }
+  function playOnce(el) {
+    el.classList.remove('is-armed');
+    el.classList.add('is-play');
+    if (el === mem) countUp();
+  }
+  if (watch) {
+    watch(all('.reveal'), { rootMargin: '0px 0px -6% 0px', threshold: 0.04 }, function (el, inView, observer) {
+      if (!inView) return;
+      el.classList.add('is-in');
+      observer.unobserve(el);
+    });
+    [lanes, mem].forEach(function (el) { el.classList.add('is-armed'); });
+    watch([lanes, mem], { threshold: 0.5 }, function (el, inView, observer) {
+      if (!inView) return;
+      playOnce(el);
+      observer.unobserve(el);
+    });
+    watch([$('diagram')], {}, function (el, inView) { el.classList.toggle('is-off', !inView); });
+  } else {
+    all('.reveal').forEach(function (el) { el.classList.add('is-in'); });
+  }
+  $('lanesReplay').addEventListener('click', function () {
+    lanes.classList.remove('is-armed', 'is-play');
+    void lanes.offsetWidth;
+    lanes.classList.add('is-play');
   });
 
   /* ---- copy buttons: clipboard API, then a hidden textarea ---- */
@@ -1571,17 +2101,19 @@
   var HEALTH_URL = 'http://127.0.0.1:41729/health';
   var pill = $('statusPill');
   var statusTitle = $('statusTitle');
-  var statusQuote = $('statusQuote');
+  var chip = $('chip');
+  var chipState = $('chipState');
+  var chipMore = $('chipMore');
   var etaTrack = $('etaTrack');
   var etaFill = $('etaFill');
   var heroChip = $('heroChip');
   var diagram = $('diagram');
   var routeText = $('routeText');
-  var tierRows = all('.tier-row');
+  var tierRows = all('.state, .lane');
   var ROUTES = {
-    qwen: 'Speaking right now: 1, her real voice on the graphics card.',
-    piper: 'Speaking right now: 2, her Piper voice on the processor.',
-    backup: 'Speaking right now: 3, the Windows or Voicepack backup inside the Rust bridge.'
+    qwen: 'Speaking right now: Kafka\'s real voice, from the voice worker.',
+    piper: 'Speaking right now: Piper, her stand-in, on the processor.',
+    backup: 'Speaking right now: the Windows or Voicepack backup voice, from the bridge.'
   };
   var lastHealth;            // undefined: no answer yet, null: offline, object: the last /health body
   var polling = false;
@@ -1591,16 +2123,18 @@
     setText(routeText, ROUTES[tier] || 'Checking which voice is speaking right now...');
     tierRows.forEach(function (row) { row.classList.toggle('is-live', row.getAttribute('data-tier') === tier); });
   }
-  function setState(colour, pillText, tier) {
+  function setState(colour, pillText, tier, more) {
     pill.className = 'status-pill' + (colour ? ' ' + colour : '');
     setText(pill, pillText);
     heroChip.setAttribute('data-state', colour || '');
+    chip.setAttribute('data-state', colour || '');
+    setText(chipState, pillText);
+    setText(chipMore, more);
     setLiveTier(tier);
   }
   function hideEta() { etaTrack.hidden = true; }
 
   function renderHealth(h) {
-    var who = guidePlayerName || 'there';
     var counts = h.lines_by_voice || {};
     setText($('mQwen'), counts.qwen != null ? counts.qwen : (h.lines || 0));
     setText($('mPiper'), counts.piper != null ? counts.piper : 0);
@@ -1610,18 +2144,15 @@
 
     var piperUp = h.voice === 'piper';   // else the backup voice speaks meanwhile
     if (h.state === 'idle') {
-      setState('amber', piperUp ? 'Resting \u00B7 Piper' : 'Resting', piperUp ? 'piper' : 'backup');
+      setState('amber', piperUp ? 'Resting \u00B7 Piper' : 'Resting', piperUp ? 'piper' : 'backup', 'the next line wakes her');
       setText(statusTitle, 'Her real voice is resting: the next line wakes it');
-      setText(statusQuote, '"Hi ' + who + ', my voice model is resting so your graphics card has its memory back. The next line wakes it' + (piperUp ? '; Piper says that one' : '') + '."');
       hideEta();
     } else if (h.state === 'ready') {
-      setState('blue', 'Online \u00B7 GPU', 'qwen');
+      setState('blue', 'Online \u00B7 GPU', 'qwen', 'Kafka\'s voice is ready');
       var model = String(h.backend || '').replace(/\s*\(.*$/, '').replace(/^qwen3-tts$/i, 'Qwen3-TTS');
       setText(statusTitle, "Kafka's real voice is ready" + (model ? ' (' + model + ')' : ''));
-      setText(statusQuote, '"Hi ' + who + ', I\'ve been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."');
       hideEta();
     } else if (h.state === 'loading') {
-      setState('amber', piperUp ? 'Warming \u00B7 Piper' : 'Warming', piperUp ? 'piper' : 'backup');
       var eta = 'a few minutes';
       if (h.last_load_s && h.loading_s != null) {
         var left = Number(h.last_load_s) - Number(h.loading_s);
@@ -1637,29 +2168,23 @@
       } else {
         hideEta();
       }
+      setState('amber', piperUp ? 'Warming \u00B7 Piper' : 'Warming', piperUp ? 'piper' : 'backup', 'ready in ' + eta);
       setText(statusTitle, 'Loading her real voice, ready in ' + eta + (piperUp ? ' (Piper speaks meanwhile)' : ''));
-      setText(statusQuote, '"Hi ' + who + ', take your time, relax, and the TTS server will be on in ' + eta + '."');
     } else {
-      setState(piperUp ? 'amber' : 'red', piperUp ? 'Piper backup' : 'Error', piperUp ? 'piper' : 'backup');
+      setState(piperUp ? 'amber' : 'red', piperUp ? 'Piper backup' : 'Error', piperUp ? 'piper' : 'backup', 'run Kafka Doctor to see why');
       setText(statusTitle, String(h.error || 'Voice model could not load'));
-      setText(statusQuote, '"Hi ' + who + ', my real voice could not load, so my ' + (piperUp ? 'Piper' : 'backup') + ' voice is covering. Run Kafka Doctor to see why."');
       hideEta();
     }
   }
   function renderOffline() {
-    var who = guidePlayerName || 'there';
-    setState('red', 'Offline', 'backup');
+    setState('red', 'Offline', 'backup', 'open Koaxia TTS to start it');
     setText(statusTitle, 'The TTS server is off: open Koaxia TTS to start it');
-    setText(statusQuote, '"Hi ' + who + ', the TTS server is not running yet. Open Koaxia TTS to start it, or run Kafka Doctor to see why."');
     hideEta();
     setText($('mVoice'), 'Backup');
     setText($('mSpeed'), '--');
   }
   function renderLast() {
-    if (lastHealth === undefined) {
-      setText(statusQuote, '"Hi ' + (guidePlayerName || 'there') + ', checking the TTS server..."');
-      return;
-    }
+    if (lastHealth === undefined) return;
     if (lastHealth === null) { renderOffline(); return; }
     try { renderHealth(lastHealth); } catch (e) { renderOffline(); }
   }
@@ -1823,22 +2348,26 @@
     window.setTimeout(function () { tjx.classList.remove('is-pulsing'); }, 300);
   }, 3770);
 
-  /* ---- the stage rests while it is scrolled away ---- */
-  if (window.IntersectionObserver) {
-    new IntersectionObserver(function (entries) {
-      stageVisible = entries[entries.length - 1].isIntersecting;
-      body.classList.toggle('stage-off', !stageVisible);
-    }).observe($('hero'));
+  /* ---- the stage rests while it is scrolled away, and everything rests while the page is hidden ---- */
+  if (watch) {
+    watch([$('hero')], {}, function (el, inView) {
+      stageVisible = inView;
+      body.classList.toggle('stage-off', !inView);
+    });
   }
-  doc.addEventListener('visibilitychange', function () { if (!doc.hidden) updateLiveStatus(); });
+  doc.addEventListener('visibilitychange', function () {
+    body.classList.toggle('is-hidden', doc.hidden);
+    if (!doc.hidden) updateLiveStatus();
+  });
 
   /* ---- start ---- */
   setFx(!prefersReduced() && store.get(FX_KEY) !== 'off');
   syncTierQuotes();
   renderLast();
-  var firstTab = hashTab();
-  selectTab(firstTab || 'wow', { hash: false, reveal: !!firstTab });
-  if (firstTab) window.addEventListener('load', function () { tabbar.scrollIntoView({ block: 'start' }); });
+  showScene('penthouse');
+  spy();
+  openForHash();
+  if (hashTarget()) window.addEventListener('load', function () { var target = hashTarget(); if (target) target.scrollIntoView(); });
   updateLiveStatus();
   window.setInterval(updateLiveStatus, 3000);
 })();
