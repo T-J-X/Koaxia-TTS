@@ -387,7 +387,8 @@ jobs:
           Copy-Item "$public/s1v3.ckpt" "$around\kept\$best.ckpt"
           Copy-Item "$public/v2Pro/s2Gv2Pro.pth" "$around\kept\hers.pth"
           Copy-Item "$public/s1v3.ckpt" "$around\kept\older.pth"
-          ConvertTo-Json @('2', '2', "$around\kept\$best.ckpt", "$around\kept\older.pth", '2', '2', "$around\kept\$best.ckpt", "$around\kept\hers.pth", '') | Out-File "$env:RUNNER_TEMP/kept.json" -Encoding utf8
+          # Before them, key 4: the voice that is there is made again, as with a newer pack.
+          ConvertTo-Json @('4', '2', '2', "$around\kept\$best.ckpt", "$around\kept\older.pth", '2', '2', "$around\kept\$best.ckpt", "$around\kept\hers.pth", '') | Out-File "$env:RUNNER_TEMP/kept.json" -Encoding utf8
           "AROUND=$around" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           Get-ChildItem -Recurse -File $install | ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" } | Out-File "$env:RUNNER_TEMP/before.txt"
       - name: The owner's paste, on Windows PowerShell 5.1
@@ -409,9 +410,15 @@ jobs:
           KOAXIA_PACK: ci
           KOAXIA_ANSWERS: ${{ runner.temp }}\kept.json
         run: |
+          # As an older pack left "Listen": the public voice's six lines, and not yet the long one in one piece.
+          $public = "$env:USERPROFILE\Koaxia voices\Listen\public voice"
+          Remove-Item -LiteralPath "$public\line5 in one piece.wav"
+          $six = (Get-Item -LiteralPath "$public\line5.wav").LastWriteTimeUtc
           $said = Invoke-Expression (Get-Content tools/sovits_pack_paste.txt -Raw) 6>&1 | Out-String
           $said
-          if ($LASTEXITCODE -ne 0 -or $said -notmatch 'Your voice: GPT 5, SoVITS 8' -or $said -match 'Unpacking') { throw 'it did not come back to the voice' }
+          if ($LASTEXITCODE -ne 0 -or $said -notmatch 'Your voice: GPT 5, SoVITS 8\)' -or $said -match 'Unpacking') { throw 'it did not come back to the voice' }
+          if ($said -notmatch 'New in this pack: ' -or $said -notmatch 'Your voice: GPT 5, SoVITS 8, made again\)') { throw 'key 4 did not make the same voice again' }
+          if (-not (Test-Path -LiteralPath "$public\line5 in one piece.wav") -or (Get-Item -LiteralPath "$public\line5.wav").LastWriteTimeUtc -ne $six) { throw 'the public voice did not say what was missing, and only that' }
           if ($said -notmatch 'the SoVITS file, <your file>: not v2 Pro or v2 Pro Plus SoVITS weights') { throw 'the wrong file was not named as such' }
           if ($said -notmatch 'Your voice: GPT my b.st one, SoVITS hers') { throw 'the renamed files did not become a voice' }
       - name: The voice is there, its install is as it was, and the report has the numbers and nothing private
@@ -421,13 +428,19 @@ jobs:
           Get-ChildItem -Recurse -File $voices | ForEach-Object { '{0,12:N0}  {1}' -f $_.Length, $_.FullName.Substring($voices.Length) }
           Get-Content "$voices\GPT 5, SoVITS 8\made.log"
           foreach ($file in 'sovits-onnx.json', 'voice.json', 't2s_int8.onnx', 't2s_step_fp16.onnx') { if (-not (Test-Path "$voices\GPT 5, SoVITS 8\$file")) { throw "the voice has no $file" } }
-          foreach ($who in 'public voice', 'GPT 5, SoVITS 8', "GPT my b$([char]0xF6)st one, SoVITS hers") { if (@(Get-ChildItem "$voices\Listen\$who" -Filter *.wav).Count -ne 6) { throw "$who did not say six lines" } }
+          foreach ($who in 'public voice', 'GPT 5, SoVITS 8', 'GPT 5, SoVITS 8, made again', "GPT my b$([char]0xF6)st one, SoVITS hers") { if (@(Get-ChildItem "$voices\Listen\$who" -Filter *.wav).Count -ne 7 -or -not (Test-Path -LiteralPath "$voices\Listen\$who\line5 in one piece.wav")) { throw "$who did not say six lines and the long one in one piece" } }
+          # One extra clip was given: the timbre is of that one alone, and the voice says so.
+          foreach ($who in 'GPT 5, SoVITS 8', 'GPT 5, SoVITS 8, made again') {
+            $voice = Get-Content -LiteralPath "$voices\$who\voice.json" -Raw
+            if ($voice -notmatch '"clips":\s*2\b' -or $voice -notmatch '"timbre":\s*"extra"') { throw "$who does not say that its timbre is of the extra clips" }
+          }
           if (@(Get-ChildItem "$voices\Measured\own voice, cpu" -Filter *.wav).Count -lt 1) { throw 'what was measured is not in "Koaxia voices"' }
           $now = Get-ChildItem -Recurse -File "$env:AROUND\GPT-SoVITS-v2pro" | ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }
           if (Compare-Object @(Get-Content "$env:RUNNER_TEMP\before.txt" -Encoding UTF8) @($now)) { throw 'the GPT-SoVITS folder changed' }
           $to = @(Get-ChildItem (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path -Directory)
           if ($to.Count -ne 1) { throw "not one folder in Downloads: $($to.Name -join ', ')" }
           $to = $to[0].FullName
+          if ((Get-Content -LiteralPath "$to\voice\voice.json" -Raw) -match '"timbre"') { throw 'the public voice, of one clip, is not written as it was' }
           $report = Get-Content "$voices\Measured\report.txt" -Raw -Encoding UTF8
           if (Get-ChildItem -Recurse -Directory $voices -Filter 'on the way') { throw 'the export left its files on the way' }
           $runs = @($report -split "`r?`n" | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json })
@@ -484,7 +497,7 @@ jobs:
           $ours = { @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($to) }) }
           [System.IO.File]::WriteAllText($env:KOAXIA_ANSWERS, '["4"]')
           $window = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$to\start.ps1`"" -PassThru
-          for ($i = 0; $i -lt 60 -and -not (Test-Path "$env:USERPROFILE\Koaxia voices\*, made again\t2s.onnx"); $i++) { Start-Sleep 2 }
+          for ($i = 0; $i -lt 60 -and -not (Test-Path "$env:USERPROFILE\Koaxia voices\*hers, made again\t2s.onnx"); $i++) { Start-Sleep 2 }
           if (-not (& $ours).Count) { throw 'the export did not start' }
           Stop-Process -Id $window.Id -Force
           for ($i = 0; $i -lt 10 -and (& $ours).Count; $i++) { Start-Sleep 1 }
