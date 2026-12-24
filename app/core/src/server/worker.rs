@@ -13,16 +13,11 @@ use std::process::{Child, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use super::frames::{KEY_ENV, KEY_HEADER};
 use super::log::Log;
 use super::proc::{self, Spawner};
 use super::pyjson::Json;
 use super::timings::Timings;
-
-/// The key a worker asks every call for in pipe mode (R2, `Transport` pipe): its name in the worker's environment, and
-/// the header that carries it (`WORKER_KEY_ENV` and `KEY_HEADER` in httpd.py). The worker listens on a port of
-/// 127.0.0.1, which every account on the PC can reach; its environment only this user can read.
-const KEY_ENV: &str = "KAFKA_TTS_WORKER_KEY";
-const KEY_HEADER: &str = "X-Kafka-Key";
 
 /// A key nobody can guess: 128 random bits, as hex.
 pub fn fresh_key() -> std::io::Result<String> {

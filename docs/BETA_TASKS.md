@@ -77,10 +77,10 @@ CUDA as a download and the processor. B2 goes on either way.
 
 ## Phase 2: she speaks in the app (chats B2 and B4, and one task of B5)
 
-- [ ] **B2.1 Shared frames.** *After: M1.* The frame writer, end frame and hang-up watch in
+- [x] **B2.1 Shared frames.** *After: M1.* The frame writer, end frame and hang-up watch in
   `app/core/src/server/frames.rs`; the key's names shared.
   - Done when: every server test passes unchanged, and no empty or odd frame can be made.
-- [ ] **B2.2 The worker's server, with a stub voice.** *After: B2.1.* `app/core/src/server/voice_worker.rs` behind a
+- [x] **B2.2 The worker's server, with a stub voice.** *After: B2.1.* `app/core/src/server/voice_worker.rs` behind a
   trait; the test program `kafka_supervisor` gets the same mode.
   - Done when, on Linux with the real supervisor: a line is said, a hang-up stops it, a wrong key gets 403, and ending
     the server ends the worker.
@@ -88,7 +88,7 @@ CUDA as a download and the processor. B2 goes on either way.
   the parent, resting and waking. Picking another model clears the old one's record.
   - Done when: the matching cases of `server/tests/test_httpd.py` pass in Rust, and a record written by one language
     reads the same in the other.
-- [ ] **B2.4 The program follows the model.** *After: B2.2.* In `cli.rs`, used by both places that build the command
+- [x] **B2.4 The program follows the model.** *After: B2.2.* In `cli.rs`, used by both places that build the command
   line; the new id in the catalogue's checks and among the ids that hand-added engines cannot take. SoVITS is in the
   Rust server's list only. The two tests that hold both lists equal (`server/tests/test_hardware_hf.py`,
   `app/core/src/server/models/tests.rs`) allow exactly this difference.
