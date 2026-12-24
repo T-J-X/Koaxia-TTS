@@ -1898,7 +1898,7 @@ $xamlRaw = @'
       <!-- BY TJX: the signature, bottom right, with its glitch burst (unchanged); it links to the GitHub repo -->
       <Border x:Name="TjxBadge" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,22,16"
               Background="Transparent" BorderBrush="Transparent" BorderThickness="0" Padding="4,2"
-              Cursor="Hand" ToolTip="Open https://github.com/T-J-X/True-Kafka-TTS">
+              Cursor="Hand" ToolTip="Open https://github.com/T-J-X/Koaxia-TTS">
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
           <TextBlock Text="BY" Foreground="#FFFFFF" FontFamily="{DynamicResource SignFont}" FontSize="20" FontWeight="Black" FontStyle="Italic"
                      VerticalAlignment="Center" Margin="0,0,10,0" RenderTransformOrigin="0.5,0.5">

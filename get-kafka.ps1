@@ -1,7 +1,7 @@
 # Koaxia TTS by TJX: downloads the newest kit, checks it, unpacks it and installs it.
 # In PowerShell (Start menu > type PowerShell > Enter), paste this line and press Enter:
 #
-#     irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex
+#     irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
 #
 # The same line updates an older install, and after a stop (a closed window, a lost connection) it
 # carries on where it was: finished downloads are kept, a part cut short is resumed.
@@ -18,7 +18,7 @@
 & {
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest's own progress bar is very slow in 5.1
-$Repo = 'T-J-X/True-Kafka-TTS'
+$Repo = 'T-J-X/Koaxia-TTS'
 # Where releases come from and where the installer's settings are read: GitHub and HKLM, always, unless the one-line
 # installer's own test (tools/tests/get_kafka_test.ps1) says it is a test run. What it downloads ends in an installer
 # that runs as administrator, so nothing else in the environment may point it elsewhere.
@@ -234,7 +234,7 @@ function Show-BootstrapBanner {
     $l1 = ('  KOAXIA TTS  //  SPOKEN PLAYERS SAPI-5  //  ONE-LINE INSTALLER').PadRight($w)
     $l2 = ('  KOAXIA TTS  //  BY TJX').PadRight($w)
     $l3 = ('  Qwen3-TTS 1.7B GPU + Piper CPU Backup + Signed Rust SAPI-5 Bridge').PadRight($w)
-    $l4 = ('  https://github.com/T-J-X/True-Kafka-TTS').PadRight($w)
+    $l4 = ('  https://github.com/T-J-X/Koaxia-TTS').PadRight($w)
     Write-Host ''
     Write-Host "  $cCyn$tl$bar$tr$rst"
     Write-Host "  $cCyn$vt$bgHdr$cGrn$($l1.Substring(0, $w))$rst$cCyn$vt$rst"
@@ -531,7 +531,7 @@ try {
             Write-Host '  +----------------------------------------------------------------------+' -ForegroundColor DarkMagenta
             Write-Host ("  |  Release : $tag ($($parts.Count) parts, $(GB $zipSize) GB total)".PadRight(72) + '|') -ForegroundColor Gray
             Write-Host ('  |  Includes: Qwen3-TTS 1.7B, Piper ONNX, Python 3.12, PyTorch, Rust    |' ) -ForegroundColor Gray
-            Write-Host ("  |  GitHub  : https://github.com/T-J-X/True-Kafka-TTS".PadRight(72) + '|') -ForegroundColor Gray
+            Write-Host ("  |  GitHub  : https://github.com/T-J-X/Koaxia-TTS".PadRight(72) + '|') -ForegroundColor Gray
             Write-Host '  +======================================================================+' -ForegroundColor Magenta
             $go = Read-Host '  Press Enter to start downloading (or type Q to cancel)'
             if ($go -match '^[qQ]') { Set-DownloadHud @{ close = $true }; Say '  Cancelled.' 'Yellow'; return }
@@ -780,7 +780,7 @@ try {
     Step 'KOAXIA TTS // DONE'
     Say "  Koaxia TTS $kitName by TJX is installed. Start WoW, type /sp and pick 'Spoken Players Kafka'." 'Green'
     Say '  The Koaxia K by the clock opens the app. No dot: her real voice is ready. An amber dot: Piper speaks for now. A red dot: the TTS server is off or has a problem.'
-    Say '  GitHub: https://github.com/T-J-X/True-Kafka-TTS' 'Cyan'
+    Say '  GitHub: https://github.com/T-J-X/Koaxia-TTS' 'Cyan'
     if (-not $fastUpdateMode) {
         Say "  The kit stays in $kitFolder (about $(GB $unpacked) GB); you can delete that folder if you need the room."
     }

@@ -16,11 +16,11 @@ use serde_json::Value;
 
 use crate::version::{Installed, UNFINISHED, format_kit_version, kit_to_offer};
 
-/// Where the releases are: `https://api.github.com/repos/T-J-X/True-Kafka-TTS/releases?per_page=50`.
+/// Where the releases are: `https://api.github.com/repos/T-J-X/Koaxia-TTS/releases?per_page=50`.
 pub const RELEASES_HOST: &str = "api.github.com";
-pub const RELEASES_PATH: &str = "/repos/T-J-X/True-Kafka-TTS/releases?per_page=50";
+pub const RELEASES_PATH: &str = "/repos/T-J-X/Koaxia-TTS/releases?per_page=50";
 /// GitHub refuses a request with no User-Agent.
-pub const USER_AGENT: &str = "True-Kafka-TTS-App";
+pub const USER_AGENT: &str = "Koaxia-TTS-App";
 /// How long the whole check may take (the WPF app gave up after 45 s).
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(45);
 /// The largest releases list read (50 releases with their assets are a few hundred kilobytes).
@@ -30,7 +30,7 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
 /// The registry value (`HKCU\SOFTWARE\KafkaTTS\UpdateChannel`).
 pub const CHANNEL_VALUE: &str = "UpdateChannel";
 /// The one-line installer Download update runs.
-pub const GET_KAFKA_URL: &str = "https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1";
+pub const GET_KAFKA_URL: &str = "https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1";
 
 const DOT: char = '\u{00B7}';
 
@@ -477,7 +477,7 @@ mod tests {
         assert_eq!(
             update_command(Channel::Stable),
             "$env:KAFKA_UPDATE_CHANNEL='stable'; $env:KAFKA_KIT_PAUSE='1'; \
-             irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"
+             irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex"
         );
         let args = update_args(Channel::Alpha);
         assert_eq!(&args[..4], ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]);
@@ -485,8 +485,8 @@ mod tests {
         // The same command as helper-ui.ps1's UpdateNowBtn.
         let helper = include_str!("../../../install/helper-ui.ps1");
         assert!(helper.contains(
-            "`$env:KAFKA_UPDATE_CHANNEL='$ch'; `$env:KAFKA_KIT_PAUSE='1'; irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"
+            "`$env:KAFKA_UPDATE_CHANNEL='$ch'; `$env:KAFKA_KIT_PAUSE='1'; irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex"
         ));
-        assert!(helper.contains("'https://api.github.com/repos/T-J-X/True-Kafka-TTS/releases?per_page=50'"));
+        assert!(helper.contains("'https://api.github.com/repos/T-J-X/Koaxia-TTS/releases?per_page=50'"));
     }
 }

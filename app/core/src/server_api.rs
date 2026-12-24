@@ -28,7 +28,7 @@ pub const MAX_TIMEOUT: Duration = Duration::from_secs(30);
 /// The largest answer read (the model list and search results are a few kilobytes).
 pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
-const USER_AGENT: &str = "True-Kafka-TTS-App";
+const USER_AGENT: &str = "Koaxia-TTS-App";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
@@ -534,7 +534,7 @@ mod tests {
             request,
             "POST /model HTTP/1.1\r\n\
              Host: 127.0.0.1\r\n\
-             User-Agent: True-Kafka-TTS-App\r\n\
+             User-Agent: Koaxia-TTS-App\r\n\
              Accept: application/json\r\n\
              Connection: close\r\n\
              Content-Type: application/json\r\n\
@@ -561,7 +561,7 @@ mod tests {
         let request = String::from_utf8(rx.recv().unwrap()).unwrap();
         assert_eq!(
             request,
-            "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nUser-Agent: True-Kafka-TTS-App\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
+            "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nUser-Agent: Koaxia-TTS-App\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
         );
         let names = header_names(&request);
         assert!(

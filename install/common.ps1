@@ -24,7 +24,7 @@ $PackagesProbe = 'import importlib.metadata as m; print('', ''.join(p + '' '' + 
 
 $ProjectName = 'Koaxia TTS'
 $ProjectAuthor = 'TJX'
-$ProjectGitHub = 'https://github.com/T-J-X/True-Kafka-TTS'
+$ProjectGitHub = 'https://github.com/T-J-X/Koaxia-TTS'
 # What repairs an install, in every tool's words. Most players never saw the kit: the one-line installer and the app's
 # Download update run its installer themselves, and after a fast update there is no 'Install Kafka' on the PC.
 $InstallAgain = "install Koaxia TTS again (Start menu > Koaxia TTS guide has the install command to paste into PowerShell; or run 'Install Kafka' in the kit)"
@@ -230,7 +230,7 @@ function Show-ArchitecturePreview {
         '                       |-- [AMBER] Kafka Piper ONNX CPU (at once)'
         '                       +-- [RED]   Backup voice (a line wakes the server)'
         ''
-        'GitHub: https://github.com/T-J-X/True-Kafka-TTS'
+        'GitHub: https://github.com/T-J-X/Koaxia-TTS'
     ) 'Cyan'
 }
 

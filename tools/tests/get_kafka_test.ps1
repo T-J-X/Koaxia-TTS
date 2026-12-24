@@ -162,7 +162,7 @@ try {
     $runs = Start-Process -FilePath $app -ArgumentList '-n', '900', '127.0.0.1' -PassThru -WindowStyle Hidden
     try { $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1'; KAFKA_KIT_PAUSE = '1' } } finally { Stop-Process -Id $runs.Id -Force; $runs.WaitForExit() }
     Check 'the installer stops, started by Download update in the app: the line to paste, on a line of its own (exit 1)' ($code -eq 1 -and $out -match 'The installer stopped' -and
-        $out -match '(?m)^ +irm https://raw\.githubusercontent\.com/T-J-X/True-Kafka-TTS/main/get-kafka\.ps1 \| iex\r?$') "exit $code`n$out"
+        $out -match '(?m)^ +irm https://raw\.githubusercontent\.com/T-J-X/Koaxia-TTS/main/get-kafka\.ps1 \| iex\r?$') "exit $code`n$out"
     Remove-Item -LiteralPath (Join-Path $root 'fake-stop.txt')
     $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1' }
     Check 'a pinned version is installed' ($code -eq 0 -and (Get-Content (Join-Path $root 'fake-installed.txt')) -eq 'KafkaTTS_vT1') "exit $code`n$out"
@@ -241,7 +241,7 @@ try {
     $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'get-kafka.ps1'), [ref]$null, [ref]$null)
     $hud = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and 'Set-DownloadHud', 'Start-DownloadHud' -contains $n.Name }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
     & {
-        $Root = $hudRoot; $Repo = 'T-J-X/True-Kafka-TTS'; $Unattended = $false; $WindowsPowerShell = 'none'
+        $Root = $hudRoot; $Repo = 'T-J-X/Koaxia-TTS'; $Unattended = $false; $WindowsPowerShell = 'none'
         function Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec) Set-Content -LiteralPath $OutFile -Value "new: $Uri" }
         function Start-Process { }
         . ([scriptblock]::Create($hud))

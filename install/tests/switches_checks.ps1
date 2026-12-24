@@ -249,7 +249,7 @@ try {
     Write-Host "==== 1. $Published, by its own installer"
     [void](Initialize-StandIn)
     $zip = Join-Path $root 'published.zip'
-    [void](Invoke-Native { & (Join-Path $env:SystemRoot 'System32\curl.exe') -q -sSfL --retry 5 --retry-all-errors -o $zip "https://github.com/T-J-X/True-Kafka-TTS/releases/download/$Published/KafkaTTS_update.zip" })
+    [void](Invoke-Native { & (Join-Path $env:SystemRoot 'System32\curl.exe') -q -sSfL --retry 5 --retry-all-errors -o $zip "https://github.com/T-J-X/Koaxia-TTS/releases/download/$Published/KafkaTTS_update.zip" })
     if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $PublishedSha256) { throw "$Published did not come down whole" }
     $unpacked = Join-Path $root 'published'
     New-Item -ItemType Directory -Force -Path $unpacked | Out-Null
@@ -340,7 +340,7 @@ try {
     $asked = Join-Path $root 'line-requests.log'
     $line = Start-Process -FilePath $Python -ArgumentList "`"$(Join-Path $repo 'tools\tests\mock_release.py')`"", "`"$lineReleases`"", "$LinePort", "`"$asked`"" -PassThru -WindowStyle Hidden
     $api = "http://127.0.0.1:$LinePort"
-    if (-not (Wait-Until { try { [void](Invoke-RestMethod "$api/repos/T-J-X/True-Kafka-TTS/releases" -TimeoutSec 2); $true } catch { $false } } 30)) { throw 'the stand-in for GitHub did not start' }
+    if (-not (Wait-Until { try { [void](Invoke-RestMethod "$api/repos/T-J-X/Koaxia-TTS/releases" -TimeoutSec 2); $true } catch { $false } } 30)) { throw 'the stand-in for GitHub did not start' }
     $kitRoot = Join-Path $root 'kit of the line'   # (a space, as a user's folder may have one)
     $lineEnv = @{ 'KAFKA_KIT_TEST' = '1'; 'KAFKA_KIT_API' = $api; 'KAFKA_KIT_DIR' = $kitRoot }
     if ($ByWindow) {

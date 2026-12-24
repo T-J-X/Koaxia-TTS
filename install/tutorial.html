@@ -742,9 +742,9 @@
         Kafka reads World of Warcraft's chat aloud, in her own voice, made on your NVIDIA graphics card. For the <strong>Spoken Players - Chat TTS</strong> addon.
       </p>
       <div class="cta-row">
-        <button class="btn btn-primary" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy the install command</span></button>
+        <button class="btn btn-primary" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy the install command</span></button>
         <span class="cta-links">
-          <a class="btn btn-quiet" href="https://github.com/T-J-X/True-Kafka-TTS" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-out"/></svg>GitHub &middot; T-J-X</a>
+          <a class="btn btn-quiet" href="https://github.com/T-J-X/Koaxia-TTS" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-out"/></svg>GitHub &middot; T-J-X</a>
           <a class="btn btn-quiet" href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-out"/></svg>Spoken Players</a>
         </span>
       </div>
@@ -764,7 +764,7 @@
       </div>
     </div>
 
-    <a class="tjx-badge" href="https://github.com/T-J-X/True-Kafka-TTS" target="_blank" rel="noopener" aria-label="By TJX on GitHub">
+    <a class="tjx-badge" href="https://github.com/T-J-X/Koaxia-TTS" target="_blank" rel="noopener" aria-label="By TJX on GitHub">
       <span class="by">BY</span>
       <span class="tjx" id="tjx">
         <img class="tjx-cyan" src="assets/tjx_logo_cyan.png" alt="">
@@ -882,8 +882,8 @@
     <p class="aside">To install, update or repair Koaxia TTS: click Start, type <strong>PowerShell</strong> and press Enter. Paste this line and press Enter:</p>
     <div class="cmd">
       <span class="cmd-label">PowerShell</span>
-      <code class="cmd-text">irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex</code>
-      <button class="btn btn-ghost btn-sm" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy 1-line installer</span></button>
+      <code class="cmd-text">irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex</code>
+      <button class="btn btn-ghost btn-sm" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy 1-line installer</span></button>
     </div>
     <p class="aside">If you have the newest version already, the PowerShell window asks whether to install it again. To repair it, type <code>y</code> and press Enter.</p>
   </section>
@@ -1115,7 +1115,7 @@
       </div>
       <div class="card">
         <h3>Kafka Doctor and the logs</h3>
-        <p>Right-click the tray icon &rarr; <strong>Run Kafka Doctor</strong>. It checks the voice, its signature, the leftover Wine registry key that hides every Windows voice from WoW, the graphics card and the TTS server, says what to do, and saves <code>KafkaDoctor.txt</code> on your desktop. Still stuck? Attach that file to a <a href="https://github.com/T-J-X/True-Kafka-TTS/issues" target="_blank" rel="noopener">new issue on GitHub</a>. Everyone can read an issue, so read the file first and delete what you do not want to share: it names your PC and your Windows user, and holds the last chat lines she read.</p>
+        <p>Right-click the tray icon &rarr; <strong>Run Kafka Doctor</strong>. It checks the voice, its signature, the leftover Wine registry key that hides every Windows voice from WoW, the graphics card and the TTS server, says what to do, and saves <code>KafkaDoctor.txt</code> on your desktop. Still stuck? Attach that file to a <a href="https://github.com/T-J-X/Koaxia-TTS/issues" target="_blank" rel="noopener">new issue on GitHub</a>. Everyone can read an issue, so read the file first and delete what you do not want to share: it names your PC and your Windows user, and holds the last chat lines she read.</p>
         <p>The logs: <code>server.log</code> has every chat line and which voice said it, <code>qwen.log</code> her real voice (loading, speed, errors), <code>bridge.log</code> what WoW asked for (in UTC), <code>app.log</code> the app, and <code>start.log</code> when a line from WoW started the server. They are in:</p>
         <div class="cmd">
           <code class="cmd-text">%LOCALAPPDATA%\KafkaTTS</code>
@@ -1143,7 +1143,7 @@
       </div>
       <div class="card">
         <h3>More voices later</h3>
-        <p><strong>Find more voices</strong>, a search on Hugging Face, is greyed out for now. A voice engine of your own, such as GPT-SoVITS, can be added by hand: <a href="https://github.com/T-J-X/True-Kafka-TTS/blob/main/docs/ADD_AN_ENGINE.md" target="_blank" rel="noopener">this guide on GitHub</a> shows how. All three models here copy Kafka from one short clip: Qwen3-TTS from 9.5 seconds of it, LuxTTS from the first 4.75.</p>
+        <p><strong>Find more voices</strong>, a search on Hugging Face, is greyed out for now. A voice engine of your own, such as GPT-SoVITS, can be added by hand: <a href="https://github.com/T-J-X/Koaxia-TTS/blob/main/docs/ADD_AN_ENGINE.md" target="_blank" rel="noopener">this guide on GitHub</a> shows how. All three models here copy Kafka from one short clip: Qwen3-TTS from 9.5 seconds of it, LuxTTS from the first 4.75.</p>
       </div>
     </div>
 
@@ -1168,7 +1168,7 @@
 
   <footer>
     <span>Koaxia TTS &middot; Alpha &middot; by TJX &middot; Qwen3-TTS + Piper CPU fallback</span>
-    <span><a href="https://github.com/T-J-X/True-Kafka-TTS" target="_blank" rel="noopener">https://github.com/T-J-X/True-Kafka-TTS</a></span>
+    <span><a href="https://github.com/T-J-X/Koaxia-TTS" target="_blank" rel="noopener">https://github.com/T-J-X/Koaxia-TTS</a></span>
   </footer>
 
 </div>

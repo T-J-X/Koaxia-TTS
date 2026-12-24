@@ -210,7 +210,7 @@ pub fn install(o: &InstallOptions) -> i32 {
 }
 
 /// The line that installs the kit, as the README and the Setup Guide give it.
-const ONE_LINER: &str = "irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex";
+const ONE_LINER: &str = "irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex";
 
 /// `--install ... --check`: whether the install can go ahead, for the updater that asks before it hands over: the
 /// checks that come before anything changes, without a window, a question or a log. Why not is on its last line.
@@ -968,7 +968,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
                 return Err("this graphics card is too old for the voice's PyTorch: it needs an NVIDIA RTX 20-series / GTX 16-series or newer".to_string().into());
             }
             return Err(
-                "PyTorch does not load (the red lines above say why). Run the install again; if it stops here again, attach a photo of this window to a new issue: https://github.com/T-J-X/True-Kafka-TTS/issues"
+                "PyTorch does not load (the red lines above say why). Run the install again; if it stops here again, attach a photo of this window to a new issue: https://github.com/T-J-X/Koaxia-TTS/issues"
                     .to_string()
                     .into(),
             );

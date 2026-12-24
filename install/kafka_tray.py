@@ -2,7 +2,7 @@
 
 Run by the install's pythonw.exe (no console window), at logon for the user who plays (the scheduled
 task "KafkaTTS Tray"; the Start menu's "Kafka voice tray" starts it again after Quit).
-GitHub: https://github.com/T-J-X/True-Kafka-TTS
+GitHub: https://github.com/T-J-X/Koaxia-TTS
 
 The icon's colour:  green  Kafka's real voice is loaded and warm, and the voice checks pass;
                     amber  the model is loading, or failed and Kafka's Piper voice speaks meanwhile;
@@ -40,9 +40,9 @@ HERE = Path(__file__).resolve().parent
 ASSETS = HERE / "assets"
 PROJECT_NAME = "Koaxia TTS"
 PROJECT_AUTHOR = "TJX"
-PROJECT_GITHUB = "https://github.com/T-J-X/True-Kafka-TTS"
-GITHUB_RELEASES_API = "https://api.github.com/repos/T-J-X/True-Kafka-TTS/releases?per_page=15"
-ONE_LINE_INSTALLER = "irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"
+PROJECT_GITHUB = "https://github.com/T-J-X/Koaxia-TTS"
+GITHUB_RELEASES_API = "https://api.github.com/repos/T-J-X/Koaxia-TTS/releases?per_page=15"
+ONE_LINE_INSTALLER = "irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex"
 CREATE_NO_WINDOW = 0x08000000
 CREATE_NEW_CONSOLE = 0x00000010
 log = logging.getLogger("kafkatray")
@@ -168,7 +168,7 @@ def check_github_update(installed_tag: str, api_url: str = GITHUB_RELEASES_API,
     try:
         req = urllib.request.Request(
             api_url,
-            headers={"User-Agent": "True-Kafka-TTS-Tray", "Accept": "application/vnd.github+json"},
+            headers={"User-Agent": "Koaxia-TTS-Tray", "Accept": "application/vnd.github+json"},
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -948,7 +948,7 @@ class Tray:
             Item("Open logs folder", self.open_logs),
             Item("Check for updates", self.check_updates_now),
             Item(lambda _item: f"Update channel: {self.update_channel.title()} (switch)", self.toggle_update_channel),
-            Item("GitHub (T-J-X/True-Kafka-TTS)", self.open_github),
+            Item("GitHub (T-J-X/Koaxia-TTS)", self.open_github),
             Menu.SEPARATOR,
             Item("Quit", self.quit),
         )
@@ -1066,7 +1066,7 @@ def show_tutorial_window(port: int) -> int:
     rec_lbl = tk.Label(osd, text="VOICE STUDIO  ·  SPOKEN PLAYERS SAPI-5", fg=CYAN, bg="#0F1420",
                        font=("JetBrains Mono", 8, "bold"))
     rec_lbl.pack(side="left")
-    gh_lbl = tk.Label(osd, text="github.com/T-J-X/True-Kafka-TTS", fg="#F4B99D", bg="#0F1420",
+    gh_lbl = tk.Label(osd, text="github.com/T-J-X/Koaxia-TTS", fg="#F4B99D", bg="#0F1420",
                       font=("JetBrains Mono", 8, "underline"), cursor="hand2")
     gh_lbl.pack(side="right")
     gh_lbl.bind("<Button-1>", lambda _e: open_github())
@@ -1193,7 +1193,7 @@ def show_tutorial_window(port: int) -> int:
     btn_one = tk.Button(wow_row, text="COPY 1-LINE POWERSHELL INSTALLER", bg=SLATE_CARD, fg=CYAN,
                         activebackground="#2E3C59", activeforeground=CYAN, relief="flat", padx=12, pady=6,
                         font=("JetBrains Mono", 8, "bold"), cursor="hand2")
-    one_line = "irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"
+    one_line = "irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex"
     btn_one.config(command=lambda: copy_to_clip(one_line, btn_one, "COPY 1-LINE POWERSHELL INSTALLER"))
     btn_one.pack(side="left", padx=(10, 0))
 

@@ -5,7 +5,7 @@ rem Options go to install.ps1 (use full paths), e.g.
 rem   Install.cmd -Checkpoint "D:\KafkaTTS\results\run-1206-2010\checkpoints\checkpoint-epoch-1.25"
 setlocal
 echo.
-echo   //==[ KOAXIA TTS // BY TJX // https://github.com/T-J-X/True-Kafka-TTS ]==//
+echo   //==[ KOAXIA TTS // BY TJX // https://github.com/T-J-X/Koaxia-TTS ]==//
 echo   Launching interactive PowerShell installer...
 echo.
 rem Run from inside the zip (Windows puts just this file in a temp folder) or from a half-extracted

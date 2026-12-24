@@ -51,17 +51,17 @@ request only when it touches the workflow's `paths`: start `sovits.yml` by hand 
 bridge's source reaches its `server` job. To start one:
 
 ```
-gh api -X POST repos/T-J-X/True-Kafka-TTS/actions/workflows/app.yml/dispatches -f ref=<branch>
+gh api -X POST repos/T-J-X/Koaxia-TTS/actions/workflows/app.yml/dispatches -f ref=<branch>
 ```
 
 ## Reading CI from here (REST only; `gh pr` and GraphQL are not available)
 
 ```
-gh api "repos/T-J-X/True-Kafka-TTS/commits/<sha>/check-runs?per_page=100" --jq '.check_runs[] | [.name,.status,.conclusion,.details_url] | @tsv'
-gh api "repos/T-J-X/True-Kafka-TTS/actions/runs?head_sha=<sha>&per_page=100" --jq '.workflow_runs[] | [.id,.name,.event,.status,.conclusion] | @tsv'
-gh api "repos/T-J-X/True-Kafka-TTS/actions/runs/<run_id>/jobs" --jq '.jobs[] | [.id,.name,.conclusion] | @tsv'
-gh api "repos/T-J-X/True-Kafka-TTS/actions/jobs/<job_id>/logs" | tail -200
-gh api "repos/T-J-X/True-Kafka-TTS/actions/runs/<run_id>/artifacts" --jq '.artifacts[] | [.name,.archive_download_url] | @tsv'
+gh api "repos/T-J-X/Koaxia-TTS/commits/<sha>/check-runs?per_page=100" --jq '.check_runs[] | [.name,.status,.conclusion,.details_url] | @tsv'
+gh api "repos/T-J-X/Koaxia-TTS/actions/runs?head_sha=<sha>&per_page=100" --jq '.workflow_runs[] | [.id,.name,.event,.status,.conclusion] | @tsv'
+gh api "repos/T-J-X/Koaxia-TTS/actions/runs/<run_id>/jobs" --jq '.jobs[] | [.id,.name,.conclusion] | @tsv'
+gh api "repos/T-J-X/Koaxia-TTS/actions/jobs/<job_id>/logs" | tail -200
+gh api "repos/T-J-X/Koaxia-TTS/actions/runs/<run_id>/artifacts" --jq '.artifacts[] | [.name,.archive_download_url] | @tsv'
 ```
 
 The list of artifacts always works; the zip behind `archive_download_url` comes from a storage host that the work
@@ -69,7 +69,7 @@ machine's network may refuse. Job logs are not affected: the WPF screens are pri
 read back with `python3 tools/ui_shots.py --out <scratch folder>`.
 
 A re-run of failed jobs, at most once, only to tell a flake from a real failure:
-`gh api -X POST repos/T-J-X/True-Kafka-TTS/actions/runs/<run_id>/rerun-failed-jobs`.
+`gh api -X POST repos/T-J-X/Koaxia-TTS/actions/runs/<run_id>/rerun-failed-jobs`.
 
 ## Red CI
 

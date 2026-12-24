@@ -536,7 +536,7 @@ def search_hf_models(
         params.append(("search", clean_q))
     params.append(("full", "true"))
     url = HF_ENDPOINT + "/api/models?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers={"User-Agent": "True-Kafka-TTS"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Koaxia-TTS"})
     with urllib.request.urlopen(req, timeout=10) as resp:
         payload = json.loads(resp.read().decode("utf-8", "replace"))
     if not isinstance(payload, list):
@@ -894,7 +894,7 @@ class ModelManager:
 
     def _fetch_repo_plan(self, spec: ModelSpec) -> tuple[list[str], dict[str, int]]:
         api_url = f"{HF_ENDPOINT}/api/models/{spec.repo}{revision_path(spec)}?blobs=true"
-        req = urllib.request.Request(api_url, headers={"User-Agent": "True-Kafka-TTS"})
+        req = urllib.request.Request(api_url, headers={"User-Agent": "Koaxia-TTS"})
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
                 meta = json.loads(resp.read().decode("utf-8", "replace"))
@@ -1126,7 +1126,7 @@ class ModelManager:
                 tmp = target.with_name(target.name + ".part")
                 with self.lock:
                     self._download_status = f"Downloading {rel} ({idx}/{len(wanted)})"
-                file_req = urllib.request.Request(url, headers={"User-Agent": "True-Kafka-TTS"})
+                file_req = urllib.request.Request(url, headers={"User-Agent": "Koaxia-TTS"})
                 digest = hashlib.sha256()
                 try:
                     with urllib.request.urlopen(file_req, timeout=60) as resp, open(tmp, "wb") as out:

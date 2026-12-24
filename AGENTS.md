@@ -9,7 +9,7 @@ needs; do not rely on the copy it is shown.
 
 ## What this is
 
-Koaxia TTS (named True Kafka TTS up to Alpha 0.13.3; the repo keeps that name) is a Windows text-to-speech kit for
+Koaxia TTS (formerly True Kafka TTS up to Alpha 0.13.3) is a Windows text-to-speech kit for
 World of Warcraft.
 
 - `bridge/`: a Rust SAPI 5 voice DLL. WoW loads it; it sends each line to the server and plays the PCM frames.

@@ -3,7 +3,7 @@
     python mock_release.py <folder> <port> <log>
 
 <folder> holds one sub-folder per release, named by its tag (kit-v1, ...), with the release's files.
-GET /repos/T-J-X/True-Kafka-TTS/releases and /releases/tags/<tag> answer as the API does (a later name,
+GET /repos/T-J-X/Koaxia-TTS/releases and /releases/tags/<tag> answer as the API does (a later name,
 kit-v2 after kit-v1, is a newer release); GET /dl/<tag>/<file> serves a file, with Range requests (resumed downloads). Every
 request goes to <log>. Faults, read from <folder>/faults.json at each request:
     {"drop": ["<file>"]}     the first full download of that file stops half way (the connection drops)
@@ -57,10 +57,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
         tags = sorted(p.name for p in ROOT.iterdir() if p.is_dir())  # later names are newer releases
-        if path == "/repos/T-J-X/True-Kafka-TTS/releases":
+        if path == "/repos/T-J-X/Koaxia-TTS/releases":
             self.send_json(200, [release(t, i) for i, t in reversed(list(enumerate(tags)))])
             return
-        if path.startswith("/repos/T-J-X/True-Kafka-TTS/releases/tags/"):
+        if path.startswith("/repos/T-J-X/Koaxia-TTS/releases/tags/"):
             tag = path.rsplit("/", 1)[1]
             if tag in tags:
                 self.send_json(200, release(tag, tags.index(tag)))

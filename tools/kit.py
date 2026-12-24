@@ -911,7 +911,7 @@ Close World of Warcraft. Click Start, type **PowerShell** and press Enter. Paste
 Enter:
 
 ```
-irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex
+irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
 ```
 
 It downloads the kit (about {join_gb} GB), checks it and opens the installer. Click **Yes** when Windows

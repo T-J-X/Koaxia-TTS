@@ -90,14 +90,14 @@ def test_tutorial_guide_is_present():
     assert "KOAXIA TTS" in html and "TRUE KAFKA TTS" not in html  # the app's new name (owner, 2026-12-15)
     assert "Koaxia TTS is the new name of <strong>True Kafka TTS</strong>" in html
     assert "TJX" in html
-    assert "https://github.com/T-J-X/True-Kafka-TTS" in html
+    assert "https://github.com/T-J-X/Koaxia-TTS" in html
     assert "Spoken Players Kafka" in html
     assert "/sp" in html
     assert "kafka_sapi.dll" in html
     assert "Hi there, take your time, relax" in html
     assert tray.PROJECT_NAME == "Koaxia TTS"
     assert tray.PROJECT_AUTHOR == "TJX"
-    assert tray.PROJECT_GITHUB == "https://github.com/T-J-X/True-Kafka-TTS"
+    assert tray.PROJECT_GITHUB == "https://github.com/T-J-X/Koaxia-TTS"
     # Verify custom avatar tray icon & animated TJX glitch logo frames when Pillow is installed
     if importlib.util.find_spec("PIL") is not None:
         icon_img = tray.make_image(tray.GREEN)

@@ -123,7 +123,7 @@ Write-Host '== What WoW needs' -ForegroundColor Cyan
 $all = @((New-Object -ComObject SAPI.SpVoice).GetVoices())
 $token = Get-VoiceToken
 Write-Check 'voice listed' ($null -ne $token) ("'{0}' among the {1} SAPI voices: {2}" -f $Voice, $all.Count, (($all | ForEach-Object { $_.GetDescription() }) -join ', '))
-if (-not $token) { Write-Host "Install Koaxia TTS first: https://github.com/T-J-X/True-Kafka-TTS has the line to paste into PowerShell (or run 'Install Kafka' in the kit)."; exit 1 }
+if (-not $token) { Write-Host "Install Koaxia TTS first: https://github.com/T-J-X/Koaxia-TTS has the line to paste into PowerShell (or run 'Install Kafka' in the kit)."; exit 1 }
 if ($all.Count -le 60) { Write-Check 'not too many voices' $true "$($all.Count) installed" }
 else {   # Kafka Doctor and the app warn about it too: the voice works, WoW only logs in slower
     Write-Host "[note] many voices: $($all.Count) installed. WoW walks the list at every login (about 5 s with 61 voices, 14 s with 189): uninstall Voicepack voices you do not use" -ForegroundColor Yellow

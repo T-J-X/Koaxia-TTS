@@ -1790,8 +1790,8 @@ $xamlRaw = @'
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
               <TextBlock Text="Up: history   Esc: stop" Style="{StaticResource KTextMeta}" Foreground="{DynamicResource ThemeInkMuted}" Margin="0,0,16,0"/>
-              <TextBlock x:Name="FooterGh" Text="T-J-X/True-Kafka-TTS" Style="{StaticResource KTextMeta}" Foreground="{DynamicResource ThemeAccent}"
-                         Cursor="Hand" ToolTip="Open github.com/T-J-X/True-Kafka-TTS"/>
+              <TextBlock x:Name="FooterGh" Text="T-J-X/Koaxia-TTS" Style="{StaticResource KTextMeta}" Foreground="{DynamicResource ThemeAccent}"
+                         Cursor="Hand" ToolTip="Open github.com/T-J-X/Koaxia-TTS"/>
             </StackPanel>
           </Grid>
         </Grid>
@@ -1802,7 +1802,7 @@ $xamlRaw = @'
         <!-- ====================================================================== -->
         <Border x:Name="TjxBadge" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,22,16"
                 Background="Transparent" BorderBrush="Transparent" BorderThickness="0" Padding="4,2"
-                Cursor="Hand" ToolTip="Open https://github.com/T-J-X/True-Kafka-TTS">
+                Cursor="Hand" ToolTip="Open https://github.com/T-J-X/Koaxia-TTS">
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
             <TextBlock Text="BY" Foreground="#FFFFFF" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="Black" FontStyle="Italic"
                        VerticalAlignment="Center" Margin="0,0,10,0" RenderTransformOrigin="0.5,0.5">
@@ -4826,11 +4826,11 @@ function Start-UpdateCheck([switch]$Manual) {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $wc = New-Object Net.WebClient
         $wc.Encoding = [Text.Encoding]::UTF8
-        $wc.Headers.Add('User-Agent', 'True-Kafka-TTS-Helper')
+        $wc.Headers.Add('User-Agent', 'Koaxia-TTS-Helper')
         $wc.Headers.Add('Accept', 'application/vnd.github+json')
         $script:updateClient = $wc
         $script:updateStarted = [DateTime]::Now
-        $script:updateTask = $wc.DownloadStringTaskAsync('https://api.github.com/repos/T-J-X/True-Kafka-TTS/releases?per_page=50')
+        $script:updateTask = $wc.DownloadStringTaskAsync('https://api.github.com/repos/T-J-X/Koaxia-TTS/releases?per_page=50')
         $updatePoll.Start()
     } catch {
         Stop-UpdateDownload
@@ -4854,7 +4854,7 @@ $window.Add_Activated({ Update-StudioVersionLabel })
 (Find-El 'UpdateNowBtn').Add_Click({
     $ch = Get-UpdateChannel
     # KAFKA_KIT_PAUSE: after a stop the window waits for Enter, so what went wrong can be read
-    $cmd = "`$env:KAFKA_UPDATE_CHANNEL='$ch'; `$env:KAFKA_KIT_PAUSE='1'; irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"
+    $cmd = "`$env:KAFKA_UPDATE_CHANNEL='$ch'; `$env:KAFKA_KIT_PAUSE='1'; irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex"
     Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmd
 })
 (Find-El 'DismissUpdateBtn').Add_Click({

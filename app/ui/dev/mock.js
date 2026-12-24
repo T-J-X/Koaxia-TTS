@@ -39,7 +39,7 @@ log.trayRestart = hostRestart;
 const APP_INFO = {
   name: 'Koaxia TTS',
   author: 'TJX',
-  github: 'https://github.com/T-J-X/True-Kafka-TTS',
+  github: 'https://github.com/T-J-X/Koaxia-TTS',
   app_version: '0.1.0',
   kit_tag: 'kit-v0.13.4',
   kit_version: 'Alpha 0.13.4',

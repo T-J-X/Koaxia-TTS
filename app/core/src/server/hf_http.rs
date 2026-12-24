@@ -1,5 +1,5 @@
 //! A small blocking HTTP `GET` for Hugging Face (search, a model's details and its files), in place of the
-//! Python supervisor's `urllib.request.urlopen`. It sends `User-Agent: True-Kafka-TTS`, follows redirects (a
+//! Python supervisor's `urllib.request.urlopen`. It sends `User-Agent: Koaxia-TTS`, follows redirects (a
 //! file's `resolve` URL redirects to a CDN) and hands back the status and a streaming body.
 //!
 //! On Windows it is WinHTTP: the system proxy, TLS and redirects come with it, for `https://` and `http://`
@@ -11,7 +11,7 @@ use std::io::{self, Read};
 use std::time::Duration;
 
 /// The `User-Agent` every request sends (the Python supervisor's).
-pub const USER_AGENT: &str = "True-Kafka-TTS";
+pub const USER_AGENT: &str = "Koaxia-TTS";
 /// The largest JSON answer read from Hugging Face (a search or a model's details is a few megabytes at most).
 pub const MAX_TEXT_BYTES: u64 = 32 << 20;
 /// How many redirects the plain HTTP client follows (WinHTTP keeps its own limit).
@@ -680,7 +680,7 @@ mod tests {
         assert_eq!(denied.error_text(), "HTTP Error 403: Forbidden");
         let seen = server.join().unwrap();
         assert!(seen[0].starts_with("GET /o/r/resolve/main/f HTTP/1.1\r\n"));
-        assert!(seen[0].contains("User-Agent: True-Kafka-TTS\r\n"));
+        assert!(seen[0].contains("User-Agent: Koaxia-TTS\r\n"));
         assert!(seen[1].starts_with("GET /cdn/file HTTP/1.1\r\n"));
     }
 

@@ -182,7 +182,7 @@ your own voice before that, or comes later: then leave out step 5.
   the update:
 
   ```powershell
-  'ServerEngine=rust','Transport=pipe','InstallerEngine=rust' | ForEach-Object { $n, $v = $_ -split '='; reg add HKCU\SOFTWARE\KafkaTTS /v $n /d $v /f }; irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex
+  'ServerEngine=rust','Transport=pipe','InstallerEngine=rust' | ForEach-Object { $n, $v = $_ -split '='; reg add HKCU\SOFTWARE\KafkaTTS /v $n /d $v /f }; irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
   ```
 
 - [ ] 2. The installer opens in its own new window. Click **Update**, and **Yes** when Windows asks about Koaxia TTS. It

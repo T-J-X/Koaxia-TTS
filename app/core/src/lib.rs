@@ -33,13 +33,14 @@ pub mod win;
 pub const PRODUCT_NAME: &str = "Koaxia TTS";
 /// The author, as the window's footer and About show it.
 pub const AUTHOR: &str = "TJX";
-pub const GITHUB_URL: &str = "https://github.com/T-J-X/True-Kafka-TTS";
+pub const GITHUB_URL: &str = "https://github.com/T-J-X/Koaxia-TTS";
 /// This build's version (the crate's), not the kit's.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The web pages the app opens in the browser (the footer, CurseForge, Hugging Face). Anything else a
 /// page asks to open is refused. Each entry is a prefix that ends at a path boundary.
 pub const LINKS: &[&str] = &[
+    "https://github.com/T-J-X/Koaxia-TTS",
     "https://github.com/T-J-X/True-Kafka-TTS",
     "https://www.curseforge.com/wow/addons/spoken-players-chat-tts",
 ];
@@ -72,6 +73,9 @@ mod tests {
 
     #[test]
     fn only_listed_links_open() {
+        assert!(link_allowed("https://github.com/T-J-X/Koaxia-TTS"));
+        assert!(link_allowed("https://github.com/T-J-X/Koaxia-TTS/releases"));
+        assert!(!link_allowed("https://github.com/T-J-X/Koaxia-TTS-evil"));
         assert!(link_allowed("https://github.com/T-J-X/True-Kafka-TTS"));
         assert!(link_allowed("https://github.com/T-J-X/True-Kafka-TTS/releases"));
         assert!(!link_allowed("https://github.com/T-J-X/True-Kafka-TTS-evil"));

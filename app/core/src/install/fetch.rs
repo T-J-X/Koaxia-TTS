@@ -372,7 +372,7 @@ mod tests {
     /// (it becomes a path) and comes from this repository's own release.
     #[test]
     fn only_this_repositorys_own_files_with_plain_names_count() {
-        let own = "https://github.com/T-J-X/True-Kafka-TTS/releases/download/kit-v0.14.0/";
+        let own = "https://github.com/T-J-X/Koaxia-TTS/releases/download/kit-v0.14.0/";
         let of = |name: &str, url: &str| {
             json!({ "tag_name": "kit-v0.14.0", "assets": [
                 { "name": name, "browser_download_url": url, "size": 5 },
@@ -387,7 +387,7 @@ mod tests {
             ("K.zip.001", "https://example.org/K.zip.001".to_string()),
             (
                 "K.zip.001",
-                "http://github.com/T-J-X/True-Kafka-TTS/releases/download/kit-v0.14.0/K.zip.001".to_string(),
+                "http://github.com/T-J-X/Koaxia-TTS/releases/download/kit-v0.14.0/K.zip.001".to_string(),
             ),
             (
                 "K.zip.001",
@@ -395,7 +395,7 @@ mod tests {
             ),
             (
                 "K.zip.001",
-                "https://github.com/T-J-X/True-Kafka-TTS/releases/download/kit-v0.1.0/K.zip.001".to_string(),
+                "https://github.com/T-J-X/Koaxia-TTS/releases/download/kit-v0.1.0/K.zip.001".to_string(),
             ),
         ] {
             let why = plan(&of(name, &url), false, own_repo).unwrap_err();
