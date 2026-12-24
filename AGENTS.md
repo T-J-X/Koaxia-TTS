@@ -20,9 +20,11 @@ World of Warcraft.
   modules; no framework, no bundler), `app/lux` (LuxTTS on ONNX, `docs/R4_LUXTTS_ONNX.md`).
 - `tools/`: kit building, screenshots (`shot_app.js`, `shot_installer.js`, `shot_tutorial.js`, `ui_shots.py`).
 
-What players run is chosen by settings under `SOFTWARE\KafkaTTS` (HKCU first, then HKLM): `ServerEngine` `python` or
-`rust`, `Transport` `http` or `pipe` (the pipe only with the Rust server) and `InstallerEngine` `ps` or `rust`. The
-first value of each is the default, and stays it until the owner says otherwise.
+What players run is chosen by settings under `SOFTWARE\KafkaTTS` (HKCU first, then HKLM): `ServerEngine` `rust` or
+`python`, `Transport` `pipe` or `http` (the pipe only with the Rust server) and `InstallerEngine` `ps` or `rust`. The
+first value of each is the default. For the server and the pipe that is the Rust one since task B2.12 (the owner's
+decision D6); a player who saved `python` or `http` keeps it. The installer's stays `ps` until the owner says
+otherwise.
 
 ## The documents that decide things
 

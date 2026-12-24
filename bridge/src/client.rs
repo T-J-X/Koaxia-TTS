@@ -9,22 +9,23 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// How the bridge reaches the server: the `Transport` setting under `HKCU`, then `HKLM`
-/// `SOFTWARE\KafkaTTS`, `pipe` only with `ServerEngine` `rust` (the app reads them the same way).
+/// `SOFTWARE\KafkaTTS`; the pipe unless it says `http` or `ServerEngine` says `python` (the app reads
+/// them the same way).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transport {
-    /// HTTP on the port, as before R2; no pipe is looked for.
+    /// HTTP on the port, as before R2 and always with the Python server; no pipe is looked for.
     Http,
-    /// The TTS server's pipe; without one, the port if the server there runs as this user, else the
-    /// fallback voice. Never a server of another account.
+    /// The TTS server's pipe, the default; without one, the port if the server there runs as this
+    /// user, else the fallback voice. Never a server of another account.
     Pipe,
 }
 
 /// What the two switches are when they are not set, or say something else: `Transport`, and whether
-/// `ServerEngine` is `rust`. The app (`app/core/src/launch.rs`) and the server's launcher
+/// `ServerEngine` is `rust`. The Rust server and its pipe since task B2.12. The app (`app/core/src/launch.rs`) and the server's launcher
 /// (`server/kafka_server.py`) have these defaults too, and must change with them:
 /// `server/tests/switch_vectors.txt`, which all three test against, holds them equal.
-pub const DEFAULT_TRANSPORT: Transport = Transport::Http;
-pub const DEFAULT_ENGINE_IS_RUST: bool = false;
+pub const DEFAULT_TRANSPORT: Transport = Transport::Pipe;
+pub const DEFAULT_ENGINE_IS_RUST: bool = true;
 
 /// A switch as the registry has it: the player's value (`HKCU`) and the machine's (`HKLM`).
 pub type Switch<'a> = (Option<&'a str>, Option<&'a str>);
@@ -84,7 +85,7 @@ impl Default for ServerConfig {
         ServerConfig {
             host: "127.0.0.1".into(),
             port: DEFAULT_PORT,
-            transport: Transport::Http,
+            transport: DEFAULT_TRANSPORT,
             #[cfg(windows)]
             pipe: crate::owner::my_pipe_name().into(),
             #[cfg(not(windows))]
@@ -621,7 +622,7 @@ mod tests {
             assert_eq!(Some(name), want, "{line}");
             cases += 1;
         }
-        assert!(cases >= 19, "{cases}");
+        assert!(cases >= 29, "{cases}");
         assert_eq!(
             ServerConfig::default().transport,
             transport_for((None, None), (None, None))

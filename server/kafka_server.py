@@ -321,8 +321,8 @@ def listen_error(log: logging.Logger, args: argparse.Namespace, exc: OSError) ->
 # its pipe when Transport is not set. The app (app/core/src/launch.rs) and the bridge (bridge/src/client.rs) each have
 # these defaults too, and must change with them: tests/switch_vectors.txt, which all three test against, holds them
 # equal.
-DEFAULT_SERVER_ENGINE = "python"
-DEFAULT_TRANSPORT = "http"
+DEFAULT_SERVER_ENGINE = "rust"
+DEFAULT_TRANSPORT = "pipe"
 # Set to "python" by the app when the supervisor in Rust has just failed: this server then runs its own at once.
 SUPERVISOR_ENV = "KAFKA_TTS_SUPERVISOR"
 # A supervisor in Rust that fails this soon after its start (s) is taken to be unable to run on this PC, and the
@@ -359,14 +359,21 @@ def _switch(name: str, values: tuple[str, str], default: str, read) -> str:
 
 
 def rust_supervisor_wanted(read=_registry_value) -> bool:
-    """The ServerEngine switch: "rust" runs the supervisor in Rust (Koaxia TTS.exe --server) instead of this one,
-    "python" keeps this one."""
+    """The ServerEngine switch: the supervisor in Rust (Koaxia TTS.exe --server) runs instead of this one, unless a
+    player saved "python", which keeps this one."""
     return _switch("ServerEngine", ("rust", "python"), DEFAULT_SERVER_ENGINE, read) == "rust"
 
 
 def pipe_wanted(read=_registry_value) -> bool:
-    """The Transport switch: "pipe" has the Rust supervisor serve a pipe that only this user can open."""
+    """The Transport switch: the Rust supervisor serves a pipe that only this user can open, unless a player saved
+    "http"."""
     return rust_supervisor_wanted(read) and _switch("Transport", ("pipe", "http"), DEFAULT_TRANSPORT, read) == "pipe"
+
+
+def in_place_of_a_pipe(read=_registry_value, platform: str = sys.platform) -> bool:
+    """Whether this supervisor runs where the one in Rust would have served its pipe. Only Windows has that pipe:
+    anywhere else the Rust one serves the port alone, and nothing is kept from other accounts."""
+    return platform == "win32" and pipe_wanted(read)
 
 
 def rust_supervisor_command(argv: list[str], python: str, script: Path, exists=os.path.isfile) -> Optional[list[str]]:
@@ -402,19 +409,20 @@ def forget_cut_short_load(record: Path, before: Optional[bytes]) -> None:
 
 def hand_over_to_rust(log: logging.Logger, argv: list[str], console: Path, *, wanted: Optional[bool] = None,
                       command_for=rust_supervisor_command, clock=time.monotonic) -> Optional[int]:
-    """With the switch on "rust" (Windows only): starts the Rust supervisor with this server's options and waits for
-    it, so that whatever started this one (start-server.cmd, the task, Kafka Doctor) sees one server running and
-    ending as before. Returns its exit code, or None when this one is to run: also when the Rust one fails within
+    """Unless the switch says "python" (and on Windows only): starts the Rust supervisor with this server's options and
+    waits for it, so that whatever started this one (start-server.cmd, the task, Kafka Doctor) sees one server running
+    and ending as before. Returns its exit code, or None when this one is to run: also when the Rust one fails within
     QUICK_FAILURE_S, so that a PC it cannot run on still has a voice. What it prints goes to `console`, which lies
     beside server.log and restarts.txt."""
     if not (sys.platform == "win32" and rust_supervisor_wanted() if wanted is None else wanted):
         return None
     if os.environ.get(SUPERVISOR_ENV, "").strip().lower() == "python":
-        log.warning("ServerEngine says rust, but the supervisor in Rust has just failed: running the Python one")
+        log.warning("the supervisor in Rust has just failed: running the Python one")
         return None
     command = command_for(argv, sys.executable, Path(__file__))
     if command is None:
-        log.warning("ServerEngine says rust, but %s is not in the kit: running the Python supervisor", RUST_SUPERVISOR_EXE)
+        log.warning("the supervisor in Rust was to run, but %s is not in the kit: running the Python supervisor",
+                    RUST_SUPERVISOR_EXE)
         return None
     import subprocess
     env = {k: v for k, v in os.environ.items() if k != "__PYVENV_LAUNCHER__"}
@@ -431,7 +439,7 @@ def hand_over_to_rust(log: logging.Logger, argv: list[str], console: Path, *, wa
     except OSError as exc:
         log.error("could not start the supervisor in Rust (%s): running the Python one", exc)
         return None
-    log.info("ServerEngine is rust: the supervisor in Rust runs the server (pid %d)", proc.pid)
+    log.info("the supervisor in Rust runs the server (pid %d)", proc.pid)
     for handler in logging.getLogger().handlers:
         handler.close()  # server.log is the Rust one's now: Windows would not let it move a file this process has open
     code = proc.wait()
@@ -497,7 +505,7 @@ def run_supervisor(args: argparse.Namespace, argv: list[str]) -> int:
                      state_dir=state_dir, consistency=consistency, seed=seed,
                      idle_unload_minutes=idle_unload_minutes)
     # Here in place of the Rust one with its pipe: every account on the PC can ask the port, but not what was said
-    sup.tells_last_line = not pipe_wanted()
+    sup.tells_last_line = not in_place_of_a_pipe()
     try:
         server = make_supervisor_server(sup, args.host, args.port)
     except OSError as exc:

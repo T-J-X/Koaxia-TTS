@@ -6,6 +6,7 @@ use std::net::TcpStream;
 use std::sync::mpsc::{self, Receiver};
 
 use super::super::frames::{END, FrameEnd};
+use super::super::tuning;
 use super::*;
 
 type Line = Box<dyn FnMut(&str, &AtomicBool, &mut dyn FnMut(&[f32])) -> Result<(), SayError> + Send>;
@@ -32,6 +33,7 @@ impl Voice for Scripted {
     fn identity(&self) -> String {
         "test".into()
     }
+    fn tune(&mut self, _: Tuning) {}
     fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<Spoken, SayError> {
         (self.0)(text, over, sound)?;
         Ok(if text == "runaway." { Spoken::Cut } else { Spoken::Whole })
@@ -212,6 +214,30 @@ fn a_line_is_said_and_counted() {
     is("consistency", "expressive");
     is("idle_unload_minutes", "2.5");
     assert!(health.get("speed").unwrap().py_float().unwrap() > 1.0);
+}
+
+#[test]
+fn a_changed_speed_is_heard_on_the_next_line() {
+    let dir = std::env::temp_dir().join(format!("kafka-tuned-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let w = serve_in(Some(&dir), "", "--stub-speed 50", Box::new(hum), None).ready();
+    let line = "Hello there, this is a line.";
+    let long = |w: &Running| w.speak(line).0.len();
+    let recipe = long(&w);
+    tuning::save(&dir, Tuning::of(1.25, 0.3)).unwrap();
+    let fast = long(&w);
+    assert!(
+        (fast as f64 - recipe as f64 * 0.95 / 1.25).abs() < 2.0,
+        "{recipe} {fast}"
+    );
+    assert_eq!(long(&w), fast); // and from the cache
+    // Back to the recipe: the line said first is good again, and it is no other one.
+    tuning::save(&dir, Tuning::RECIPE).unwrap();
+    assert_eq!(long(&w), recipe);
+    let hits = w.health().get("cache_hits").unwrap().py_str();
+    assert_eq!(hits, "2");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

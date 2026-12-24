@@ -24,6 +24,7 @@ use super::stretch::{Wsola, speed_of};
 use super::supervisor::{first_chars, py_repr, read_speak};
 use super::textnorm::{self, LexiconFile};
 use super::timings::Timings;
+use super::tuning::{Tuning, TuningFile};
 
 /// "Start me again fresh": a load that failed, a card that was lost, or a server that is gone.
 const FRESH: i32 = 3;
@@ -71,6 +72,9 @@ pub trait Voice: Send {
     /// something that changes when an update changes the engine's sound. A line said before is played again only while
     /// this is the same.
     fn identity(&self) -> String;
+
+    /// How it speaks from the next sentence on. Told before the first line, and again whenever the player changes it.
+    fn tune(&mut self, tuning: Tuning);
 
     /// Says one sentence and gives `sound` its samples as they are made: 24 kHz mono, -1..1, with the pause that this
     /// voice wants after it. One without a word is no error and has no sound. `over` turns true once nobody wants the
@@ -158,6 +162,9 @@ struct Service {
     tries: Option<LoadTries>,
     /// The voice's own word list, `lexicon.txt` in its folder: read again when it changes.
     words: LexiconFile,
+    /// How fast the player wants the voice, and what the loaded one was told.
+    tuning: TuningFile,
+    tuned: Mutex<Tuning>,
     cache: PhraseCache,
     log: Arc<Log>,
     t: Timings,
@@ -225,6 +232,8 @@ impl Service {
             refusals: RefusalLog::default(),
             tries,
             words,
+            tuning: TuningFile::new(state_dir),
+            tuned: Mutex::new(Tuning::RECIPE),
             cache,
             log,
             t,
@@ -285,7 +294,10 @@ impl Service {
         #[cfg(windows)]
         crate::win::process::set_priority(false);
         match (self.load)(&self.options) {
-            Ok(voice) => {
+            Ok(mut voice) => {
+                let tuning = self.tuning.get();
+                voice.tune(tuning);
+                *lock(&self.tuned) = tuning;
                 let (device, on_card, reason) = (voice.device(), voice.on_card(), voice.device_reason());
                 #[cfg(windows)]
                 crate::win::process::set_priority(on_card);
@@ -574,6 +586,9 @@ impl Service {
         let sentences = textnorm::for_own_voice(text, &self.words.get());
         let key = Key::of(&sentences, rate);
         let said_before = || {
+            if *lock(&self.tuned) != self.tuning.get() {
+                return None; // said at another speed
+            }
             let sound = self.cache.get(key.as_ref()?)?;
             let mut line = Said::default();
             line.send(&sound, asked, writer);
@@ -586,6 +601,12 @@ impl Service {
         let mut voice = lock(&self.voice);
         if over.load(Ordering::SeqCst) {
             return Err(SayError::Stopped); // while it waited its turn
+        }
+        let tuning = self.tuning.get();
+        if let Some(voice) = voice.as_mut().filter(|_| *lock(&self.tuned) != tuning) {
+            voice.tune(tuning);
+            self.cache.set_voice(voice.identity());
+            *lock(&self.tuned) = tuning;
         }
         if let Some(line) = said_before() {
             return Ok(line); // by the line it waited for
@@ -797,6 +818,7 @@ pub fn hum(options: &Options) -> Result<Box<dyn Voice>, String> {
     let device = options.get("--device");
     Ok(Box::new(Hum {
         speed: options.number("--stub-speed").unwrap_or(4.0),
+        tuning: Tuning::RECIPE,
         on_card: device.is_some_and(|d| !d.starts_with("cpu")),
         device_reason: device.and_then(|d| d.strip_prefix("cpu: ")).map(String::from),
         card_refused: false,
@@ -811,6 +833,7 @@ fn seconds(s: f64) -> Duration {
 
 struct Hum {
     speed: f64,
+    tuning: Tuning,
     on_card: bool,
     device_reason: Option<String>,
     card_refused: bool,
@@ -841,7 +864,11 @@ impl Voice for Hum {
     }
 
     fn identity(&self) -> String {
-        format!("hum {} {}", self.speed, self.files)
+        format!("hum {} {} {:?}", self.speed, self.files, self.tuning)
+    }
+
+    fn tune(&mut self, tuning: Tuning) {
+        self.tuning = tuning;
     }
 
     fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<Spoken, SayError> {
@@ -850,7 +877,9 @@ impl Voice for Hum {
             return Ok(Spoken::Whole);
         }
         let rate = f64::from(SAMPLE_RATE);
-        let total = ((text.chars().count() as f64 / 14.0).max(0.4) * rate) as usize;
+        // A tone has no pace of its own: the recipe's speed is the one it hums at.
+        let pace = f64::from(self.tuning.speed) / f64::from(Tuning::RECIPE.speed);
+        let total = ((text.chars().count() as f64 / 14.0).max(0.4) * rate / pace) as usize;
         // As much at a time as a token of the real voice makes: it stops between two of them.
         const TOKEN: usize = SAMPLE_RATE as usize / 25;
         let mut phase = 0.0;
