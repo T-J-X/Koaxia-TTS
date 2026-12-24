@@ -105,7 +105,7 @@ CUDA as a download and the processor. B2 goes on either way.
 - [x] **B2.6 Sound out.** *After: B2.1.* 16-bit, frames; WoW's speed setting by a port of
   `server/kafkatts/stretch.py`. (32 to 24 kHz comes with B2.7, in the adapter.)
   - Done when: speeds -10, 0 and 10 give 0.4, 1 and 2.5 times the pace at the same pitch, against shared vectors.
-- [ ] **B2.7 SoVITS behind the worker.** *After: B1.9, B1.10, B2.3 to B2.6.* `--voice-worker` in
+- [x] **B2.7 SoVITS behind the worker.** *After: B1.9, B1.10, B2.3 to B2.6.* `--voice-worker` in
   `app/shell/src/main.rs`, before the one-window check. ONNX Runtime from the install folder by its full path only.
   Above-normal priority on a card, normal and fewer threads on a processor.
   - Done when: on Windows CI a line goes from the bridge through the pipe to SoVITS and back.
@@ -113,14 +113,14 @@ CUDA as a download and the processor. B2 goes on either way.
   (speed, pause, seed), which model file ran, and the content of the voice files.
   - Done when: a repeated line plays without the engine, also after a restart, and a changed voice or setting never
     replays old sound.
-- [ ] **B2.9 Wait for her after a rest.** *After: B2.7.* Hold the first line when her last load and first sound fit in
+- [x] **B2.9 Wait for her after a rest.** *After: B2.7.* Hold the first line when her last load and first sound fit in
   the time; else the backup voice, as today.
   - Done when: tests cover fits, does not fit, and a load that takes longer than last time.
 - [ ] **B2.10 Every process check knows the new programs.** *After: M1.* `app/core/src/launch.rs`,
   `app/core/src/install/rules.rs`, `app/core/src/win/install/procs.rs`, `install/common.ps1`.
   - Done when: Stop, update and uninstall find a `--voice-worker`, a `--backup-voice` and a `koaxia-phonemes.exe` from
     the install folder that outlived the server, and never take one of them for the open app, in Rust and PowerShell.
-- [ ] **B2.11 The reason reaches the app.** *After: B2.7.* `Worker::health` moves the child's `device_reason` to
+- [x] **B2.11 The reason reaches the app.** *After: B2.7.* `Worker::health` moves the child's `device_reason` to
   `worker.status`.
   - Done when: a voice on the processor shows why, and the keys of `/health` are unchanged.
 - [ ] **B2.12 The Rust server and the pipe for everyone.** *After: the owner's check on 0.13.6; D6.* The default changes

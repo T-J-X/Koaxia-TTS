@@ -28,6 +28,11 @@ impl Stop {
         }
     }
 
+    /// One that is told through `flag`, which somebody else holds.
+    pub fn watching(flag: Arc<AtomicBool>) -> Self {
+        Stop { told: flag, at: None }
+    }
+
     /// Stops the line.
     pub fn stop(&self) {
         self.told.store(true, Ordering::Relaxed);
@@ -56,6 +61,11 @@ mod tests {
         std::thread::spawn(move || copy.stop()).join().unwrap();
         assert!(stop.is_stopped() && matches!(stop.check(), Err(Error::Stopped)));
         assert!(Stop::at(Instant::now()).is_stopped());
+        let flag = Arc::new(AtomicBool::new(false));
+        let stop = Stop::watching(flag.clone());
+        assert!(!stop.is_stopped());
+        flag.store(true, Ordering::SeqCst);
+        assert!(stop.is_stopped());
         assert!(!Stop::at(Instant::now() + Duration::from_secs(60)).is_stopped());
     }
 }
