@@ -27,11 +27,12 @@ struct Sovits {
 /// Loads the voice in the `--checkpoint` folder on the first device that says a test line right: a graphics card
 /// through DirectML, else the processor. `--device cpu` asks for the processor.
 pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
-    // A test build hums for the server's tests, whose voice folders hold no model.
+    // A test build hums for the server's tests, whose voice folders hold no model (one says so: `hums`, own_voice.rs).
     #[cfg(feature = "test-hooks")]
     if !options
         .get("--checkpoint")
-        .is_some_and(|folder| Path::new(folder).join("sovits-onnx.json").is_file())
+        .map(Path::new)
+        .is_some_and(|folder| folder.join("sovits-onnx.json").is_file() && !folder.join("hums").is_file())
     {
         return kafka_app_core::server::voice_worker::hum(options);
     }

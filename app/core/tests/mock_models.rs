@@ -5,7 +5,9 @@
 use std::fs;
 use std::path::Path;
 
-use kafka_app_core::models::{self, Answer, HfSearch, IDLE_CHIPS, STABILITY_PRESETS};
+use kafka_app_core::health::live_status;
+use kafka_app_core::models::{self, Answer, HfSearch, IDLE_CHIPS, ModelsPanel, STABILITY_PRESETS};
+use kafka_app_core::server::models::{ModelSpec, VOICE_NOT_WHOLE};
 use kafka_app_core::sysstats::{self, GpuReading};
 use serde_json::{Map, Value, json};
 
@@ -198,7 +200,12 @@ fn answers(server: &Value, health: Option<&Value>, last_list: &Value) -> Value {
     }
     out.insert("hf_use".into(), Value::Object(uses));
 
-    // The readout, from the PC's numbers and the frame's /health.
+    out.insert("system_stats".into(), stats(server, health));
+    Value::Object(out)
+}
+
+/// The readout, from the PC's numbers and the frame's /health.
+fn stats(server: &Value, health: Option<&Value>) -> Value {
     let s = &server["stats"];
     let gpu = GpuReading {
         name: s["gpu"]["name"].as_str().unwrap().into(),
@@ -206,11 +213,62 @@ fn answers(server: &Value, health: Option<&Value>, last_list: &Value) -> Value {
         used_bytes: s["gpu"]["used_bytes"].as_u64(),
         total_bytes: s["gpu"]["total_bytes"].as_u64(),
     };
-    out.insert(
-        "system_stats".into(),
-        to(sysstats::system_stats(s["cpu_pct"].as_f64(), Some(&gpu), health)),
-    );
-    Value::Object(out)
+    to(sysstats::system_stats(s["cpu_pct"].as_f64(), Some(&gpu), health))
+}
+
+/// The cards with a voice of the player's own, as the Rust server lists it (`ModelSpec::own_voice`), and the hint
+/// while the Python one runs, each with its `/health` and the readout (`index.html?own=...`). `ready`: the kit's voice.
+fn own_voice(list: &Value, server: &Value, ready: &Value) -> Value {
+    let scene = |panel: ModelsPanel, health: &Value| {
+        json!({"models_panel": to(panel), "health": health, "status": to(live_status(Some(health), 41729, "there")),
+            "system_stats": stats(server, Some(health))})
+    };
+    let with = |installed: bool, active: bool, health: &Value| {
+        let mut l = list.clone();
+        let rows = l.as_array_mut().unwrap();
+        for m in rows.iter_mut().filter(|_| active) {
+            m["active"] = json!(false);
+        }
+        let spec = ModelSpec::own_voice(Path::new("My Kafka"), "sovits-v2pro:0a1b2c3d4e5f");
+        rows.push(
+            json!({"id": spec.id, "name": spec.label(), "badge": spec.badge, "tagline": spec.tagline,
+            "repo": spec.repo, "backend": spec.backend, "size_gb": spec.size_gb, "vram_gb": spec.vram_gb,
+            "speed_hint": spec.speed_hint, "installed": installed, "active": active, "downloading": false,
+            "download_pct": 0, "download_status": "",
+            "download_error": if installed { "" } else { VOICE_NOT_WHOLE }, "can_delete": false}),
+        );
+        scene(
+            models::models_panel_in(Some(&l), health["state"].as_str().unwrap()),
+            health,
+        )
+    };
+    let picked = |state: &str, backend: &str, why: Value| {
+        let mut h = ready.clone();
+        for (key, value) in [
+            ("state", json!(state)),
+            ("backend", json!(backend)),
+            ("model_id", json!("sovits-v2pro:0a1b2c3d4e5f")),
+            ("model_name", json!("GPT-SoVITS v2 Pro")),
+            ("voice", json!(if state == "ready" { "qwen" } else { "piper" })),
+            ("worker", json!({"pid": 4242, "starts": 1, "status": why})),
+        ] {
+            h[key] = value;
+        }
+        with(true, true, &h)
+    };
+    let slow = "DirectML: ONNX Runtime: too slow: 1.40 s of work for a second of speech";
+    let python = ModelsPanel {
+        hint: models::own_voice_hint(Some(list), true),
+        ..models::models_panel_in(Some(list), "ready")
+    };
+    json!({
+        "offered": with(true, false, ready),
+        "incomplete": with(false, false, ready),
+        "card": picked("ready", "sovits-v2pro (DirectML)", Value::Null),
+        "processor": picked("ready", "sovits-v2pro (CPU)", json!(slow)),
+        "resting": picked("idle", "sovits-v2pro", json!("ended to free memory; the next line starts it")),
+        "python": scene(python, ready),
+    })
 }
 
 #[test]
@@ -229,11 +287,21 @@ fn mock_models_answers_are_what_core_computes() {
         );
     }
     let want = Value::Object(want);
+    let own = own_voice(
+        &data["server"]["ready"]["models"]["models"],
+        &data["server"]["ready"],
+        &health["states"]["ready"]["health"],
+    );
     if std::env::var_os("KAFKA_UPDATE_MOCK").is_some() {
         data["answers"] = want;
+        data["own_voice"] = own;
         fs::write(&path, write(&data)).unwrap();
         return;
     }
+    assert!(
+        data["own_voice"] == own,
+        "ui/dev/models.json's own_voice: KAFKA_UPDATE_MOCK=1, as below"
+    );
     for state in STATES {
         assert!(
             data["answers"][state] == want[state],
@@ -266,5 +334,13 @@ fn write(data: &Value) -> String {
         })
         .collect();
     out += &answers.join(",\n");
+    out += "\n },\n \"own_voice\": {\n";
+    let own: Vec<String> = data["own_voice"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| format!("  \"{k}\": {}", line(v)))
+        .collect();
+    out += &own.join(",\n");
     out + "\n }\n}\n"
 }

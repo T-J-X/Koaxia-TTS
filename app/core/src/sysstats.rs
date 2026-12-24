@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::health::{DEFAULT_MODEL_NAME, text, truthy};
+use crate::health::{DEFAULT_MODEL_NAME, Runs, VoiceCard, on_the_processor, runs, text, truthy, voice_card};
 
 /// How often the page asks while the window can be seen.
 pub const POLL_MS: u64 = 2000;
@@ -269,6 +269,8 @@ pub struct LoadedModel {
     pub text: String,
     /// The Models tab's longer line, after `text`.
     pub detail: String,
+    /// "on the processor", when that is where it runs, else "".
+    pub place: String,
 }
 
 /// The model `/health` says is loaded (`None`: nothing answered).
@@ -279,36 +281,57 @@ pub fn loaded_model(health: Option<&Value>) -> LoadedModel {
             name: String::new(),
             text: "offline".into(),
             detail: "The TTS server is not running.".into(),
+            place: String::new(),
         };
     };
     let name = match h.get("model_name").filter(|v| truthy(v)) {
         Some(n) => text(Some(n)),
         None => DEFAULT_MODEL_NAME.into(),
     };
+    let on = runs(health);
+    let place = String::new();
     match text(h.get("state")).to_ascii_lowercase().as_str() {
         "ready" => LoadedModel {
             state: ModelState::Loaded,
             text: name.clone(),
-            detail: "Loaded in VRAM.".into(),
+            detail: match on {
+                Runs::Card => "Loaded in VRAM.".into(),
+                Runs::Processor => on_the_processor(health),
+                Runs::Unknown => "Loaded.".into(),
+            },
+            place: if on == Runs::Processor {
+                "on the processor".into()
+            } else {
+                place
+            },
             name,
         },
         "loading" => LoadedModel {
             state: ModelState::Loading,
             text: "loading".into(),
-            detail: format!("Loading {name} into VRAM. Piper speaks until it is ready."),
+            detail: format!(
+                "Loading {name}{}. Piper speaks until it is ready.",
+                if on == Runs::Card { " into VRAM" } else { "" }
+            ),
             name,
+            place,
         },
         "idle" => LoadedModel {
             state: ModelState::None,
             text: "none".into(),
-            detail: format!("VRAM is free. The next line loads {name} again."),
+            detail: format!(
+                "{}The next line loads {name} again.",
+                if on == Runs::Card { "VRAM is free. " } else { "" }
+            ),
             name,
+            place,
         },
         _ => LoadedModel {
             state: ModelState::None,
             text: "none".into(),
             detail: format!("{name} is not loaded. Piper speaks."),
             name,
+            place,
         },
     }
 }
@@ -326,6 +349,8 @@ pub struct SystemStats {
     /// Why the GPU part is missing or its use unknown (the Models tab shows it), when it is.
     pub gpu_error: Option<String>,
     pub model: LoadedModel,
+    /// Kafka's card on the Health tab.
+    pub voice: VoiceCard,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -357,6 +382,7 @@ pub fn gb(bytes: u64) -> String {
 }
 
 pub fn system_stats(cpu_pct: Option<f64>, gpu: Option<&GpuReading>, health: Option<&Value>) -> SystemStats {
+    let voice = voice_card(health, gpu.map(|g| g.name.as_str()));
     let gpu = gpu.map(|g| {
         let vram_text = match (g.used_bytes, g.total_bytes) {
             (Some(u), Some(t)) => format!("{} / {} GB", gb(u), gb(t)),
@@ -382,6 +408,7 @@ pub fn system_stats(cpu_pct: Option<f64>, gpu: Option<&GpuReading>, health: Opti
         gpu,
         gpu_error: None,
         model: loaded_model(health),
+        voice,
     }
 }
 

@@ -12,6 +12,7 @@ fn main() {
         .collect();
     std::process::exit(match args.split_first() {
         Some((first, rest)) if first == VOICE_WORKER_ARG => voice_worker::main(rest, Box::new(voice_worker::hum)),
-        _ => run::main(args),
+        // No engine here: a folder with the two files of a finished voice will do.
+        _ => run::main(args, |folder| folder.join("voice.json").is_file()),
     });
 }
