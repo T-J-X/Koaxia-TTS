@@ -457,7 +457,7 @@ jobs:
           if (@(Get-ChildItem (Split-Path $to)).Count -ne 2) { throw "not the download and one folder: $((Get-ChildItem (Split-Path $to)).Name -join ', ')" }
           # A program whose input ends, ends.
           $info = New-Object System.Diagnostics.ProcessStartInfo -Property @{ FileName = "$to\sovits-say.exe"; UseShellExecute = $false; RedirectStandardInput = $true }
-          $info.Arguments = "--model `"$to\voice`" --runtime `"$to\directml\onnxruntime.dll`" --provider cpu --bench 50 --until-closed Hello."
+          $info.Arguments = "--model `"$to\voice`" --runtime `"$to\directml\onnxruntime.dll`" --provider cpu --int8 --bench 50 --until-closed Hello."
           $process = [System.Diagnostics.Process]::Start($info)
           Start-Sleep 3
           if ($process.HasExited) { throw "sovits-say did not wait: $($process.ExitCode)" }
