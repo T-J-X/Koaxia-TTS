@@ -40,8 +40,7 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
     let opts = EngineOptions {
         provider: match options.get("--device") {
             Some("cpu") => Provider::Cpu,
-            Some("directml-software") => Provider::DirectMlSoftware, // Windows' own, for tests: far too slow
-            _ => Provider::DirectMl,                                 // also Qwen's "cuda:0"
+            _ => Provider::DirectMl, // also with Qwen's "cuda:0"
         },
         threads: threads(std::thread::available_parallelism().map_or(1, |n| n.get())),
         seed: options.number("--seed").or(EngineOptions::default().seed),
@@ -55,6 +54,13 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
         .iter()
         .map(|r| format!("{}: {}", r.way.name(), r.why))
         .collect();
+    // Both precisions of a card mostly fail for one reason, which people read once.
+    let mut whys: Vec<String> = picked
+        .refused
+        .iter()
+        .map(|r| format!("{}: {}", r.way.device.name(), r.why))
+        .collect();
+    whys.dedup();
     // Into the worker's console log, whatever was picked in the end.
     eprintln!(
         "GPT-SoVITS speaks on {} ({:.2} s of work for a second of speech); not taken: {refused:?}",
@@ -72,7 +78,7 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
             picked.way, opts.seed, picked.engine.settings
         ),
         device: picked.way.device,
-        device_reason: (picked.way.device == Device::Cpu && !refused.is_empty()).then(|| refused.join("; ")),
+        device_reason: (picked.way.device == Device::Cpu && !whys.is_empty()).then(|| whys.join("; ")),
         engine: picked.engine,
     }))
 }

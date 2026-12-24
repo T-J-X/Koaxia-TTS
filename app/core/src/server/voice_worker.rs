@@ -770,16 +770,17 @@ pub fn main(args: &[String], load: Load) -> i32 {
 
 /// A stand-in for the voice: a hummed tone shaped like speech, `--stub-speed` times as fast as it plays
 /// (`StubBackend` in backends.py). `--stub-load-s` and `--stub-fail` say how it loads, `--device`, unless
-/// it is `cpu`, that it holds a graphics card, `--stub-device-reason` why it does not.
+/// it is `cpu`, that it holds a graphics card. `cpu: ...` is the processor and why.
 pub fn hum(options: &Options) -> Result<Box<dyn Voice>, String> {
     std::thread::sleep(seconds(options.number("--stub-load-s").unwrap_or(0.0)));
     if options.has("--stub-fail") {
         return Err("the stub was told to fail (--stub-fail)".into());
     }
+    let device = options.get("--device");
     Ok(Box::new(Hum {
         speed: options.number("--stub-speed").unwrap_or(4.0),
-        on_card: options.get("--device").is_some_and(|d| d != "cpu"),
-        device_reason: options.get("--stub-device-reason").map(String::from),
+        on_card: device.is_some_and(|d| !d.starts_with("cpu")),
+        device_reason: device.and_then(|d| d.strip_prefix("cpu: ")).map(String::from),
         files: options
             .get("--checkpoint")
             .and_then(|dir| content_of(&[Path::new(dir).join("voice.json")]).ok())

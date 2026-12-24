@@ -256,3 +256,13 @@ def test_bad_options_end_it_with_code_2(tmp_path, options):
     done = subprocess.run([str(rust_exe()), "--voice-worker", *options, "--log", str(tmp_path / "qwen.log")],
                           env=env, timeout=20)
     assert done.returncode == 2
+
+
+def test_health_says_why_the_voice_is_not_on_a_graphics_card(run):
+    """In `worker.status`, which the window already shows; the keys stay the same (B4.1 reads it)."""
+    why = "DirectML: the graphics card has too little memory"
+    told, plain = run("--device", f"cpu: {why}"), run()
+    a, b = ready(told), ready(plain)
+    assert a["worker"]["status"] == why and b["worker"].get("status") != why
+    assert list(a) == list(b) and "device_reason" not in a
+    assert f"does not run on a graphics card: {why}" in log_of(told)
