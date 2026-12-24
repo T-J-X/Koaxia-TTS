@@ -298,8 +298,17 @@ impl Worker {
         (woken + load).max(Instant::now()) + *sound <= by
     }
 
-    /// A line had its first sound after `took`, or none until then.
+    /// A line waited and she was not back: this load is no measure any more, and the next lines do not wait for it.
+    pub fn waited_in_vain(&self) {
+        self.lock().woken = None;
+    }
+
+    /// A line had its first sound after `took`, or none until then. One that comes at once was not made for this line
+    /// (it was said before, or has no words), so it tells nothing.
     pub fn first_sound_after(&self, took: Duration) {
+        if took < Duration::from_millis(50) {
+            return;
+        }
         let mut st = self.lock();
         if st.first_sounds.len() == 8 {
             st.first_sounds.pop_front();
@@ -393,6 +402,7 @@ impl Worker {
         self.log
             .error(&format!("{why}: trying again in {:.0} s", wait.as_secs_f64()));
         st.last_error = Some(why.to_string());
+        st.woken = None;
         st.next_start = Some(Instant::now() + wait);
     }
 
@@ -638,7 +648,10 @@ impl Worker {
                     if state == "ready" {
                         if !st.ever_ready {
                             self.log.info("neural worker is ready: lines go to it now");
-                            st.load_took = Some(st.started_at.elapsed());
+                            // After an error it also waited before it loaded.
+                            if st.last_error.is_none() {
+                                st.load_took = Some(st.started_at.elapsed());
+                            }
                             st.woken = None;
                         }
                         st.ever_ready = true;
@@ -819,6 +832,10 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])
         assert!(back_in(31) && !back_in(29));
         w.first_sound_after(s(1));
         assert!(!back_in(29), "the slowest of the last lines counts");
+        for _ in 0..8 {
+            w.first_sound_after(Duration::from_millis(1));
+        }
+        assert!(!back_in(29), "lines from the cache tell nothing");
         for _ in 0..7 {
             w.first_sound_after(s(1));
         }
@@ -826,6 +843,8 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])
         // It takes longer than last time.
         w.lock().woken = Instant::now().checked_sub(s(60));
         assert!(back_in(2) && !back_in(0));
+        w.waited_in_vain();
+        assert!(!back_in(100), "one line has waited for this load, and that is enough");
         w.replace_argv(voice(), true);
         assert!(!back_in(100), "another model");
         // A voice in Python is never waited for.

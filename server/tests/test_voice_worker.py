@@ -270,9 +270,10 @@ def test_health_says_why_the_voice_is_not_on_a_graphics_card(run):
 
 @pytest.fixture()
 def rested(run, tmp_path):
-    """One that has said a line, rests, and takes `next_load` seconds to come back; the last time it took `load`."""
+    """One that has said a line, rests, and takes `next_load` seconds to come back; the last time it took `load`.
+    Her first sound comes after 0.08 s: one that comes at once would be from the cache."""
     def make(load, next_load, *options):
-        sup = run("--stub-speed", "20", *options, piper=True, first_audio=2.5)
+        sup = run("--stub-speed", "0.5", *options, piper=True, first_audio=2.5)
         wait_for(lambda: sup.piper_state == "ready", 60, "the backup voice")
         voice_file = tmp_path / "s0" / "a-voice" / "voice.json"
 
@@ -285,7 +286,7 @@ def rested(run, tmp_path):
         voice_file.write_text(json.dumps({"stub_load_s": load}), encoding="ascii")
         speak(sup.port, "This one wakes her, and nobody knew how long that takes.")
         ready(sup)
-        assert speak(sup.port, "And this one she says.")[1] == "qwen"
+        assert speak(sup.port, "And hers.")[1] == "qwen"
         rest()
         voice_file.write_text(json.dumps({"stub_load_s": next_load}), encoding="ascii")
         return sup
@@ -300,8 +301,8 @@ def timed(sup, text):
 
 def test_after_a_rest_the_first_line_waits_for_her_when_she_is_back_in_time(rested):
     sup = rested(0.8, 0.8)
-    status, voice, took = timed(sup, "She is back for this one.")
-    assert (status, voice) == (200, "qwen") and 0.8 < took < 2.5
+    status, voice, took = timed(sup, "Back.")
+    assert (status, voice) == (200, "qwen") and took > 0.8
 
 
 def test_the_backup_voice_has_the_first_line_at_once_when_her_load_takes_too_long(rested):
@@ -309,26 +310,29 @@ def test_the_backup_voice_has_the_first_line_at_once_when_her_load_takes_too_lon
     status, voice, took = timed(sup, "She is not back for this one.")
     assert (status, voice) == (200, "piper") and took < 2
     ready(sup)
-    assert speak(sup.port, "But for the next.")[1] == "qwen"
+    assert speak(sup.port, "Now.")[1] == "qwen"
 
 
 def test_the_backup_voice_steps_in_when_her_load_takes_longer_than_last_time(rested):
     sup = rested(0.5, 6)
     status, voice, took = timed(sup, "She was quicker the last time.")
     assert (status, voice) == (200, "piper") and 2 < took < 5
-    # The line did not get to her, so it is no slow line of hers, and the load goes on.
+    # One line has waited for this load: the next does not.
+    status, voice, took = timed(sup, "And this one does not wait.")
+    assert (status, voice) == (200, "piper") and took < 1.5
+    # They did not get to her, so they are no slow lines of hers, and the load goes on.
     pid = sup.worker_pid
     assert ready(sup)["worker"]["pid"] == pid
 
 
 def test_a_line_that_is_hung_up_while_it_waits_for_her_is_not_said(rested):
-    sup = rested(1, 1)
+    sup = rested(0.5, 6)
     before = sup.health()["lines_by_voice"]
     body = json.dumps({"text": "Nobody waits for this one."}).encode()
     with socket.create_connection(("127.0.0.1", sup.port), timeout=10) as sock:
         sock.sendall(b"POST /speak HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
                      b"Content-Length: %d\r\n\r\n" % len(body) + body)
         time.sleep(0.3)
-    ready(sup)
-    time.sleep(0.5)
+    time.sleep(3)  # past the time it would have waited
     assert sup.health()["lines_by_voice"] == before
+    assert "Nobody waits for this one" not in sup.log_text(), "the backup voice was asked for it"
