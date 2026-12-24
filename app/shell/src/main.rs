@@ -1,5 +1,5 @@
 //! Koaxia TTS: the app window (Tauri 2 over WebView2), its tray, the host of the voice server, and (R3) the
-//! installer (`--install`, `--uninstall`).
+//! installer (`--install`, `--uninstall`) with its window (`--setup`).
 
 // No console window in a release build.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -7,6 +7,8 @@
 mod commands;
 mod host;
 mod rest;
+#[cfg(windows)]
+mod setup;
 mod smoke;
 mod tray;
 mod window_watch;
@@ -22,6 +24,10 @@ fn main() {
             .collect();
         if let Some(code) = kafka_app_core::win::install::main(&args) {
             std::process::exit(code);
+        }
+        // `--setup ...`: the installer's window, as the player: the kit's own exe, which starts the installer.
+        if let Some(options) = kafka_app_core::setup::choices::parse(&args) {
+            std::process::exit(setup::main(options));
         }
     }
     // `--server ...`: the voice server (the supervisor in Rust), headless: no window, no tray, no single-app

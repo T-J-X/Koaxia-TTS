@@ -1,0 +1,147 @@
+/* The installer's window (installer.html; docs/REDESIGN.md, section 12): one quiet column straight on the walk scene, over
+   the scene's own scrim, as the app's Voice tab. No card holds it. The shell, the edge light, the logo, the liquid, the
+   footer line and BY TJX are the app's own (kit.css, frame.css). */
+
+.setup {
+  position: absolute; left: 44px; top: 0; bottom: 0; width: 500px; z-index: 10;
+  display: flex; flex-direction: column; padding: 184px 0 58px;
+  text-shadow: 0 0 2px rgba(4, 5, 14, 0.9), 0 1px 4px rgba(4, 5, 14, 0.7);
+}
+.setup > * { flex: none; }
+/* From permission to done every screen begins at one height, so nothing jumps as it goes on. Setup and a reason have
+   more to say, and the log needs the room. */
+body[data-screen="setup"] .setup, body.has-log .setup { padding-top: 88px; }
+body[data-screen="stopped"]:not(.has-log) .setup:has(.run:not([hidden])) { padding-top: 116px; }
+
+.setup-title { font: 600 36px/1.14 var(--display); letter-spacing: -0.028em; color: var(--white); text-wrap: balance; }
+.setup-title:focus { outline: none; }   /* (it takes the keyboard as a screen opens; there is nothing to press) */
+.setup-line { margin-top: 12px; font: 400 16px/1.5 var(--sans); color: var(--text); overflow-wrap: anywhere; text-wrap: pretty; }
+.setup-more { margin-top: 6px; font: 400 14px/1.5 var(--sans); color: var(--muted); text-wrap: balance; }
+.setup-line:empty, .setup-more:empty, .setup-notes:empty { display: none; }
+/* A long reason scrolls in its place: what to press stays on the screen. */
+body[data-screen="stopped"] .setup-line { max-height: 124px; overflow-y: auto; font-size: 15px; }
+
+.setup-notes { display: grid; gap: 10px; margin-top: 20px; }
+.note { position: relative; padding-left: 26px; font: 400 14px/1.5 var(--sans); color: var(--amber); text-wrap: balance; }
+.note::before, .probes .is-look .probe-mark::before {
+  content: "!"; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--amber); color: var(--amber); font: 600 11px/1 var(--sans);
+}
+.note::before { position: absolute; left: 0; top: 2.5px; }
+
+/* ---- Setup: what this PC has, then the three questions as rows of one pane ---- */
+.setup-form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.setup-form > * { flex: none; }
+.probes { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 14px; font: 400 13px/1.45 var(--sans); color: var(--muted); }
+.probes .probe { display: flex; align-items: center; gap: 7px; }
+.probes .is-look { color: var(--text); }
+.probe-mark { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
+.probe:not(.is-look) .probe-mark::before {
+  content: ""; width: 5px; height: 9px; border: solid var(--cyan); border-width: 0 1.6px 1.6px 0; transform: translateY(-1.5px) rotate(42deg);
+}
+
+.rows {
+  margin-top: 24px; border-radius: 20px; text-shadow: none;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.012) 55%), rgba(10, 12, 32, 0.5);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+.row { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; padding: 14px 20px; }
+.row + .row::before { content: ""; position: absolute; left: 20px; right: 20px; top: 0; height: 1px; background: rgba(173, 179, 217, 0.12); }
+label.row { cursor: pointer; }
+.row-words { flex: 1 1 0; min-width: 0; display: block; }
+.row-name { display: block; font: 500 14.5px/1.4 var(--sans); color: var(--white); }
+.row-hint { display: block; margin-top: 2px; font: 400 13px/1.45 var(--sans); color: var(--muted); }
+.row .field { flex: none; width: 200px; height: 38px; }
+.row .btn { flex: none; }
+.folder-path { margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 12.5px/1.45 var(--mono); color: var(--text); }
+.folder-why { margin-top: 3px; font: 400 13px/1.45 var(--sans); color: var(--amber); }
+.folder-why:empty, .folder-drives:empty { display: none; }
+.folder-drives { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.folder-drives .btn-chip { color: var(--text); }
+
+.switch {
+  appearance: none; flex: none; position: relative; width: 42px; height: 24px; margin: 0; border-radius: var(--r-pill); cursor: pointer;
+  background: var(--well-bg); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.45);
+  transition: background-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+.switch::before {
+  content: ""; position: absolute; left: 4px; top: 4px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--muted); transition: transform 0.2s var(--ease), background-color 0.2s var(--ease);
+}
+.switch:checked { background: linear-gradient(120deg, #7A5CF0, #4C7BFA); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.3); }
+.switch:checked::before { transform: translateX(18px); background: #FFFFFF; }
+
+.setup-actions { display: flex; align-items: center; gap: 12px; margin-top: 28px; }
+.setup-actions .btn:not(.btn-quiet) { height: 44px; min-width: 112px; padding: 0 24px; font-size: 15px; }
+.setup-form .setup-actions { margin-top: 26px; }
+.setup-actions .btn-big { height: 56px !important; min-width: 220px !important; font-size: 17px !important; }
+#show-log { margin: 0 -13px 0 auto; color: var(--muted); }
+#show-log:hover { color: var(--white); }
+#show-log svg { width: 10px; height: 10px; margin-right: 6px; }
+#show-log[aria-expanded="true"] svg { transform: rotate(90deg); }
+
+/* ---- Installing: what it does now, a slim liquid bar, and the seven steps under it ---- */
+.run-step { margin-top: 12px; font: 400 16px/1.5 var(--sans); color: var(--muted); }
+.run-time { font: 400 14px/1 var(--mono); }
+.run-time:not(:empty)::before { content: "\00B7"; margin: 0 8px; }
+.run-now { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-top: 44px; color: var(--white); }
+.bar-word { font: 500 15px/1.4 var(--sans); }
+.bar-percent { font: 400 15px/1.4 var(--mono); }
+.run .liquid { margin-top: 12px; }
+.steps { position: relative; display: flex; justify-content: space-between; margin: 22px -16px 0; }
+.steps li { position: relative; flex: 1 1 0; display: grid; justify-items: center; gap: 8px; font: 400 12.5px/1.3 var(--sans); color: var(--muted); }
+.step-dot { position: relative; z-index: 1; display: block; width: 8px; height: 8px; margin: 5px; border-radius: 50%; background: rgba(173, 179, 217, 0.38); }
+/* The line to the marker before it. */
+.steps li + li::before { content: ""; position: absolute; top: 8.5px; right: calc(50% + 14px); width: calc(100% - 28px); height: 1px; background: rgba(173, 179, 217, 0.2); }
+.steps .is-done .step-dot { background: var(--cyan); }
+.steps .is-done + li::before { background: rgba(79, 178, 255, 0.6); }
+.steps .is-now, .steps .is-held { color: var(--white); font-weight: 500; }
+.steps .is-now .step-dot {
+  width: 16px; height: 16px; margin: 1px;
+  background: radial-gradient(circle at 36% 30%, #FFFFFF, #B9B4FF 28%, #8B6CFF 58%, #5B7BFF);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5), 0 0 12px rgba(124, 107, 255, 0.7);
+}
+.steps .is-held .step-dot { width: 18px; height: 18px; margin: 0; background: #6E7391; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4); }
+.steps .is-held .step-dot::before { content: "!"; position: absolute; inset: 0; display: grid; place-items: center; font: 600 12px/1 var(--sans); color: #FFFFFF; }
+/* It stopped: the liquid stands where it was, drained of colour, and the title and its reason say the rest. */
+.liquid.is-held i { animation: none; filter: grayscale(1) brightness(0.62); box-shadow: none; }
+body[data-screen="stopped"] .run-step { display: none; }
+body[data-screen="stopped"] .run-now { margin-top: 28px; color: var(--muted); }
+body[data-screen="installing"] .setup-said { order: 1; }
+body[data-screen="installing"] .setup-more { margin-top: 24px; }
+body[data-screen="installing"] #actions { order: 2; }
+body[data-screen="installing"] #log-box { order: 3; }
+/* The log needs the room: once it has stopped, the bar has nothing more to say. */
+body.has-log[data-screen="stopped"] .run { display: none; }
+
+.log-box { flex: 1 1 0 !important; min-height: 0; display: flex; flex-direction: column; margin-top: 14px; }
+.log {
+  flex: 1 1 0; min-height: 0; margin: 0; padding: 14px 18px; overflow: auto; border-radius: 20px;
+  background: rgba(5, 6, 15, 0.62); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.13);
+  font: 400 12px/1.65 var(--mono); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text;
+}
+.log-box .btn { align-self: flex-start; margin: 6px 0 0 -13px; color: var(--cyan); }
+
+.footer.setup-tagline { left: 44px; }
+
+/* ---- Close while installing asks first, over the column and not over her ---- */
+.ask {
+  width: 408px; margin: auto auto auto 96px; padding: 26px 28px 22px; border: 0; border-radius: 20px; color: var(--text);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015) 50%), #0F1129;
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 30px 60px -18px rgba(0, 0, 0, 0.9);
+}
+/* (over the shell only: the window is clear round it) */
+.ask::backdrop { inset: 12px; background: rgba(5, 6, 15, 0.5); border-radius: 20px; }
+.ask-title { font: 600 20px/1.3 var(--display); letter-spacing: -0.02em; color: var(--white); }
+.ask-text { margin-top: 8px; font: 400 14.5px/1.5 var(--sans); }
+.ask-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
+
+@media (forced-colors: active) {
+  .rows, .ask, .log { border: 1px solid CanvasText; }
+  .row + .row::before { background: CanvasText; }
+  .switch { appearance: auto; }
+  .switch::before { content: none; }
+  .step-dot { border: 2px solid CanvasText; forced-color-adjust: none; background: Canvas; }
+  .steps .is-done .step-dot { background: CanvasText; }
+  .steps .is-now .step-dot, .steps .is-held .step-dot { background: Highlight; }
+}
