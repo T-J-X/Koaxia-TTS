@@ -4,6 +4,7 @@
 //! sovits-say --model <onnx folder> [--voice <voice.json>] [--provider auto|cpu|cuda|directml] [--pick]
 //!            [--threads N] [--int8|--fp16] [--cache fixed|growing] [--runtime <onnxruntime library>] [--seed N]
 //!            [--top-k N] [--top-p F] [--temperature F] [--speed F] [--split cut0|cut3|cut4] [--interval S]
+//!            [--pad-decoder] [--stream-chunks]
 //!            [--bench N] [--for SECONDS] [--json <file>] [--out <folder>] [--until-closed]
 //!            [--lines <file>] "<text>" ["<text>" ...]
 //! sovits-say --model <onnx folder> --ref <clip> --ref-text <file> [--aux <clip>]... [--timbre extra|all]
@@ -12,6 +13,10 @@
 //! ```
 //!
 //! `--pick` takes the first of the provider's devices, or the processor, that says a test line right and in time.
+//!
+//! `--pad-decoder` and `--stream-chunks` switch on the speed work that changes a line's samples (`kafka_sovits::Faster`:
+//! the decoder's inputs padded to fixed lengths, on any device; a sentence's sound in pieces, the first after 24
+//! tokens). Both are off without their flag, and the report says which were on (`padded_decoder`, `chunks`).
 //!
 //! `--until-closed` ends it when its standard input ends: with the program that started it.
 //!
@@ -41,7 +46,10 @@ use kafka_lux::card::peak_memory_mb;
 use kafka_lux::dsp::wav_bytes;
 use kafka_lux::engine::runtime_version;
 use kafka_sovits::text::{FrontEnd, fragments};
-use kafka_sovits::{Card, EngineOptions, Error, Settings, SovitsConfig, SovitsEngine, Stop, Synthesis, Timbre, Voice};
+use kafka_sovits::{
+    Card, EngineOptions, Error, FIRST_CHUNK, Faster, Settings, SovitsConfig, SovitsEngine, Stop, Synthesis, Timbre,
+    Voice,
+};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -54,6 +62,7 @@ struct Args {
     save_voice: Option<PathBuf>,
     opts: EngineOptions,
     settings: Settings,
+    faster: Faster,
     bench: usize,
     limit: Option<Duration>,
     pick: bool,
@@ -66,7 +75,7 @@ struct Args {
 const USAGE: &str = "usage: sovits-say --model <folder> [--voice file | --ref clip --ref-text file [--aux clip]... \
                      [--timbre extra|all] [--save-voice file]] [--provider auto|cpu|cuda|directml] [--pick] [--threads N] [--int8|--fp16] [--cache fixed|growing] \
                      [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--speed F] \
-                     [--split cut0|cut3|cut4] [--interval S] [--bench N] [--for seconds] [--json file] \
+                     [--split cut0|cut3|cut4] [--interval S] [--pad-decoder] [--stream-chunks] [--bench N] [--for seconds] [--json file] \
                      [--out folder] [--until-closed] [--phones] [--lines file] \"text\" [\"text\" ...]";
 
 /// The checkout of this repository that `path` is in, or would be made in: this one, another clone or a worktree.
@@ -140,6 +149,8 @@ fn parse() -> Result<Args, String> {
             "--speed" => a.settings.speed = number(name, value()?)?,
             "--split" => a.settings.split = value()?.parse()?,
             "--interval" => a.settings.fragment_interval = number(name, value()?)?,
+            "--pad-decoder" => a.faster.padded_decoder = true,
+            "--stream-chunks" => a.faster.chunks = Some(FIRST_CHUNK),
             "--bench" => a.bench = number(name, value()?)?,
             "--for" => a.limit = Some(Duration::from_secs(number(name, value()?)?)),
             "--lines" => {
@@ -287,7 +298,7 @@ impl Take {
 }
 
 /// One line: the take that was kept, and what each measured take took.
-fn line_report(text: &str, first: &Synthesis, takes: &[Take]) -> Value {
+fn line_report(text: &str, first: &Synthesis, joins: &[usize], takes: &[Take]) -> Value {
     let each = |f: &dyn Fn(&Take) -> f64| takes.iter().map(f).collect::<Vec<_>>();
     let mid = |f: &dyn Fn(&Take) -> f64| at_part(each(f), 0.5);
     json!({
@@ -296,6 +307,8 @@ fn line_report(text: &str, first: &Synthesis, takes: &[Take]) -> Value {
             "norm": f.phones.norm, "symbols": f.phones.symbols, "ids": f.phones.ids, "tokens": f.tokens,
             "audio_s": f.audio.len() as f64 / f64::from(first.sample_rate),
         })).collect::<Vec<_>>(),
+        // With --stream-chunks: where one piece of a sentence ends and the next begins in the kept take.
+        "joins_s": joins.iter().map(|&at| at as f64 / f64::from(first.sample_rate)).collect::<Vec<_>>(),
         "runs": takes.len(),
         "warm_up_first_audio_s": first.first_audio.as_secs_f64(),
         "first_audio_s": mid(&|t| t.first_audio),
@@ -397,6 +410,8 @@ fn run(a: Args) -> Result<(), String> {
         "voice_encode_ms": encode.as_millis() as u64,
         "load_ms": load.as_millis() as u64,
         "settings": format!("{:?}", a.settings),
+        "padded_decoder": a.faster.padded_decoder,
+        "chunks": a.faster.chunks,
     });
     let result = engine.map_err(e).and_then(|engine| measure(&a, engine, &mut report));
     if let Err(why) = &result {
@@ -411,6 +426,7 @@ fn run(a: Args) -> Result<(), String> {
 /// Says the lines and fills in the report as far as it gets.
 fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(), String> {
     engine.settings = a.settings;
+    engine.faster = a.faster;
     let device = engine.device();
     let card = device.card();
     report["device"] = json!(device.name());
@@ -436,13 +452,22 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
     };
     // The first take of each line, and the ones that count.
     let mut first: Vec<Synthesis> = Vec::new();
+    let mut joins: Vec<Vec<usize>> = Vec::new();
     let mut takes: Vec<Vec<Take>> = vec![Vec::new(); a.lines.len()];
     let mut result = Ok(());
     'rounds: for round in 0..=a.bench {
         for (i, line) in a.lines.iter().enumerate() {
             let began = Instant::now();
-            match engine.say_streaming(line, &stop, &mut |_| {}) {
+            let (mut said, mut ends) = (0, Vec::new());
+            let take = engine.say_streaming(line, &stop, &mut |piece| {
+                said += piece.audio.len();
+                if piece.more {
+                    ends.push(said);
+                }
+            });
+            match take {
                 Ok(take) if round == 0 => {
+                    joins.push(ends);
                     if let Some(dir) = &a.out {
                         let wav = wav_bytes(&take.audio, take.sample_rate);
                         write(&dir.join(format!("line{i}.wav")), &wav)?;
@@ -477,8 +502,10 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
     if a.bench == 0 {
         takes = first.iter().map(|s| vec![Take::of(s)]).collect();
     }
-    let lines = a.lines.iter().zip(&first).zip(&takes);
-    report["lines"] = lines.map(|((text, first), t)| line_report(text, first, t)).collect();
+    let lines = a.lines.iter().zip(first.iter().zip(&joins)).zip(&takes);
+    report["lines"] = lines
+        .map(|((text, (first, joins)), t)| line_report(text, first, joins, t))
+        .collect();
     report["all"] = totals(&takes.concat());
     report["warm_up"] = totals(&first.iter().map(Take::of).collect::<Vec<_>>());
 

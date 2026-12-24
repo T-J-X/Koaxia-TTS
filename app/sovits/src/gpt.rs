@@ -201,6 +201,8 @@ struct Room {
     session: Session,
     start: IoBinding,
     steps: Vec<IoBinding>,
+    /// The clip's tokens as `start` has them bound. A voice's are the same for every line, so they are bound once.
+    prompt: Vec<i64>,
 }
 
 impl Fixed {
@@ -295,6 +297,7 @@ impl Fixed {
             session,
             start,
             steps,
+            prompt: Vec::new(),
         });
         Ok(self.rooms.len() - 1)
     }
@@ -323,8 +326,12 @@ impl Fixed {
         filled.resize(padded, 0);
         room.start.bind_input("phones", &ints([1, padded], filled)?)?;
         room.start.bind_input("real", &ints([1], vec![phones.len() as i64])?)?;
-        room.start
-            .bind_input("tokens", &ints([1, prompt.len()], prompt.to_vec())?)?;
+        if room.prompt != prompt {
+            room.prompt.clear(); // a binding that fails leaves none that counts
+            room.start
+                .bind_input("tokens", &ints([1, prompt.len()], prompt.to_vec())?)?;
+            room.prompt = prompt.to_vec();
+        }
         (self.place, self.turn) = (used, 0);
         logits_of(&self.start.run_binding(&room.start)?)
     }
@@ -432,6 +439,23 @@ impl Gpt {
         seed: u64,
         stop: &Stop,
     ) -> Result<Generated> {
+        self.generate_with_callback(phones, prompt, limit, sampling, seed, stop, |_| Ok(()))
+    }
+
+    /// [`Gpt::generate`], telling `on_tokens` the line's tokens so far after each one that is kept, so that their
+    /// sound can be made while the rest are. Its time is not a token's: `steps` and `pace` leave it out. An error
+    /// from it ends the line. A line that is cut loses its first token after the last call, as upstream's does.
+    #[expect(clippy::too_many_arguments, reason = "generate's seven, and the callback")]
+    pub fn generate_with_callback(
+        &mut self,
+        phones: &[i64],
+        prompt: &[i64],
+        limit: usize,
+        sampling: &Sampling,
+        seed: u64,
+        stop: &Stop,
+        mut on_tokens: impl FnMut(&[i64]) -> Result<()>,
+    ) -> Result<Generated> {
         if phones.is_empty() || prompt.is_empty() {
             return Err(Error::Format("a line needs phonemes and a voice's prompt".into()));
         }
@@ -469,6 +493,9 @@ impl Gpt {
                 tokens.remove(prompt.len());
                 break true;
             }
+            let drawn = t.elapsed();
+            on_tokens(&tokens[prompt.len()..])?;
+            let t = Instant::now();
             stop.check()?;
             step += 1;
             let at = tokens.len() - 1;
@@ -477,7 +504,7 @@ impl Gpt {
                 Graphs::Fixed(g) => g.next(tokens[at], at)?,
             };
             logits = self.sized(made)?;
-            self.pace.1.push(t.elapsed());
+            self.pace.1.push(drawn + t.elapsed());
         };
         let tokens = tokens.split_off(prompt.len());
         if tokens.is_empty() {
