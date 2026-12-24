@@ -13,8 +13,8 @@ use ort::session::Session;
 use ort::session::SessionOutputs;
 use ort::value::{Tensor, TensorRef};
 
-use crate::config::{LINE_GRAPHS, SovitsConfig, VOICE_FILE};
-use crate::gpt::{Generated, Gpt};
+use crate::config::{SovitsConfig, VOICE_FILE};
+use crate::gpt::{Generated, Gpt, token_limit};
 use crate::sampler::Sampling;
 use crate::text::{FrontEnd, Phones, Split, fragments, with_stop};
 use crate::voice::Voice;
@@ -120,14 +120,20 @@ pub(crate) fn open(model_dir: &Path, graphs: &[&str], opts: &EngineOptions) -> R
             model_dir.join(format!("{name}.onnx"))
         }
     };
-    let mut last_err = None;
-    for &device in candidates(opts.provider) {
-        let built = graphs
+    on_a_device(opts, |device| {
+        graphs
             .iter()
             .map(|g| session(&env, &file(g), device, opts.threads))
-            .collect::<Result<Vec<_>>>();
-        match built {
-            Ok(sessions) => return Ok((sessions, device)),
+            .collect()
+    })
+}
+
+/// What `load` makes on the first device the provider choice allows that can.
+fn on_a_device<T>(opts: &EngineOptions, mut load: impl FnMut(Device) -> Result<T>) -> Result<(T, Device)> {
+    let mut last_err = None;
+    for &device in candidates(opts.provider) {
+        match load(device) {
+            Ok(made) => return Ok((made, device)),
             Err(e @ Error::Format(_)) => return Err(e),
             Err(e) => last_err = Some(e),
         }
@@ -173,11 +179,16 @@ impl SovitsEngine {
             return Err(Error::Format("the voice's transcript has no English word in it".into()));
         }
         let transcript_ids = transcript.ids;
-        let (sessions, device) = open(model_dir, &LINE_GRAPHS, opts)?;
-        let [t2s, vits] =
-            <[Session; 2]>::try_from(sessions).map_err(|_| Error::Runtime("not two line graphs".into()))?;
+        let env = runtime(opts.runtime.as_deref())?;
+        let given = voice.prompt.len() + transcript_ids.len();
+        let ((gpt, vits), device) = on_a_device(opts, |device| {
+            Ok((
+                Gpt::load(model_dir, &env, device, opts, &cfg, given)?,
+                session(&env, &model_dir.join("vits.onnx"), device, opts.threads)?,
+            ))
+        })?;
         Ok(SovitsEngine {
-            gpt: Gpt::new(t2s, device, &cfg)?,
+            gpt,
             vits,
             cfg,
             front,
@@ -192,6 +203,11 @@ impl SovitsEngine {
 
     pub fn device(&self) -> Device {
         self.device
+    }
+
+    /// Whether the GPT's caches have a fixed length ([`crate::gpt`]).
+    pub fn fixed_cache(&self) -> bool {
+        self.gpt.is_fixed()
     }
 
     pub fn config(&self) -> &SovitsConfig {
@@ -280,8 +296,9 @@ impl SovitsEngine {
     /// The semantic tokens of a fragment's phonemes, in this voice.
     pub fn generate(&mut self, line_ids: &[i64], seed: u64, stop: &Stop) -> Result<Generated> {
         let phones = [&self.transcript_ids[..], line_ids].concat();
+        let limit = token_limit(line_ids.len());
         self.gpt
-            .generate(&phones, &self.voice.prompt, &self.settings.sampling, seed, stop)
+            .generate(&phones, &self.voice.prompt, limit, &self.settings.sampling, seed, stop)
     }
 
     /// Upstream's `SynthesizerTrn.decode`: semantic tokens and the fragment's phonemes to 32 kHz audio, with

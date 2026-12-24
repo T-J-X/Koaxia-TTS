@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::voice::Voice;
 use crate::{Error, Result, read_text};
 
-/// The graphs every line runs: the GPT and the decoder.
+/// The graphs every line runs: the GPT and the decoder. The GPT's other layout is [`crate::gpt`]'s business.
 pub const LINE_GRAPHS: [&str; 2] = ["t2s", "vits"];
 /// The graphs that only read reference clips (HuBERT, the quantizer, the speaker model and the reference
 /// encoder), written with `--voice-graphs`. A folder with a voice file does not need them.
