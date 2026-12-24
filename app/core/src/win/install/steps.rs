@@ -624,22 +624,19 @@ pub struct Room {
     pub comes_free: u64,
 }
 
-/// `Get-RoomFor`: the room for an install into `install_dir`. What is in there, or in an `earlier` folder on the same disk that
-/// moves there, needs none: the voice models, and for a fast update the Python environment, which it keeps. One on another disk is
-/// copied, and may come first, unless `install_dir` has its own.
+/// `Get-RoomFor`: the room for an install into `install_dir`. The kit's voice model needs none when it is in there, or comes from an
+/// `earlier` folder on the same disk: the first that has it, in the order they move in. Nor does the Python environment for a
+/// `fast` update, which keeps it.
 pub fn room_for(install_dir: &str, earlier: &[String], fast: bool) -> Room {
-    let (near, far): (Vec<&Path>, Vec<&Path>) = std::iter::once(install_dir)
-        .chain(earlier.iter().map(String::as_str))
-        .map(Path::new)
-        .partition(|d| same_drive(d, Path::new(install_dir)));
-    let copied = far.iter().any(|d| d.join("models").exists() || d.join("venv").exists());
-    let keeps_all = |folders: &[&Path]| {
-        folders.iter().any(|d| whole_environment(d)) && folders.iter().any(|d| kit_weights(d).exists())
+    let to = Path::new(install_dir);
+    let in_place = |has: &dyn Fn(&Path) -> bool| {
+        let mut folders = std::iter::once(to).chain(earlier.iter().map(Path::new));
+        folders.find(|d| has(d)).is_some_and(|d| same_drive(d, to))
     };
-    let halves = ours::half_copies(Path::new(install_dir), &sys::is_link);
-    let fast = fast && (keeps_all(&near[..1]) || (!copied && keeps_all(&near)));
+    let model = in_place(&|d| kit_weights(d).exists());
+    let halves = ours::half_copies(to, &sys::is_link);
     Room {
-        needs_gb: rules::install_needs_gb(near.iter().any(|d| d.join("models").exists()), fast),
+        needs_gb: rules::install_needs_gb(model, fast && in_place(&whole_environment)),
         comes_free: halves.iter().map(|half| size(half)).sum(),
     }
 }
@@ -1140,6 +1137,21 @@ fn remove_old_uninstaller(folder: &Path) {
     }
 }
 
+/// `Remove-HalfCopies`: what a move into an install folder has left that was stopped, up to all the voice models.
+fn remove_half_copies(install_dir: &Path) {
+    for half in ours::half_copies(install_dir, &sys::is_link) {
+        let _ = sys::remove_tree(&half); // (one in use goes next time)
+    }
+}
+
+/// Whether a program has the file open that names the Python of an environment, and lets nobody read it: until then nobody knows
+/// whose that is, nor whether it is whole.
+fn unreadable(venv: &Path) -> bool {
+    let cfg = venv.join("pyvenv.cfg");
+    let in_use = |e: io::Error| e.raw_os_error() == Some(32); // ERROR_SHARING_VIOLATION
+    cfg.is_file() && sys::patiently(|| std::fs::File::open(&cfg).map(drop)).is_err_and(in_use)
+}
+
 /// Whether [`protect_install_folder`] leaves the code (the venv, the kit's Python) in this install folder: only
 /// administrators could change it.
 pub fn code_is_kept(full: &str) -> bool {
@@ -1173,6 +1185,11 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)], python_comes: b
         set_aside(&planted, p, why)?;
     }
     set_files_aside(p)?;
+    if unreadable(&p.join("venv")) {
+        return Err(io::Error::other(format!(
+            r"another program has {full}\venv\pyvenv.cfg open: restart the PC, then run the install again"
+        )));
+    }
     let theirs = theirs(p);
     if kit_folder(p) {
         make_room(p, theirs)?; // (in any other folder it stays where it is)
@@ -1238,9 +1255,7 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)], python_comes: b
             console::line(&format!("removed {}", path.display()));
         }
     }
-    for half in ours::half_copies(p, &sys::is_link) {
-        let _ = sys::remove_tree(&half); // (one in use goes next time)
-    }
+    remove_half_copies(p);
     for old in LEGACY_APP_EXES {
         let exe = p.join(old);
         if exe.is_file() && !p.join(APP_EXE).exists() && std::fs::rename(&exe, p.join(APP_EXE)).is_ok() {
@@ -1323,13 +1338,6 @@ fn try_move(item: &Path, target: &Path, spare: u64, placed: &dyn Fn()) -> io::Re
             "it is, or holds, a link to another folder, which cannot go to another drive",
         ));
     }
-    let drive = folder::path_root(&target.display().to_string());
-    let free = crate::win::hardware::disk_free(Path::new(&drive)).unwrap_or(u64::MAX);
-    if spare > 0 && free < size(item) + spare {
-        return Err(io::Error::other(format!(
-            "{drive} has no room for it beside what the install itself needs"
-        )));
-    }
     // An engine where no server looks for one: half of it there would be started
     let engines = target.parent().filter(|p| p.ends_with(folder::ENGINES));
     let aside = engines.map(|e| e.with_file_name("engines-copying"));
@@ -1337,10 +1345,17 @@ fn try_move(item: &Path, target: &Path, spare: u64, placed: &dyn Fn()) -> io::Re
         (Some(aside), Some(name)) => aside.join(name),
         _ => PathBuf::from(format!("{}{}", target.display(), ours::COPYING)),
     };
+    sys::remove_tree(&part)?;
+    let drive = folder::path_root(&target.display().to_string());
+    let free = crate::win::hardware::disk_free(Path::new(&drive)).unwrap_or(u64::MAX);
+    if spare > 0 && free < size(item) + spare {
+        return Err(io::Error::other(format!(
+            "{drive} has no room for it beside what the install itself needs"
+        )));
+    }
     if let Some(aside) = &aside {
         std::fs::create_dir_all(aside)?;
     }
-    sys::remove_tree(&part)?;
     let copied = if item.is_dir() {
         copy_whole(item, &part)
     } else {
@@ -1367,7 +1382,7 @@ fn try_move(item: &Path, target: &Path, spare: u64, placed: &dyn Fn()) -> io::Re
 /// The room that the install into `to` itself still needs on its disk, in bytes: what it can do without leaves that much there, or
 /// the install stops half way. `with_model`: the kit's voice model comes with it.
 fn still_needs(to: &Path, with_model: bool) -> u64 {
-    rules::install_needs_gb(with_model || kit_weights(to).exists(), false) << 30
+    rules::install_needs_gb(with_model || kit_weights(to).exists(), whole_environment(to)) << 30
 }
 
 /// The weights of the kit's voice model in an install folder.
@@ -1585,6 +1600,7 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
         let (_, _new) = protect_install_folder(dst)?;
         let here = self::theirs(dp);
         make_room(dp, here)?;
+        remove_half_copies(dp);
         let held = match held {
             Some(held) => held,
             None => sys::pin_dir(sp)?,
@@ -1703,9 +1719,11 @@ fn can_be_told(src: &str, dst: &str) -> bool {
     let others = moved_from().into_iter().filter(|other| code_is_kept(other));
     let mut all = [src, dst].map(String::from).into_iter().chain(others);
     all.all(|dir| {
-        let cfg = Path::new(&dir).join("venv").join("pyvenv.cfg");
+        let venv = Path::new(&dir).join("venv");
+        let cfg = venv.join("pyvenv.cfg");
+        let named = || ours::made_from(Path::new(&dir), &python);
         let same = || sys::write_file(&cfg, &std::fs::read(&cfg)?);
-        !ours::made_from(Path::new(&dir), &python) || !sys::no_link_on_way(&cfg) || same().is_ok()
+        !unreadable(&venv) && (!named() || !sys::no_link_on_way(&cfg) || same().is_ok())
     })
 }
 
@@ -1882,7 +1900,11 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool, theirs: Theirs)
                 }
                 let by_name =
                     !of_one_kind || ours::kit_brings(&one_rel) || (rel == "models" && ours::model_name(&name));
-                let spare = if kits_model(&name) { 0 } else { still_needs(to, false) };
+                let spare = if ours::kit_brings(&one_rel) {
+                    0
+                } else {
+                    still_needs(to, false)
+                };
                 if !kits && !by_name {
                     now.maybe_theirs.push(one);
                 } else if there(&one_there) {
@@ -1918,8 +1940,9 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool, theirs: Theirs)
             continue;
         }
         let python = from.join("python");
-        if rel == "venv" && now.not_moved.contains(&python) && ours::made_from(from, &python) {
-            now.not_moved.push(item); // (its Python could not move: without it, it would be thrown away)
+        let stays_too = now.not_moved.contains(&python) && ours::made_from(from, &python);
+        if rel == "venv" && (stays_too || unreadable(&item)) {
+            now.not_moved.push(item); // (its Python could not move, or nobody can tell: it would be thrown away)
             continue;
         }
         if rel == "venv" && !ours::whole_venv(&item) {
@@ -2795,7 +2818,8 @@ mod tests {
         an_install(&old);
         assert_eq!((needs(false), needs(true)), (7, 1));
         std::fs::remove_dir_all(old.join(r"models\Qwen--Qwen3-TTS-12Hz-1.7B-Base")).unwrap();
-        assert_eq!(needs(true), 7);
+        put(old.join(r"models\My--Voice\model.safetensors"), "mine");
+        assert_eq!((needs(false), needs(true)), (13, 7));
         let comes_free = || room_for(&new.display().to_string(), &[], true).comes_free;
         assert_eq!(comes_free(), 0);
         for half in [
@@ -3010,11 +3034,16 @@ mod tests {
         // The same when what names its Python is in use: nobody could tell it that this has moved
         use std::os::windows::fs::OpenOptionsExt as _;
         let mut open = std::fs::OpenOptions::new();
-        let in_use = open.read(true).share_mode(1).open(new.join(r"venv\pyvenv.cfg"));
-        let now = move_items(&new, &old, true, true).unwrap();
-        assert_eq!(now.not_moved, [new.join("python"), new.join("venv")]);
-        assert!(whole_environment(&new) && !old.join("python").exists());
-        drop(in_use);
+        for others_may_read in [true, false] {
+            open.read(true).share_mode(u32::from(others_may_read));
+            let in_use = open.open(new.join(r"venv\pyvenv.cfg")).unwrap();
+            let now = move_items(&new, &old, true, true).unwrap();
+            assert_eq!(now.not_moved, [new.join("python"), new.join("venv")]);
+            // (nor does the install go on without knowing whose environment is in its folder)
+            assert!(others_may_read || remove_kit_code(&new.display().to_string(), &[], false).is_err());
+            drop(in_use);
+            assert!(whole_environment(&new) && !old.join("python").exists());
+        }
         assert!(move_items(&new, &old, true, true).unwrap().not_moved.is_empty() && whole_environment(&old));
         std::fs::remove_dir_all(&root).unwrap();
     }

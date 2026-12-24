@@ -85,7 +85,7 @@ pub const KIT_MODEL: &str = r"models\Qwen--Qwen3-TTS-12Hz-1.7B-Base";
 /// The file with a voice model's weights.
 pub const WEIGHTS: &str = "model.safetensors";
 /// What this installer copies the kit's weights to first.
-const WEIGHTS_NEW: &str = "model.safetensors.new";
+pub const WEIGHTS_NEW: &str = "model.safetensors.new";
 /// Explorer's own, in any folder.
 const WINDOWS_FILES: [&str; 2] = ["desktop.ini", "Thumbs.db"];
 /// `$SetAsideName`: where an install puts what must not run, or stay, where it is.
@@ -222,13 +222,9 @@ fn has_weights(model: &Path) -> bool {
 /// switches to by renaming, or some in folders of their own, however deep, as training saves them. They are known by their names
 /// ([`weights`]), and anything big is none of the kit's either, whatever it is called. In a folder that cannot be read there may
 /// be some, and in one that is a link, which no kit makes and nothing looks behind. `model.safetensors.new` is what this installer
-/// leaves of the kit's when it is closed while it copies them, unless something else is in it.
+/// leaves of the kit's when it is closed while it copies them, unless something else is in it ([`own_new`]).
 fn other_weights(model: &Path) -> bool {
-    let rel = format!(r"models\{}", model.file_name().unwrap_or_default().to_string_lossy());
-    let half_written = |entry: &Entry| {
-        entry.name.eq_ignore_ascii_case(WEIGHTS_NEW)
-            && (std::fs::symlink_metadata(&entry.path).is_ok_and(|file| file.len() == 0) || brought(&rel, &entry.path))
-    };
+    let half_written = |entry: &Entry| entry.name.eq_ignore_ascii_case(WEIGHTS_NEW) && !own_new(model);
     let mut todo = vec![model.to_path_buf()];
     while let Some(at) = todo.pop() {
         let inside = match read(&at) {
@@ -253,6 +249,13 @@ fn other_weights(model: &Path) -> bool {
         }
     }
     false
+}
+
+/// Whether [`WEIGHTS_NEW`] in a voice model's folder is somebody's own, and not what is left of a copy of the kit's.
+pub fn own_new(model: &Path) -> bool {
+    let rel = format!(r"models\{}", model.file_name().unwrap_or_default().to_string_lossy());
+    let new = model.join(WEIGHTS_NEW);
+    std::fs::symlink_metadata(&new).is_ok_and(|file| file.len() > 0 || !file.is_file()) && !brought(&rel, &new)
 }
 
 /// `$WeightsNames`: a name that a voice model's weights are saved under, also with more behind it, as in one that was put aside
@@ -1133,13 +1136,11 @@ mod tests {
         };
         // (so is one by the name that this installer copies the kit's under)
         let new = weights.with_file_name(WEIGHTS_NEW);
+        let model = weights.parent().unwrap();
         a_model(&new, b"");
-        assert!(
-            kits_own(&root, "models", "Qwen--Qwen3-TTS-12Hz-1.7B-Base"),
-            "half of the kit's"
-        );
+        assert!(kits_own(&root, "models", "Qwen--Qwen3-TTS-12Hz-1.7B-Base") && !own_new(model));
         std::fs::write(&new, "a fine-tune of mine").unwrap();
-        assert!(!kits_own(&root, "models", "Qwen--Qwen3-TTS-12Hz-1.7B-Base"));
+        assert!(!kits_own(&root, "models", "Qwen--Qwen3-TTS-12Hz-1.7B-Base") && own_new(model));
         std::fs::remove_file(new).unwrap();
         let model_of = |end: &[u8]| a_model(&weights, end);
         model_of(b"");

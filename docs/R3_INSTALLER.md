@@ -178,12 +178,14 @@ another program's:
   what it brings stays, and the same by an older one is named. One file in use keeps back what it belongs to, not every voice.
   To another disk the kit's own model goes first, and what the install can do without only as long as the room that it still needs
   stays free there (`steps::still_needs`): a voice that does not fit stays where it is, and is named. So the free space it asks
-  for has no room for the player's voices in it (`steps::room_for`; the script's `Get-RoomFor` counts them).
+  for has no room for the player's voices in it (`steps::room_for`; the script's `Get-RoomFor` counts them). What an earlier move
+  has left half copied goes before the first thing moves (`steps::remove_half_copies`).
 - **A Python environment and its Python stay together,** whatever a run that was stopped has left where. Without its Python
   an environment would be thrown away, and a fast update brings no other. So both stay when something in the Python, or the
-  file that names it, is in use, and the next try moves them. What is left of an environment, or one whose Python is gone,
-  does not move: it would take whatever Python is there for its own. In the new folder, half a Python or half an environment
-  gives way to a whole one (`ours::whole_venv`), and a Python to the one that the environment names
+  file that names it (`pyvenv.cfg`), is in use, and the next try moves them. In the install folder itself the installer stops
+  when it cannot read that file, before anything goes (`steps::unreadable`). What is left of an environment, or one whose
+  Python is gone, does not move: it would take whatever Python is there for its own. In the new folder, half a Python or half
+  an environment gives way to a whole one (`ours::whole_venv`), and a Python to the one that the environment names
   (`steps::clear_venv_places`). As soon as a Python has moved, every environment that was made from it is told, also one that
   an earlier run left in another folder (`steps::python_moved`). When either goes, what runs it goes first, so what is left
   of it never passes for a whole one (`sys::remove_tree_in_order`).
