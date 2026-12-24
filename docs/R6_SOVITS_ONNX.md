@@ -286,7 +286,7 @@ is, only the owner's PC can show.
 | ERes2NetV2 (3D-Speaker), only to encode clips | Apache-2.0 |
 | `ort`, `regex`, `rustfft`, `serde` | MIT or Apache-2.0 |
 | ONNX Runtime | MIT |
-| `DirectML.dll`, in ONNX Runtime's DirectML build | Microsoft's own terms, **not MIT**; the package carries no notice for it. Read them before a kit ships it |
+| `DirectML.dll`, in ONNX Runtime's DirectML build | Microsoft's own terms, **not MIT**; the wheel carries no notice for it. A kit has the terms and the third-party notices from Microsoft's own package in `onnxruntime-licenses.txt` (`tools/kit-inputs/directml-licenses.txt`): section 1a allows giving the file out in an application for Windows, not by itself |
 
 The exe links nothing GPL. The export writes `LICENSES.txt`, a list of what came from where. Before the model ships, the
 full texts with their copyright lines have to go with it, and ONNX Runtime's `LICENSE` and `ThirdPartyNotices.txt` with

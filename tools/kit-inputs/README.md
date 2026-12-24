@@ -23,7 +23,14 @@ Windows (section 1a), not by itself. The small update carries the same three fil
 
 `onnxruntime.dll` needs Microsoft's C++ runtime 14.44 or newer (`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`,
 `vcruntime140_1.dll`); `DirectML.dll` needs only what Windows has. The installer runs the kit's `vc_redist.x64.exe` before it
-makes the Python environment, and `fetch` refuses one that is older.
+makes the Python environment, and `fetch` refuses one that is older. A small update does not run it: that PC has the runtime
+that its last full kit put there.
+
+What the two files report, as read from their bytes (nothing was measured on a network): the kit's `onnxruntime.dll` writes
+its events to a Windows event provider that is in none of Microsoft's telemetry groups, and the app asks it not to report
+as well (`with_telemetry(false)`). `DirectML.dll`, which is loaded only when a graphics card speaks, has a provider in
+Microsoft's telemetry group, and no call of ONNX Runtime turns that off: what Windows does with its events is up to the
+PC's diagnostic-data setting (its terms speak of this in section 2a). Neither file names a network library.
 
 `kit-files.sha256` has the SHA-256 and size of every wheel, model file and the VC++ installer in
 kit v3 (plus v4's four new wheels). Microsoft updates `vc_redist.x64.exe` in place, so a newer one hashes differently; the

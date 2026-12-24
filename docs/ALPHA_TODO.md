@@ -41,6 +41,9 @@ over this file.
     what it copies there, the player's own voice models too, before anything changes.
   - After a Download update that stopped, the player is told which button to click, or gets the line to paste.
 - **The update bar** says how far a download is from its first moment on (#142).
+- **ONNX Runtime and DirectML lie beside the app**, with their licences (#150): in the full kit and in the small update,
+  which is about 35 MB now. Nothing uses them by default. A voice of the player's own in "Koaxia voices" speaks with
+  them when `ServerEngine` is `rust`. Another program's file by such a name stays.
 
 It needs the owner's OK for that release, and every check green on the exact commit released. What Alpha 0.13.7 brought
 is in this file's history (e6047cc) and in the pull requests #115 and #117 to #123.
@@ -103,6 +106,9 @@ rest is in this file's history before 2026-12-22.
   against both servers.
 - `bridge and server`: the bridge, Windows speaking through it, the Python server, the installer's checks.
 - `ui screens`: the PowerShell screens. `kit tools`: the kit builder, the joiner, the one-liner.
+- `sovits`: the voice in the exe held to PyTorch; the small update over the published kit by the pasted line with all three
+  switches on, the voice worker and a voice of the player's own from that install; a PC without Microsoft's C++ runtime.
+  It starts only for its own paths: where they did not start it on the commit released, run it by hand there.
 - `hygiene`, on every PR: who made each commit, no trailers, no personal paths.
 
 ### The owner's live checks

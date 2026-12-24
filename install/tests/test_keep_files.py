@@ -154,6 +154,11 @@ def test_everything_a_released_kit_installed_is_known():
                 continue
             data = git("show", f"{tag}:{rel}", raw=True)
             assert (str(len(data)), hashlib.sha256(data).hexdigest()) in known[rel.replace("/", "\\")], (tag, rel)
+        # ONNX Runtime and DirectML as that kit pinned them (a kit before them has no such rows): a PC that has them keeps
+        # them as the kit's, whatever a later kit brings
+        pinned = dict((rel, (size, sha)) for sha, size, rel in re.findall(r"^([0-9a-f]{64}) +(\d+)  (.+)$", git("show", f"{tag}:tools/kit-inputs/kit-files.sha256").stdout, re.M))
+        for name in names("KitRuntimeNames"):
+            assert f"app/{name}" not in pinned or pinned[f"app/{name}"] in known[name], (tag, name)
 
 
 def test_the_folders_of_a_kit_and_what_it_puts_in_server():

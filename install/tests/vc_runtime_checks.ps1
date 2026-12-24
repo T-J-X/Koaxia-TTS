@@ -1,9 +1,10 @@
 <#
 .SYNOPSIS
   ONNX Runtime needs Microsoft's Visual C++ runtime, which a PC may not have. Here it is taken off the runner, the voice
-  worker is seen to fail for the want of it, the kit's own vc_redist.x64.exe goes in the way both installers do it
-  (Install-VCRuntime), and the same worker speaks, with the runtime from System32. Last on a CI runner of its own: it
-  uninstalls programs. Windows PowerShell 5.1, administrator rights. Exits 1 on any failure.
+  worker is seen to fail for the want of it, the kit's own vc_redist.x64.exe goes in by install.ps1's Install-VCRuntime
+  (the installer in the exe starts the same file with the same switches; this check does not run that one), and the same
+  worker speaks, with the runtime from System32. Last on a CI runner of its own: it uninstalls programs. Windows
+  PowerShell 5.1, administrator rights. Exits 1 on any failure.
 
 .DESCRIPTION
   -Exe has onnxruntime.dll and DirectML.dll beside it, as an install has. -Voice is an exported voice folder. -Redist is
@@ -37,20 +38,25 @@ function Get-RuntimeEntries([string]$Named) {
 }
 # Microsoft's setup first, by its own uninstall: one that is there would have the kit's do nothing, and a newer one would refuse it
 foreach ($b in Get-RuntimeEntries '^Microsoft Visual C\+\+ .*Redistributable \(x64\)') {
+    $what = "$($b.GetValue('DisplayName')) ($($b.GetValue('DisplayVersion')))"   # (read first: its key goes with it)
     $setup = "$($b.GetValue('BundleCachePath'))"
-    if (-not $setup -or -not (Test-Path -LiteralPath $setup)) { continue }
+    if (-not $setup -or -not (Test-Path -LiteralPath $setup)) { Write-Host "  $what has no setup of its own here: left to Windows Installer"; continue }
     $done = Start-Process -FilePath $setup -ArgumentList '/uninstall', '/quiet', '/norestart' -Wait -PassThru
-    Write-Host "  took off $($b.GetValue('DisplayName')): $($done.ExitCode)"
+    Write-Host "  took off ${what}: $($done.ExitCode)"
 }
 # Then what is left of its two packages, by Windows Installer (also when another program says it needs them)
 foreach ($p in Get-RuntimeEntries '^Microsoft Visual C\+\+ .*X64 (Minimum|Additional) Runtime') {
+    $what = "$($p.GetValue('DisplayName')) ($($p.GetValue('DisplayVersion')))"
     $done = Start-Process -FilePath (Join-Path $sys 'msiexec.exe') -ArgumentList '/x', $p.PSChildName, '/qn', '/norestart', 'IGNOREDEPENDENCIES=ALL' -Wait -PassThru
-    Write-Host "  took off $($p.GetValue('DisplayName')) ($($p.GetValue('DisplayVersion'))): $($done.ExitCode)"
+    Write-Host "  took off ${what}: $($done.ExitCode)"
 }
+# (one that Windows still counts as installed, and that is as new as the kit's, would have the kit's setup do nothing)
+$still = @(Get-RuntimeEntries '^Microsoft Visual C\+\+ .*(Redistributable \(x64\)|X64 (Minimum|Additional) Runtime)' | ForEach-Object { "$($_.GetValue('DisplayName')) ($($_.GetValue('DisplayVersion')))" })
+if ($still.Count) { Write-Host "  still counted as installed: $($still -join '; ')" }
 # A file some program has open stays until a restart: under another name nobody finds it
 foreach ($name in Get-There) {
     $file = Join-Path $sys $name
-    Write-Host "  $name was still there: moved away"
+    Write-Host "  $name $((Get-Item -LiteralPath $file).VersionInfo.FileVersion) was still there: moved away"
     [void](Invoke-Quiet { & (Join-Path $sys 'takeown.exe') /F $file /A })
     [void](Invoke-Quiet { & (Join-Path $sys 'icacls.exe') $file /grant '*S-1-5-32-544:F' })
     [IO.File]::Move($file, "$file.away")

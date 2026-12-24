@@ -7,7 +7,7 @@
     python3 tools/kit.py fetch --out <folder> [--model-revision <rev>]
         Downloads Python, every wheel, the model and the VC++ installer into <folder>, checks each
         against tools/kit-inputs, and writes <folder>/locked.txt: ready for
-        tools/make_kit.sh --with-model <folder>/model --offline <folder>.
+        tools/make_kit.sh --with-model <folder>/model --offline <folder> --runtime <folder>/runtime.
     python3 tools/kit.py runtime --out <folder>
         Puts ONNX Runtime, DirectML and their licences into <folder>, checked against tools/kit-inputs:
         for tools/make_kit.sh --runtime <folder>. They go beside the app, in the kit and in the update zip.
