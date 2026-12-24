@@ -6,6 +6,7 @@
  *   node tools/ui_contrast.js [--state ready|loading|piper|offline|all] [--tab voice|wow|health|models|all]
  *                             [--voice 0..1] [--update] [--picture] [--scale N] [--list]
  *   node tools/ui_contrast.js --guide [--scale N] [--list]
+ *   node tools/ui_contrast.js --installer [--picture] [--scale N] [--list]
  *
  * Defaults: every state and tab at scale 1. Text over the hero stage has no one background colour, so each visible
  * line is measured against the pixels behind it: the page is pictured with its text hidden (the dark halo round it
@@ -14,7 +15,7 @@
  * words are reported, not failed.
  *
  * --guide measures the Setup Guide instead (install/tutorial.html, opened from disk): every section with its own scene, at
- * a desktop and a phone width. --voice draws the threads as while she speaks that loudly, --update opens the page with an update ready, --picture takes WebGL2 away (the still
+ * a desktop and a phone width. --installer measures every screen of the installer's window (installer.html). --voice draws the threads as while she speaks that loudly, --update opens the page with an update ready, --picture takes WebGL2 away (the still
  * picture that stands in for the stage), --list prints every
  * line instead of the lowest ones. Exits 1 when a line is under its limit. The page is served from disk with the preview
  * answers of app/ui/dev/mock.js, as in tools/shot_app.js. Needs only the playwright package (and its Chromium).
@@ -37,7 +38,7 @@ const TYPES = {
 };
 
 function parseArgs(argv) {
-  const opts = { states: STATES, tabs: TABS, voice: 0, update: false, guide: false, scale: 1, list: false };
+  const opts = { states: STATES, tabs: TABS, voice: 0, update: false, guide: false, installer: false, scale: 1, list: false };
   const pick = (value, all) => {
     if (value === 'all') return all;
     if (!all.includes(value)) usage();
@@ -51,6 +52,7 @@ function parseArgs(argv) {
     else if (argv[i] === '--update') opts.update = true;
     else if (argv[i] === '--picture') opts.picture = true;
     else if (argv[i] === '--guide') opts.guide = true;
+    else if (argv[i] === '--installer') opts.installer = true;
     else if (argv[i] === '--list') opts.list = true;
     else usage();
   }
@@ -59,7 +61,7 @@ function parseArgs(argv) {
 }
 
 function usage() {
-  console.error('usage: node tools/ui_contrast.js [--state S|all] [--tab T|all] [--voice 0..1] [--update] [--picture] [--scale N] [--list], or --guide');
+  console.error('usage: node tools/ui_contrast.js [--state S|all] [--tab T|all] [--voice 0..1] [--update] [--picture] [--scale N] [--list], --guide or --installer');
   process.exit(2);
 }
 
@@ -177,24 +179,42 @@ async function main() {
     process.exit(failed ? 1 : 0);
   }
 
+  /** Opens a page of the window as the still picture a screenshot run draws, and measures it. */
+  async function look(query, label, scene, then) {
+    const page = await context.newPage();
+    if (scene) await page.addInitScript((id) => localStorage.setItem('koaxia-scene', JSON.stringify({ id, since: Date.now() })), scene);
+    if (opts.picture) {
+      await page.addInitScript(() => {
+        const get = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function getContext(kind, options) { return kind === 'webgl2' ? null : get.call(this, kind, options); };
+      });
+    }
+    await page.goto(`http://tauri.localhost/${query}&shot=1`, { waitUntil: 'load' });
+    await page.waitForFunction(() => (window.__kafkaMock && window.__kafkaMock.ready) || (window.__setupMock && window.__setupMock.ready), null, { timeout: 15000 });
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(900);   // the panel's entrance and the first readings
+    if (then) await then(page);
+    await report(page, label);
+  }
+
+  if (opts.installer) {
+    const { info, views } = JSON.parse(fs.readFileSync(path.join(UI, 'dev', 'setup.json'), 'utf8'));
+    const work = [...Object.keys(info).filter((name) => info[name].asks), ...Object.keys(views)].map((screen) => [screen, screen]);
+    work.push(['python', 'log', (page) => page.click('#show-log')], ['python', 'close', (page) => page.click('#btn-close')]);
+    const worker = async () => {
+      for (let next = work.shift(); next; next = work.shift()) await look(`installer.html?screen=${next[0]}`, `installer-${next[1]}`, '', next[2]);
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    await browser.close();
+    process.exit(failed ? 1 : 0);
+  }
+
   // (the Voice tab has two hero scenes, which take turns in the app: both are measured, by the note js/hero/turns.js keeps)
   const views = opts.tabs.flatMap((tab) => (tab === 'voice' ? [[tab, 'studio', ''], [tab, 'studio_penthouse', '-penthouse']] : [[tab, 'studio', '']]));
   for (const state of opts.states) {
     for (const [tab, scene, name] of views) {
-      const page = await context.newPage();
-      await page.addInitScript((id) => localStorage.setItem('koaxia-scene', JSON.stringify({ id, since: Date.now() })), scene);
-      if (opts.picture) {
-        await page.addInitScript(() => {
-          const get = HTMLCanvasElement.prototype.getContext;
-          HTMLCanvasElement.prototype.getContext = function getContext(kind, options) { return kind === 'webgl2' ? null : get.call(this, kind, options); };
-        });
-      }
-      await page.goto(`http://tauri.localhost/index.html?state=${state}&tab=${tab}&shot=1${opts.update ? '&update=ready' : ''}`, { waitUntil: 'load' });
-      await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
-      await page.evaluate(() => document.fonts.ready);
-      await page.waitForTimeout(900);   // the panel's entrance and the first readings
-      if (opts.voice) await page.evaluate((level) => window.__kafkaHero.voice(level), opts.voice);
-      await report(page, `${state}-${tab}${name}`);
+      await look(`index.html?state=${state}&tab=${tab}${opts.update ? '&update=ready' : ''}`, `${state}-${tab}${name}`, scene,
+        opts.voice ? (page) => page.evaluate((level) => window.__kafkaHero.voice(level), opts.voice) : null);
     }
   }
   await browser.close();
