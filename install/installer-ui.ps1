@@ -3267,6 +3267,39 @@ function Show-InstallDone {
     (Find-El 'StepSub').Foreground = Brush '#C9CCF2'
     (Find-El 'FailedDock').Visibility = 'Collapsed'
     (Find-El 'DoneDock').Visibility   = 'Visible'
+    # The app this install closed (or an earlier try in this window did): with nothing to read here it comes up now, in
+    # front, and this window goes. Else it does when the player closes this window. A game in front keeps its place.
+    $script:appWasOpen = $script:appWasOpen -or (Test-AppWasOpen)
+    if ($script:appWasOpen -and -not $notes -and -not (Test-GameInFront)) { Close-ForApp }
+}
+
+function Test-AppWasOpen {
+    # install.ps1 -NoReopen says so in place of opening the app itself (its $openAppAgain)
+    return [bool]@($script:logLines | Where-Object { $_ -match '^\s*Open again: ' }).Count
+}
+
+$script:appWasOpen = $false
+$script:leaving = $false
+$script:leaveTicks = 0
+$leaveTimer = New-Object Windows.Threading.DispatcherTimer
+$leaveTimer.Interval = [TimeSpan]::FromMilliseconds(200)
+$leaveTimer.Add_Tick({
+    # Until the app's window is in front, 12 seconds at most: then this one goes, and never lies over the app
+    $script:leaveTicks++
+    if ((Test-AppInFront) -or $script:leaveTicks -ge 60) {
+        $leaveTimer.Stop()
+        $window.Close()
+    }
+})
+
+function Close-ForApp {
+    # The app opens in front and this window goes. This window runs as administrator and is the one in front: it lets
+    # the app take the foreground (common.ps1 Open-AppInFront), which the app cannot take from it by itself.
+    if ($script:leaving) { return }
+    $script:leaving = $true
+    try { Open-AppInFront $script:finalDir } catch { }
+    $script:leaveTicks = 0
+    $leaveTimer.Start()
 }
 
 function Show-InstallFailed([int]$exitCode, [int]$failedStep) {
@@ -3281,6 +3314,7 @@ function Show-InstallFailed([int]$exitCode, [int]$failedStep) {
     (Find-El 'DoneDock').Visibility   = 'Collapsed'
     (Find-El 'FailedDock').Visibility = 'Visible'
     Set-LogOpen $true
+    $script:appWasOpen = $script:appWasOpen -or (Test-AppWasOpen)   # (nothing was removed: it opens again when this window is closed)
 }
 
 function Copy-ConsoleToClipboard {
@@ -3382,7 +3416,7 @@ $pollTimer.Add_Tick({
     Init-CompanionLogs
 
     $instScript = Join-Path $PSScriptRoot 'install.ps1'
-    $switches = @('-Yes')
+    $switches = @('-Yes', '-NoReopen')   # (this window opens the app again: Close-ForApp)
     $switches += if ((Find-El 'ChkTasks').IsChecked) { '-StartWithWindows' } else { '-NoTask' }
     # The venv may still be in an earlier install folder that moves here first (install.ps1 makes it when it is not)
     $venvHomes = @($script:finalDir) + @(Get-EarlierInstalls $script:finalDir)
@@ -3409,8 +3443,9 @@ $pollTimer.Add_Tick({
     Open-AsUser $g
 })
 (Find-El 'DoneHelperBtn').Add_Click({
-    # The installed Koaxia TTS.exe, opened as the signed-in user (this window runs as administrator): common.ps1
-    Start-VoiceStudio $script:finalDir
+    # The installed Koaxia TTS.exe, opened as the signed-in user (this window runs as administrator), in front; this
+    # window goes
+    Close-ForApp
 })
 # Both open as the player, without administrator rights (this window has them)
 $startForPlayer = {
@@ -3440,12 +3475,19 @@ $window.Add_Closing({
         } catch {
             try { $script:proc.Kill() } catch { }
         }
+        return
+    }
+    # The app this install closed comes up in this window's place, first (Close-ForApp closes the window then)
+    if ($script:appWasOpen -and -not $script:leaving -and -not $env:KAFKA_UI_SHOT -and -not (Test-GameInFront)) {
+        $e.Cancel = $true
+        Close-ForApp
     }
 })
 
 $window.Add_Closed({
     $timer.Stop()
     $pollTimer.Stop()
+    $leaveTimer.Stop()
 })
 
 # ---- Preview panel state (used by install/tests/ui_checks.ps1 via KAFKA_UI_PANEL=progress|done|failed) ----

@@ -140,3 +140,66 @@ def test_the_retired_python_tray_steps_aside_for_the_app():
     src = (INSTALL / "kafka_tray.py").read_text(encoding="utf-8")
     main = src[src.index("def main("):]
     assert main.index("if app_running():") < main.index("if not one_instance():")
+
+
+# ---- One window in front at the end of an install (docs/R3_INSTALLER.md) ----
+
+UI = text("install/installer-ui.ps1")
+
+
+def test_the_installers_window_opens_the_app_again_and_the_installer_then_does_not():
+    # install.ps1 opens the app itself only without a window: -NoReopen says so in a line the window finds
+    again = block(INSTALL_PS1, "$openAppAgain = {", "\n}\n")
+    assert again.index("if ($NoReopen) { Write-Host '  Open again: ") < again.index("Open-AppInFront $Dirs")
+    assert "if ($NoReopen)" in again and "; return }" in again.splitlines()[5]
+    assert INSTALL_PS1.count("Start-VoiceStudio") == 1  # (the menu's own "Open Koaxia TTS", which the player picks)
+    assert INSTALL_PS1.count("& $openAppAgain") == 2    # the end, and a stop that removed nothing
+    assert "[switch]$NoReopen" in INSTALL_PS1
+    # The window asks for it, with a switch New-InstallerStartInfo lets through, and reads the line
+    assert "$switches = @('-Yes', '-NoReopen')" in UI
+    assert re.fullmatch(r"-[A-Za-z]+", "-NoReopen")
+    assert "$_ -match '^\\s*Open again: '" in function(UI, "Test-AppWasOpen")
+
+
+def test_at_the_end_the_app_is_in_front_alone_or_the_window_is():
+    done = function(UI, "Show-InstallDone")
+    # Nothing to read: the app comes up and the window goes. Something to read: the window stays, alone
+    assert "if ($script:appWasOpen -and -not $notes -and -not (Test-GameInFront)) { Close-ForApp }" in done
+    leave = function(UI, "Close-ForApp")
+    assert leave.index("$script:leaving = $true") < leave.index("Open-AppInFront $script:finalDir") < leave.index("$leaveTimer.Start()")
+    assert "$window.Close()" not in leave  # only once the app's window is there, or the wait is over
+    tick = block(UI, "$leaveTimer.Add_Tick({", "\n})")
+    assert "if ((Test-AppInFront) -or $script:leaveTicks -ge 60) {" in tick and "$window.Close()" in tick
+    # Open Koaxia TTS, and closing the window after an install that had closed the app, do the same
+    assert "Close-ForApp" in block(UI, "(Find-El 'DoneHelperBtn').Add_Click({", "\n})")
+    closing = block(UI, "$window.Add_Closing({", "\n})")
+    assert closing.index("Stop the install and close this window?") < closing.index("if ($script:appWasOpen -and -not $script:leaving")
+    assert "$e.Cancel = $true\n        Close-ForApp" in closing
+    # A stop that removed nothing keeps the app for when its window is closed; a second try in the window keeps the fact
+    assert "$script:appWasOpen = $script:appWasOpen -or (Test-AppWasOpen)" in function(UI, "Show-InstallFailed")
+    assert "$script:appWasOpen = $script:appWasOpen -or (Test-AppWasOpen)" in done
+
+
+def test_the_foreground_is_given_not_taken_and_a_game_keeps_it():
+    front = function(COMMON, "Open-AppInFront")
+    assert front.index("AllowSetForegroundWindow([uint32]::MaxValue)") < front.index("Start-VoiceStudio $InstallDir")
+    calls = function(COMMON, "Initialize-FrontCalls")
+    for call in ("GetForegroundWindow", "GetWindowThreadProcessId", "AllowSetForegroundWindow"):
+        assert call in calls
+    assert "SetForegroundWindow(" not in COMMON.replace("AllowSetForegroundWindow(", "") and "keybd_event" not in COMMON
+    assert "$WowProcessNames -contains $front.ProcessName" in function(COMMON, "Test-GameInFront")
+    # Nothing opens over the game by itself: the installer without a window, the window's own leave, its close
+    again = block(INSTALL_PS1, "$openAppAgain = {", "\n}\n")
+    assert again.index("if (Test-GameInFront) {") < again.index("Open-AppInFront $Dirs")
+    assert "-not (Test-GameInFront)" in block(UI, "$window.Add_Closing({", "\n})")
+    # (the button is the player's own press: it opens the app whatever is in front)
+    assert "Test-GameInFront" not in block(UI, "(Find-El 'DoneHelperBtn').Add_Click({", "\n})")
+
+
+def test_get_kafka_is_as_it_was_and_starts_the_window_as_before():
+    # The line every installed app runs is not changed by this: the window's script is started the same way, and
+    # nothing new is passed to it (kits before this one have no -NoReopen, and get-kafka.ps1 never names it)
+    get = text("get-kafka.ps1")
+    assert "$uiArgs = @('-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', \"`\"$uiScript`\"\")" in get
+    assert "NoReopen" not in get and "Open-AppInFront" not in get
+
