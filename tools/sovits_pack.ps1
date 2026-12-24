@@ -213,6 +213,8 @@ function Export-Voice($Choice) {
     $words = Join-Path $out 'words.txt'
     [System.IO.File]::WriteAllText($words, $Choice.words)
     $small = '--int8'; $half = '--fp16'
+    $leftOut = Join-Path $out 'left-out.txt'   # which smaller version, and by how much: the speed test's report says it
+    if (Test-Path -LiteralPath $leftOut) { Remove-Item -LiteralPath $leftOut }
     Say "  Making the voice `"$($Choice.name)`". It takes some minutes and 1.6 GB, and the PC is busy meanwhile."
     while ($true) {
         foreach ($file in @('sovits-onnx.json') + $steps) { if (Test-Path -LiteralPath (Join-Path $out $file)) { Remove-Item -LiteralPath (Join-Path $out $file) } }
@@ -237,6 +239,8 @@ function Export-Voice($Choice) {
         $left = @($failed -split '; ' | Where-Object { $_ })
         $badSmall = $small -and "$failed" -match 'int8: '; $badHalf = $half -and "$failed" -match 'half precision: '
         if ($left.Count -and ($badSmall -or $badHalf) -and -not @($left | Where-Object { $_ -notmatch 'int8: |half precision: ' }).Count) {
+            $why = [string[]]@([regex]::Matches($result.Said, '(?m)^ *FAIL +((?:int8|half precision): [^\r\n]*)') | ForEach-Object { $_.Groups[1].Value })
+            [System.IO.File]::AppendAllText($leftOut, "$($why -join "`r`n")`r`n")
             if ($badSmall) { $small = '' }
             if ($badHalf) { $half = '' }
             Say '  A smaller version of your model came out too different from the original, so it is made once more without it.' 'Yellow'
