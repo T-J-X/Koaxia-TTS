@@ -82,7 +82,8 @@ def test_what_a_kit_brings_is_known_by_its_content():
     """The player may put a clip, a Piper voice or a model of their own in the place of the kit's, by the same name."""
     known = kit_content()
     here = {f"{folder}\\{p.name}": p.read_bytes() for folder in ("refs", "piper") for p in (ROOT / folder).iterdir() if p.name != "README.md"}
-    assert set(known) == set(here) | {"models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base"}
+    runtime = names("KitRuntimeNames")
+    assert set(known) == set(here) | {"models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base"} | runtime
     for rel, data in here.items():
         # (text also with the line ends that a checkout on Windows gives it)
         plain = data.replace(b"\r\n", b"\n")
@@ -91,6 +92,10 @@ def test_what_a_kit_brings_is_known_by_its_content():
     weights = dict((rel, (size, sha)) for sha, size, rel in re.findall(r"^([0-9a-f]{64}) +(\d+)  (.+)$", text("tools/kit-inputs/kit-files.sha256"), re.M))
     # (not by the size alone: a fine-tuned model has the same)
     assert weights["models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/model.safetensors"] in known["models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base"]
+    # (other programs have these two beside their exe as well)
+    assert len(runtime) == 2 and not runtime & names("KitFileNames")
+    for name in runtime:
+        assert weights[f"app/{name}"] in known[name], f"{name} has changed: add its size and SHA-256 to $KitContent, and keep the old ones"
     asked = function(COMMON, "Test-KitContent")
     # the folder of the kit's model is the player's once their weights are in it too: beside the kit's, or in a folder of their own
     assert "((Test-KitWeights $Folder $Rel) -and -not (Test-OtherWeights (Join-Path $Folder $Rel)))" in asked
@@ -100,10 +105,10 @@ def test_what_a_kit_brings_is_known_by_its_content():
     assert "$entry.Name -eq 'model.safetensors.new' -and (Test-SameContent $entry.FullName $KitContent[" in others
     # theirs also under a name that has more behind it (put aside by renaming), or any name when they are big. No other file of the kit's is
     assert "if ($entry.Name -match $WeightsNames -or $entry.Length -gt 10MB) { return $true }" in others
-    names = pattern("WeightsNames")
-    assert all(names.search(name) for name in ("model.safetensors.bak", "Model.SAFETENSORS_old", "last.ckpt", "model.safetensors (2)")) and not names.search("model.binary.txt")
+    saved = pattern("WeightsNames")
+    assert all(saved.search(name) for name in ("model.safetensors.bak", "Model.SAFETENSORS_old", "last.ckpt", "model.safetensors (2)")) and not saved.search("model.binary.txt")
     beside = {rel: int(size) for rel, (size, _) in weights.items() if rel.count("/") == 2 and not rel.endswith("/model.safetensors")}
-    assert len(beside) == 8 and not [rel for rel, size in beside.items() if names.search(rel) or size > 3 << 20], beside
+    assert len(beside) == 8 and not [rel for rel, size in beside.items() if saved.search(rel) or size > 3 << 20], beside
     same = function(COMMON, "Test-SameContent")
     assert same.index("Test-HalfCopy $Path") < same.index("Get-Sum $Path")
     # asked for before anything is copied over it, and where an uninstall and a move decide whose it is
@@ -118,6 +123,21 @@ def test_what_a_kit_brings_is_known_by_its_content():
     installed = next(line for line in INSTALL.splitlines() if "Test-HalfCopy" in line)
     assert installed.lstrip().startswith("if (-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker) -and -not (Test-HalfCopy (Join-Path $modelDir 'model.safetensors')) -and ")
     assert "Test-KitContent $Folder $rel" in function(COMMON, "Get-PlayersThings")
+
+
+def test_the_runtime_beside_the_app_goes_in_with_the_app_and_out_with_it():
+    """Three files, the same in the kit, in both installers and in both uninstallers; another program's by such a name stays."""
+    kit = set(re.findall(r"  app/(.+)$", text("tools/kit-inputs/kit-files.sha256"), re.M))
+    licences = kit - names("KitRuntimeNames")
+    assert len(kit) == 3 and len(licences) == 1 and licences <= names("KitFileNames")
+    every = f"$KitRuntimeNames + '{licences.pop()}'"
+    put = function(COMMON, "Install-KitRuntime")
+    assert every in put and every in UNINSTALL
+    assert put.index("-not (Test-KitRuntime $to)") < put.index("Copy-Item") and "throw" not in put
+    assert INSTALL.index("Install-AppExe -Kit") < INSTALL.index("Install-KitRuntime -Kit $Kit -InstallDir $InstallDir")
+    assert UNINSTALL.index(every) < UNINSTALL.index("if (-not $KeepFiles") and "(Test-KitRuntime $part)" in UNINSTALL
+    for asks in ("Get-OthersInside", "Get-NotKept", "Get-KitParts", "Protect-InstallFolder"):
+        assert "Test-KitRuntime $" in function(COMMON, asks), asks
 
 
 def test_everything_a_released_kit_installed_is_known():
