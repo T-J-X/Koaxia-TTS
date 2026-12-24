@@ -4,7 +4,8 @@
   GitHub's releases (mock_release.py), with a small fake kit whose installer only leaves a mark:
   a fresh install with one part half-downloaded before and one dropping half way (both resumed); a
   second run that finds it installed; a newer kit with a part that always comes damaged (it stops,
-  naming it); then the same kit undamaged (it updates); a pinned older version; Windows PowerShell (x86) and PowerShell 7;
+  naming it); then the same kit undamaged (it updates); a setup window that is still open; a pinned older version; Windows
+  PowerShell (x86) and PowerShell 7;
   the Stable channel, before and after a first stable version; the download window's files; World of
   Warcraft open when the kit is ready; when the small update is enough; and a first install that stopped. Needs administrator
   rights.
@@ -138,6 +139,19 @@ try {
     $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1' }
     Check 'a kit folder with something else in it: left, and said (exit 1)' ($code -eq 1 -and $out -match 'mine\.txt' -and (Test-Path (Join-Path $root 'kit\mine.txt')) -and (Test-Path (Join-Path $root 'kit\KafkaTTS_vT2'))) "exit $code`n$out"
     Remove-Item -LiteralPath (Join-Path $root 'kit\mine.txt')
+    # The setup window of an earlier try runs from the unpacked kit (InstallerEngine rust), here a stand-in that only waits.
+    # Windows deletes no program that runs, and the kit would lose the files before it
+    $window = Join-Path $root 'kit\KafkaTTS_vT2\app\Koaxia TTS.exe'
+    New-Item -ItemType Directory -Force -Path (Split-Path $window) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') $window
+    $whole = @(Get-ChildItem -LiteralPath (Join-Path $root 'kit') -Recurse -File | ForEach-Object { $_.FullName })
+    Clear-Content -LiteralPath $log
+    $runs = Start-Process -FilePath $window -ArgumentList '-n', '900', '127.0.0.1' -PassThru -WindowStyle Hidden
+    try { $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1' } } finally { Stop-Process -Id $runs.Id -Force; $runs.WaitForExit() }
+    $lost = @($whole | Where-Object { -not (Test-Path -LiteralPath $_) })
+    Check 'the setup window of an earlier try is still open: says which window to close, before it downloads anything (exit 1)' ($code -eq 1 -and $out -match '"Koaxia TTS Setup"' -and
+        $out -match 'Do this: .*close it.*paste the same line' -and @(Get-Requests | Where-Object { $_ -match '/dl/.*zip' }).Count -eq 0) "exit $code`n$out`n$((Get-Requests) -join "`n")"
+    Check 'and the kit that window installs is whole' ($whole.Count -ge 4 -and $lost.Count -eq 0) ($lost -join "`n")
 
     # 5. A pinned version. Its installer stops the first time.
     Set-Content -LiteralPath (Join-Path $root 'fake-stop.txt') -Value 'stop'
@@ -145,7 +159,12 @@ try {
     Check 'the installer stops, started by Download update in the app: the line to paste, on a line of its own (exit 1)' ($code -eq 1 -and $out -match 'The installer stopped' -and
         $out -match '(?m)^ +irm https://raw\.githubusercontent\.com/T-J-X/True-Kafka-TTS/main/get-kafka\.ps1 \| iex\r?$') "exit $code`n$out"
     Remove-Item -LiteralPath (Join-Path $root 'fake-stop.txt')
-    $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1' }
+    # (the app runs from its own folder meanwhile, as it does at every update: the same name, and nothing to close)
+    $app = Join-Path $work 'installed\Koaxia TTS.exe'
+    New-Item -ItemType Directory -Force -Path (Split-Path $app) | Out-Null
+    Copy-Item -LiteralPath $window $app
+    $runs = Start-Process -FilePath $app -ArgumentList '-n', '900', '127.0.0.1' -PassThru -WindowStyle Hidden
+    try { $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1' } } finally { Stop-Process -Id $runs.Id -Force; $runs.WaitForExit() }
     Check 'a pinned version is installed' ($code -eq 0 -and (Get-Content (Join-Path $root 'fake-installed.txt')) -eq 'KafkaTTS_vT1') "exit $code`n$out"
     $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'v999' }
     Check 'a version that does not exist: says so (exit 1)' ($code -eq 1 -and $out -match 'No Kafka kit') "exit $code`n$out"
