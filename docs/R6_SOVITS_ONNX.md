@@ -63,16 +63,23 @@ DirectML builds a graph again whenever a shape changes, or a value it reads in t
 cache that is longer at every token, so that is every token. `--two-graphs` writes the same GPT a second way, and the
 engine takes it on a card when the folder has it (the processor keeps `t2s.onnx`, which is faster there):
 
-- `t2s_start.onnx` reads the clip and the line once and fills caches of 512, 1024 or 2048 places. On DirectML the
-  phonemes are filled up to a multiple of 128, so most lines find a start graph that is built already.
+- `t2s_start.onnx` reads the clip and the line once and fills caches of 1024 or 2048 places. On DirectML the
+  phonemes are filled up to a multiple of 128, and at least to what an ordinary line comes to, so most lines find a
+  start graph that is built already.
 - `t2s_step.onnx` makes one token. Its shapes never change; where the token goes is a number that only ScatterElements
   reads, and which places count is a mask. The engine keeps two sets of caches on the device and swaps them.
 - `--verify` says the six lines with both graphs and compares every token with PyTorch (888 tokens, none differs). It
   also reads the step graph itself and refuses one with a free shape, or with a changing value where a shape is made
   (Slice, Range, Expand, Reshape and the like).
 
-A line whose clip, phonemes and longest answer do not fit in 1024 places takes the longer cache by itself. Old exports
-work as before.
+The cache of 1024 places is made ready at load, and every line that fits takes it, a short one too: a cache of its own
+would cost it a second copy of the model and, on DirectML, a start graph built again. A line whose clip, phonemes and
+longest answer do not fit takes the longer cache by itself; only one that really fills 2048 places is refused, with "too
+long to say in one go". Old exports work as before.
+
+**Still built again:** the decoder, whose shapes follow the line's length. Every line of a new length may wait for
+DirectML there. How long that is, only a card can show (the speed test says lines of six lengths). If it is much, the
+decoder needs a few fixed lengths too.
 
 **Half precision** (`--fp16`) writes those two and the decoder again at half the size, for cards. The caches are half
 precision too, the logits stay full. Held to PyTorch at full precision on the public weights, on a processor: the GPT's
