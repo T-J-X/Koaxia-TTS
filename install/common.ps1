@@ -1928,7 +1928,7 @@ function Test-KitName([string]$Name, [string[]]$Names) {
     return [bool]($Names -contains ($Name -replace '\.(new|copying)$', '') -or $Name -match $KitLeftNames)
 }
 
-$WeightsNames = '\.(safetensors|bin|pt|pth|ckpt|gguf|onnx)$'   # what a voice model's weights are saved in
+$WeightsNames = '\.(safetensors|bin|pt|pth|ckpt|gguf|onnx)([^a-z0-9]|$)'   # what a voice model's weights are saved in, also with more behind it (.bak)
 $script:Sums = @{}
 
 function Get-Sum([string]$Path) {
@@ -1969,14 +1969,15 @@ function Test-SameContent([string]$Path, [string[]]$Known) {
 
 function Test-OtherWeights([string]$ModelDir) {
     # Whether a voice model's folder has weights beside its model.safetensors: a model saved in parts, one the player switches to
-    # by renaming, or one in a folder of its own. Nothing is looked for through a link.
+    # by renaming, or one in a folder of its own. Something big (no other file the kit brings there has 3 MB) is none of the kit's
+    # either, whatever its name. Nothing is looked for through a link.
     $todo = New-Object Collections.Generic.Stack[string]
     $todo.Push($ModelDir)
     while ($todo.Count) {
         $at = $todo.Pop()
         foreach ($entry in @(Get-ChildItem -LiteralPath $at -Force -ErrorAction SilentlyContinue)) {
             if ($at -eq $ModelDir -and 'model.safetensors', 'speech_tokenizer', '.cache' -contains $entry.Name) { continue }
-            if (-not $entry.PSIsContainer) { if ($entry.Name -match $WeightsNames) { return $true } }
+            if (-not $entry.PSIsContainer) { if ($entry.Name -match $WeightsNames -or $entry.Length -gt 10MB) { return $true } }
             elseif (-not (Test-LinkPath $entry.FullName)) { $todo.Push($entry.FullName) }
         }
     }
