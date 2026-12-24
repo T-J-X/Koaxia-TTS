@@ -3,6 +3,7 @@
 //! over a restart. The folder is the Python worker's too; the names of its files are hashes that never meet.
 
 use std::collections::VecDeque;
+use std::hash::Hasher;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -220,9 +221,10 @@ fn hex(hash: Sha256) -> String {
 }
 
 /// What is in `files`, for [`super::voice_worker::Voice::identity`]: another content is another voice, whatever the
-/// file's name, size or date. It reads them whole.
+/// file's name, size or date. It reads them whole, while a voice loads, so the hash is a quick one and none that keeps
+/// a secret. Another version of Rust may count another number: then the lines are made anew.
 pub fn content_of<P: AsRef<Path>>(files: &[P]) -> std::io::Result<String> {
-    let mut hash = Sha256::new();
+    let mut hash = std::hash::DefaultHasher::new();
     let mut buf = vec![0; 1 << 20];
     for file in files {
         let mut file = std::fs::File::open(file)?;
@@ -232,12 +234,12 @@ pub fn content_of<P: AsRef<Path>>(files: &[P]) -> std::io::Result<String> {
             if n == 0 {
                 break;
             }
-            hash.update(&buf[..n]);
+            hash.write(&buf[..n]);
             len += n as u64;
         }
-        hash.update(len.to_le_bytes()); // where one ends and the next begins
+        hash.write_u64(len); // where one ends and the next begins
     }
-    Ok(hex(hash))
+    Ok(format!("{:016x}", hash.finish()))
 }
 
 #[cfg(test)]
