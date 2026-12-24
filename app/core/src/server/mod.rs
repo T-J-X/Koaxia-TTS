@@ -24,6 +24,7 @@ pub mod stretch;
 pub mod supervisor;
 pub mod textnorm;
 pub mod timings;
+pub mod tuning;
 pub mod voice_worker;
 pub mod voices;
 pub mod worker;
