@@ -64,31 +64,37 @@ $sound = 'Sound (*.wav;*.flac;*.mp3;*.ogg)|*.wav;*.flac;*.mp3;*.ogg'
 # The epochs in a weight folder, newest training first: GPT-SoVITS names them <name>-e15.ckpt and <name>_e8_s320.pth.
 function Get-Epochs([string]$Folder, [string]$Pattern) {
     if (-not (Test-Path -LiteralPath $Folder)) { return @() }
+    $version = if ($Folder -like '*Plus') { 'v2 Pro Plus' } else { 'v2 Pro' }
     return @(Get-ChildItem -LiteralPath $Folder -File | Where-Object { $_.Name -match $Pattern } | ForEach-Object {
         [void]($_.Name -match $Pattern)
-        [pscustomobject]@{ Name = $Matches[1]; Epoch = [int]$Matches[2]; File = $_.FullName; Date = $_.LastWriteTime }
-    } | Sort-Object @{ e = 'Date'; Descending = $true })
+        [pscustomobject]@{ Name = $Matches[1]; Epoch = [int]$Matches[2]; Version = $version; File = $_.FullName; Date = $_.LastWriteTime }
+    })
+}
+
+# Those of v2 Pro and of v2 Pro Plus, which GPT-SoVITS keeps in a folder each; the newest first.
+function Get-Weights([string]$Place, [string]$Kind, [string]$Pattern) {
+    return @('v2Pro', 'v2ProPlus' | ForEach-Object { Get-Epochs (Join-Path $Place "${Kind}_weights_$_") $Pattern } | Sort-Object @{ e = 'Date'; Descending = $true })
 }
 
 $gptPattern = '^(.+?)-e(\d+)\.ckpt$'
 $sovitsPattern = '^(.+?)_e(\d+)_s\d+(?:_l\d+)?\.pth$'
 
-# The v2 Pro weights in the folder that was picked, in the one around it, or in one inside it (the Windows package
+# The weights in the folder that was picked, in the one around it, or in one inside it (the Windows package
 # unpacks into a second folder).
 function Find-Weights([string]$Folder) {
     $places = @($Folder; Split-Path $Folder -Parent; Get-ChildItem -LiteralPath $Folder -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
     foreach ($place in $places | Where-Object { $_ }) {
-        $gpt = @(Get-Epochs (Join-Path $place 'GPT_weights_v2Pro') $gptPattern)
-        $sovits = @(Get-Epochs (Join-Path $place 'SoVITS_weights_v2Pro') $sovitsPattern)
+        $gpt = @(Get-Weights $place 'GPT' $gptPattern)
+        $sovits = @(Get-Weights $place 'SoVITS' $sovitsPattern)
         if ($gpt.Count -and $sovits.Count) { return @{ Folder = $place; Gpt = $gpt; Sovits = $sovits } }
     }
     return $null
 }
 
 function Ask-Epoch([string]$What, $Found) {
-    if ($Found.Count -eq 1) { Say "  ${What}: epoch $($Found[0].Epoch) of $($Found[0].Name) (the only one there)"; return $Found[0] }
+    if ($Found.Count -eq 1) { Say "  ${What}: epoch $($Found[0].Epoch) of $($Found[0].Name), $($Found[0].Version) (the only one there)"; return $Found[0] }
     Say "  ${What}:" 'White'
-    for ($i = 0; $i -lt $Found.Count; $i++) { Say ('    {0,2}  epoch {1,-3} of {2}, made {3:d MMM HH:mm}' -f ($i + 1), $Found[$i].Epoch, $Found[$i].Name, $Found[$i].Date) }
+    for ($i = 0; $i -lt $Found.Count; $i++) { Say ('    {0,2}  epoch {1,-3} of {2}, {3}, made {4:d MMM HH:mm}' -f ($i + 1), $Found[$i].Epoch, $Found[$i].Name, $Found[$i].Version, $Found[$i].Date) }
     while ($true) {
         $n = 0
         $answer = Ask-Line "Which one? Its number at the left, 1 to $($Found.Count)"
@@ -115,7 +121,7 @@ function Ask-Weights([string]$Known) {
                 $found = Find-Weights $folder
             }
             if ($found) { return @{ Install = $found.Folder; Gpt = (Ask-Epoch 'GPT' $found.Gpt).File; Sovits = (Ask-Epoch 'SoVITS' $found.Sovits).File } }
-            Say '  There are no trained v2 Pro weights in it (a .ckpt in GPT_weights_v2Pro and a .pth in SoVITS_weights_v2Pro). If your files are somewhere else, take 2.' 'Yellow'
+            Say '  There are no trained v2 Pro or v2 Pro Plus weights in it (a .ckpt in GPT_weights_v2Pro or GPT_weights_v2ProPlus, and a .pth in SoVITS_weights_v2Pro or SoVITS_weights_v2ProPlus). If your files are somewhere else, take 2.' 'Yellow'
         }
         elseif ($answer -eq '2') {
             Say '  Pick the GPT file in the window that opens (.ckpt), then the SoVITS file in the next one (.pth).' 'Cyan'
@@ -304,10 +310,10 @@ function Open-Listen {
     if ($attended) { Start-Process explorer.exe -ArgumentList "`"$listen`"" }
 }
 
-# The epoch of a weight file, or the start of its name when GPT-SoVITS did not name it.
+# The epoch of a weight file, with Plus when it is one of those, or the start of its name when GPT-SoVITS did not name it.
 function Get-ShortName([string]$File, [string]$Pattern) {
     $leaf = Split-Path $File -Leaf
-    if ($leaf -match $Pattern) { return $Matches[2] }
+    if ($leaf -match $Pattern) { return "$($Matches[2])$(if ((Split-Path $File -Parent) -like '*Plus') { ' Plus' })" }
     $base = [System.IO.Path]::GetFileNameWithoutExtension($leaf)
     return $base.Substring(0, [Math]::Min(24, $base.Length)).Trim(' ', '.')
 }
