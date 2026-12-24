@@ -148,6 +148,10 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
             Path::new(need(a, "--install-dir")?),
             need(a, "--why")?,
         )),
+        "install-runtime" => {
+            steps::install_runtime(Path::new(need(a, "--kit")?), Path::new(need(a, "--install-dir")?));
+            Ok("ok".into())
+        }
         "copy-voice-file" => io(steps::copy_voice_file(
             Path::new(need(a, "--from")?),
             Path::new(need(a, "--install-dir")?),

@@ -1,3 +1,6 @@
+302c69f9779d63ef4ab90316e59444c4acbaca7fe3455020d79d10bcfcb00715      21111832  app/onnxruntime.dll
+b73972115320e906a49602f2027a3266622881b0d325ba685e0f165a9482a8d7      18527776  app/DirectML.dll
+67fd874fc3bc1ef8f35b0af1c5fd06853a907b8fade6e9cba7c12e4ddcb86373        341135  app/onnxruntime-licenses.txt
 11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361          1519  models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/.gitattributes
 621b7e88f1867bc03d817176fc1f7f55f4b5a70654b2a07fdcda1e169efb024b         57817  models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/README.md
 b4f01752d15a488abde3e1ab44723ae4f4b9e68a4037257b098b3737893cc1f9          4494  models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/config.json

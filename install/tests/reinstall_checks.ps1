@@ -28,7 +28,9 @@ param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [string]$Python = 'python',
     [ValidateSet('ps', 'rust')][string]$Engine = 'ps',
-    [string]$StepExe
+    [string]$StepExe,
+    # The real ONNX Runtime and DirectML (tools/kit.py runtime): the uninstall that keeps the files takes them out too
+    [string]$Runtime
 )
 $ErrorActionPreference = 'Stop'
 $install = Split-Path $PSScriptRoot -Parent
@@ -245,6 +247,7 @@ try {
     # ---- The clean reinstall: the steps install.ps1 runs ---------------------------------------------------
     New-Item -ItemType Directory -Force -Path (Join-Path $kit 'app') | Out-Null
     Copy-Item -LiteralPath $Exe (Join-Path $kit "app\$AppExeName")
+    if ($Runtime) { Get-ChildItem -LiteralPath $Runtime -File | Copy-Item -Destination (Join-Path $kit 'app') }
     Set-StrictMode -Version 2   # as install.ps1 runs
     try { $wasOpen = Remove-EarlierKits -InstallDir $dir -User $user; $why = '' } catch { $wasOpen = $null; $why = "$_" }
     Set-StrictMode -Off
@@ -701,6 +704,20 @@ try {
     Confirm-Key $SettingsKey
     Set-ItemProperty $SettingsKey -Name 'InstallDir' -Value $dir
     Set-ItemProperty $SettingsKey -Name 'TokenKey' -Value $tokenKey
+    if ($Runtime) {
+        Install-KitRuntime -Kit $kit -InstallDir $dir
+        # Beside another program: its DirectML.dll stays as it is, with one it was still writing, and the kit's ONNX Runtime comes in
+        $beside = Join-Path $root 'beside a game'
+        New-Item -ItemType Directory -Force -Path $beside | Out-Null
+        [IO.File]::WriteAllText((Join-Path $beside 'DirectML.dll'), 'the DirectML of a game')
+        [IO.File]::WriteAllText((Join-Path $beside 'DirectML.dll.new'), 'one the game was writing')
+        Install-KitRuntime -Kit $kit -InstallDir $beside
+        $theirsStayed = [IO.File]::ReadAllText((Join-Path $beside 'DirectML.dll')) -eq 'the DirectML of a game' -and [IO.File]::ReadAllText((Join-Path $beside 'DirectML.dll.new')) -eq 'one the game was writing'
+        $kitsCame = (Test-Path -LiteralPath (Join-Path $beside 'onnxruntime.dll')) -and (Get-FileHash -LiteralPath (Join-Path $beside 'onnxruntime.dll')).Hash -eq (Get-FileHash -LiteralPath (Join-Path $kit 'app\onnxruntime.dll')).Hash
+        Check "beside another program its DirectML.dll stays as it is, with one it was writing, and the kit's ONNX Runtime comes in" ($theirsStayed -and $kitsCame) (@(Get-ChildItem -LiteralPath $beside | ForEach-Object { "$($_.Name) $($_.Length)" }) -join ', ')
+    }
+    $runtimeNames = @(if ($Runtime) { Get-ChildItem -LiteralPath $Runtime -File | ForEach-Object { $_.Name } })
+    $runtimeWas = @($runtimeNames | Where-Object { Test-Path -LiteralPath (Join-Path $dir $_) }).Count
     $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     if ($Engine -eq 'rust') {
         $u = Start-Process -FilePath $StepExe -ArgumentList '--uninstall', '--keep-files', '--yes' -PassThru -Wait -NoNewWindow
@@ -712,6 +729,10 @@ try {
     Write-Host ($out -split "`n" | Select-Object -Last 12 | Out-String)
     Check 'uninstall: no app process' (@(Get-AppProcesses).Count -eq 0)
     Check 'uninstall: the exe is gone (even with -KeepFiles)' (-not (Test-Path -LiteralPath $appExe))
+    if ($Runtime) {
+        $left = @($runtimeNames | Where-Object { Test-Path -LiteralPath (Join-Path $dir $_) })
+        Check 'uninstall: ONNX Runtime, DirectML and their licences were there and are gone (even with -KeepFiles)' ($runtimeWas -eq 3 -and $left.Count -eq 0) "$runtimeWas there, left: $($left -join ', ')"
+    }
     Check 'uninstall: both tasks are gone' (@(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue).Count -eq 0)
     Check 'uninstall: the Start menu entry is gone' (-not (Test-Path -LiteralPath $lnk))
     if ($Engine -eq 'ps') {

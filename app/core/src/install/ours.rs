@@ -8,12 +8,12 @@
 
 use std::path::{Path, PathBuf};
 
-use super::names::{APP_EXE, BRIDGE, BRIDGE_NEW, KIT_TOOL_FILES, LEGACY_APP_EXES};
+use super::names::{APP_EXE, BRIDGE, BRIDGE_NEW, KIT_TOOL_FILES, LEGACY_APP_EXES, RUNTIME_DLLS, RUNTIME_LICENSES};
 
 /// `$KitFolderNames`.
 pub const KIT_FOLDERS: [&str; 7] = ["models", "piper", "refs", "python", "venv", "server", "assets"];
 /// `$KitFileNames`, beside the app's names and [`KIT_TOOL_FILES`].
-const KIT_FILES: [&str; 3] = [BRIDGE, "kit-version.txt", "start-server.cmd"];
+const KIT_FILES: [&str; 4] = [BRIDGE, "kit-version.txt", "start-server.cmd", RUNTIME_LICENSES];
 /// `$KitServerNames`: the kit's in `server\`.
 const KIT_SERVER: [&str; 6] = [
     "kafka_server.py",
@@ -26,9 +26,23 @@ const KIT_SERVER: [&str; 6] = [
 /// `$KitServerKept`: in `server\` too, and the player's once they change it.
 const SERVER_KEPT: [&str; 3] = ["lexicon.txt", "lexicon.default.txt", "engines"];
 /// `$KitContent`: what a kit brings that a player may put their own in the place of: its Piper voice, the clips Kafka is cloned
-/// from, and the voice model (its `model.safetensors`). Each with its size and SHA-256. The same in every kit so far, the text
+/// from, [`RUNTIME_DLLS`], which games have beside their exe too, and the voice model (its `model.safetensors`). Each with its size and SHA-256. The same in every kit so far, the text
 /// files also with Windows' line ends.
-const KIT_CONTENT: [(&str, &[(u64, &str)]); 7] = [
+const KIT_CONTENT: [(&str, &[(u64, &str)]); 9] = [
+    (
+        RUNTIME_DLLS[0],
+        &[(
+            21_111_832,
+            "302c69f9779d63ef4ab90316e59444c4acbaca7fe3455020d79d10bcfcb00715",
+        )],
+    ),
+    (
+        RUNTIME_DLLS[1],
+        &[(
+            18_527_776,
+            "b73972115320e906a49602f2027a3266622881b0d325ba685e0f165a9482a8d7",
+        )],
+    ),
     (
         r"piper\en_US-kafka-medium.onnx",
         &[(
@@ -127,8 +141,15 @@ fn kit_left(name: &str) -> bool {
     name.eq_ignore_ascii_case(BRIDGE_NEW) || numbers.is_some_and(|(a, b)| digits(a) && digits(b))
 }
 
-/// A file right in an install folder that a kit put there (`Test-KitName`).
-pub fn kit_file(name: &str) -> bool {
+/// A file right in an install folder that a kit put there: by its name, and [`RUNTIME_DLLS`] by their content
+/// (`Test-KitRuntime`).
+pub fn kits_file(folder: &Path, name: &str) -> bool {
+    let whole = whole_name(name);
+    kit_file(name) || (among(whole, &RUNTIME_DLLS) && brought(whole, &folder.join(name)))
+}
+
+/// A name that only a kit's file has right in an install folder (`Test-KitName`).
+fn kit_file(name: &str) -> bool {
     let whole = whole_name(name);
     whole.eq_ignore_ascii_case(APP_EXE)
         || among(whole, &LEGACY_APP_EXES)
@@ -444,7 +465,7 @@ pub fn others_inside(folder: &Path) -> Vec<String> {
                 || half_folder(e)
                 || (e.name.eq_ignore_ascii_case("install") && kit_scripts(&e.path))
         }
-        false => kit_file(&e.name) || of_windows(&e.name),
+        false => kits_file(folder, &e.name) || of_windows(&e.name),
     };
     entries.into_iter().filter(|e| !kits(e)).map(|e| e.name).collect()
 }
@@ -528,7 +549,7 @@ pub fn not_kept(folder: &Path) -> Vec<String> {
             inside.iter().all(|inner| is(&inner.name) || of_windows(&inner.name))
         };
         match e.name.to_ascii_lowercase().as_str() {
-            _ if !e.folder => kit_file(&e.name) || of_windows(&e.name),
+            _ if !e.folder => kits_file(folder, &e.name) || of_windows(&e.name),
             "models" => all(&model_name),
             "server" => all(&|name| server_kept(name) || kit_server(name)),
             "python" | "venv" => python,
@@ -728,7 +749,7 @@ pub fn kit_parts(folder: &Path, keep: Option<&str>, theirs: Theirs, is_link: &dy
     for entry in read_or_none(folder) {
         let kits = match entry.folder {
             true => half_folder(&entry),
-            false => kit_file(&entry.name),
+            false => kits_file(folder, &entry.name),
         };
         let list = if among(&entry.name, &LAST) { &mut last } else { &mut go };
         if kits {
@@ -840,6 +861,9 @@ mod tests {
             "kafka_tray.py",
             "tutorial.html",
             "Koaxia TTS.exe",
+            "onnxruntime.dll",
+            "DirectML.dll",
+            "onnxruntime-licenses.txt",
             "kit-version.txt",
             r"server\kafka_server.py",
             r"server\requirements.txt",
@@ -978,6 +1002,25 @@ mod tests {
                 && !kit_brings("kafka_ref_clean.wav")
         );
         assert!(server_kept("Lexicon.Default.txt") && server_kept("engines"));
+    }
+
+    /// Many a game has a DirectML.dll of its own beside its exe.
+    #[test]
+    fn the_runtime_is_the_kits_by_its_content() {
+        let root = scratch("runtime");
+        new_kit(&root);
+        assert!(others_inside(&root).is_empty() && players_things(&root, &link).is_empty());
+        let goes = |name: &str| kit_parts(&root, None, &link).contains(&root.join(name));
+        assert!(goes("onnxruntime.dll") && goes("DirectML.dll") && goes("onnxruntime-licenses.txt"));
+        write(&root, "DirectML.dll", "a game's");
+        write(&root, "onnxruntime.dll.new", "the kit's, half there");
+        write(&root, "DirectML.dll.new", "a game's");
+        assert_eq!(
+            sorted(others_inside(&root)),
+            vec!["DirectML.dll".to_string(), "DirectML.dll.new".into()]
+        );
+        assert!(!goes("DirectML.dll") && !goes("DirectML.dll.new") && goes("onnxruntime.dll.new"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1249,6 +1292,7 @@ mod tests {
         same("LegacyAppExeNames", &LEGACY_APP_EXES);
         same("KitFolderNames", &KIT_FOLDERS);
         same("KitFileNames", &[&KIT_FILES[..], &KIT_TOOL_FILES[..]].concat());
+        same("KitRuntimeNames", &RUNTIME_DLLS);
         same("KitServerNames", &KIT_SERVER);
         same("KitServerKept", &SERVER_KEPT);
         same("WindowsFileNames", &WINDOWS_FILES);
@@ -1279,7 +1323,9 @@ mod tests {
     #[test]
     fn what_this_kit_brings_is_known_by_its_content() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for (name, _) in KIT_CONTENT.iter().filter(|(name, _)| *name != KIT_MODEL) {
+        for (name, _) in KIT_CONTENT.iter().filter(|(name, _)| {
+            *name != KIT_MODEL && !RUNTIME_DLLS.contains(name) // (not in the repository: test_keep_files.py)
+        }) {
             assert!(
                 kit_content(&repo, name),
                 "{name} has changed: add its size and SHA-256, and keep the old ones"

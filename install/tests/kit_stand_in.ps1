@@ -10,6 +10,7 @@
   A stand-in kit has a real kit's folders with small things in them: the runner's Python, wheels of a few bytes under the
   names and versions the kit pins, pip's own wheel ($root\pip), and a server that only answers /health. With -RealServer
   the server is the repository's own code, with its model replaced by the stub (a test tone): no graphics card needed.
+  With $Runtime set (a folder tools/kit.py runtime filled) it has the real ONNX Runtime and DirectML beside the app too.
 #>
 # ---- Helpers --------------------------------------------------------------------------------------------------------
 function Invoke-Native([scriptblock]$Command) {
@@ -141,6 +142,7 @@ function New-Code([string]$Kit, [string]$Version, [switch]$RealServer) {
     New-Item -ItemType Directory -Force -Path (Join-Path $Kit 'app'), (Join-Path $Kit 'install'), (Join-Path $Kit 'bridge\dist'), (Join-Path $Kit 'server\kafkatts'), (Join-Path $Kit 'refs') | Out-Null
     Write-Stub (Join-Path $Kit 'kit-version.txt') "kit-$Version (update test)`n"
     Copy-Item -LiteralPath $StepExe (Join-Path $Kit "app\$exeName")
+    if ($Runtime) { Get-ChildItem -LiteralPath $Runtime -File | Copy-Item -Destination (Join-Path $Kit 'app') }
     Copy-Item -LiteralPath $BridgeDll (Join-Path $Kit 'bridge\dist\kafka_sapi.dll')
     Set-Content -LiteralPath (Join-Path $Kit 'bridge\dist\kafka_sapi.dll.sha256') -Value "$((Get-FileHash -LiteralPath $BridgeDll -Algorithm SHA256).Hash.ToLower())  kafka_sapi.dll"
     if ($RealServer) {

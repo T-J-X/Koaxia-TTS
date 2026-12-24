@@ -137,7 +137,7 @@ is open, and when you click the download arrow at the top right. Hidden by the
 clock it does not look, so open it now and then.
 
 Close WoW and click "Download update", or run "Install Kafka" from a newer kit.
-Click Yes when Windows asks, then "Update". Most updates are about 20 MB. Leave
+Click Yes when Windows asks, then "Update". Most updates are about 35 MB. Leave
 the update card on "Alpha channel": Stable has nothing new yet.
 
 An update keeps the voice models, your name and settings, your changes to

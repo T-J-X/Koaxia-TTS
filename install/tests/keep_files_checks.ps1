@@ -45,7 +45,7 @@ function Write-Stub([string]$Path, [string]$Text) {
 function Get-Text([string]$Path) { if (Test-Path -LiteralPath $Path -PathType Leaf) { [IO.File]::ReadAllText($Path) } else { '(not there)' } }
 function New-Kit([string]$Folder, [string]$Version = 'kit-v0.13.4') {
     # An install as a kit leaves it, small
-    foreach ($name in 'kafka_sapi.dll', 'common.ps1', 'uninstall.ps1', 'doctor.ps1', 'Uninstall.cmd', 'start-server.cmd', 'kafka_tray.py', 'tutorial.html', 'Koaxia TTS.exe') { Write-Stub (Join-Path $Folder $name) "the kit's $name" }
+    foreach ($name in 'kafka_sapi.dll', 'common.ps1', 'uninstall.ps1', 'doctor.ps1', 'Uninstall.cmd', 'start-server.cmd', 'kafka_tray.py', 'tutorial.html', 'Koaxia TTS.exe', 'onnxruntime.dll', 'DirectML.dll', 'onnxruntime-licenses.txt') { Write-Stub (Join-Path $Folder $name) "the kit's $name" }
     Write-Stub (Join-Path $Folder 'kit-version.txt') $Version
     foreach ($rel in 'server\kafka_server.py', 'server\requirements.txt', 'server\kafkatts\engine.py', "$model\config.json", "$model\model.safetensors", 'piper\en_US-kafka-medium.onnx',
                      'piper\en_US-kafka-medium.onnx.json', 'refs\kafka_ref_clean.wav', 'refs\kafka_ref_clean.txt', 'assets\kafka_hero.png', 'assets\voice\Kafka_03_dungeon_run.wav',
@@ -1190,6 +1190,9 @@ try {
     if ($Engine -eq 'rust') {   # (uninstall.ps1's: whole_install_checks.ps1)
         foreach ($folder in $mixed, $old) { if (Test-Path -LiteralPath $folder) { Remove-KitTree $folder }; New-Kit $folder }
         foreach ($rel in 'Game.exe', 'Data\maps.bin') { Write-Stub (Join-Path $mixed $rel) 'the game' }
+        # (the game's own DirectML and one it was still writing: the kit's names, not what a kit brings)
+        $gameDlls = @{ 'DirectML.dll' = 'the DirectML of the game'; 'DirectML.dll.new' = 'one the game was writing' }
+        foreach ($rel in @($gameDlls.Keys)) { Write-Stub (Join-Path $mixed $rel) $gameDlls[$rel] }
         Add-Mine $mixed
         # (in other letters, as another program may save it: the same file to Windows)
         Remove-Item -LiteralPath (Join-Path $mixed 'server\lexicon.txt') -Force
@@ -1201,11 +1204,12 @@ try {
         $said = $r.Lines -join "`n"
         $left = @(foreach ($folder in $mixed, $old) { Get-ChildItem -LiteralPath $folder -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($pf.Length + 1) } }) | Sort-Object
         # (a voice model in the one an update left may be the reason why: it stays, by the kit's name too)
-        $expected = 'KafkaTTS\refs\mine.wav', "KafkaTTS\$model\config.json", "KafkaTTS\$model\model.safetensors", 'Mixed Game\Data\maps.bin', 'Mixed Game\Game.exe',
+        $expected = 'KafkaTTS\refs\mine.wav', "KafkaTTS\$model\config.json", "KafkaTTS\$model\model.safetensors", 'Mixed Game\Data\maps.bin', 'Mixed Game\DirectML.dll', 'Mixed Game\DirectML.dll.new', 'Mixed Game\Game.exe',
             'Mixed Game\models\My--Voice\model.safetensors', 'Mixed Game\refs\mine.wav', 'Mixed Game\server\engines\mine\engine.json', 'Mixed Game\server\lexicon - Copy.txt', 'Mixed Game\server\lexicon.txt' | Sort-Object
         Check "uninstall takes only the kit's own out of both, and names what stays" ($r.Code -eq 0 -and ($left -join '|') -eq ($expected -join '|') -and
             $said -match "Mixed Game stays, because this in it is, or may be, yours or another program's" -and $said -match "`n    Game\.exe" -and
             $said -match 'KafkaTTS stays, because this in it may be yours' -and $said -match "`n    refs\\mine\.wav") "exit $($r.Code): $($left -join '|') $said $($r.Error)"
+        Check "a DirectML.dll of the game's, and one it was writing, are as they were" (@($gameDlls.Keys | Where-Object { (Get-Text (Join-Path $mixed $_)) -ne $gameDlls[$_] }).Count -eq 0) $said
         Check 'and leaves no settings behind, but says where another one is, on a drive that is not there' (-not (Test-Path -LiteralPath $SettingsKey) -and $said.Contains($gone)) $said
         foreach ($folder in $new, $chosen) { if (Test-Path -LiteralPath $folder) { Remove-KitTree $folder }; New-Kit $folder }
         Reset-Known $new

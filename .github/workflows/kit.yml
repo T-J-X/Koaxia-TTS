@@ -139,8 +139,9 @@ jobs:
         run: |
           KIT_NAME="KafkaTTS_${VERSION}" KIT_VERSION="${VERSION} ($(git rev-parse --short HEAD))" \
             bash tools/make_kit.sh --with-model "$WORK/inputs/model" --offline "$WORK/inputs" \
-              --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" "$WORK/KafkaTTS_${VERSION}.zip"
-          # The inputs are in the zip now: free their room for the parts.
+              --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" --runtime "$WORK/inputs/runtime" "$WORK/KafkaTTS_${VERSION}.zip"
+          # The inputs are in the zip now: free their room for the parts. (ONNX Runtime stays, for the small update.)
+          mv "$WORK/inputs/runtime" "$WORK/runtime"
           rm -rf "$WORK/inputs"
           df -h /mnt
       - name: Check the kit
@@ -148,12 +149,15 @@ jobs:
       - name: Cut it into parts
         run: |
           python tools/kit.py split "$WORK/KafkaTTS_${VERSION}.zip" --out "$WORK/release" --version "$VERSION" --remove-zip
-          # Lightweight fast-update archive (~10 MB plus the app) for PCs that already have Python, PyTorch, Piper & Qwen3-TTS 1.7B installed.
+          # Lightweight fast-update archive (about 35 MB: the code, the app, and ONNX Runtime with DirectML) for PCs that already have Python, PyTorch, Piper & Qwen3-TTS 1.7B installed.
           UPD="$WORK/upd/KafkaTTS_update"
           mkdir -p "$UPD/bridge/dist" "$UPD/app"
           cp -r install server refs "$UPD/"
           cp bridge/dist/kafka_sapi.dll bridge/dist/kafka_sapi.dll.sha256 "$UPD/bridge/dist/"
           cp "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" "$UPD/app/"
+          # (the files that were checked for the kit: kit.py checks them again, and fetches only what is not there)
+          cp "$WORK/runtime/"* "$UPD/app/" || true
+          python tools/kit.py runtime --out "$UPD/app"
           rm -rf "$UPD/install/tests" "$UPD/server/tests"
           find "$UPD" -type d -name "__pycache__" -exec rm -rf {} +
           printf '%s\n' "kit-${VERSION} ($(git rev-parse --short HEAD))" > "$UPD/kit-version.txt"
