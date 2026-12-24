@@ -130,3 +130,20 @@ def test_an_engines_own_text_rules():
     assert apply_text_rules("LGD: go!", ["plain_punctuation", "initials"]) == "L G D, go."  # always this order
     assert apply_text_rules("LGD: go!", ["split_at_periods"]) == "LGD: go!"
     assert apply_text_rules("LGD: go!", []) == "LGD: go!"
+
+
+def own_voice(line, words):
+    """As httpd.Service.speak does for a voice with its own word list and all three rules, sentence by sentence."""
+    from kafkatts.textnorm import TEXT_RULES, apply_text_rules
+    line = " ".join(Lexicon.parse(words).apply(line).split())
+    return split_sentences(apply_text_rules(line, tuple(TEXT_RULES)), min_chars=0)
+
+
+def test_a_voice_of_its_own_gets_the_same_sentences_in_rust():
+    """tests/voice_vectors.json, which app/core/src/server/textnorm.rs reads in its tests too."""
+    import json
+    from pathlib import Path
+    data = json.loads((Path(__file__).parent / "voice_vectors.json").read_text(encoding="utf-8"))
+    assert len(data["sentences"]) >= 20
+    for line, said in data["sentences"]:
+        assert own_voice(line, data["words"]) == said, line

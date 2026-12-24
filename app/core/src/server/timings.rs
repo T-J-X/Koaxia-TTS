@@ -26,10 +26,19 @@ pub struct Timings {
     pub look: Duration,
     /// An idle worker is not parked within this long of a line: that line has set it loading again.
     pub line_wakes: Duration,
-    /// The voice worker's own: how long after a failed load it ends, so that /health says why for a moment, and how
-    /// often it looks whether the server that started it is still there (on Windows it is told).
+    /// The voice worker's own, from here on. How long after a failed load it ends, so that /health says why for a moment.
     pub exit_after_failure: Duration,
+    /// How often it looks whether the server that started it is still there (on Windows it is told).
     pub parent_look: Duration,
+    /// How long it waits before a load after one that did not end well, doubling up to `retry_max`.
+    pub retry_first: Duration,
+    pub retry_max: Duration,
+    /// How often its watch looks at the two limits below and at the time to rest.
+    pub watch: Duration,
+    /// A load that takes longer has hung (`LOAD_DEADLINE_S`).
+    pub load_limit: Duration,
+    /// A voice that still says a line this long after nobody wants it has hung: it should stop at its next token.
+    pub unwanted_limit: Duration,
 }
 
 impl Default for Timings {
@@ -49,6 +58,11 @@ impl Default for Timings {
             line_wakes: s(30.0),
             exit_after_failure: s(15.0),
             parent_look: s(2.0),
+            retry_first: s(120.0),
+            retry_max: s(1800.0),
+            watch: s(15.0),
+            load_limit: s(1200.0),
+            unwanted_limit: s(30.0),
         }
     }
 }
@@ -93,6 +107,11 @@ impl Timings {
                 "line_wakes" => self.line_wakes = d,
                 "exit_after_failure" => self.exit_after_failure = d,
                 "parent_look" => self.parent_look = d,
+                "retry_first" => self.retry_first = d,
+                "retry_max" => self.retry_max = d,
+                "watch" => self.watch = d,
+                "load_limit" => self.load_limit = d,
+                "unwanted_limit" => self.unwanted_limit = d,
                 _ => {}
             }
         }

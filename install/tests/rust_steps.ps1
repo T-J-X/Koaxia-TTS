@@ -57,6 +57,8 @@ function New-AppShortcut([string]$InstallDir, [string]$AppExe) { return (Invoke-
 function Register-StudioTrayTask([string]$Task = 'KafkaTTS Tray', [string]$Exe, [string]$User) { [void](Invoke-RustStep 'register-tray-task' @('--user', $User, '--exe', $Exe)) }
 function Stop-VoiceStudio { return (Test-RustStep 'stop-app') }
 function Test-KeptVenv([string]$Venv) { return (Test-RustStep 'kept-venv' @('--venv', $Venv)) }
+function Test-WholeVenv([string]$Venv) { return (Test-RustStep 'whole-venv' @('--venv', $Venv)) }
+# (Get-RoomFor stays the script's: the exe leaves a voice where it is that does not fit, and does not ask for its room. Its unit tests)
 function Remove-KitCode([string]$InstallDir) { [void](Invoke-RustStep 'remove-kit-code' @('--install-dir', $InstallDir)) }
 function Test-LinkPath([string]$Path) { return (Test-RustStep 'is-link' @('--path', $Path)) }
 function Test-NoReparsePoint([string]$Path) { return (Test-RustStep 'no-link-on-way' @('--path', $Path)) }
@@ -77,6 +79,9 @@ function Test-KitFolder([string]$Folder) { return (Test-RustStep 'kit-folder' @(
 function Test-TheirPython([string]$Folder) { return (Test-RustStep 'their-python' @('--path', $Folder)) }
 function Get-PlayersThings([string]$Folder) { return (Get-RustList 'players-things' @('--path', $Folder)) }
 function Remove-KitParts([string]$Folder) { [void](Invoke-RustStep 'remove-kit-parts' @('--path', $Folder)) }
+function Get-KitParts([string]$Folder, [switch]$KitsPython) { return (Get-RustList 'kit-parts' (@('--path', $Folder) + @(if ($KitsPython) { '--kits-python' }))) }
+function Save-MoveOrder([string[]]$MoveFrom) { [void](Invoke-RustStep 'save-move-order' @($MoveFrom | ForEach-Object { '--from'; $_ })) }
+function Remove-HalfCopies([string]$InstallDir) { Remove-KitCode $InstallDir }   # (one of its steps)
 function Move-Aside([string]$Path, [string]$Folder, [string]$Why) { [void](Invoke-RustStep 'move-aside' @('--path', $Path, '--install-dir', $Folder, '--why', $Why)) }
 function Copy-VoiceFile([string]$From, [string]$InstallDir, [string]$Rel) { [void](Invoke-RustStep 'copy-voice-file' @('--from', $From, '--install-dir', $InstallDir, '--rel', $Rel)) }
 function Resolve-KitInstallDir([string]$Requested) { return (Invoke-RustStep 'resolve-dir') }
