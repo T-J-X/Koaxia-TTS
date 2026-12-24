@@ -54,7 +54,9 @@ GPL code.
    sentence plays once all of it is made.
 
 What the reference clips come to is worked out once, by the export, and kept in `voice.json` (22 KB): the first clip's
-tokens and transcript, and the voice embedding averaged over all the clips. So the HuBERT and speaker models (another
+tokens and transcript, and the voice embedding (the timbre). With extra clips the embedding is averaged over those
+alone, as GPT-SoVITS's own window does (its `inp_refs`), and the file says so (`"timbre": "extra"`); `--timbre all`
+averages the first clip in, as its `api_v2` does. So the HuBERT and speaker models (another
 660 MB) are never needed to speak. `--voice-graphs` exports them too, for an app that takes a new clip by itself.
 
 ### The GPT for graphics cards: two graphs of fixed shapes

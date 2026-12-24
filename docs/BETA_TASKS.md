@@ -76,6 +76,10 @@ window is in a kit.
     and needs a few fixed lengths as the GPT has.
   - Done when: a device that loads and then fails ends on the processor with its reason, and `docs/R6_SOVITS_ONNX.md`
     has the owner's numbers for idle, limited and unlimited game.
+- [x] **B1.12 The pack makes a voice as GPT-SoVITS's own window does.** *After: B1.4.* With extra clips the timbre
+  comes from those alone (`--timbre all` is the other way, and `voice.json` says which), and in "Listen" both voices
+  say the long line a second time in one piece.
+  - Done when: the pack's run on a clean Windows has both, and key 4 makes a voice of an older pack again that way.
 
 **Gate A.** The limits in the plan, section 7, and the owner's ear. If no card passes, the owner decides here between
 CUDA as a download and the processor. B2 goes on either way.
