@@ -173,10 +173,19 @@ function Assert-KitDir([string]$Dir) {
     if ($env:KAFKA_KIT_DIR -and $others.Count) { Fail "$Dir has something in it that is not a kit ($($others[0].Name))." "give the download a folder of its own (`$env:KAFKA_KIT_DIR), or move that out. $Again" }
 }
 
+function Assert-KitClosed([string]$Dir) {
+    # The setup window of an earlier try (InstallerEngine rust) runs from the kit it installs. Windows deletes no program that
+    # runs, and the kit would lose the files before it: asked before anything is downloaded, and again before the folder goes.
+    $name = [IO.Path]::GetFileNameWithoutExtension($RustInstallerExe)
+    $open = @(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { try { "$($_.Path)".StartsWith("$Dir\", 'OrdinalIgnoreCase') } catch { $false } })
+    if ($open.Count) { Fail 'The window "Koaxia TTS Setup" of an earlier try is still open.' "go on in that window, or close it. $Again" }
+}
+
 function Remove-KitDir([string]$Dir) {
     # The kit an earlier run unpacked
     if (-not (Test-Path -LiteralPath $Dir)) { return }
     Assert-KitDir $Dir
+    Assert-KitClosed $Dir
     Remove-Item -LiteralPath $Dir -Recurse -Force
 }
 
@@ -381,6 +390,7 @@ try {
     $unpackedMark = Join-Path $Root "unpacked-$tag.txt"
     $kitFolder = Join-Path $kitDir ($zipName -replace '\.zip$', '')
     $haveKit = (Test-Path -LiteralPath $unpackedMark) -and (Test-Path -LiteralPath (Join-Path $kitFolder 'install\install.ps1'))
+    if (-not $haveKit) { Assert-KitClosed $kitDir }
 
     # Fast update mode: when a healthy existing install already has the Qwen 1.7B model, Piper ONNX,
     # and verified Python/PyTorch venv, download only the tiny ~10 MB code/UI/bridge update archive
