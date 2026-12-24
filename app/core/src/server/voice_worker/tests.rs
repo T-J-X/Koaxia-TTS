@@ -421,7 +421,7 @@ fn after_failed_tries_it_waits_and_a_good_load_forgets_them() {
     let dir = folder("waits");
     let tries = LoadTries::in_folder(&dir);
     tries.note(1, unix_now(), &Session::now());
-    let w = serve_in(Some(&dir), "retry_first=0.4", "", Box::new(hum), None);
+    let w = serve_in(Some(&dir), "retry_first=1", "", Box::new(hum), None);
     let error = w.told("error");
     assert_eq!(w.state(), "error");
     assert!(
@@ -489,7 +489,8 @@ fn a_voice_that_does_not_stop_ends_the_process() {
     // As long as somebody listens a line may take its time.
     assert!(w.speak("slow").1);
     begun.recv().unwrap();
-    assert!(w.left.try_recv().is_err());
+    // Nor is one that has been said, whose client is gone, still being said.
+    assert!(w.left.recv_timeout(Duration::from_millis(500)).is_err());
     let stuck = w.send("POST", "/speak", "", r#"{"text": "stuck"}"#);
     begun.recv().unwrap();
     drop(stuck);
@@ -544,6 +545,26 @@ fn it_rests_after_its_time_and_a_line_wakes_it() {
     wait_until("the next rest", || w.state() == "idle");
     assert!(w.speak("Hello there.").1);
     assert!(w.left.try_recv().is_err());
+}
+
+#[test]
+fn a_long_load_is_not_rest() {
+    let load: Load = Box::new(|options| {
+        std::thread::sleep(Duration::from_millis(1500)); // longer than the rest time
+        hum(options)
+    });
+    let w = serve_in(
+        None,
+        "watch=0.02",
+        "--device card --idle-unload-minutes 0.02",
+        load,
+        None,
+    )
+    .ready(); // 1.2 s
+    let until = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < until {
+        assert_eq!(w.state(), "ready");
+    }
 }
 
 #[test]
@@ -621,11 +642,13 @@ fn a_line_said_before_plays_without_the_voice() {
             sound(&[0.25; 4800]);
             match text {
                 "bad." => return Err(SayError::Failed("no".into())),
-                "busy." => {
+                "busy." | "cut." => {
                     while !over.load(Ordering::SeqCst) {
                         std::thread::sleep(Duration::from_millis(5));
                     }
-                    return Err(SayError::Stopped);
+                    if text == "busy." {
+                        return Err(SayError::Stopped);
+                    }
                 }
                 _ => {}
             }
@@ -655,6 +678,12 @@ fn a_line_said_before_plays_without_the_voice() {
     }
     let said: Vec<String> = asked.try_iter().collect();
     assert_eq!(said, ["Pull in three.", "bad.", "busy", "bad."]);
+    // Nor one that was cut, though the voice calls it said.
+    for _ in 0..2 {
+        let cut = w.send("POST", "/speak", "", r#"{"text": "cut."}"#);
+        assert_eq!(asked.recv_timeout(Duration::from_secs(10)).unwrap(), "cut.");
+        drop(cut);
+    }
     // A fresh worker finds it on the disk.
     let again = serve_in(Some(&dir), "", "", voice(tx), None).ready();
     assert_eq!(again.speak("Pull in three!"), first);

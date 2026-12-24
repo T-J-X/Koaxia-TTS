@@ -171,7 +171,7 @@ def test_a_picked_model_does_not_wait_for_the_failed_loads_of_another(tmp_path, 
 
 
 def test_it_rests_after_its_time_and_the_next_line_starts_it_again(run):
-    sup = run("--device", "card", "--stub-speed", "20", idle=0.01)  # 0.6 s
+    sup = run("--device", "card", "--stub-speed", "20", idle=0.05)  # 3 s
     ready(sup)
     pid = sup.worker_pid
     wait_for(lambda: sup.parked and not pid_alive(pid), 15, "the worker to be ended")

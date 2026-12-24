@@ -97,8 +97,8 @@ CUDA as a download and the processor. B2 goes on either way.
 - [x] **B2.5 Text rules in Rust.** *After: M1.* Initials, plain punctuation, one sentence at a time, and a voice's own
   word list, for this voice only.
   - Done when: Rust and Python give the same answer on shared cases ("LGD", Roman numerals, "3:30").
-- [x] **B2.6 Sound out.** *After: B2.1.* 32 to 24 kHz, 16-bit, frames; WoW's speed setting by a port of
-  `server/kafkatts/stretch.py`.
+- [x] **B2.6 Sound out.** *After: B2.1.* 16-bit, frames; WoW's speed setting by a port of
+  `server/kafkatts/stretch.py`. (32 to 24 kHz comes with B2.7, in the adapter.)
   - Done when: speeds -10, 0 and 10 give 0.4, 1 and 2.5 times the pace at the same pitch, against shared vectors.
 - [ ] **B2.7 SoVITS behind the worker.** *After: B1.9, B1.10, B2.3 to B2.6.* `--voice-worker` in
   `app/shell/src/main.rs`, before the one-window check. ONNX Runtime from the install folder by its full path only.

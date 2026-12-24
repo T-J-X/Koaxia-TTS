@@ -229,6 +229,18 @@ mod tests {
     }
 
     #[test]
+    fn the_time_of_day_is_the_one_after_the_wait() {
+        let at = |wait: u64| {
+            let text = clock_in(std::time::Duration::from_secs(wait));
+            let (hours, minutes) = text.split_once(':').unwrap();
+            assert_eq!((hours.len(), minutes.len()), (2, 2), "{text}");
+            hours.parse::<u32>().unwrap() * 60 + minutes.parse::<u32>().unwrap()
+        };
+        let later = (at(61 * 60) + 24 * 60 - at(0)) % (24 * 60);
+        assert!((60..=62).contains(&later), "{later} minutes"); // a minute may pass between the two
+    }
+
+    #[test]
     fn falls_back_to_home() {
         let home = PathBuf::from("home");
         assert_eq!(data_dir_from(None, Some(home.clone())), home.join("KafkaTTS"));
