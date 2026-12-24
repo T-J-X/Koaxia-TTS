@@ -19,9 +19,10 @@ pub fn is_preset(name: &str) -> bool {
     CONSISTENCY_PRESET_ORDER.contains(&name)
 }
 
-/// `default_idle_unload_minutes`: 10 for Qwen3-TTS ("qwen"), off for anything else.
+/// `default_idle_unload_minutes`: 10 for Qwen3-TTS ("qwen"), off for anything else. SoVITS has 10 as well, until it is
+/// known to run on the processor (`voice_worker`).
 pub fn default_idle_unload_minutes(backend: &str) -> f64 {
-    if backend.trim().to_lowercase() == "qwen" {
+    if ["qwen", super::cli::SOVITS].contains(&backend.trim().to_lowercase().as_str()) {
         GPU_IDLE_UNLOAD_MINUTES
     } else {
         0.0
@@ -136,6 +137,7 @@ mod tests {
         assert_eq!(load(&dir).idle_unload_minutes, None);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(default_idle_unload_minutes(" Qwen "), 10.0);
+        assert_eq!(default_idle_unload_minutes("sovits-v2pro"), 10.0);
         assert_eq!(default_idle_unload_minutes("luxtts"), 0.0);
     }
 }

@@ -300,7 +300,12 @@ impl Supervisor {
             (v.idle_auto, v.idle_minutes)
         };
         if auto {
-            settings::default_idle_unload_minutes(&cli::active_backend(&self.worker.argv()))
+            let backend = cli::active_backend(&self.worker.argv());
+            // Whether SoVITS rests depends on where it runs, which only its worker knows.
+            let told = (backend == cli::SOVITS)
+                .then(|| self.worker.health().get("idle_unload_minutes")?.py_float())
+                .flatten();
+            told.unwrap_or_else(|| settings::default_idle_unload_minutes(&backend))
         } else {
             minutes
         }
@@ -411,7 +416,7 @@ impl Supervisor {
             !need_restart,
         );
         if need_restart {
-            self.worker.replace_argv(new_argv);
+            self.worker.replace_argv(new_argv, false);
             self.log.info(&format!(
                 "updated voice settings (consistency={cons}, seed={seed_val}, idle_unload={idle_val:.2} min), restarting worker"
             ));
@@ -458,14 +463,16 @@ impl Supervisor {
         (200, Json::obj().with("ok", true).with("woke", woke))
     }
 
-    /// Persists `spec` as active and offloads and restarts the worker on it.
-    pub fn switch_to_model(&self, spec: &ModelSpec) -> Result<(), String> {
+    /// Persists `spec` as active and offloads and restarts the worker on it. `new_files`: it was downloaded just now, so
+    /// what failed to load before was something else.
+    fn switch_to_model(&self, spec: &ModelSpec, new_files: bool) -> Result<(), String> {
         let Some(mm) = &self.models else {
             return Ok(());
         };
         let Some(local) = mm.resolve_path(spec) else {
             return Err(format!("model {} is not installed yet", spec.id));
         };
+        let another = new_files || !mm.active_id().eq_ignore_ascii_case(&spec.id);
         mm.save_active_id(&spec.id);
         let argv = cli::replace_worker_model_args(
             &self.worker.argv(),
@@ -473,7 +480,7 @@ impl Supervisor {
             &spec.backend,
             &self.programs,
         );
-        self.worker.replace_argv(argv);
+        self.worker.replace_argv(argv, another);
         self.worker.unpark(&format!("{} was picked", spec.id));
         self.log.info(&format!(
             "switched active model to {} ({} -> {})",
@@ -522,7 +529,7 @@ impl Supervisor {
                         .with("models", Json::Array(mm.list_models())),
                 );
             }
-            if let Err(e) = self.switch_to_model(&spec) {
+            if let Err(e) = self.switch_to_model(&spec, false) {
                 self.log.error(&e);
             }
             return (
@@ -551,7 +558,7 @@ impl Supervisor {
             spec.clone(),
             Some(Box::new(move |ready: ModelSpec| {
                 if let Some(sup) = me.upgrade()
-                    && let Err(e) = sup.switch_to_model(&ready)
+                    && let Err(e) = sup.switch_to_model(&ready, true)
                 {
                     sup.log.error(&e);
                 }

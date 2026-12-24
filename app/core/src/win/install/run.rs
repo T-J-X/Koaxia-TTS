@@ -388,7 +388,7 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
         console::line("kit complete");
     }
     check_bridge(kit)?;
-    check_install_dir(install_dir, &kit_s, &plan.earlier)?;
+    check_install_dir(install_dir, &kit_s, &plan.earlier, o.skip_python)?;
     if let Some(why) = own_model_in_the_way(Path::new(install_dir), o) {
         return Err(why.into());
     }
@@ -444,20 +444,24 @@ const KIT_BRIDGE: &str = r"bridge\dist\kafka_sapi.dll";
 const CLIP: &str = r"refs\kafka_ref_clean.wav";
 
 /// Why this PC's Python environment cannot be kept (`None`: it can), for an install that brings none: the one in the
-/// install folder, or in the earlier folder that moves there. The same questions the install asks later, when the
-/// earlier kit is already taken apart: there they would come too late.
+/// install folder, or in an earlier folder that moves there; a whole one takes the place of half of one
+/// (`steps::move_earlier_folder`). The same questions the install asks later, when the earlier kit is already taken apart: there
+/// they would come too late.
 fn kept_python_problem(plan: &Plan) -> Option<String> {
-    let has_venv = |d: &&str| Path::new(d).join(r"venv\Scripts\python.exe").is_file();
-    let here = Some(plan.install_dir.as_str()).filter(has_venv);
-    let moving = plan.earlier.iter().map(String::as_str).find(has_venv);
-    let Some(dir) = here.or(moving) else {
+    let places = || std::iter::once(&plan.install_dir).chain(&plan.earlier);
+    let whole = |d: &&String| steps::whole_environment(Path::new(d)) && steps::code_is_kept(d);
+    let any = |d: &&String| Path::new(d).join(r"venv\Scripts\python.exe").is_file();
+    let Some(dir) = places().find(whole).or_else(|| places().find(any)) else {
         return Some("there is no Python environment on this PC to keep".into());
     };
     let venv = Path::new(dir).join("venv");
-    let why = if !steps::code_is_kept(dir) || !python::trusted_venv(&venv, here.map(Path::new)) {
+    let held = (dir == &plan.install_dir).then_some(Path::new(dir));
+    let why = if !steps::whole_environment(Path::new(dir)) {
+        "it is not whole"
+    } else if !steps::code_is_kept(dir) || !python::trusted_venv(&venv, held) {
         "other programs could change it"
     } else if !python::kept_venv(&venv, &plan.pins()) {
-        "it is not whole, or not this kit's"
+        "it is not this kit's"
     } else {
         return None;
     };
@@ -615,11 +619,13 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     // The app's logon task goes until step 6: whether it was there is kept meanwhile
     e(steps::save_start_with_windows(!no_task))?;
     let task_dirs = e(steps::take_over(install_dir, earlier))?;
-    // (an earlier folder that became this one whole may have brought one; asked while the environment that tells is there)
-    let their_python = ours::their_python(&dir);
     // Locked, and held where it is until the install ends, before anything in it is deleted
     let (protected, _pin) = e(steps::protect_install_folder(install_dir))?;
+    // (asked while the environment that tells whose the Python is is there)
+    let theirs = steps::theirs(&dir);
+    e(steps::make_room(&dir, theirs))?;
     e(steps::mark_unfinished(&dir, Some(version_text)))?;
+    e(steps::known_here(install_dir))?;
     // The app first, in the Start menu and in the tray at logon: whatever stops the rest (an error, this window closed,
     // the power gone), there is one to open. The old entries go only then
     let app_exe = e(steps::install_app_exe(kit, &dir))?;
@@ -773,13 +779,20 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let venv_pythonw = venv.join(r"Scripts\pythonw.exe");
     let kit_wheels = kit.join("wheels");
     let offline = has_torch_wheel(&kit_wheels) && !o.standard;
-    let marker = venv.join(".kafka-ok");
+    let marker = venv.join(ours::VENV_OK);
+    let remove_venv = || {
+        e(sys::remove_tree_in_order(
+            &venv,
+            &ours::VENV_MARKS,
+            sys::InUse::KeepsAll,
+        ))
+    };
     let mut restart_needed = false;
     // A venv the installer did not make in a locked folder is never run as administrator: it is made again. A fast update
     // cannot make one (`kept_python_problem` has asked before anything changed)
     if venv_python.is_file() && !python::trusted_venv(&venv, Some(&dir)) {
         console::line("the Python environment could be changed by users: making it again");
-        e(sys::remove_tree(&venv))?;
+        remove_venv()?;
     }
     if o.skip_python && !venv_python.is_file() {
         let stayed = earlier
@@ -820,14 +833,17 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         // Not whole while its Python is replaced and pip works on it: a stop in between must not pass for a finished one at
         // the next update
         let finished = marker.is_file();
+        if venv.is_dir() {
+            e(sys::write_file(&venv.join(ours::VENV_MADE), b""))?; // (it stays known as the kit's)
+        }
         let _ = std::fs::remove_file(&marker);
         let mut py: Option<PathBuf> = o.python.clone().map(PathBuf::from);
         if python_comes {
-            if private.exists() && their_python {
+            if private.exists() && theirs.python {
                 let why = "it may be another program's, and this kit brings a Python by that name";
                 e(steps::set_aside(&private, &dir, why))?;
-            } else if private.exists() {
-                e(sys::remove_tree(&private))?;
+            } else {
+                e(sys::remove_tree_in_order(&private, &[], sys::InUse::KeepsAll))?;
             }
             if sys::patiently(|| std::fs::rename(&coming, &private)).is_err() {
                 e(sys::copy_tree_files(&coming, &private))?; // (an antivirus still looks at something in it)
@@ -859,12 +875,12 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         console::line(&format!("python: {}", py.display()));
         if venv_python.is_file() && !python::venv_base_ok(&venv, &py) {
             console::line("the old virtual environment was made with another Python: making it again");
-            e(sys::remove_tree(&venv))?;
+            remove_venv()?;
         } else if venv_python.is_file() && !finished {
             console::line(
                 "an earlier install stopped part way (or was an older version): making the virtual environment again",
             );
-            e(sys::remove_tree(&venv))?;
+            remove_venv()?;
         }
         if !venv_python.is_file() {
             e(python::make_venv(&py, &venv))?;
@@ -991,6 +1007,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             console::line(
                 "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)",
             );
+            if ours::own_new(&model_dir) {
+                let why = "the kit's own is copied under that name first";
+                e(steps::set_aside(&model_dir.join(ours::WEIGHTS_NEW), &dir, why))?;
+            }
             e(sys::copy_tree_files(&bundled, &model_dir))?;
             if let Some(why) = checkpoint_problem(&model_dir, &o.speaker) {
                 return Err(format!("copying the model to {} failed: {why}", model_dir.display()).into());
@@ -1398,8 +1418,8 @@ pub fn kit_manifest_missing(kit: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The install folder's checks (install.ps1's `$checkInstallDir`).
-fn check_install_dir(install_dir: &str, kit: &str, earlier: &[String]) -> R<()> {
+/// The install folder's checks (install.ps1's `$checkInstallDir`), for a `fast` update or the full kit.
+fn check_install_dir(install_dir: &str, kit: &str, earlier: &[String], fast: bool) -> R<()> {
     if let Some(problem) = steps::install_folder_problem(install_dir) {
         return Err(format!("The install folder {install_dir} {problem}"));
     }
@@ -1429,15 +1449,10 @@ fn check_install_dir(install_dir: &str, kit: &str, earlier: &[String]) -> R<()> 
         ));
     }
     let root = folder::path_root(install_dir);
-    let free_gb = crate::win::hardware::disk_free(Path::new(&root))
-        .map(|b| b / (1 << 30))
+    let room = steps::room_for(install_dir, earlier, fast);
+    let free = crate::win::hardware::disk_free(Path::new(&root))
         .map_err(|why| format!("{root} cannot be read ({why}): is the disk there?"))?;
-    // The voice models are there already, or an earlier kit's folder on the same disk brings them along
-    let brings = |d: &&str| steps::moves_by_name(d, install_dir);
-    let has_models = std::iter::once(install_dir)
-        .chain(earlier.iter().map(String::as_str).filter(brings))
-        .any(|d| Path::new(d).join("models").exists());
-    let need_gb = rules::install_needs_gb(has_models);
+    let (free_gb, need_gb) = ((free + room.comes_free) >> 30, room.needs_gb);
     if free_gb < need_gb {
         return Err(format!(
             "Kafka needs about {need_gb} GB free on {root} and there is {free_gb} GB. Empty the Recycle Bin and delete the downloaded zip (the unzipped folder is enough), then run the install again."
@@ -1878,8 +1893,15 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     let moved_from = steps::moved_from(); // where an update left something
     for away in main.iter().chain(&moved_from) {
         if !sys::drive_there(&folder::path_root(away)) {
+            let then = match o.keep_files {
+                true => "",
+                false => {
+                    " Once the drive is back, copy what is yours out of that folder (voice models, clips, voice engines, \
+                     lexicon edits), then delete it by hand."
+                }
+            };
             console::warn(&format!(
-                "there is a Koaxia TTS in {away} too, on a drive that is not there now: delete it by hand once the drive is back"
+                "Koaxia TTS is in {away}, on a drive that is not there now.{then}"
             ));
         }
     }
@@ -2038,11 +2060,15 @@ fn remove_install(d: &str, all: bool, whose: Whose) -> bool {
     if keep.is_none() {
         steps::say_model_is_read(dir);
     }
-    let whole = keep.is_none() && ours::players_things(dir, &sys::is_link).is_empty() && !folder::is_drive_root(d);
+    let theirs = steps::theirs(dir); // (while the environment, and HKLM, still say so)
+    let whole = keep.is_none()
+        && !theirs.venv
+        && ours::players_things(dir, &sys::is_link).is_empty()
+        && !folder::is_drive_root(d);
     if !whole {
         console::line(&format!("Removing Koaxia TTS from {d}"));
-        let all = steps::remove_kit_parts(dir, keep, Some(pin));
-        let stays = steps::what_stays(dir, keep, but);
+        let all = steps::remove_kit_parts(dir, keep, theirs, Some(pin), sys::InUse::KeepsItself);
+        let stays = steps::what_stays(dir, keep, theirs, but);
         if !stays.is_empty() {
             steps::say_left(
                 &format!("{d} stays, because this in it {may_be}. Delete what you no longer need by hand:"),
@@ -2052,7 +2078,7 @@ fn remove_install(d: &str, all: bool, whose: Whose) -> bool {
         return all;
     }
     console::line(&format!("Removing {d}"));
-    match sys::remove_pinned(dir, pin, &ours::LAST) {
+    match sys::remove_pinned(dir, pin, &ours::LAST, sys::InUse::KeepsItself) {
         Ok(()) => true,
         Err(why) => {
             console::warn(&format!("{why}. Close what uses it, then delete {d} by hand"));
