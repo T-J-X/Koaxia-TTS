@@ -8,6 +8,9 @@
         Downloads Python, every wheel, the model and the VC++ installer into <folder>, checks each
         against tools/kit-inputs, and writes <folder>/locked.txt: ready for
         tools/make_kit.sh --with-model <folder>/model --offline <folder>.
+    python3 tools/kit.py runtime --out <folder>
+        Puts ONNX Runtime, DirectML and their licences into <folder>, checked against tools/kit-inputs:
+        for tools/make_kit.sh --runtime <folder>. They go beside the app, in the kit and in the update zip.
     python3 tools/kit.py verify <kit.zip> [--name KafkaTTS_v4] [--no-input-hashes]
         Opens the zip and checks its layout, its kit-manifest.txt, every CRC, the app's exe header,
         the inputs' hashes and markers of the fixes made after real installs. Exits 1 on any failure.
@@ -66,6 +69,16 @@ VCREDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
 SDIST_BUILT = {"sox": ("sox-1.5.0.tar.gz", "12c7be5bb1f548d891fe11e82c08cf5f1a1d74e225298f60082e5aeb2469ada0", 63905)}
 # Wheels the kit carries that are not in the lock: the installer upgrades pip from the kit first.
 EXTRA_WHEELS = ("pip",)
+# What GPT-SoVITS runs on (app/shell/src/sovits.rs), out of this wheel: the build that the sovits workflow tests with.
+# kit-files.sha256 has the files themselves. DirectML.dll is 1.15.4, under Microsoft's own terms: they are not in the wheel,
+# so they are in kit-inputs/directml-licenses.txt, as the NuGet package Microsoft.AI.DirectML 1.15.4 has them.
+RUNTIME_WHEEL = "onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl"
+RUNTIME_DLLS = ("onnxruntime.dll", "DirectML.dll")
+RUNTIME_LICENSES = "onnxruntime-licenses.txt"
+RUNTIME_FILES = (*RUNTIME_DLLS, RUNTIME_LICENSES)
+# onnxruntime.dll was linked by this version of Microsoft's C++ tools, and needs their runtime at least as new: an older
+# msvcp140.dll crashes it.
+VC_RUNTIME_MIN = (14, 44)
 
 PART_LIMIT = 2 * 1024 ** 3  # GitHub refuses release files of 2 GiB or more
 JOINER = "Join-Kafka-kit.cmd"  # GitHub turns spaces in a release file's name into dots
@@ -386,12 +399,17 @@ def cmd_fetch(args) -> int:
         rel = path[len(MODEL_DIR) + 1:]
         fetch_checked(hf_url(rel, revision), out / "model" / rel, digest, size, rel)
 
+    print("== ONNX Runtime and DirectML", flush=True)
+    failures += runtime_files(out / "runtime", kit_files)
+
     print("== Visual C++ runtime", flush=True)
     vc = out / "vc_redist.x64.exe"
     digest, size = download(VCREDIST_URL, vc)
     head = vc.read_bytes()[:2]
     if head != b"MZ" or size < 10_000_000:
         failures.append(f"vc_redist.x64.exe is not a Windows program ({size} bytes, starts {head!r})")
+    elif (version := file_version(vc.read_bytes())) < VC_RUNTIME_MIN:
+        failures.append(f"vc_redist.x64.exe is version {version}: onnxruntime.dll needs {VC_RUNTIME_MIN} or newer")
     elif (digest, size) != kit_files["vcredist/vc_redist.x64.exe"]:
         # Microsoft replaces this file in place with each runtime update.
         print(f"  note: vc_redist.x64.exe differs from kit v3's ({digest}, {size} bytes): Microsoft has updated it", flush=True)
@@ -403,6 +421,46 @@ def cmd_fetch(args) -> int:
         return 1
     print(f"\nall inputs in {out}")
     return 0
+
+
+def file_version(program: bytes) -> tuple[int, ...]:
+    """The FileVersion a Windows program states, as numbers; () when it states none."""
+    m = re.search(re.escape("FileVersion".encode("utf-16-le")) + rb"(?:\0\0)+((?:[0-9.]\0)+)", program)
+    return tuple(int(n) for n in m[1].decode("utf-16-le").split(".") if n) if m else ()
+
+
+def runtime_files(out: Path, kit_files: dict[str, tuple[str, int]]) -> list[str]:
+    """Puts RUNTIME_FILES into `out`; what is wrong comes back as a list."""
+    out.mkdir(parents=True, exist_ok=True)
+    if not all((out / n).is_file() and sha256_file(out / n) == kit_files[f"app/{n}"] for n in RUNTIME_FILES):
+        with tempfile.TemporaryDirectory() as tmp:
+            wheel = Path(tmp) / RUNTIME_WHEEL
+            url, digest, size = pypi_file(*wheel_name_version(RUNTIME_WHEEL), RUNTIME_WHEEL)
+            if download(url, wheel) != (digest, size):
+                return [f"{RUNTIME_WHEEL} came down damaged"]
+            with zipfile.ZipFile(wheel) as z:
+                for name in RUNTIME_DLLS:
+                    (out / name).write_bytes(z.read(f"onnxruntime/capi/{name}"))
+                ours = [z.read(f"onnxruntime/{name}") for name in ("LICENSE", "ThirdPartyNotices.txt")]
+        parts = [b"onnxruntime.dll: ONNX Runtime 1.24.4, by Microsoft, under this licence", *ours,
+                 b"DirectML.dll: DirectML 1.15.4, by Microsoft, under these terms",
+                 (INPUTS / "directml-licenses.txt").read_bytes()]
+        text = b"\n\n\n".join(part.replace(b"\r\n", b"\n").strip() for part in parts) + b"\n"
+        (out / RUNTIME_LICENSES).write_bytes(text)
+    failures = []
+    for name in RUNTIME_FILES:
+        got, want = sha256_file(out / name), kit_files[f"app/{name}"]
+        print(f"  {'ok' if got == want else 'MISMATCH'} {name} ({got[1] / 1e6:.1f} MB)", flush=True)
+        if got != want:
+            failures.append(f"{name}: got sha256 {got[0]} size {got[1]}, expected {want[0]} size {want[1]}")
+    return failures
+
+
+def cmd_runtime(args) -> int:
+    failures = runtime_files(Path(args.out).resolve(), read_kit_files())
+    if failures:
+        print("\nFAILED:\n  " + "\n  ".join(failures))
+    return 1 if failures else 0
 
 
 def build_from_sdist(path: str, expected: tuple[str, int], out: Path, failures: list[str]) -> None:
@@ -473,6 +531,7 @@ REQUIRED = [
     "piper/en_US-kafka-medium.onnx", "piper/en_US-kafka-medium.onnx.json",
     "python/python.exe", "python/pythonw.exe", "python/python312.dll",
     "wheels/requirements-lock.txt", "vcredist/vc_redist.x64.exe", APP_EXE,
+    *(f"app/{name}" for name in RUNTIME_FILES),
 ]
 # Only what the checks below read is kept in memory.
 TEXT_FILES = {"kit-manifest.txt", "wheels/requirements-lock.txt", "bridge/dist/kafka_sapi.dll.sha256",
@@ -605,6 +664,8 @@ def verify_zip(zip_path: Path, name: str | None = None, input_hashes: bool = Tru
                 c.add(f"{what} are kit v3's, by SHA-256", not differ, f"differ: {differ[:3]}" if differ else f"{len(wanted)} files")
                 if built:
                     c.add("wheels built from source", None, f"{built}: built from the pinned source, file dates differ")
+            differ = [n for n in RUNTIME_FILES if hashes.get(f"app/{n}") != kit_files.get(f"app/{n}", ("",))[0]]
+            c.add("ONNX Runtime, DirectML and their licences are the pinned ones", not differ, ", ".join(differ))
             vc = kit_files.get("vcredist/vc_redist.x64.exe")
             if vc and "vcredist/vc_redist.x64.exe" in files:
                 c.add("vc_redist.x64.exe is kit v3's", True if hashes["vcredist/vc_redist.x64.exe"] == vc[0] else None,
@@ -963,6 +1024,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--out", required=True)
     s.add_argument("--model-revision", default=MODEL_REVISION)
     s.set_defaults(func=cmd_fetch)
+    s = sub.add_parser("runtime", help="put ONNX Runtime and DirectML into a folder")
+    s.add_argument("--out", required=True)
+    s.set_defaults(func=cmd_runtime)
     s = sub.add_parser("verify", help="check a built kit zip")
     s.add_argument("zip")
     s.add_argument("--name", help="the kit's top folder (default: the zip's)")
