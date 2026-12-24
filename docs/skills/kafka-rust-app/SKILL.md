@@ -32,6 +32,7 @@ description: How to build, change and test the Koaxia TTS Rust app (app/, a Taur
      and `commands/setup.rs` (its own `generate_handler!` list, `capabilities/setup.json`), previews in
      `app/ui/dev/mock_setup.js`, shots by `tools/shot_installer.js`.
    - The voices on ONNX (`app/lux`, `app/sovits`): the `kafka-onnx-voice` skill.
+   - The bridge (`bridge/`, its own workspace): the `kafka-bridge` skill.
 
 ## Adding a command
 
@@ -47,6 +48,19 @@ description: How to build, change and test the Koaxia TTS Rust app (app/, a Taur
    `tools/shot_app.js` can render it.
 5. If the command needs a new capability or permission, change its window's file in `app/shell/capabilities/`
    (`main.json`, `tray.json`, `setup.json`) narrowly.
+
+## Adding a crate, a binary or a folder
+
+1. A crate under `app/`: add it to `members` in `app/Cargo.toml` and commit `app/Cargo.lock` (CI builds `--locked`).
+2. `app.yml` then checks its format, cross-lints it and, on Windows, tests and lints it. No Linux job tests it: add
+   `cargo test -p <name> --locked` and `cargo clippy -p <name> --all-targets --locked -- -D warnings`, as `lux.yml`.
+3. A feature is built only where a step names it (`test-hooks`). A parity test with no weights skips and passes.
+4. GPL code, or a panic rule other than the app's (`panic = "abort"`): a top-level folder with its own `Cargo.lock`,
+   as `bridge/`. Only `hygiene.yml` runs for it: add a workflow (`paths`, format, test, clippy), a `.gitignore` line.
+5. A program players get: build it in `kit.yml`, carry it in `tools/make_kit.sh`, add it to `REQUIRED` in
+   `tools/kit.py` and `$KitFileNames` in `install/common.ps1` (or an uninstall leaves it); both installers copy it.
+6. Such a program, or a mode of the exe: rows in `install/tests/process_vectors.txt` (skill `kafka-voice-worker`).
+7. Say where it is: `AGENTS.md` ("What this is"; a folder also in its Rust rule), `SKILLS.md`, the skill that owns it.
 
 ## UI rules
 
