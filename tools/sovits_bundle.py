@@ -37,9 +37,10 @@ SCRIPTS = {"sovits_pack.ps1": "start.ps1", "sovits_speed_test.ps1": "speed-test.
 START = '@powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start.ps1"\r\n@if errorlevel 1 pause\r\n'
 PUBLIC = ("GPT_SoVITS/text", "GPT_SoVITS/pretrained_models/chinese-hubert-base", "GPT_SoVITS/pretrained_models/sv")
 # Nothing of these is needed to run it: names with a dot in front (an artifact leaves them out by itself), headers, link
-# libraries, the packages' own tests, what installs packages, and numba's threads on a library that is not here.
+# libraries, the packages' own tests, what installs packages or Python itself, windows (Tk), and numba's threads on two
+# libraries that are not here.
 UNUSED = (".*", "*.lib", "*.pyi", "__pycache__", "include", "tests", "test", "testing_data", "pip", "pip-*", "setuptools*", "Scripts", "Doc",
-          "libs", "tbbpool*", "tcl", "idlelib", "ensurepip", "tkinter", "turtledemo")
+          "libs", "tbbpool*", "omppool*", "python-3*.exe", "_tkinter*", "tk8*", "tcl8*", "tcl", "idlelib", "ensurepip", "tkinter", "turtledemo")
 # Where the player's download is unpacked, a path may be about 90 long already, and Windows stops at 260.
 LONGEST_PATH = 165
 # Microsoft's C++ runtime, beside the exe, each ONNX Runtime and the pack's Python: a library that is loaded by its path
@@ -48,8 +49,8 @@ VC_RUNTIME = ("msvcp140.dll", "msvcp140_1.dll", "msvcp140_atomic_wait.dll", "vcr
               "vcruntime140_threads.dll")
 # What every Windows 10 and 11 has. Any other library that something in the pack asks for has to be in the pack.
 WINDOWS = {f"{name}.dll" for name in (
-    "advapi32 bcrypt bcryptprimitives cabinet cfgmgr32 combase comctl32 crypt32 d3d12 dbghelp dnsapi dwmapi dxgi gdi32 "
-    "imagehlp iphlpapi kernel32 kernelbase msi mswsock ncrypt netapi32 ntdll ole32 oleaut32 pdh powrprof propsys psapi "
+    "advapi32 bcrypt bcryptprimitives cabinet cfgmgr32 combase comctl32 comdlg32 crypt32 d3d12 dbghelp dnsapi dwmapi dxgi gdi32 "
+    "imagehlp imm32 iphlpapi kernel32 kernelbase msi msvcrt mswsock ncrypt netapi32 ntdll ole32 oleaut32 pdh powrprof propsys psapi "
     "rpcrt4 secur32 setupapi shell32 shlwapi ucrtbase user32 userenv uxtheme version winhttp winmm wintrust ws2_32").split()}
 CUDA_PROVIDER = "onnxruntime_providers_cuda.dll"
 TORCH_LIB = "torch/lib/"
