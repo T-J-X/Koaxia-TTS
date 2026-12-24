@@ -77,6 +77,7 @@ jobs:
           python -I tools/export_sovits_onnx.py --gpt-sovits ~/gpt-sovits --out "$RUNNER_TEMP/sovits-onnx" --voice-graphs \
             --int8 --two-graphs --fp16 --verify --fixtures "$RUNNER_TEMP/sovits-fixtures" | tee "$RUNNER_TEMP/export.txt"
           ls -l "$RUNNER_TEMP/sovits-onnx"
+          (cd "$RUNNER_TEMP/sovits-onnx" && sha256sum *)
       - name: Rust held to PyTorch on the real weights, and the front end to its packages
         working-directory: app
         env:
@@ -437,6 +438,7 @@ jobs:
           $voices = Join-Path $env:USERPROFILE 'Koaxia voices'
           Get-ChildItem -Recurse -File $voices | ForEach-Object { '{0,12:N0}  {1}' -f $_.Length, $_.FullName.Substring($voices.Length) }
           Get-Content "$voices\GPT 5, SoVITS 8\made.log"
+          Get-ChildItem "$voices\GPT 5, SoVITS 8" -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" }
           foreach ($file in 'sovits-onnx.json', 'voice.json', 't2s_int8.onnx', 't2s_step_fp16.onnx') { if (-not (Test-Path "$voices\GPT 5, SoVITS 8\$file")) { throw "the voice has no $file" } }
           foreach ($who in 'public voice', 'GPT 5, SoVITS 8', 'GPT 5, SoVITS 8, made again', "GPT my b$([char]0xF6)st one, SoVITS hers") { if (@(Get-ChildItem "$voices\Listen\$who" -Filter *.wav).Count -ne 7 -or -not (Test-Path -LiteralPath "$voices\Listen\$who\line5 in one piece.wav")) { throw "$who did not say six lines and the long one in one piece" } }
           # One extra clip was given: the timbre is of that one alone, and the voice says so.
