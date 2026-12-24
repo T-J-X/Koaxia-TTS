@@ -53,6 +53,15 @@ key.
 `u32` little-endian byte count, then that many bytes of 16-bit mono at 24 kHz. A count of 0 ends the line.
 
 - Between 2 and 24,000 bytes in a frame, always an even number, never an empty frame before the end.
+- The line comes cleaned, and at her own pace. The worker adds what belongs to its voice: in Rust its own word list
+  (`lexicon.txt` in the voice's folder), then letters spelled out, plain punctuation and one sentence at a time
+  (`textnorm::for_own_voice`). A voice makes the pause after a sentence itself.
+- `rate` is WoW's speed, -10 to 10: 0.4 to 2.5 times the pace at the same pitch (`stretch.rs`). Python and Rust are held
+  to the same text and sound by `server/tests/voice_vectors.json`.
+- A line said before plays from `phrase_cache` (memory, and a folder next to the logs that Python uses too), also while
+  another line is being made. In Rust its key is the text as the voice gets it, `rate`, and `Voice::identity`: the model
+  file that runs, the voice's settings, and what is in its files. Whatever else changes the sound goes in there.
+  A line that did not end by itself (`Spoken::Cut`), or that nobody wanted any more, is not kept.
 - **Nothing to say** (no word in the line): only the end frame. The line counts as said.
 - **Failed before the first sound:** close without a frame, also after a 200. The backup voice then says the line.
 - **Failed after the first sound:** close without the end frame. The line stops there. Nobody says it again.
@@ -74,11 +83,18 @@ hung up while it waited its turn is never begun.
 - `ready` only after a real warm-up line on the device that will be used.
 - `restarts.txt` (tries, time, logon session) is written as a load starts and removed when it worked. Tries of the last
   hour, in this logon session and since this boot, make the next worker wait: 2 minutes, doubling, up to 30. A new logon
-  or a restart of the PC forgets them. Python and Rust workers share the file, so its format stays.
-- A failed load: say so in `/health`, end 15 s later with code 3. A load may take 20 minutes, sleep not counted.
-- After the rest time without a line: drop the model and say `idle`. The server then ends the process and starts it
-  again for the next line. A `/speak` that comes before that gets 503 **and must start the load**: the server does not
-  end an `idle` worker within 30 s of a line, because it trusts that the line woke it.
+  or a restart of the PC forgets them. Python and Rust workers share the file, so its format stays (`load_tries.rs`).
+- Picking another model removes the record: its tries were the old model's (the Rust server; the Python one keeps it).
+- A failed load: say so in `/health`, end 15 s later with code 3.
+- After the rest time without a line: say `idle`. The server then ends the process and starts it again for the next
+  line, but not within 30 s of a line, because it trusts that the line woke it. So a `/speak` that comes to an `idle`
+  worker has to be served: the Rust one still has its voice, turns `ready` and says it. The Python one has dropped the
+  model: 503, and it **must start the load**.
+- Rest time, when nobody chose one (`--idle-unload-minutes`, else `voice-settings.json`): 10 minutes for Qwen and for
+  SoVITS on a card, never for SoVITS on the processor. Only the worker knows which it is, so it reports the time.
+- A driver that never answers cannot be left from inside. The watch ends the process, code 3, when a load takes 20
+  minutes or when a line is still being said 30 s after nobody wants it. It counts its own looks, every 15 s, and not the
+  time, so a sleeping PC runs into neither.
 - Codes: 0 a normal end, 2 bad options or no port, 3 "start me again fresh".
 - The server ends a child without warning. Any file must survive that: write a new one, then swap it in.
 
