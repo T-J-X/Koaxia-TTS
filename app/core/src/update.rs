@@ -281,11 +281,12 @@ pub fn console_says(text: &str) -> Option<String> {
             .trim()
             .to_string(),
         None => {
+            // (a line that ends in a colon is a question it asked, of nobody)
             let mut last: Vec<&str> = lines
                 .iter()
                 .rev()
-                .filter(|line| line.chars().any(|c| c.is_ascii_alphabetic()))
-                .take(2)
+                .filter(|line| line.chars().any(|c| c.is_ascii_alphabetic()) && !line.ends_with(':'))
+                .take(3)
                 .map(String::as_str)
                 .collect();
             last.reverse();
@@ -294,6 +295,24 @@ pub fn console_says(text: &str) -> Option<String> {
     };
     (!said.is_empty()).then_some(said)
 }
+
+/// The line get-kafka.ps1 writes once the installer it started has installed the kit.
+const SCRIPT_DONE: &str = "KOAXIA TTS // DONE";
+/// A script that ended without a word that can be read.
+const SCRIPT_SILENT: &str = "The update ended without saying why. What it has is kept for the next try.";
+
+/// What the banner says when a get-kafka.ps1 that ran without a window has ended and this app is still here (an install
+/// that begins closes the app). `log_end`: the end of what it wrote. `told`: its own progress file has told the page the
+/// end already (it stopped with a reason, or the newest is installed). `None`: there is nothing more to say.
+pub fn script_stop(log_end: &str, told: bool) -> Option<String> {
+    if told || without_escapes(log_end).contains(SCRIPT_DONE) {
+        return None;
+    }
+    Some(console_says(log_end).unwrap_or_else(|| SCRIPT_SILENT.into()))
+}
+
+/// The tray's balloon when an update stops while the window is out of sight: the banner says why.
+pub const STOPPED_BALLOON: (&str, &str) = ("Update stopped", "Open Koaxia TTS to see why, and to try again.");
 
 /// `text` without a terminal's escape sequences (`ESC [ ... letter`: the colours get-kafka.ps1 writes).
 fn without_escapes(text: &str) -> String {
@@ -582,13 +601,37 @@ mod tests {
                    that is a small update.\n  Go on without that drive? (y/n): \n  Nothing was changed.\n\u{2500}\u{2500}\u{2500}\n\n";
         assert_eq!(
             console_says(log).unwrap(),
-            "Go on without that drive? (y/n): Nothing was changed."
+            "Koaxia TTS is installed in D:\\Koaxia TTS, and drive D:\\ is not there now. Connect it and start this again: \
+             that is a small update. Nothing was changed."
         );
         assert_eq!(console_says(""), None);
         assert_eq!(console_says("\u{1b}[0m\r\n \u{2502} \r\n"), None);
         assert_eq!(console_says("  STOPPED: \n"), None);
         // An escape that never ends takes the rest with it, and nothing else
         assert_eq!(console_says("fine\n\u{1b}[38;2;"), Some("fine".into()));
+    }
+
+    #[test]
+    fn a_script_that_ended_is_a_stop_unless_it_installed_or_has_said_so_itself() {
+        let stop = "  STOPPED: The installer needs administrator rights, and Windows did not give them (No was clicked?).\n  \
+                    Do this: click Yes when Windows asks.\n\n";
+        assert!(
+            script_stop(stop, false)
+                .unwrap()
+                .starts_with("The installer needs administrator rights")
+        );
+        // Its download window had the reason, and the page has it from there
+        assert_eq!(script_stop(stop, true), None);
+        // The kit is installed (this app was not the one it replaced)
+        let done = "\u{1b}[38;2;62;230;255m> \u{1b}[38;2;242;245;249mKOAXIA TTS // DONE\u{1b}[0m\n  Koaxia TTS Alpha 0.14.0 by TJX is installed.\n";
+        assert_eq!(script_stop(done, false), None);
+        // Cancelled at the installer's first screen: its last words
+        assert_eq!(
+            script_stop("  Installation was cancelled before starting.\n", false).unwrap(),
+            "Installation was cancelled before starting."
+        );
+        // Ended (by another program, or Windows) before it wrote anything
+        assert_eq!(script_stop("", false).unwrap(), SCRIPT_SILENT);
     }
 
     #[test]
@@ -600,5 +643,8 @@ mod tests {
         // What it asks is answered by an end of input, and after a stop its Enter is caught
         assert!(script.contains("try { Read-Host '  Press Enter to close this window' | Out-Null } catch { }"));
         assert!(script.contains("$FromApp = $env:KAFKA_KIT_PAUSE -eq '1'"));
+        assert!(script.contains(&format!("Step '{SCRIPT_DONE}'")));
+        // Without a console to type in it carries on by itself (its own check, and the answers an end of input gives)
+        assert!(script.contains("[Console]::IsInputRedirected -or [Console]::IsOutputRedirected"));
     }
 }

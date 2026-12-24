@@ -1,5 +1,6 @@
 //! The update check, the update channel and Download update (C6): `Start-UpdateCheck`, `Complete-UpdateCheck`,
-//! `Set-UpdateChannel` and the `UpdateNowBtn` handler of `install/helper-ui.ps1` (lines 4760-4932). The
+//! `Set-UpdateChannel` and the `UpdateNowBtn` handler of `install/helper-ui.ps1` (lines 4760-4932; that one opens a
+//! console window for the script, this app runs it without one). The
 //! banner's words come from `kafka_app_core::update`; the page (`js/update.js`) decides when to check: at start,
 //! every 30 minutes while the window can be seen, on the top bar's button, on the tray menu's Check for updates
 //! (`app://check-updates`), and when the channel changes. Not the Tauri updater plugin (plan decision 10).
@@ -11,7 +12,7 @@ use kafka_app_core::update::{self, Banner, Channel, UpdateView};
 use kafka_app_core::{kit_progress, paths, version};
 use serde::Serialize;
 use serde_json::Value;
-use tauri::State;
+use tauri::{AppHandle, Runtime, State};
 
 use crate::host::{self, HostState, lock};
 
@@ -52,18 +53,18 @@ pub struct UpdateInfo {
 /// An update that has started.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Started {
-    /// It runs in a window of its own (get-kafka.ps1), which says how it goes. Else only the banner does.
+    /// get-kafka.ps1 runs it, and its download window says how it goes too. Else only the banner does.
     window: bool,
     /// When (milliseconds since 1970): what was written about an update before that is an earlier one's.
     since_ms: u64,
 }
 
-/// The exe's own update (`InstallerEngine` `rust`), as this app started it.
+/// The update this app started: the exe's own (`InstallerEngine` `rust`), or get-kafka.ps1 without a window.
 struct Updater {
     /// The one that runs now: one at a time, whatever the page thinks (a page made again has forgotten it).
     running: Option<Started>,
     /// Why the last one stopped. The updater writes that too, but not when it never started (No in the Windows
-    /// prompt) or was ended.
+    /// prompt) or was ended; get-kafka.ps1 writes it where nobody sees it.
     stopped: Option<kit_progress::KitProgress>,
     /// A page has read that.
     told: bool,
@@ -166,40 +167,35 @@ fn releases() -> Result<Value, String> {
 /// Download update. With `InstallerEngine` `rust` (R3) this app starts the installed exe as administrator with
 /// `--update` (Windows asks, at the click): that downloads and checks the kit in a folder only administrators can
 /// change, then starts the kit's own installer. No PowerShell, and no window until the installer's. Otherwise (the
-/// default until the owner's live check) Windows PowerShell runs get-kafka.ps1 in its own window (the channel and
-/// `KAFKA_KIT_PAUSE` set), as the WPF app's button does. Either installer closes this app before it replaces the files.
+/// default until the owner's live check) Windows PowerShell runs get-kafka.ps1 (the channel and `KAFKA_KIT_PAUSE` set),
+/// without a window of its own: the player sees its download window, then the installer's, and this app's banner, which
+/// also says why it stopped when it did (`script_ended`). Either installer closes this app before it replaces the files.
 #[tauri::command(async)]
-fn download_update() -> Result<Started, String> {
+fn download_update<R: Runtime>(app: AppHandle<R>) -> Result<Started, String> {
     let channel = sys::channel();
+    let by_itself = sys::rust_installer() && sys::can_update_itself();
+    let mut updater = lock(&UPDATER);
+    if let Some(running) = updater.running {
+        return Ok(running); // the page follows the one that runs
+    }
+    if by_itself {
+        host::log(&format!(
+            "download update: the Rust installer on the {} channel",
+            channel.as_str()
+        ));
+        let started = Started {
+            window: false,
+            since_ms: now_ms(),
+        };
+        updater.running = Some(started);
+        updater.stopped = None;
+        std::thread::spawn(move || {
+            let stop = sys::run_rust_update(channel).err().map(|e| e.to_string());
+            ended(&app, stop);
+        });
+        return Ok(started);
+    }
     if sys::rust_installer() {
-        let by_itself = sys::can_update_itself();
-        let mut updater = lock(&UPDATER);
-        if let Some(running) = updater.running {
-            return Ok(running); // the page follows the one that runs
-        }
-        if by_itself {
-            host::log(&format!(
-                "download update: the Rust installer on the {} channel",
-                channel.as_str()
-            ));
-            let started = Started {
-                window: false,
-                since_ms: now_ms(),
-            };
-            updater.running = Some(started);
-            updater.stopped = None;
-            std::thread::spawn(move || {
-                let result = sys::run_rust_update(channel);
-                let mut updater = lock(&UPDATER);
-                updater.running = None;
-                if let Err(e) = result {
-                    host::log(&format!("download update stopped: {e}"));
-                    updater.stopped = Some(kit_progress::KitProgress::stopped(&e.to_string(), now_ms()));
-                    updater.told = false;
-                }
-            });
-            return Ok(started);
-        }
         // get-kafka.ps1 reads InstallerEngine too: the kit's own exe still installs, started from its window
         host::log(
             "download update: this exe is not the installed one, or other programs could change its folder: get-kafka.ps1 gets the kit",
@@ -210,38 +206,85 @@ fn download_update() -> Result<Started, String> {
         "download update: get-kafka.ps1 on the {} channel",
         channel.as_str()
     ));
-    let since_ms = now_ms();
-    sys::run_update(channel).map_err(|e| format!("the update did not start: {e}"))?;
-    Ok(Started { window: true, since_ms })
+    let started = Started {
+        window: true,
+        since_ms: now_ms(),
+    };
+    let script = sys::run_update(channel).map_err(|e| format!("the update did not start: {e}"))?;
+    updater.running = Some(started);
+    updater.stopped = None;
+    std::thread::spawn(move || {
+        let log_end = script.ended();
+        // (its download window has told the page the end when its own file says so)
+        let told = script_progress(started.since_ms).is_some_and(|p| p.failed || p.current);
+        ended(&app, update::script_stop(&log_end, told));
+    });
+    Ok(started)
+}
+
+/// The update this app started has ended while the app is still here. `stop`: why, when the page has not heard it. A
+/// window that is out of sight cannot say it: the tray does, and the banner has the reason when the player opens the app
+/// (nothing takes the foreground for it).
+fn ended<R: Runtime>(app: &AppHandle<R>, stop: Option<String>) {
+    {
+        let mut updater = lock(&UPDATER);
+        updater.running = None;
+        let Some(why) = &stop else { return };
+        host::log(&format!("download update stopped: {why}"));
+        updater.stopped = Some(kit_progress::KitProgress::stopped(why, now_ms()));
+        updater.told = false;
+    }
+    if host::visibility(app) != "shown" {
+        let (title, text) = update::STOPPED_BALLOON;
+        crate::tray::balloon(app, title, text);
+    }
+}
+
+/// What get-kafka.ps1 wrote for its download window (`<kit dir>\ui\progress.json`), when that is about the update
+/// started at `since_ms` (a file's time may be a little coarser than the clock).
+fn script_progress(since_ms: u64) -> Option<kit_progress::KitProgress> {
+    let file = kit_progress::progress_file(
+        std::env::var_os("KAFKA_KIT_DIR").as_deref(),
+        std::env::var_os("LOCALAPPDATA").as_deref(),
+    )?;
+    kit_progress::read_progress(&file).filter(|p| p.updated_ms + 2000 >= since_ms)
 }
 
 /// How far the update download is, for the banner's liquid bar: the progress file of what downloads, read-only
 /// (`kafka_app_core::kit_progress`): get-kafka.ps1's own for its download screen (`<kit dir>\ui\progress.json`) or
-/// the exe's updater's, whichever was written last. None until a download has written one. The page asks only while
-/// an update runs and the window can be seen.
+/// the exe's updater's, whichever was written last. None until a download has written one; a get-kafka.ps1 that runs
+/// without having written any (its download window did not open) is at work all the same. The page asks only while an
+/// update runs and the window can be seen.
 #[tauri::command(async)]
 fn update_progress() -> Option<kit_progress::KitProgress> {
     let script = kit_progress::progress_file(
         std::env::var_os("KAFKA_KIT_DIR").as_deref(),
         std::env::var_os("LOCALAPPDATA").as_deref(),
     );
-    let stopped = {
+    let (stopped, running) = {
         let mut updater = lock(&UPDATER);
         updater.told |= updater.stopped.is_some();
-        updater.stopped.clone()
+        (updater.stopped.clone(), updater.running)
     };
-    kit_progress::newest(
+    let written = kit_progress::newest(
         [script, sys::updater_progress_file()]
             .into_iter()
             .map(|file| kit_progress::read_progress(&file?))
             .chain([stopped]),
-    )
+    );
+    match running {
+        Some(run) if run.window && written.as_ref().is_none_or(|p| p.updated_ms + 2000 < run.since_ms) => {
+            Some(kit_progress::KitProgress::at_work(now_ms()))
+        }
+        _ => written,
+    }
 }
 
 #[cfg(windows)]
 mod sys {
     use std::path::PathBuf;
 
+    use kafka_app_core::paths;
     use kafka_app_core::update::{self, Channel};
     use kafka_app_core::win::install::fetch;
     use kafka_app_core::win::settings;
@@ -274,20 +317,71 @@ mod sys {
         Some(fetch::progress_file())
     }
 
-    /// Windows PowerShell by its full path (never whatever `powershell.exe` the PATH finds first), in a
-    /// console window of its own.
-    pub fn run_update(channel: Channel) -> std::io::Result<()> {
+    /// A get-kafka.ps1 that runs without a window.
+    pub struct Script(std::process::Child);
+
+    /// Windows PowerShell by its full path (never whatever `powershell.exe` the PATH finds first), with no console
+    /// window: what the player sees of an update is its download window, the installer's, and this app. What it writes
+    /// goes to a file in the app's data folder (`update::UPDATE_CONSOLE_LOG`, a new one for each run), and nobody is
+    /// there for its questions: each gets an end of input, which get-kafka.ps1 takes as "go on" or "no".
+    pub fn run_update(channel: Channel) -> std::io::Result<Script> {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let windows = std::env::var_os("SystemRoot")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
         let powershell = windows.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-        use std::os::windows::process::CommandExt;
-        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-        std::process::Command::new(powershell)
-            .args(update::update_args(channel))
-            .creation_flags(CREATE_NEW_CONSOLE)
+        let log = console_log();
+        if let Some(dir) = log.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let log = std::fs::File::create(log)?;
+        Command::new(powershell)
+            .args(test_command().unwrap_or_else(|| update::update_args(channel).into()))
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
-            .map(drop)
+            .map(Script)
+    }
+
+    fn console_log() -> PathBuf {
+        paths::data_dir().join(update::UPDATE_CONSOLE_LOG)
+    }
+
+    impl Script {
+        /// Waits until it has ended. The end of what it wrote.
+        pub fn ended(mut self) -> String {
+            use std::io::{Read, Seek, SeekFrom};
+            let _ = self.0.wait();
+            let read = || -> std::io::Result<Vec<u8>> {
+                let mut file = std::fs::File::open(console_log())?;
+                let from = file.metadata()?.len().saturating_sub(update::CONSOLE_LOG_END);
+                file.seek(SeekFrom::Start(from))?;
+                let mut bytes = Vec::new();
+                file.take(update::CONSOLE_LOG_END).read_to_end(&mut bytes)?;
+                Ok(bytes)
+            };
+            String::from_utf8_lossy(&read().unwrap_or_default()).into_owned()
+        }
+    }
+
+    /// Test builds only: `KAFKA_APP_TEST_UPDATE_COMMAND` is the PowerShell command that stands in for get-kafka.ps1
+    /// (which would download the real kit).
+    #[cfg(feature = "test-hooks")]
+    fn test_command() -> Option<Vec<String>> {
+        let command = std::env::var("KAFKA_APP_TEST_UPDATE_COMMAND").ok()?;
+        let mut args: Vec<String> = update::update_args(Channel::Alpha).into();
+        args.pop();
+        args.push(command);
+        Some(args)
+    }
+
+    #[cfg(not(feature = "test-hooks"))]
+    fn test_command() -> Option<Vec<String>> {
+        None
     }
 }
 
@@ -320,7 +414,15 @@ mod sys {
         None
     }
 
-    pub fn run_update(_: Channel) -> std::io::Result<()> {
+    pub struct Script;
+
+    impl Script {
+        pub fn ended(self) -> String {
+            String::new()
+        }
+    }
+
+    pub fn run_update(_: Channel) -> std::io::Result<Script> {
         Err(std::io::Error::other("updates run on Windows"))
     }
 }
