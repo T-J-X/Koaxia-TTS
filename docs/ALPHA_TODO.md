@@ -25,7 +25,8 @@ over this file.
 
 ## 1. The next Alpha: what it has so far
 
-- **The installer in the exe has its own window** (#116). It stays switched off, so a player sees nothing of it.
+- **The installer in the exe has its own window** (#116), and tells what is the kit's, another program's or the player's
+  as the PowerShell one does (#139). It stays switched off, so a player sees nothing of it.
 - **Voice models and voices stay out of this repository and its kits** (#124). A pull request that adds one fails, and
   the kit tools refuse it. Someone's own trained voice is private.
 - **The PowerShell installer: what the review of #122 found** (#141), all rare:
@@ -39,10 +40,6 @@ over this file.
   - A small update asks for 1 GB of free space, not 7, and half copies count as free. A move to another drive asks for
     what it copies there, the player's own voice models too, before anything changes.
   - After a Download update that stopped, the player is told which button to click, or gets the line to paste.
-
-On its way, as one small pull request:
-
-- **The installer in the exe** (#139): the same rules for another program's `venv` and for the player's weights.
 
 It needs the owner's OK for that release, and every check green on the exact commit released. What Alpha 0.13.7 brought
 is in this file's history (e6047cc) and in the pull requests #115 and #117 to #123.
@@ -77,9 +74,8 @@ Each one needs its findings fixed, green Windows CI with all three on, the owner
 - Pipe mode: with two accounts signed in, one on `pipe` and one on `http`, the second gets the backup voice. A server
   that runs without the port, because another account has it, is not seen by Kafka Doctor and Test Kafka Voice. A Python
   server started as administrator is not used over the port.
-- The installer in the exe, from the review of #122: in a folder shared with another program it takes that program's
-  `venv` for the kit's, and it does not see the player's weights two folders deep in the kit's model folder. Before it
-  is switched on for anyone.
+- The PowerShell installer does not know the mark `.kafka-made` of the one in the exe. An environment that this one has
+  begun beside another program's things is set aside then, not taken away. One word in `Test-KitsVenv`.
 - LuxTTS on ONNX (`R4_LUXTTS_ONNX.md`) is built and tested, but nothing in the app uses it yet.
 - Ideas with a plan and no date: a faster reload from RAM (`RUST_PLAN.md` section 6), and suggesting LuxTTS when the
   graphics card cannot keep up with Qwen3-TTS (section 4).
