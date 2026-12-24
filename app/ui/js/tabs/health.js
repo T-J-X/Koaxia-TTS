@@ -51,6 +51,8 @@ let el = {};
 let open = false;
 let checking = null;     // the voice_checks call in flight
 let again = false;       // F5 came while it was in flight
+let port = 41729;
+let sovits = false;      // the voice in use is SoVITS
 let voice = null;        // Kafka's own card, { title, text }, from the frame's readout
 
 function make(tag, props = {}, ...children) {
@@ -101,7 +103,7 @@ export function mount(panel, frameApi) {
   el.allOk = mark();
   el.allOk.querySelector('path').setAttribute('d', MARKS.ok);
   el.allOk.classList.add('summary-mark');
-  el.pipeline = make('p', { class: 'k-meta pipeline', id: 'pipeline', text: pipeline(41729) });
+  el.pipeline = make('p', { class: 'k-meta pipeline', id: 'pipeline', text: pipeline() });
 
   el.tools = TOOLS.map((t) => make('button', { type: 'button', class: `btn ${t.kind} tool-btn`, dataTool: t.tool, title: t.tip, text: t.label }));
 
@@ -125,6 +127,8 @@ export function mount(panel, frameApi) {
   });
   window.addEventListener('kafka:status', (e) => {
     showTier(e.detail.status.colour);
+    if (e.detail.health) sovits = e.detail.status.sovits;   // (with no server: as last heard)
+    setText(el.pipeline, pipeline());
   });
   // Nothing more is polled for it than the frame's live readout.
   window.addEventListener('kafka:sysstats', (e) => {
@@ -137,7 +141,7 @@ export function mount(panel, frameApi) {
   });
   window.addEventListener('kafka:refresh', () => { if (open) check(); });
   // The real port before the checks answer (the server's may not be the default).
-  api.call('app_info').then((app) => { if (app.port) setText(el.pipeline, pipeline(app.port)); }).catch(() => {});
+  api.call('app_info').then((app) => { if (app.port) port = app.port; setText(el.pipeline, pipeline()); }).catch(() => {});
 }
 
 /** The tab opens: run the checks again (the voice may have been installed or removed since). */
@@ -153,8 +157,9 @@ export function hide() {
   open = false;
 }
 
-function pipeline(port) {
-  return `Spoken Players ${ARROW} 64-bit SAPI 5 ${ARROW} signed kafka_sapi.dll ${ARROW} 127.0.0.1:${port} (Qwen / Piper)`;
+/** Who can answer: with SoVITS the main voice is Kafka's, whatever the server's own word for it. */
+function pipeline() {
+  return `Spoken Players ${ARROW} 64-bit SAPI 5 ${ARROW} signed kafka_sapi.dll ${ARROW} 127.0.0.1:${port} (${sovits ? 'Kafka' : 'Qwen'} / Piper)`;
 }
 
 function setText(node, text) {

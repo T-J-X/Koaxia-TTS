@@ -226,6 +226,11 @@ fn a_voice_of_the_players_own_is_a_card_like_no_other() {
         ("My Kafka", "", false)
     );
     assert!(!panel.vram_note.contains("My Kafka"), "{}", panel.vram_note);
+    assert!(!panel.sovits, "it is there, and another speaks");
+    let mine = json!([row(json!({"active": true}))]);
+    assert!(models_panel(Some(&mine)).sovits && models_offline(Some(&mine)).sovits);
+    let freed = |code| vram_freed(&Answer::reply(code, json!({"ok": code == 200})), true).text;
+    assert!(!format!("{}{}", freed(200), freed(500)).contains("VRAM"));
     assert!(may_use("sovits-v2pro:0a1b2c3d4e5f", Some(&list)));
 
     let not_whole = json!({"installed": false, "download_error": "Make it again."});
@@ -553,15 +558,15 @@ fn idle_and_free_vram_say_how_it_went() {
     let r = idle_set(&Answer::reply(500, json!({})), None);
     assert_eq!(r.view.memory_note, Line::new("Not saved", Tone::Bad));
     assert_eq!(
-        vram_freed(&Answer::reply(200, json!({"ok": true, "state": "unloaded"}))).text,
+        vram_freed(&Answer::reply(200, json!({"ok": true, "state": "unloaded"})), false).text,
         "VRAM freed. The next line loads the voice again."
     );
     assert_eq!(
-        vram_freed(&Answer::no_answer("x")),
+        vram_freed(&Answer::no_answer("x"), false),
         Line::new("TTS server offline", Tone::Bad)
     );
     assert_eq!(
-        vram_freed(&Answer::reply(500, json!({"error": "boom"}))).text,
+        vram_freed(&Answer::reply(500, json!({"error": "boom"})), false).text,
         "Could not free VRAM: boom. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window."
     );
     assert_eq!(idle_chip(10.0), Some(10));

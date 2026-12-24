@@ -28,10 +28,16 @@ const HARDWARE_EVERY_MS = 60000;
 const CONFIRM_MS = 4000;
 // The heading's line: what the tab is for, unless there is something to say (the note).
 const SUB_TEXT = "Hot-swap Kafka models. Switching frees the old model's VRAM.";
+// The words that change while the voice in use is SoVITS (the panel's `sovits`): it may run on the processor, so they
+// name no VRAM, and it keeps the settings it was tuned with, so Voice stability rests.
+const FREE = { text: 'Free VRAM now', busy: 'Freeing VRAM...' };
+const UNLOAD = { text: 'Unload now', busy: 'Unloading the voice...' };
+const SUB_TEXT_SOVITS = 'Hot-swap Kafka models. Switching unloads the old one.';
 // The longest note that fits the pill beside the heading ("Active: Qwen3-TTS 1.7B").
 const PILL_CHARS = 26;
 // (it stands under both settings, so it says which one it is about)
 const STABILITY_HINT = 'Voice stability is for Qwen3-TTS models. A change reloads the voice; Piper speaks until it is back.';
+const STABILITY_RESTS = 'Voice stability rests: this voice keeps the settings it was tuned with.';
 const HF_LOCKED_TEXT = "Find more voices on Hugging Face (only the kit's voices for now)";
 // Phosphor icons (regular, MIT): a download arrow, a lock.
 const ICON_DOWNLOAD = '<svg viewBox="0 0 256 256" aria-hidden="true"><path fill="currentColor" d="M224,144v64a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V144a8,8,0,0,1,16,0v56H208V144a8,8,0,0,1,16,0Zm-101.66,5.66a8,8,0,0,0,11.32,0l40-40a8,8,0,0,0-11.32-11.32L136,124.69V32a8,8,0,0,0-16,0v92.69L93.66,98.34a8,8,0,0,0-11.32,11.32Z"/></svg>';
@@ -69,6 +75,8 @@ let fastTimer = 0;
 let cardsKey = null;       // cardsKeyOf the /health the cards were last read with
 let cardsAt = 0;
 let lastStats = null;
+let settings = null;         // the stability and memory rows as last read
+let sovits = false;          // the voice in use is SoVITS (the panel says so)
 const inflight = new Set();
 let cardSerial = 0;          // DOM ids for the cards' names (model ids may hold any character)
 const confirming = new Map();   // card id -> timer while its Remove waits for a second press
@@ -227,7 +235,7 @@ export function mount(panel, frameApi) {
   el.cardList = make('ol', { class: 'model-cards', ariaLabel: 'Voice models' });
 
   // Voice stability and memory: two lines of segmented pills, then what a change just did, or the standing hint.
-  el.freeVram = make('button', { type: 'button', class: 'btn btn-sm btn-quiet', id: 'btn-free-vram', text: 'Free VRAM now', title: 'Unload the voice model now. The next line loads it again.' });
+  el.freeVram = make('button', { type: 'button', class: 'btn btn-sm btn-quiet', id: 'btn-free-vram', text: FREE.text, title: 'Unload the voice model now. The next line loads it again.' });
   el.stabilityRow = chipRow(STABILITY, 'Voice stability', 'stability');
   el.idleRow = chipRow(IDLE, 'Unload when idle', 'idle');
   el.setStatus = make('p', { class: 'k-meta settings-line', id: 'settings-status', role: 'status', text: '' });
@@ -407,7 +415,7 @@ function drawMeter(key, pct, text) {
 
 /** The loaded model's state in the words of the live line; the host's own sentence is in its hint. */
 function modelWords(m) {
-  if (m.state === 'loaded') return `Model ${m.name || m.text} loaded${m.place ? `, ${m.place}` : ''}`;
+  if (m.state === 'loaded') return `Model ${m.name || m.text} loaded`;
   if (m.state === 'loading') return `Model ${m.name} loading`;
   if (m.state === 'none') return m.name ? `Model ${m.name} not loaded` : 'No model loaded';
   if (m.state === 'offline') return 'TTS server not running';
@@ -422,11 +430,13 @@ function drawLive() {
   drawMeter('gpu', g ? g.busy_pct : null, g ? g.busy_text : '--');
   drawMeter('vram', g ? g.vram_pct : null, g && g.vram_text ? g.vram_text : '--');
   const m = known ? stats.model : { state: 'checking', name: '', detail: 'Checking the TTS server...' };
-  setText(el.gpuName, g ? g.name : 'No GPU counters');
+  const place = m.on_processor ? 'On the processor' : g ? g.name : 'No GPU counters';
+  setText(el.gpuName, place);
   el.modelDot.dataset.state = m.state;
   setText(el.modelName, modelWords(m));
-  // Its hint: the GPU's whole name (it may be cut short), what the model is doing, and this PC's line.
-  hint(el.live, [g ? g.name : 'No GPU counters', stats.gpu_error, m.detail, hardwareText]
+  // Its hint: the GPU's whole name (it may be cut short), what the model is doing, and this PC's line, which names the
+  // graphics card too.
+  hint(el.live, (m.on_processor ? [m.detail, stats.gpu_error] : [place, stats.gpu_error, m.detail, hardwareText])
     .filter(Boolean).map((part) => part.trim().replace(/[^.!?)]$/, '$&.')).join(' '));
 }
 
@@ -447,7 +457,10 @@ function drawCards(panel) {
   el.panel.classList.toggle('is-long', !panel.hf_locked || panel.cards.length > 4);
   el.panel.classList.toggle('is-four', Boolean(panel.hf_locked) && panel.cards.length === 4);
   if (failedOn !== null && failedOn !== activeId) failedOn = null;
-  setText(el.sub, panel.hint || SUB_TEXT);
+  sovits = panel.sovits;
+  setText(el.sub, panel.hint || (sovits ? SUB_TEXT_SOVITS : SUB_TEXT));
+  setText(el.freeVram, (sovits ? UNLOAD : FREE).text);
+  restStability();
   if (!inflight.has('card-act') && !confirming.size && failedOn === null) setNote(panel.note);
   // What each model holds in VRAM is the VRAM meter's hint; the meter takes the keyboard for it.
   setTip(el.meters.vram.row, panel.vram_note);
@@ -598,19 +611,27 @@ function sayStatus(line) {
  *  does. */
 function setStanding(view) {
   const odd = [];
-  if (view && !view.stability && !/^Now: *$/.test(view.stability_now.text)) odd.push(view.stability_now.text);
+  if (view && !sovits && !view.stability && !/^Now: *$/.test(view.stability_now.text)) odd.push(view.stability_now.text);
   if (view && view.idle == null && view.memory_note.text) odd.push(view.memory_note.text);
   const said = odd.map((t) => `${t.replace(/\.+$/, '')}.`).join(' ');
-  setText(el.setHint, view ? [said, STABILITY_HINT].filter(Boolean).join(' ') : 'TTS server offline. Start it to change these.');
+  setText(el.setHint, view ? [said, sovits ? STABILITY_RESTS : STABILITY_HINT].filter(Boolean).join(' ') : 'TTS server offline. Start it to change these.');
 }
 
 function drawSettings(view) {
   if (!view && online) return;
-  setPressed(el.stabilityRow, view && view.stability);
+  settings = view;
+  restStability();
   setPressed(el.idleRow, !view || view.idle == null ? null : String(view.idle));
-  setStanding(online ? view : null);
   const saving = inflight.has('stability') || inflight.has('idle') || inflight.has('unload');
   if (!saving && !el.setStatus.classList.contains('tone-bad')) sayStatus(null);
+}
+
+/** The stability pills and the standing hint: the one in use, or none and nothing to press while the voice has no use
+ *  for them. */
+function restStability() {
+  setPressed(el.stabilityRow, sovits ? null : settings && settings.stability);
+  for (const b of el.stabilityRow.querySelectorAll('button')) b.disabled = sovits;
+  if (settings || !online) setStanding(online ? settings : null);
 }
 
 function onSettingsClick(e) {
@@ -660,7 +681,7 @@ async function setIdle(minutes) {
 async function freeVram() {
   await once('unload', async () => {
     setBusy(el.freeVram, true);
-    sayStatus({ text: 'Freeing VRAM...', tone: 'accent' });
+    sayStatus({ text: (sovits ? UNLOAD : FREE).busy, tone: 'accent' });
     try {
       sayStatus(await call('free_vram'));
       settingsAt = Date.now();   // (the next read of the settings, which takes the line away, is a while off)

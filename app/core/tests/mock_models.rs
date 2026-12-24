@@ -127,7 +127,7 @@ fn answers(server: &Value, health: Option<&Value>, last_list: &Value) -> Value {
     } else {
         Value::Null
     };
-    out.insert("free_vram".into(), to(models::vram_freed(&answer(&unloaded))));
+    out.insert("free_vram".into(), to(models::vram_freed(&answer(&unloaded), false)));
     out.insert(
         "hardware_line".into(),
         to(models::hardware_line(online.then_some(&server["hardware"]))),
@@ -219,11 +219,21 @@ fn stats(server: &Value, health: Option<&Value>) -> Value {
 /// The cards with a voice of the player's own, as the Rust server lists it (`ModelSpec::own_voice`), and the hint
 /// while the Python one runs, each with its `/health` and the readout (`index.html?own=...`). `ready`: the kit's voice.
 fn own_voice(list: &Value, server: &Value, ready: &Value) -> Value {
-    let scene = |panel: ModelsPanel, health: &Value| {
-        json!({"models_panel": to(panel), "health": health, "status": to(live_status(Some(health), 41729, "there")),
-            "system_stats": stats(server, Some(health))})
+    let scene = |panel: ModelsPanel, health: Option<&Value>| {
+        let mut settings = server["voice_settings"].clone();
+        let status = live_status(health, 41729, "there");
+        if status.sovits && health.is_some_and(|h| h["backend"] == "sovits-v2pro (CPU)") {
+            settings["idle_unload_minutes"] = json!(0); // the processor's own rest time: none
+        }
+        let settings = match health {
+            Some(_) => models::voice_settings_view(Some(&settings)),
+            None => models::voice_settings_offline(),
+        };
+        json!({"models_panel": to(panel), "health": health, "status": to(&status), "voice_settings": to(settings),
+            "free_vram": to(models::vram_freed(&answer(&json!({"ok": true})), status.sovits)),
+            "system_stats": stats(server, health)})
     };
-    let with = |installed: bool, active: bool, health: &Value| {
+    let with_mine = |installed: bool, active: bool| {
         let mut l = list.clone();
         let rows = l.as_array_mut().unwrap();
         for m in rows.iter_mut().filter(|_| active) {
@@ -237,24 +247,41 @@ fn own_voice(list: &Value, server: &Value, ready: &Value) -> Value {
             "download_pct": 0, "download_status": "",
             "download_error": if installed { "" } else { VOICE_NOT_WHOLE }, "can_delete": false}),
         );
+        l
+    };
+    let with = |installed: bool, active: bool, health: &Value| {
+        let state = health["state"].as_str().unwrap();
         scene(
-            models::models_panel_in(Some(&l), health["state"].as_str().unwrap()),
-            health,
+            models::models_panel_in(Some(&with_mine(installed, active)), state),
+            Some(health),
         )
     };
-    let picked = |state: &str, backend: &str, why: Value| {
+    let mine = |state: &str, more: Value| {
         let mut h = ready.clone();
-        for (key, value) in [
-            ("state", json!(state)),
-            ("backend", json!(backend)),
-            ("model_id", json!("sovits-v2pro:0a1b2c3d4e5f")),
-            ("model_name", json!("GPT-SoVITS v2 Pro")),
-            ("voice", json!(if state == "ready" { "qwen" } else { "piper" })),
-            ("worker", json!({"pid": 4242, "starts": 1, "status": why})),
-        ] {
-            h[key] = value;
-        }
+        let fields = h.as_object_mut().unwrap();
+        fields.extend(
+            json!({"state": state, "backend": "sovits-v2pro", "model_id": "sovits-v2pro:0a1b2c3d4e5f",
+                "model_name": "GPT-SoVITS v2 Pro", "voice": if state == "ready" { "qwen" } else { "piper" }})
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        fields.extend(more.as_object().unwrap().clone());
         with(true, true, &h)
+    };
+    let picked = |state: &str, backend: &str, why: Value| {
+        mine(
+            state,
+            json!({"backend": backend, "worker": {"pid": 4242, "starts": 1, "status": why}}),
+        )
+    };
+    // She has said nothing yet: a load that goes on for `secs`, or one that failed.
+    let waiting = |state: &str, error: Value, secs: u32| {
+        mine(
+            state,
+            json!({"error": error, "loading_s": secs, "last_load_s": 25, "speed": 0, "lines": 0, "cache_hits": 0,
+                "lines_by_voice": {"qwen": 0, "piper": 3}}),
+        )
     };
     let slow = "DirectML: ONNX Runtime: too slow: 1.40 s of work for a second of speech";
     let python = ModelsPanel {
@@ -267,7 +294,10 @@ fn own_voice(list: &Value, server: &Value, ready: &Value) -> Value {
         "card": picked("ready", "sovits-v2pro (DirectML)", Value::Null),
         "processor": picked("ready", "sovits-v2pro (CPU)", json!(slow)),
         "resting": picked("idle", "sovits-v2pro", json!("ended to free memory; the next line starts it")),
-        "python": scene(python, ready),
+        "loading": waiting("loading", Value::Null, 12),
+        "backup": waiting("error", json!("the voice's files cannot be read; starting it again in 40 s"), 0),
+        "offline": scene(models::models_offline(Some(&with_mine(true, true))), None),
+        "python": scene(python, Some(ready)),
     })
 }
 

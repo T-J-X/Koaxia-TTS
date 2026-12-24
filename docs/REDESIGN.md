@@ -414,6 +414,10 @@ The tab headings stay as 0.13.2 has them.
   - "Voice stability" (Steady, Balanced, Expressive) and "Unload when idle" (Never, 5, 10, 30 min), plus
     "Free VRAM now", with one shared line under them that says what a change just did, and otherwise what a change of the
     voice stability does (it names it, as it stands under both).
+  - While a SoVITS voice is picked, Voice stability rests: greyed, no pill lit, and the shared line says why. "Free VRAM
+    now" reads "Unload now", in the tray "Unload the voice now". While she runs on the processor, "This PC now" says "On
+    the processor" in place of the graphics card's name, and no hint names the card. The counts on the Voice tab and the
+    route line on the Health tab say "Kafka" for "Qwen". For every other model the words stay.
   - "Find more voices on Hugging Face" is one greyed line, not callable (2026-12-15). The whole search comes back when the
     host allows it.
 
