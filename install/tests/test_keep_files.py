@@ -88,15 +88,26 @@ def test_what_a_kit_brings_is_known_by_its_content():
         plain = data.replace(b"\r\n", b"\n")
         for form in {plain, plain.replace(b"\n", b"\r\n")} if rel.endswith((".txt", ".json")) else {data}:
             assert (str(len(form)), hashlib.sha256(form).hexdigest()) in known[rel], f"{rel} has changed: add its size and SHA-256 to $KitContent, and keep the old ones"
-    sizes = dict((rel, size) for _, size, rel in re.findall(r"^([0-9a-f]{64}) +(\d+)  (.+)$", text("tools/kit-inputs/kit-files.sha256"), re.M))
-    assert (sizes["models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/model.safetensors"], "") in known["models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base"]
+    weights = dict((rel, (size, sha)) for sha, size, rel in re.findall(r"^([0-9a-f]{64}) +(\d+)  (.+)$", text("tools/kit-inputs/kit-files.sha256"), re.M))
+    # (not by the size alone: a fine-tuned model has the same)
+    assert weights["models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/model.safetensors"] in known["models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base"]
+    asked = function(COMMON, "Test-KitContent")
+    # the folder of the kit's model is the player's once their weights are in it too: beside the kit's, or in a folder of their own
+    assert "((Test-KitWeights $Folder $Rel) -and -not (Test-OtherWeights (Join-Path $Folder $Rel)))" in asked
+    assert "'model.safetensors', 'speech_tokenizer', '.cache' -contains $entry.Name" in function(COMMON, "Test-OtherWeights")
+    same = function(COMMON, "Test-SameContent")
+    assert same.index("Test-HalfCopy $Path") < same.index("Get-Sum $Path")
     # asked for before anything is copied over it, and where an uninstall and a move decide whose it is
     copy = function(COMMON, "Copy-VoiceFile")
     assert copy.index("-not (Test-KitContent $InstallDir $Rel)") < copy.index("Move-Aside $to $InstallDir") < copy.index("Copy-Item -LiteralPath $From")
     voices = INSTALL[INSTALL.index("$piperVoice = "):INSTALL.index('Write-Host "  bridge: ')]
     assert voices.count("Copy-VoiceFile ") == 4 and "Copy-Item" not in voices
-    model = INSTALL[INSTALL.index("The voice model is already installed"):INSTALL.index("Copying the model that came with the kit")]
-    assert "-not (Test-KitContent $InstallDir" in model and "Move-Aside $modelDir $InstallDir" in model
+    # the player's model is set aside before the kit's is copied and before one is downloaded; the kit's with theirs beside it stays
+    aside = INSTALL.index('-and -not (Test-KitWeights $InstallDir $modelRel)) {\n            Move-Aside $modelDir $InstallDir')
+    assert INSTALL.index("The voice model is already installed") < aside < INSTALL.index("Copying the model that came with the kit") < INSTALL.index("from huggingface_hub import snapshot_download")
+    # a copy that was stopped is not a model that is installed
+    installed = next(line for line in INSTALL.splitlines() if "Test-HalfCopy" in line)
+    assert installed.lstrip().startswith("if (-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker) -and -not (Test-HalfCopy (Join-Path $modelDir 'model.safetensors')) -and ")
     assert "Test-KitContent $Folder $rel" in function(COMMON, "Get-PlayersThings")
 
 
@@ -158,7 +169,7 @@ def test_a_folder_goes_whole_only_when_nothing_in_it_is_the_players():
     # a model in one that an update had to leave stays by any name, and nothing goes where others could swap the folder
     assert "$models = $movedFrom -contains $earlierDir" in loop[:ask] and "-Keep $(if ($models) { 'models' })" in loop
     assert loop.index("-not (Test-OnlyAdminsChange $earlierDir) -or -not (Test-FixedPath $earlierDir)") < ask
-    assert "or $Keep -contains $dir) { continue }" in function(COMMON, "Remove-KitParts")
+    assert "or $Keep -contains $dir) { continue }" in function(COMMON, "Get-KitParts") and "Get-KitParts $full $Keep" in function(COMMON, "Remove-KitParts")
     # the settings go last: one that was closed half way can run again
     files = UNINSTALL.index("Remove-InstallerData")
     assert files < UNINSTALL.index("Remove-Item -LiteralPath $SettingsKey") and UNINSTALL.count("$SettingsKey -Recurse") == 1
@@ -181,13 +192,17 @@ def test_an_earlier_folder_that_stays_has_no_uninstaller():
 
 
 def test_only_the_kits_own_goes_from_a_folder_that_stays():
-    parts = function(COMMON, "Remove-KitParts")
-    assert parts.index("$mine = @(Get-PlayersThings $full)") < parts.index("$mine -notcontains")
+    parts = function(COMMON, "Get-KitParts")
+    assert parts.index("$mine = @(Get-PlayersThings $Folder)") < parts.index("$mine -notcontains")
     # nothing by a kind of file, and nothing through a link
-    assert "Extension" not in parts and "-match $KitAssetNames" in parts and parts.count("Test-NoReparsePoint") >= 3
-    assert "[IO.Directory]::Delete($path, $false)" in parts  # an empty folder only
+    assert "Extension" not in parts and "-match $KitAssetNames" in parts and parts.count("Test-NoReparsePoint") >= 2
+    away = function(COMMON, "Remove-KitParts")
+    assert "foreach ($path in @(Get-KitParts $full $Keep -KitsPython:$KitsPython)) {" in away and away.count("Test-NoReparsePoint") >= 2
+    assert "[IO.Directory]::Delete($path, $false)" in away  # an empty folder only
     # what marks the folder as the kit's goes last: closed half way, the next run still knows it
-    assert parts.index("@($go | Where-Object { $marks -notcontains $_ })") < parts.index("@($go | Where-Object { $marks -contains $_ })")
+    assert parts.index("@($go | Where-Object { $marks -notcontains $_ })") < parts.index("@($marks | Where-Object { $go -contains $_ })")
+    # and just before that what Uninstall.cmd starts: one that was closed can be started again
+    assert "$marks = @(@('Uninstall.cmd', 'uninstall.ps1', 'common.ps1') + $KitMarks |" in parts
     # the player's own is asked for in every folder a kit makes
     mine = function(COMMON, "Get-PlayersThings")
     for asked in ("Get-OthersInside $Folder", "Get-ExtrasInside $Folder 'server'", "Get-ExtrasInside $Folder 'assets'", "'models', 'piper', 'refs', 'server\\engines'", "Test-LexiconEdited $Folder"):
@@ -211,7 +226,10 @@ def test_what_a_player_adds_in_server_stays():
     assert "Remove-" not in aside and "for ($n = 2; Test-Path -LiteralPath $free; $n++)" in aside
     # each is said as it happens, and the end of the install reads the folder: one that stopped has told nobody
     assert 'Write-Warning "moved $Path to $($free): $Why"' in aside and 'throw "could not move $Path out of the way' in aside
-    assert "Get-Contents $aside" in function(COMMON, "Get-MovedAsideNote") and "$asideNote = Get-MovedAsideNote $InstallDir" in INSTALL
+    note = function(COMMON, "Get-MovedAsideNote")
+    assert "Get-Contents $aside" in note and "$asideNote = Get-MovedAsideNote $InstallDir" in INSTALL
+    # also what is behind a link to another drive, which got another name where it is
+    assert 'foreach ($to in $aside, "$Path ($SetAsideName)")' in aside and "foreach ($dir in 'models', 'piper', 'refs')" in note and r'" \($SetAsideName\)( \(\d+\))?$"' in note
     assert "'Set aside'" in UI and 'Write-Host "  Set aside: $asideNote"' in INSTALL
 
 
@@ -222,18 +240,23 @@ def test_a_link_in_the_new_folder_is_no_copy():
     lost = function(COMMON, "Get-LostWith")
     assert "if ((Test-NoReparsePoint $New) -and (Test-SameFile $Old $New)) { return }; return $Old }" in lost
     assert "-not (Test-NoReparsePoint $there)" in lost and "(Test-NoReparsePoint $here) -and (Test-SameFile" in lost
+    # a link in the old one is no loss when the new one has the same link, or is where it leads
+    assert "$leads -and (Test-Path -LiteralPath $Other) -and $leads -ieq (Get-RealPath $Other) }" in lost
     # one folder by two paths (subst, a short name) is not two folders
-    same = move.index("$src -ieq $dst -or $realSrc -ieq $realDst) { return $false }")
+    same = move.index("$src -ieq $dst -or $realSrc -ieq $realDst) { Set-MovedFrom $src $false; return $false }")
     assert move.index("$realSrc = Get-RealPath $src -ToCompare") < same < move.index("Protect-InstallFolder")
 
 
 def test_only_the_kits_own_folder_moves_in_one_go():
     """With a game's folder that has the kit in it, the game would move too."""
     move = function(COMMON, "Move-EarlierKitFolder")
-    kits = move.index("$kits = (Split-Path $src -Leaf) -in $DefaultInstallDirName, $LegacyInstallDirName -or -not @(Get-OthersInside $src | Where-Object { $_ -ne $SetAsideName }).Count")
+    kits = move.index("$kits = (Split-Path $src -Leaf) -in $DefaultInstallDirName, $LegacyInstallDirName -or")
+    # (the new folder itself, made in there by a run that stopped, is nobody else's, nor is another earlier one)
+    inside = move.index("$inside = @(@($dst) + @(Get-MovedFrom) | Where-Object { $_.StartsWith(\"$src\\\", 'OrdinalIgnoreCase') })")
+    assert inside < kits < move.index("-not @($inside | Where-Object { \"$_\\\".StartsWith(\"$src\\$name\\\", 'OrdinalIgnoreCase') }).Count")
     assert kits < move.index("if ($kits -and -not $around -and") < move.index("[IO.Directory]::Move($src, $dst)")
     # and the old folder is never removed whole with the new one, or anything else, in it
-    whole = move.index("Remove-KitTree $src")
+    whole = move.index("Remove-MarkedFolder $src $KitMarks")
     assert move.rindex("if (-not $around -and -not $others.Count) {", 0, whole) < whole
 
 
@@ -243,9 +266,162 @@ def test_a_move_that_stops_is_picked_up_again():
     assert move.index("[void](Protect-InstallFolder $dst)") < first < move.index("-Name 'InstallDir' -Value $dst", first) < move.index("foreach ($rel in $KitKeptItems")
     assert "@(Get-MovedFrom)" in function(COMMON, "Get-EarlierKitFolders")
     # forgotten only when nothing is left there to move, and not before the kit's own has gone from it
-    assert move.index("if ($notMoved.Count) {") < move.index("Remove-KitParts $src") < move.index("Set-MovedFrom $src $false")
-    # the environment names its new place, and its Python's, as soon as they are there
-    assert "if ($rel -eq 'python') { & $venvMoved $src } elseif ($rel -eq 'venv') { & $venvMoved $dst }" in move
+    assert move.index("if ($notMoved.Count) {") < move.index("Remove-KitParts $src") < move.index("if ((& $driveThere) -and -not (Test-KitFolder $src)) { Set-MovedFrom $src $false }")
+    # the environment names its new place, and its Python's, as soon as they are there. One that an earlier run left elsewhere too
+    assert "$tellVenvs = { foreach ($in in @($src, $dst) + @(Get-MovedFrom)) { & $venvMoved $in } }" in move
+    assert "'python' { $tellVenvs } 'venv' { { & $venvMoved $dst } }" in move
+    assert "if (Move-KitItem $item $target -ResetAcl:$wasOpen -Placed $tell) { $moved += $rel } else { $notMoved += $item }" in move
+    # before the old one goes, which takes a while
+    item = function(COMMON, "Move-KitItem")
+    assert item.index("Move-ByName $part $Target") < item.rindex("& $Placed | Out-Null") < item.index("Remove-MarkedFolder $Item")
+    # half a copy that no run went on with goes, and the version is written last: until then there is none to be "installed already"
+    assert "Remove-HalfCopies $InstallDir" in function(COMMON, "Remove-EarlierKits")
+    assert INSTALL.index("The voice is installed but WoW could not use it") < INSTALL.index("(Join-Path $InstallDir 'kit-version.txt') -Force }") < INSTALL.index("Register-StudioTrayTask")
+    # and the kit's Python is whole before it takes the place of the one that is there
+    assert INSTALL.index('-Destination "$privatePython.copying" -Recurse') < INSTALL.index("Remove-MarkedFolder $privatePython") < INSTALL.index('Move-ByName "$privatePython.copying" $privatePython')
+
+
+def test_a_first_install_that_stops_is_known():
+    """It was in HKLM only once it was finished: with the folder the player chose forgotten, the next one went to the usual one."""
+    known = INSTALL.index("Set-ItemProperty $SettingsKey -Name 'InstallDir' -Value $InstallDir")
+    assert INSTALL.index("[void](Protect-InstallFolder $InstallDir)") < known < INSTALL.index("Copy-Item -LiteralPath $dll -Destination $dllTarget -Force")
+    # it is no install yet for the one-line installer, which goes by what a finished one writes
+    assert known < INSTALL.index("Set-ItemProperty $SettingsKey -Name 'TokenKey' -Value $tokenKey")
+    assert "$hasVoice = [bool](Get-Item -LiteralPath $SettingsKey).GetValue('TokenKey')" in GET_KAFKA and "if ($hasVoice -and $installedTag) {" in GET_KAFKA
+
+
+def test_a_model_of_another_kind_stops_nothing():
+    check = function(COMMON, "Test-Checkpoint")
+    reads = check.index("$json.tts_model_type -eq 'base'")
+    assert check.index("config.json does not parse") < check.rindex("try {", 0, reads) and check.index("$json.talker_config") < check.rindex("} catch { return ")
+
+
+def test_every_earlier_folder_is_remembered_before_the_first_one_moves():
+    """One around the registered one is known only through that: a run that stopped while the inner one moved forgot it."""
+    earlier = function(COMMON, "Remove-EarlierKits")
+    assert earlier.index("Save-MoveOrder $MoveFrom") < earlier.index("Move-EarlierKitFolder -From $from")
+    assert "if (Test-Path -LiteralPath $SettingsKey) { Save-MovedFrom (@($MoveFrom) + @(Get-MovedFrom)) }" in function(COMMON, "Save-MoveOrder")
+    # and forgotten where there is nothing to move: it is gone, is the install folder itself, or is not the kit's
+    move = function(COMMON, "Move-EarlierKitFolder")
+    start = move[:move.index("Test-NoReparsePoint $src")]
+    assert start.count("Set-MovedFrom $src $false; return $false }") == 2
+    # but not when its drive is not there any more
+    assert "if (-not (Test-Path -LiteralPath $src -PathType Container)) { if (& $driveThere) { Set-MovedFrom $src $false }; return $false }" in start
+
+
+def test_what_is_in_use_is_taken_away_by_the_next_install():
+    """What marks a folder as the kit's went with the rest, so the next install did not know the folder any more."""
+    whole = function(COMMON, "Remove-MarkedFolder")
+    assert whole.index("foreach ($turn in 'first', 'then', 'last')") < whole.index("elseif ($Marks -contains $_.Name) { 'last' }") < whole.index("if ($inUse.Count) { throw ")
+    # and half a Python does not pass for one
+    assert "if ($_.Name -in 'python.exe', 'Scripts') { 'first' }" in whole
+    # (and the player is told what to do about it)
+    assert re.search(r"try \{ Remove-MarkedFolder \$privatePython \} catch \{ throw .*close what uses it.* run Install Kafka again", INSTALL)
+    # held in place meanwhile, and in the end only an empty folder goes (or a link)
+    assert whole.index("[KafkaKit.UserFile]::Hold($Folder)") < whole.index("Get-ChildItem") < whole.index("$held.Dispose()") < whole.index("[IO.Directory]::Delete($Folder, $false)")
+    parts = function(COMMON, "Remove-KitParts")
+    assert "if ($Again -and $inUse.Count -and $tells -contains $path) { continue }" in parts
+    # and what says that python\ is the kit's stays with that
+    assert "if ($inUse -contains (Join-Path $full 'python')) { Join-Path $full 'venv' }" in parts
+    # the environment's own mark goes last too, also when it has moved to another drive
+    assert "Remove-MarkedFolder $path '.kafka-ok'" in parts and "Remove-MarkedFolder $Item '.kafka-ok'" in function(COMMON, "Move-KitItem")
+    each = function(COMMON, "Get-KitParts")
+    assert each.index("$go += Join-Path $Folder 'python'") < each.index("if (Test-KitsVenv $Folder) { $go += Join-Path $Folder 'venv' }") < each.index("$marks = ")
+    move = function(COMMON, "Move-EarlierKitFolder")
+    assert "$kitsLeft -notcontains (Join-Path $src $_)" in move
+    # an uninstall has no next one: there everything goes that can
+    assert "-Again" not in UNINSTALL
+
+
+def test_another_programs_python_that_comes_along_is_set_aside():
+    move = function(COMMON, "Move-EarlierKitFolder")
+    assert move.index("$theirPython = (Test-TheirPython $src) -and (Get-VenvHome (Join-Path $dst 'venv'))") < move.index("$theirVenv = -not (Test-KitsVenv $src)") < move.index("[IO.Directory]::Move($src, $dst)") < move.index("$script:TheirPython = $theirPython\n")
+    # (all of the kit's own that is left after a file in it was in use is in the new folder)
+    assert "-and\n            @(Get-LostWith $python (Join-Path $dst 'python')).Count -gt 0\n" in move
+    assert "if ($script:TheirPython -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython" in INSTALL
+    # asked before anything moves or goes
+    earlier = function(COMMON, "Remove-EarlierKits")
+    assert earlier.index("$script:TheirPython = Test-TheirPython $InstallDir") < earlier.index("Move-EarlierKitFolder -From $from") < earlier.index("Remove-KitCode")
+    # and one where the kit's goes, before the environment is made to name that place
+    assert move.index("if ($trusted) { Clear-VenvPlaces $src $dst }") < move.index("foreach ($rel in $KitKeptItems")
+    places = function(COMMON, "Clear-VenvPlaces")
+    assert places.index("if (Test-TheirPython $To) {") < places.index("Move-Aside $there $To ") < places.index("Remove-MarkedFolder $there")
+
+
+def test_whose_a_venv_is():
+    """The kit left a folder it shared, with a file in use; then the other program made an environment of its own there."""
+    kits = function(COMMON, "Test-KitsVenv")
+    assert kits.index("if (& $has '.kafka-ok') { return $true }") < kits.index("if (-not (& $has 'pyvenv.cfg')) { return (& $has 'Scripts', 'Lib') }")
+    # one that is not finished is the kit's where the kit is installed
+    assert "\"$(Get-RegValue $SettingsKey 'InstallDir')\".TrimEnd('\\') -ieq $Folder.TrimEnd('\\') -and (Get-VenvHome $venv)" in kits
+    assert "(Test-KitsVenv $Folder) -and (Get-VenvHome " in function(COMMON, "Test-TheirPython")
+
+
+def test_an_environment_is_read_as_python_writes_it():
+    """pyvenv.cfg is UTF-8 without a mark: read as anything else, a folder such as D:\\Spiele f\u00fcr mich is not found again."""
+    for name, src in ("common.ps1", COMMON), ("get-kafka.ps1", text("get-kafka.ps1")):
+        reads = [line for line in src.splitlines() if "Get-Content" in line and ("pyvenv.cfg" in line or "-LiteralPath $cfg" in line)]
+        assert reads and all("-Encoding UTF8" in line for line in reads), name
+
+
+def test_a_drive_that_is_not_there_stops_nothing():
+    """Join-Path throws on one, and HKLM may name a folder on a drive that is not plugged in."""
+    get = text("get-kafka.ps1")
+    places = next(line for line in get.splitlines() if "GetValue('MovedFrom')" in line)
+    assert '-and (Test-Path -LiteralPath "$_") })' in places
+    assert "if ($InstallDir -and -not (Test-Path -LiteralPath $InstallDir)) { return '' }" in function(get, "Get-InstalledKitTag")
+    assert 'Get-MovedFrom | Where-Object { Test-Path -LiteralPath "$_\\venv\\Scripts\\python.exe" }' in INSTALL
+    assert "-or -not (Test-Path -LiteralPath ([IO.Path]::GetPathRoot($full)))) { return $new }" in function(COMMON, "Resolve-KitInstallDir")
+
+
+def test_the_environment_stays_with_its_python():
+    """A file in python\\ was in use: the environment moved without it, named a Python that was not there, and was thrown away."""
+    move = function(COMMON, "Move-EarlierKitFolder")
+    stays = move.index("if ($rel -eq 'venv' -and $notMoved -contains $python -and $itsPython -ieq $python) {")
+    assert move.index("foreach ($rel in $KitKeptItems") < stays < move.index("Move-KitItem $item $target")
+    kept = COMMON[COMMON.index("$KitKeptItems = @("):].split("\n")[0]
+    assert kept.index("'python'") < kept.index("'venv'")
+    assert "if ($try -ge 5) { throw }; Start-Sleep" in function(COMMON, "Invoke-Again") and "Invoke-Again {" in function(COMMON, "Move-ByName")
+    assert "Move-ByName $Item $Target" in function(COMMON, "Move-KitItem")
+    # a copy to another drive that cannot take its place goes again: it may have gigabytes
+    item = function(COMMON, "Move-KitItem")
+    assert item.index("Copy-FolderWhole $Item $part; Move-ByName $part $Target") < item.index("Remove-KitTree $part } catch { }; throw $why")
+    # the small update says that it goes on from there, and not that the full kit is needed
+    assert INSTALL.index("The Python environment is still in $($still[0])") < INSTALL.index("could not be kept. $fullKitHow")
+
+
+def test_an_environment_with_a_python_of_its_own_is_not_told():
+    """D:\\Games\\Kafka TTS counted as a place in D:\\Games\\Kafka: its environment named a Python that never was, and went."""
+    move = function(COMMON, "Move-EarlierKitFolder")
+    told = move[move.index("$venvMoved = {"):move.index("$driveThere = {")]
+    assert "if ($In -notin $src, $dst -and (" in told and "(Get-VenvHome $venv).TrimEnd('\\') -ine \"$src\\python\")) { return }" in told
+    # one that names the Python of a folder that moves as a whole is, wherever a run that stopped left it
+    whole = move.index("[IO.Directory]::Move($src, $dst)")
+    assert whole < move.index("& $tellVenvs\n", whole) < move.index("$script:TheirPython = $theirPython\n")
+
+
+def test_get_kafka_asks_who_can_change_a_python_before_it_runs():
+    get = text("get-kafka.ps1")
+    assert get.index("-not (Test-AdminsOnly $_ -InstallFolder:") < get.index("-c $probe @($pins.Keys)")
+
+
+def test_an_install_that_stopped_is_not_the_installed_one():
+    """Moved to another drive and closed half way: the new folder has no version yet, and the note said the kit is installed already."""
+    get = text("get-kafka.ps1")
+    assert get.index("$installedFile -Force -ErrorAction SilentlyContinue") < get.index("Set-Content -LiteralPath $installedFile -Value $tag")
+
+
+def test_one_around_another_does_not_take_it_along():
+    move = function(COMMON, "Move-EarlierKitFolder")
+    assert move.index("$inside = @(@($dst) + @(Get-MovedFrom) | Where-Object { $_.StartsWith(") < move.index("-and -not $inside.Count -and") < move.index("[IO.Directory]::Move($src, $dst)")
+    # HKLM names the new folder as soon as the old one has its name
+    assert move.index("[IO.Directory]::Move($src, $dst)") < move.index("-Name 'InstallDir' -Value $dst }") < move.index("& $venvMoved $dst")
+
+
+def test_what_an_install_writes_again_is_whole_at_every_moment():
+    whole = function(COMMON, "Write-Whole")
+    assert whole.index('[IO.File]::Delete("$Path.new")') < whole.index('WriteAllText("$Path.new"') < whole.index("Invoke-Again {") < whole.index('Replace("$Path.new", $Path, [NullString]::Value)')
+    assert "Write-Whole $cfg" in function(COMMON, "Update-MovedVenv") and "Write-Whole $Path" in function(COMMON, "Write-StartServerCmd")
 
 
 def test_another_programs_models_stay_with_it():
@@ -253,9 +429,11 @@ def test_another_programs_models_stay_with_it():
     move = function(COMMON, "Move-EarlierKitFolder")
     assert "$KitKeptItems + @(if ($kits) { Get-ExtrasInside $src 'server' })" in move
     link = move.index("if (-not $kits -and $rel -in 'models', 'piper', 'refs' -and (Test-LinkPath $item)) { $maybeTheirs += $item; continue }")
-    single = move.index("(-not $kits -or (Test-Path -LiteralPath $target -PathType Container))")
+    # as a whole where the new folder has none, else (or when that fails: a file in one of them is in use) one by one
+    single = move.index("if ($rel -in 'models', 'piper', 'refs', $SetAsideName -and -not (Test-LinkPath $item)) {")
+    assert single < move.index("(Move-KitItem $item $target -ResetAcl:$wasOpen)) { $moved += $rel; continue }") < move.index("Get-ChildItem -LiteralPath $item")
     ours = move.index("-not $KitContent.ContainsKey(\"$rel\\$($one.Name)\") -and -not ($rel -eq 'models' -and $one.Name -match $ModelNames)")
-    assert link < single < ours < move.index("Move-KitItem $one.FullName $oneTarget") < move.index("Move-KitItem $item $target")
+    assert link < single < ours < move.index("Move-KitItem $one.FullName $oneTarget") < move.index("Move-KitItem $item $target -ResetAcl:$wasOpen -Placed $tell")
     assert "Copy over what is yours:\" $maybeTheirs" in move
 
 

@@ -155,7 +155,7 @@ function New-Code([string]$Kit, [string]$Version, [switch]$RealServer) {
     foreach ($f in 'requirements.txt', 'requirements-fast.txt', 'lexicon.txt') { Copy-Item -LiteralPath (Join-Path $repo "server\$f") (Join-Path $Kit "server\$f") }
     Copy-Item -LiteralPath (Join-Path $repo 'server\engines') (Join-Path $Kit 'server\engines') -Recurse
     foreach ($f in 'install.ps1', 'common.ps1', 'uninstall.ps1', 'test-voice.ps1', 'simulate-wow.ps1', 'Test Kafka Voice.cmd', 'doctor.ps1', 'Kafka Doctor.cmd',
-                   'Uninstall.cmd', 'kafka_tray.py', 'tray-helper.ps1', 'helper-ui.ps1', 'tutorial.html') {
+                   'Uninstall.cmd', 'kafka_tray.py', 'tray-helper.ps1', 'helper-ui.ps1', 'tutorial.html', 'setup-window.txt') {
         Copy-Item -LiteralPath (Join-Path $install $f) (Join-Path $Kit "install\$f")
     }
     Write-Random (Join-Path $Kit 'refs\kafka_ref_clean.wav') 5

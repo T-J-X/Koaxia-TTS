@@ -47,6 +47,7 @@ $requests = Join-Path $root 'requests.log'
 $data = Join-Path $env:ProgramData 'KafkaTTS'
 $log = Join-Path $data 'install-live.log'
 $logs = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
+$appLog = Join-Path $logs 'app.log'
 $exeName = 'Koaxia TTS.exe'
 $appExe = Join-Path $home1 $exeName
 $port = 41729
@@ -61,12 +62,14 @@ $hooks = @{
     'KAFKA_APP_TEST_VOICE_WAIT'   = '120'
     'KAFKA_APP_TEST_GITHUB'       = "http://127.0.0.1:$GitHubPort"
     'KAFKA_APP_TEST_INSTALL_ARGS' = '--yes'
+    'KAFKA_APP_TEST_SETUP_ELEVATED' = '1'   # the installer's window, although a runner's account is an administrator
     'KAFKA_APP_TEST_BROWSER_ARGS' = "--remote-debugging-port=$PagePort"
 }
 $mock = $null
 
 # ---- Helpers --------------------------------------------------------------------------------------------------------
 . (Join-Path $PSScriptRoot 'kit_stand_in.ps1')
+. (Join-Path (Split-Path (Split-Path $PSScriptRoot)) 'app\shell\tests\windows.ps1')   # [KafkaWindows]
 # Every process of the kit's: its exe in any mode, and whatever runs from the install folder or for the app's window
 function Get-Ours {
     @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
@@ -74,7 +77,7 @@ function Get-Ours {
             ("$($_.Name)" -eq 'msedgewebview2.exe' -and "$($_.CommandLine)" -match 'Koaxia|Kafka')) })
 }
 function Format-Processes($Processes) { return (@($Processes | ForEach-Object { "$($_.ProcessId) $($_.Name) [$($_.CommandLine)]" }) -join '; ') }
-function Get-App { @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($AppImageNames -contains "$($_.Name)") -and "$($_.CommandLine)" -notmatch '--(server|speak|install|update|uninstall)' }) }
+function Get-App { @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($AppImageNames -contains "$($_.Name)") -and "$($_.CommandLine)" -notmatch '--(server|speak|install|update|uninstall|setup)' }) }
 function Get-Server { @(Get-Exe '--server( |$)') }
 function Get-Health { try { return Invoke-RestMethod "http://127.0.0.1:$port/health" -TimeoutSec 3 } catch { return $null } }
 function Test-Ready { $h = Get-Health; return ($h -and "$($h.state)" -eq 'ready') }
@@ -265,9 +268,24 @@ try {
     $since = Get-Date
     $said = Invoke-App 'download_update'
     Check 'the button starts the exe''s own update, with no window of its own' ("$said" -match '"window":false') "$said"
-    $done = Wait-Until { "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt') -ErrorAction SilentlyContinue)" -like 'kit-v0.99.1*' -and @(Get-Exe '--(install|update)').Count -eq 0 } 600
+    $seen = @{ Window = ''; Installer = '' }
+    $done = Wait-Until { $w = @(Get-Exe '--setup --kit')[0]; if ($w) { $seen.Window = "$($w.CommandLine)" }
+                         $i = @(Get-Exe '--install --kit' | Where-Object { "$($_.CommandLine)" -notmatch '--check' })[0]; if ($i) { $seen.Installer = "$($i.CommandLine)" }
+                         "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt') -ErrorAction SilentlyContinue)" -like 'kit-v0.99.1*' -and @(Get-Exe '--(install|update)').Count -eq 0 } 600
     Show-Log (Join-Path $data 'update\update.log'); Show-Log
     Check 'the later kit is installed' $done "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt') -ErrorAction SilentlyContinue); $(Format-Processes (Get-Ours))"
+    Check 'the kit''s own window showed it, opened by the app, and no console' ($seen.Window -match '--watch (\w{16})' -and $seen.Installer -match "--window $($Matches[1])( |$)") "[$($seen.Window)] [$($seen.Installer)]"
+    $where = Get-Content -LiteralPath (Join-Path $data 'install-progress.json') -Raw | ConvertFrom-Json
+    Check 'the window was told how it ended' ($where.state -eq 'done' -and $where.step -eq 7 -and $where.fast) ($where | ConvertTo-Json -Compress)
+    # (a runner has no graphics card, so the voice test leaves a note: the window stays for the player to read it)
+    $watching = @(Get-Exe '--setup --kit')[0]
+    if (@($where.notes).Count) {
+        Start-Sleep -Seconds 8   # (one with nothing to read is gone after 4)
+        Check 'with something to read the window stays' ($watching -and [KafkaWindows]::Shown([uint32]$watching.ProcessId, 'Koaxia TTS Setup')) "$($where.notes)"
+        if ($watching) { [void][KafkaWindows]::Close([uint32]$watching.ProcessId, 'Koaxia TTS Setup') }
+    }
+    Check 'the window is gone: closed, or by itself with nothing to read' (Wait-Until { @(Get-Exe '--setup --kit').Count -eq 0 } 60) (Format-Processes (Get-Exe '--setup --kit'))
+    Check 'and it had seen the end' ("$(Get-Content -LiteralPath $appLog -Tail 40 -ErrorAction SilentlyContinue)" -match 'the install is over: Done \(0\)') "$(Get-Content -LiteralPath $appLog -Tail 5 -ErrorAction SilentlyContinue)"
     Check 'the app that asked was closed, and one runs again' (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-App)[0].ProcessId -ne $first } 60) (Format-Processes (Get-App))
     Test-Running 'after the app''s update' $since
     Test-Line 'after the app''s update'
