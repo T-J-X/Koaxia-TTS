@@ -1224,8 +1224,10 @@ $KitDesktopNames = @('Test Kafka Voice.lnk', 'Kafka Doctor.lnk')
 $WebView2ClientId = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 $WebView2Bootstrapper = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
 
-# The app's exe when it is not the app: the TTS server in Rust, and the exe's own installer
-$AppOtherModes = '(?i)(^|\s)--(server|install|uninstall|install-step)(\s|$)'
+# The app's exe when it is not the app: the TTS server in Rust and what speaks for it, and the exe's own installer. Its first
+# argument says so, as in its main: the app speaks test lines too, and those may hold any word.
+$AppServerModes = '^\s*("[^"]*"|\S+)\s+--(server|voice-worker|backup-voice)(\s|$)'
+$AppOtherModes = '^\s*("[^"]*"|\S+)\s+--(server|voice-worker|backup-voice|install|uninstall|install-step)(\s|$)'
 
 function Get-VoiceStudioProcesses {
     # The app: Koaxia TTS.exe by its program's name (its speak mode too, but not when it runs as the server or the
@@ -3648,10 +3650,12 @@ function Get-BasePythonw([string]$VenvPythonw) {
 
 function Get-KafkaServerProcesses {
     # The TTS server and what it runs, whichever supervisor it is (app/core/src/launch.rs is_server_process): Python on
-    # kafka_server.py (the server or its model worker), or the app's exe with --server and the Python of its Piper voice.
+    # kafka_server.py (the server or its model worker) or its Piper voice, the app's exe as the server, the voice worker or
+    # the backup voice, and the helper that makes the backup voice's phonemes. They end with the server, but may outlive it.
     return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
         ("$($_.Name)" -like 'python*' -and ("$($_.CommandLine)" -like '*kafka_server.py*' -or "$($_.CommandLine)" -like '*kafkatts.piper_proc*')) -or
-        ($AppImageNames -contains "$($_.Name)" -and "$($_.CommandLine)" -match '(?i)(^|\s)--server(\s|$)') })
+        ("$($_.Name)" -eq 'koaxia-phonemes.exe') -or
+        ($AppImageNames -contains "$($_.Name)" -and "$($_.CommandLine)" -match $AppServerModes) })
 }
 
 function Send-ServerPost([int]$Port, [string]$Path) {
