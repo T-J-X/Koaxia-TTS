@@ -410,6 +410,11 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
     each has passed the owner's own check. Until then "the defaults stay" (22 Dec) holds.
   - **Open:** D1, which voice players get, and D5, the project's licence.
   R6's wait for a go ends with this. SoVITS in Rust goes on beside the rest of the Rust build, in the order of the plan.
+- **2026-12-24. The owner puts their own trained voice in first.** Owner, dictated: "I've got the weight", one epoch for
+  the GPT and one for SoVITS, "so you can scaffold surround it if you can post this then I can take over it later on in the
+  day". So the speed test became a starter pack (#131): on the owner's PC it makes their voice from their own two files and
+  clips, says the same lines with it and with the public voice, and measures both. Nothing of theirs leaves that PC; the
+  report names the graphics card, its driver and the Windows version. The owner has had it since 05:06 UTC.
 
 ## Rulings between clusters
 
@@ -453,19 +458,23 @@ Settled from the plan and this log, without the owner.
   fail halfway. A stale or broken venv is removed, and that PC gets the full kit, not the fast update. Old
   processes and triggers are still found and ended by command line and task name. This changes the plan's
   "remove venv".
+- 2026-12-24. A player's own voice is looked for in "Koaxia voices" in their own user folder, one folder for each voice.
+  The starter pack puts a finished voice there, so nothing has to be copied, and no update or uninstall touches it. This
+  replaces `%LOCALAPPDATA%\KafkaTTS\voices` in `docs/BETA_PLAN.md` and in task B4.2.
 
 ## Status
 
-Last check: 2026-12-24 00:45 UTC. Alpha 0.13.7 is published from `main` f1882d2, which the phase branch contains. What is
-left, in detail: `docs/ALPHA_TODO.md` and, for Beta 0.1.0, `docs/BETA_TASKS.md`.
+Last check: 2026-12-24 05:20 UTC. Alpha 0.13.7 is published from `main` f1882d2, which the phase branch (6ea9359)
+contains. The next Alpha is not approved yet; what it has so far is in `docs/ALPHA_TODO.md`, section 1. Beta 0.1.0, task by
+task: `docs/BETA_TASKS.md`.
 
 | Part | State | PR | Next |
 | :-- | :-- | :-- | :-- |
 | C1 to C8, the app in Rust | Shipped since 0.13.0 | #12 | - |
 | The Stage look | Shipped: finished in 0.13.5, the penthouse in 0.13.6. A third arm in two pictures is gone since 0.13.7 | #95, #109, #120 | - |
 | R1 and R2: the server in Rust and the pipe | In the kit, switched off (`ServerEngine`, `Transport`) | #45, #94, #99, #105 | The owner's ten-minute check on 0.13.7 (0.13.6 does as well). When it passes, both go on for everyone in the Alpha after it |
-| R3: the installer in the exe | In the kit, switched off (`InstallerEngine`) | #102, #104, #118, #121 | Its window (#116, `docs/REDESIGN.md` section 12), then the owner's check |
+| R3: the installer in the exe | In the kit, switched off (`InstallerEngine`). Its window and the last rules are on the phase branch, for the next Alpha | #102, #104, #116, #118, #121, #139 | The owner's check on the next Alpha |
 | R4: LuxTTS in Rust | The engine is in the tree (`app/lux`), not in the app: LuxTTS still runs in the Python worker | #39 | GPU numbers from the owner's PC; wiring it in comes after R6 |
 | R5: a fast CPU voice in Rust | Not started; may fold into R6 | - | - |
-| R6: SoVITS v2 Pro in Rust, now Beta 0.1.0 | Going: phase 1, the engine and the graphics card | #83 | The guards and the engine land, then the owner's speed test (`docs/BETA_TASKS.md`, B1.1 to B1.4) |
+| R6: SoVITS v2 Pro in Rust, now Beta 0.1.0 | Going. The engine, the model files for graphics cards and the starter pack are in the tree, and so is the voice worker with a stub voice. Nothing players run uses them yet | #83, #125, #127, #129 to #131, #140, #144 | The owner's report from the starter pack (gate A). SoVITS behind the voice worker (#146), the own voice as a card in the Models tab (B4.2), ONNX Runtime in the kit (B5.3): then an Alpha in which the owner hears it in WoW (gate B) |
 | Qwen3-TTS | Stays in the Python worker: there is no Rust version of it | - | - |
