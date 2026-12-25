@@ -13,7 +13,7 @@ pull request. Tick it in the pull request that finishes it.
 
 - [x] Done, 24 December. It came as one branch, `wip/speed-pipelines` (68d2837, one commit on `main` 0e51302): the
   SoVITS speed work in four files of `app/sovits` and `app/shell`, and the ring in `app/core/src/server/shm.rs`. The
-  branch is not merged as it is. T1 and T3 take from it what holds.
+  branch is not merged as it is. T1 takes from it what holds; the ring was measured and is out (T3).
 
 **The merge paste.** When a thread says its pull request is green, this puts it into `main` as one commit, signed with
 your key. It is for Windows PowerShell 5.1, in the repository's folder on the PC. Paste one line at a time, with the
@@ -96,25 +96,23 @@ the commit's id.
 
 ## T3. `KafkaShm`: a number first
 
-- [ ] Done
-- **What came:** `app/core/src/server/shm.rs` on `wip/speed-pipelines`: a ring for the link from the server to its voice
-  worker, in place of the connection each line makes. It does not compile yet (`gen` is a keyword in edition 2024),
-  nothing calls it, and no number says what it would win. `kafka-shm-ring` lists where it falls short.
-- **First:** the gate, written before anything was measured, and then today's link measured against it.
-  `docs/RUST_PLAN.md` section 3 says not to build a shared-memory ring unless profiling says otherwise: the sound is 48
-  KB a second.
-- **Then.** The owner on the day it was asked: "No error we build protocols and pipelines never even imagined". Taken
-  by the session as: a cheap link is no reason to throw the ring away. It is finished to the bar of `kafka-shm-ring`
-  behind a switch that is off, measured beside today's link, and it becomes the default only if it wins. The owner has
-  not been asked about that reading.
-- **What does not change:** the HTTP API and the guard; the frames of `app/core/src/server/frames.rs` are the contract.
-- **Files:** `shm.rs`, `app/core/src/win/`, `app/core/src/server/{worker,voice_worker,supervisor}.rs`,
-  `docs/RUST_PLAN.md`.
-- **Skills:** `kafka-shm-ring`, `kafka-voice-worker`, `kafka-rust-review`, `kafka-windows-ci`, `kafka-hot-path`.
-- **Done when:** the numbers for both links stand side by side in `docs/RUST_PLAN.md`, with where the time to the first
-  sound really goes; and the ring, if it is in, has its logic tested on Linux, two real processes on Windows CI,
-  hostile header values refused and a dead peer survived.
-- **Who can finish it:** a cloud session for the code and its tests. The numbers that count: the owner's PC.
+- [x] Done, 25 December. The number says no: today's link from the server to its voice worker costs too little for a
+  ring to win anything a player hears. The task is closed and the ring is out of the app. That also ends the session's
+  reading of 24 December (`docs/PHASE2_DECISIONS.md`), to finish it behind a switch whatever the link costs.
+- **What came:** `app/core/src/server/shm.rs` on `wip/speed-pipelines`: a ring of shared memory for that link, in place
+  of the connection each line makes. Nothing in the app ever called it.
+- **The gate**, written before anything was measured: the ring is worth finishing only if today's link costs more than
+  10 ms for 95 of 100 first sounds, a piece more than 20 ms for 99 of 100, or more than 10 ms of processor time for a
+  second of speech.
+- **Measured** on Windows in CI, in four runs of 1110 lines each: first sound after 1.1 to 1.6 ms in the middle and 2.1
+  to 3.8 ms for 95 of 100; at the worst shape of a line, 1.7 to 5.0 ms for 99 of 100 pieces and 4.5 to 8.2 ms of
+  processor time for a second of speech. A ring takes 0.03 to 0.6 ms to the first sound. On the owner's card that sound
+  comes after about 160 ms, so a ring could win 1 to 3 ms of it. `docs/RUST_PLAN.md` section 3 has both links side by
+  side, and where the time went.
+- **What stays:** the measurement of today's link, as a stopwatch with the gate's numbers as its limits (`link_overhead`
+  in the `windows` job of `app.yml`), and the skill `kafka-shm-ring` for the next memory two processes share.
+- **Where the ring is:** on the branches `t3-shm-decision` and `wip/speed-pipelines`.
+- **Not measured:** the owner's PC.
 
 ## T4. The installer: no PowerShell window, and the app in front
 

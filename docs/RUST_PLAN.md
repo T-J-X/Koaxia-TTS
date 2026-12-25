@@ -131,8 +131,8 @@ Recommendation:
 - The bridge keeps one pipe open per WoW process instead of connecting per line. Connection setup and the
   per-line thread spawn go away. Expected under 0.5 ms per line [estimate].
 - **Do not build a shared-memory PCM ring buffer.** Audio is 48 KB/s. The ring buffer only wins when
-  frames are tiny and many, and here they are neither. Keep it as a note in case profiling ever says
-  otherwise.
+  frames are tiny and many, and here they are neither. One was measured on 24 and 25 December 2026, and
+  the numbers say the same (the end of this section).
 - Do this in phase 2 (section 2), when the Rust host owns the bridge side, not before. Changing the
   Python supervisor to pipes is throw-away work.
 
@@ -147,7 +147,7 @@ The pipe also closes a security gap for good, which is the real reason to do it:
 - A loopback TCP port is still open to every local process. A pipe with an ACL for the signed-in
   user closes that too.
 
-### The ring, asked again (2026-12-24, task T3)
+### The ring, asked again (2026-12-24, task T3) and closed (2026-12-25)
 
 A shared-memory ring for the sound (`KafkaShm`: `shm.rs`, never compiled, wired into nothing) came from the owner's
 PC on the branch `wip/speed-pipelines`. Its own first lines say which link it is for: the server to its voice
@@ -177,6 +177,36 @@ costs a line more than one of these. Below all three, T3 is closed and the ring 
   one reader over plain memory in one process, woken as an event wakes. A real ring is never faster than that.
 - Where: a Linux container, the release profile, both ends over a real port of 127.0.0.1, turn by turn. The owner's PC
   is where a number counts (`docs/TASKS.md`), so the result also says how many times under the gate it is.
+
+**The result and the decision (2026-12-25).** Today's link is below all three. So T3 is closed, and the ring is out of
+the app. It was measured on Windows in CI, which is nearer to a player's PC than the container above: four runs of 1110
+lines each (the test `link_overhead` in the `windows` job of `app.yml`, runs 51643785433, 51647121650, 51649170928 and
+51848715653). In turn with the link went the best a ring can do and, in the last three runs, `KafkaShm` itself, made to
+compile. The last column holds both.
+
+| | The gate | Today's link | Under the gate | A ring |
+| :-- | :-- | :-- | :-- | :-- |
+| First sound, 95 of 100 | 10 ms | 2.1 to 3.8 ms, over all lines | 2.6 to 4.8 times | 0.4 to 0.7 ms at the worst shape |
+| A stall, 99 of 100 pieces, at the worst shape | 20 ms | 1.7 to 5.0 ms | 4 to 11 times | 0.4 to 0.8 ms |
+| Processor for a second of speech, at the worst shape | 10 ms | 4.5 to 8.2 ms | 1.2 to 2.2 times | 0.6 to 1.4 ms |
+
+- What a ring could win: the first sound comes after 1.1 to 1.6 ms in the middle (12.9 to 21.0 ms for 99 of 100 lines),
+  and through a ring after 0.03 to 0.6 ms, by the shape of the line. The first sound of a line on the owner's card is
+  about 160 ms, as reported from there. So the ring could win 1 to 3 ms of it, which is not heard and cannot be shown.
+- Where the link's time went in these runs: into the look at whose program is on the port (`win::owner::peer_is_mine`).
+  That was 40 to 46% of the middle line's, and most of it in 86 of the 87 lines that took more than 5 ms. What is left
+  to win here is in that look, and it needs no ring.
+- The first sound is held over all lines together, as the gate says (95 of 100 lines). At the worst shape alone it went
+  over the 10 ms in two of these runs and in two more (51643974680 and 51861513824), with 12.7 to 19.0 ms: six of the
+  100 takes of one shape were slow, or three of the 50 of another. Over all lines those two more had 2.1 and 3.0 ms. The
+  other two limits are held at the worst shape.
+- The test stays as the stopwatch of today's link, with the gate's numbers as its limits
+  (`app/core/src/server/voice_worker/tests/link.rs`). If it fails, the link has begun to cost something, and the
+  question is open again.
+- The ring's code is on the branches `t3-shm-decision` (it compiles, beside the measurement of both links) and
+  `wip/speed-pipelines` (as it came), and in the history of `main` (d8cb4c5). No published kit had it. What it got wrong
+  is in `docs/skills/kafka-shm-ring/SKILL.md`.
+- Not measured: two processes (both ends are threads of one test), the owner's PC, the game running.
 
 ## 4. Where latency really goes
 

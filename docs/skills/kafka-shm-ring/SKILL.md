@@ -1,47 +1,56 @@
 ---
 name: kafka-shm-ring
-description: Sound between two Koaxia TTS processes through shared memory (the unfinished KafkaShm ring, that is a mapping, named events, one writer and one reader, request and cancel counters), and how to review unsafe code of that kind. It covers the measured reason the ring needs first, names and security, the layout, the ring, waiting, failure and tests. Use before finishing, wiring in or reviewing shm.rs, or anything else that maps memory two processes share.
+description: Memory shared between two Koaxia TTS processes (a mapping, named events, a ring with one writer and one reader, request and cancel counters), and how to review unsafe code of that kind. The app has none since the KafkaShm ring was measured and taken out. It covers the measured reason a ring needs first, names and security, the layout, the ring, waiting, failure and tests. Use before writing or reviewing anything that maps memory two processes share.
 ---
 
-# A ring of sound in shared memory (KafkaShm)
+# A ring of sound in shared memory
 
-`app/core/src/server/shm.rs` is on `wip/speed-pipelines`, in one commit with the SoVITS speed work. It is not merged,
-and no check has run on it: it was read here, not built. It holds a mapping (`CreateFileMappingW`, `MapViewOfFile`),
-two named auto-reset events and a ring of 786,432 16-bit samples (1.5 MiB) for one writer and one reader. The commit
-also adds `Win32_System_Memory` to `app/core/Cargo.toml` and `pub mod shm;` to `server/mod.rs`, and makes `Security`
-in `win/pipe.rs` `pub(crate)`. Nothing calls the module. The sections below are requirements, not what exists: the
-one before the last lists where the branch does not meet them.
+Nothing in the app shares memory between two processes. The one try was `KafkaShm` (`app/core/src/server/shm.rs`), a
+ring for the sound from the voice worker to the server. It was measured beside today's link on 24 and 25 December
+2026, could win too little, and was taken out (`docs/RUST_PLAN.md`, section 3). Its code is on two branches:
+`wip/speed-pipelines`, as it came, and `t3-shm-decision`, where it compiles and is timed beside today's link.
 
-## Before you finish it: the measured reason
+It held a mapping (`CreateFileMappingW`, `MapViewOfFile`), two named auto-reset events and a ring of 786,432 16-bit
+samples (1.5 MiB) for one writer and one reader. The sections below are requirements for the next one, not what
+exists: the one before the last lists where `KafkaShm` did not meet them.
+
+## Before you write one: the measured reason
 
 `docs/RUST_PLAN.md`, section 3, says: "Do not build a shared-memory PCM ring buffer. Audio is 48 KB/s. The ring
-buffer only wins when frames are tiny and many, and here they are neither. Keep it as a note in case profiling ever
-says otherwise." So the first work is a number, not code.
+buffer only wins when frames are tiny and many, and here they are neither." The numbers of December 2026 say the same.
+So the first work is a number, not code. Before the number comes a gate: what today's link has to cost before a ring
+is worth writing.
 
 - The number: what the link that the ring replaces costs for one line today, against the ring. On the owner's PC
-  with the game running, as `kafka-onnx-voice` says ("Measuring"). A number from CI is not that number.
+  with the game running, as `kafka-onnx-voice` says ("Measuring"). A number from CI is not that number: say with it
+  how many times under or over the gate it is.
 - Bridge to server is measured: `pipe::tests::overhead` in `bridge/src/pipe.rs`, a TCP connection for each run
   against the kept pipe. `bridge-windows` in `bridge.yml` runs it, and it fails when the pipe takes 2 ms a run.
-- Server to voice worker has no test of its cost. Write one like `overhead` first: a stub that answers a short
-  line, today's way and through the ring. The plan's "3 to 6 ms" was both hops over TCP, before the pipe.
+- Server to voice worker is measured: `link_overhead` in `app/core/src/server/voice_worker/tests/link.rs`. The
+  `windows` job of `app.yml` runs it. It fails when 95 of 100 lines do not have their first sound within 10 ms, when 99
+  of 100 pieces do not come within 20 ms, or when a second of speech takes 10 ms of processor time. In four runs these
+  were 2.1 to 3.8 ms, 1.7 to 5.0 ms and 4.5 to 8.2 ms. The plan's "3 to 6 ms" was both hops over TCP, before the pipe.
+- The best a ring can do can be timed before one is written: one writer and one reader over plain memory in one
+  process, woken by `park` and `unpark` (`link.rs` on `t3-shm-decision`). First sound came after 0.03 to 0.6 ms, and
+  `KafkaShm` was about as fast.
 - In use, a link's cost is the difference between two logs of one line: `bridge.log` (`first audio after ...`),
   `server.log` (`line ...: qwen, N ms`) and `qwen.log` (`... in N ms, the first after M ms`).
 - `app/core/src/server/timings.rs` measures nothing: it holds the limits a line lives by (`first_audio`, `stall`,
-  `look`). Without a number that is heard, or that keeps lines clear of a limit, the ring is not merged.
+  `look`). Without a number that is heard, or that keeps lines clear of a limit, no ring is merged.
 
 ## Which link, and what stays
 
-`shm.rs` names its link: the server and its Rust voice worker, in place of the connection each line makes today. It
-carries the request as well (the line's text and rate), not only the sound.
+`shm.rs` named its link: the server and its Rust voice worker, in place of the connection each line makes today. It
+carried the request as well (the line's text and rate), not only the sound.
 
 | Link | Today | With a ring |
 | :-- | :-- | :-- |
-| Voice worker to server | `Service::speak` to `Supervisor::relay`, a port of 127.0.0.1 | `shm.rs` is for it; unwired |
+| Voice worker to server | `Service::speak` to `Supervisor::relay`, a port of 127.0.0.1 | `shm.rs` was for it: measured, and out |
 | Server to bridge | The pipe: `win/pipe.rs`, `bridge/src/pipe.rs` | A second copy in `bridge/`, inside WoW |
 | Backup voice to server | stdin and stdout (`piper.rs`) | Its process is Python today |
 
 - The server's HTTP API and `guard.py` do not change (`AGENTS.md`). Requests stay HTTP. A Python worker and an
-  engine added by hand cannot use the ring, so it is a second way for the sound and never the only one.
+  engine added by hand cannot use a ring, so it is a second way for the sound and never the only one.
 - The contract is `app/core/src/server/frames.rs`: a `u32` little-endian count, then 16-bit mono at `SAMPLE_RATE`,
   at most `MAX_FRAME_SAMPLES` a frame, `END` ends the line. What the bridge gets is byte for byte what it gets now.
 - The limits stay: no sound after 4.8 s and the backup voice takes the line, the bridge gives up at 6 s
@@ -59,8 +68,8 @@ carries the request as well (the line's text and rate), not only the sound.
   `take_key` in `voice_worker.rs`. Never on the command line, which others can read (`win::process::command_line`).
   The pipe's name is no model: it is the user's SID (`launch::pipe_name`), safe only by descriptor and owner check.
 - The descriptor: `Security::for_me()` in `win/pipe.rs`, from `sddl_for`: owned by this user, inheritance cut off,
-  network and anonymous logons denied, everything allowed to this user's SID alone, the handle not inherited. Private
-  to `pipe.rs` on `main`, `pub(crate)` on the branch: share it, no second SDDL. Never null attributes or a null DACL.
+  network and anonymous logons denied, everything allowed to this user's SID alone, the handle not inherited. It is
+  private to `pipe.rs`: make it `pub(crate)` and share it, no second SDDL. Never null attributes or a null DACL.
 - Creating: when the name exists, Windows opens that object as it is and still returns a handle, with
   `ERROR_ALREADY_EXISTS`. That is a failure: read it as `only_server` (`win/pipe.rs`) and `claim_as` do. Opening:
   the least access that works, and the owner checked first, as `owner_is_mine` does for the pipe (check this).
@@ -81,9 +90,9 @@ carries the request as well (the line's text and rate), not only the sound.
 
 - The writer alone stores `head`, the reader alone `tail`: with `Release`, after the bytes are copied. Each loads
   the other's with `Acquire`. That pair makes the bytes visible before the counter. `Relaxed` here is a bug.
-- 1.5 MiB is 1,572,864 bytes, 3 times 2^19: no power of two. So `& (capacity - 1)` is wrong: use `% capacity`. A
-  `u32` counter that runs free breaks when it wraps, since 2^32 is no multiple of it: use `u64` byte counts.
-  Waiting is `head - tail`: 0 is empty, `capacity` is full (almost 33 s of sound), more is a broken ring.
+- The 1.5 MiB of `KafkaShm` are 1,572,864 bytes, 3 times 2^19: no power of two. So `& (capacity - 1)` is wrong: use
+  `% capacity`. A `u32` counter that runs free breaks when it wraps, since 2^32 is no multiple of it: use `u64` byte
+  counts. Waiting is `head - tail`: 0 is empty, `capacity` is full (almost 33 s of sound), more is a broken ring.
 - A copy that passes the end of the area is two copies. The ring carries the bytes the connection carries, and
   `FrameEnd::feed` follows frames cut anywhere (`frame_end_is_found_across_chunks`): a frame's boundary needs no
   help over the wrap. A count is checked against the contract (`no_frame_is_empty_odd_or_long`) before it is a size.
@@ -106,7 +115,7 @@ carries the request as well (the line's text and rate), not only the sound.
 
 ## Request and cancel counters
 
-- What they mean, and `shm.rs` has them so: the asking end owns both. `req_gen` names the line asked last,
+- What they mean, and `shm.rs` had them so: the asking end owns both. `req_gen` names the line asked last,
   `cancel_gen` the newest line nobody wants. Both only grow, as `u64`. A line's number is taken once, when it is
   asked, and kept in a local: current means equal to it. The worker stores `resp_gen`, the line it took, and holds
   a line for cancelled when `cancel_gen` has reached it or `req_gen` has passed it (`is_cancelled`).
@@ -121,7 +130,7 @@ carries the request as well (the line's text and rate), not only the sound.
 
 - `OwnedHandle` in `win/mod.rs` closes the mapping's and the events' handles on drop, and `Security` frees its
   descriptor. A view needs an owner type that calls `UnmapViewOfFile` on drop and lends no pointer or reference:
-  `main` has none, and the branch's `Mapping` unmaps on drop but lends `&Layout`.
+  the app has none, and the `Mapping` of `shm.rs` unmaps on drop but lends `&Layout`.
 - The other end dies in a write: `head` did not move, so the reader sees silence, and the limits decide as today.
   The backup voice takes a line with no sound yet (`Supervisor::speak`), a line with sound stops.
 - A new worker gets a new mapping under a new name. The worker is in the server's Job Object (`proc::Spawner`,
@@ -132,14 +141,14 @@ carries the request as well (the line's text and rate), not only the sound.
 ## Reviewing the `unsafe`
 
 - In `app/core` it lives in `src/win/` (`kafka-rust-review`), built on Windows only: the mapping, the events and
-  the pointer work go there. The ring's logic has no `unsafe`, behind a small trait for the memory. If `shm.rs`
-  sits in `server/` with Windows calls in it, move them, or say in the PR body why not.
+  the pointer work go there. The ring's logic has no `unsafe`, behind a small trait for the memory. `shm.rs` sat in
+  `server/` with Windows calls in it: do not repeat that, or say in the PR body why.
 - One block for one operation, with a comment that names the invariant and who keeps it, as in `win/pipe.rs`:
   ``// SAFETY: `buf` outlives the operation (`overlapped` waits for it to end).``
 - Ask of each block: where was each length and offset checked? Can the other process change one between the check
   and the use? Does a reference leave the block? Is the pointer aligned? Is the view still mapped? What if the
   call fails? An `unsafe impl Send` or `Sync` for the view says who may touch which counter.
-- The memory calls need `windows-sys`'s `Win32_System_Memory`, which the branch adds to `app/core/Cargo.toml`
+- The memory calls need `windows-sys`'s `Win32_System_Memory`, which went out of `app/core/Cargo.toml` with the ring
   (`Cargo.lock` does not change). No new crate: nothing like `loom` is in either lock file, and one needs a reason.
 
 ## Tests
@@ -156,17 +165,20 @@ carries the request as well (the line's text and rate), not only the sound.
   `cargo clippy -p kafka_app_core --all-targets --locked -- -D warnings`, both again with `--features test-hooks`
   after `--locked`, `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu --locked -- -D warnings`.
 
-## Where `wip/speed-pipelines` stands against this
+## Where `KafkaShm` fell short of this
 
-Read in `shm.rs` on 24 December, not built or run. The rules above stand: every gap here is work to do.
+Read in `shm.rs` on 24 December, as it is on `wip/speed-pipelines`. None of it is work to do, since the ring is out:
+these are the gaps to look for in the next one.
 
 - **It does not compile:** `gen` is a keyword in edition 2024 (`app/Cargo.toml`), and it is a field, a parameter
-  and a local here, on Windows and off it. After a rename, `-D warnings` would stop on Windows at the unused `null`
-  and `null_mut`, and at `sample_rate`, which is written and never read.
-- **No measurement.** "< 15 us wake" is a comment. Every read copies into a new `Vec`: it is not "zero-copy".
+  and a local here, on Windows and off it. On `t3-shm-decision` it is `gen_`, the unused `null` and `null_mut` are
+  gone, and CI built it on Windows with `-D warnings`.
+- **Claims without a number.** "< 15 us wake" is a comment. Measured since, the voice was reached 1 to 18 us after the
+  ask, in the middle of each shape of line. Every read copies into a new `Vec`: it is not "zero-copy".
 - **Place and tests:** the `unsafe`, the Windows calls and the ring's logic are all in `server/shm.rs` behind
   `cfg(windows)`, with stubs off Windows: nothing of it runs on Linux. One test, Windows only, two threads in one
-  process. Its 50 ms limit times the `cancel()` call, not the worker's stop.
+  process. Its 50 ms limit times the `cancel()` call, not the worker's stop. It failed in CI: a wake left from the
+  first line ended the wait for the second one, and `wait_request` does not look again. `t3-shm-decision` ignores it.
 - **Names:** `Local\KoaxiaShm-<128 random bits>`, and the events with `-req` and `-data` after it: not the
   `KafkaTTS-` prefix. `ERROR_ALREADY_EXISTS` is read after none of the three creates. The worker opens with
   `FILE_MAP_ALL_ACCESS` and `EVENT_ALL_ACCESS` and checks no owner. Nothing sets `SHM_ENV` or takes it out. Met:
@@ -186,7 +198,8 @@ Read in `shm.rs` on 24 December, not built or run. The rules above stand: every 
   comments. The server's `turn` lock lasts a whole line, so a line said before waits behind the one being made.
   `Mapping` is `Sync` and `write_samples` takes `&self`: nothing stops two writers.
 - **A lost tail:** `ShmCall::next` loads `write_pos`, then `state`. Samples written between the two are dropped
-  when the state is already an end: look at `write_pos` again after an end.
+  when the state is already an end: look at `write_pos` again after an end. Five runs in CI timed `KafkaShm` and
+  counted the lines called done too early: none. The gap is in the code all the same.
 - **Waiting:** `wait_request`, `wait_signal` and a full ring in `write_samples` share one event, and a set wakes one
   of them. `write_samples` waits for room with no time limit. No wait looks at the other process.
 - **Failure:** a view stays mapped when an event cannot be made or opened after it. A failed `SetEvent` is not
@@ -194,7 +207,6 @@ Read in `shm.rs` on 24 December, not built or run. The rules above stand: every 
 
 ## Not known yet
 
-- Whether a measurement justifies the ring at all. The branch has none.
-- Whether the branch builds once `gen` is renamed, and whether its one test passes: no build or run is reported.
+- What today's link costs on the owner's PC with the game running. Only CI's Windows was measured.
 - How sound gets its line's number, and how a line said before plays while another is made, with one ring.
 - Whether an unnamed mapping, its handle given to the child, fits how `proc::Spawner` starts it: no name to take.

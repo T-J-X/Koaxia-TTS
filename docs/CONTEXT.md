@@ -35,8 +35,7 @@ says which wins.
 A Windows text-to-speech kit for World of Warcraft. WoW speaks chat lines through a SAPI 5 voice; this kit is that
 voice. **Koaxia TTS is the product, and Kafka is the first voice in it**, not the only one it is for (owner, 24
 December: "this is Koaxia tts not just for Kafka"). So a new feature takes the voice as something that can change: its
-name, its files, its picture. What still says Kafka by name (the registry key, the DLL, `KafkaShm`) stays for the kits
-that are out.
+name, its files, its picture. What still says Kafka by name (the registry key, the DLL) stays for the kits that are out.
 
 ```
 WoW -> voice bridge (Rust DLL) -> named pipe -> Koaxia TTS.exe --server          word list, routing, deadlines
@@ -105,13 +104,13 @@ not reproduced in CI**.
 | The decoder's inputs padded to fixed lengths, so DirectML builds its program once; a warm-up for each length | **It changes the sound.** The decoder has no masks, so the filling is read as phonemes. A design with masks holds (`docs/TASKS.md`, T1) | The crate's tests and clippy pass |
 | Sound sent in pieces of 24 tokens and then 48, joined with 20 ms crossfades | **The pieces do not meet in phase.** Joining them inside the decoder does (T1) | On an RTX 3070 Ti, half precision, DirectML: first sound after 0.16 to 0.17 s, 0.12 to 0.13 s of work for a second of speech, 713 MB of memory, 676 MB of graphics memory |
 | The GPT's loop with fewer allocations, and a callback for each token | A clone for each token is still there (`kafka-hot-path`) | |
-| `KafkaShm`: a ring of shared memory for the sound | Does not compile yet, wired into nothing (T3) | |
+| `KafkaShm`: a ring of shared memory for the sound | Measured beside today's link and taken out: it could win 1 to 3 ms of a first sound (T3) | |
 | The owner's trained voice with seven clips | Stays on that PC. What was found out about it: T2 | **The last two takes sounded robotic to the owner** |
 
 - The fixed lengths are what task B1.10 asks for, and the numbers are evidence for gate A. They count once they are
   taken again by `sovits-say` from a commit, with a decoder that gives the same sound.
-- `docs/RUST_PLAN.md` section 3 says: do not build a shared-memory ring, the sound is 48 KB a second, unless profiling
-  says otherwise. So `KafkaShm` is measured first (T3).
+- `docs/RUST_PLAN.md` section 3 says: do not build a shared-memory ring, the sound is 48 KB a second. Its numbers of
+  24 and 25 December say the same, so T3 is closed. The ring's code is on `t3-shm-decision` and `wip/speed-pipelines`.
 
 ## 6. Where that handover and this repository disagree
 

@@ -22,7 +22,7 @@ missing. The `SKILL.md` in the checkout always wins; if you cannot copy, read it
 | `kafka-voice-worker` | Before changing how the server starts, asks, stops or replaces a process that speaks. |
 | `kafka-voice-listen` | When a voice sounds wrong, and before calling a change to its sound done: the clips first, then one change at a time, the checks that need no ear, and what only the owner's ear decides. |
 | `kafka-hot-path` | Before a change that is meant to make something faster, and when reporting a speed: what to measure, how, on which machine, and what counts as proof. |
-| `kafka-shm-ring` | Before finishing or reviewing memory shared between two processes (the `KafkaShm` ring), and for the `unsafe` around it: the measured reason first, layout, atomics, waiting, a dead peer. |
+| `kafka-shm-ring` | Before writing or reviewing memory shared between two processes, and for the `unsafe` around it: the measured reason first, layout, atomics, waiting, a dead peer. The app has none: the `KafkaShm` ring was measured and taken out. |
 | `kafka-installer-ux` | Before changing what a player sees while installing or updating: which installer runs, console windows, which window is in front, when setup closes. |
 
 ## Platform skills (use them when your session has them)

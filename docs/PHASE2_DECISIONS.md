@@ -480,7 +480,7 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
     the product and Kafka is the first voice in it: what is new takes the voice as something that can change. The names
     that players' PCs already know stay (`SOFTWARE\KafkaTTS`, the DLL). For the shared-memory ring the session took it
     as: finish it behind a switch that is off, and let the numbers decide the default (`docs/TASKS.md`, T3). That
-    reading is the session's own.
+    reading is the session's own. (Closed 2026-12-25: the numbers said no, and the ring is out of the app.)
   - The Setup Guide should look "unreal", and the README on GitHub is "alright" but not yet "insane": T8.
   - "Don't forget we did plan to test I believe Sovits V5 tts that released recently would be nice to see". So the
     "later matter" above is tested now, beside v2 Pro and without anything for players: T7.
