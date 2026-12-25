@@ -55,11 +55,21 @@ the script's download window, then the installer's, and the app's banner. What t
 - **Nothing to type.** Its input is empty, so each question it asks (go on without a drive that is gone, install the same
   version again, Enter after a stop) gets an end of input and it goes on or ends; it never waits for a key nobody can press.
 - **Its words are kept.** Everything it writes goes to `%LOCALAPPDATA%\KafkaTTS\update_console.log`, a new file each time.
-- **A stop is said in the app.** When the script ends without `KOAXIA TTS // DONE` and its download window has not told the
-  banner why, the app reads the end of that log: the script's own `STOPPED:` lines (what failed, and "Do this: ..."), else
-  its last lines (`update::script_stop`, `update::console_says`; a test holds the script to the lines that are read). The
-  banner shows it with Try again. With the app's window out of sight the tray says "Update stopped" (nothing takes the
-  foreground for it).
+- **Its end is said in the app, once.** When the script has ended and the app is still there, the app reads how
+  (`update::script_end`): the kit is installed (`KOAXIA TTS // DONE`: nothing to say); the newest was installed already
+  (the banner says so); the player closed the installer before it began (the script's one sentence); or it stopped. For a
+  stop the reason is the one in the script's own progress file when it wrote one, else the `STOPPED:` lines at the end of
+  the log (what failed, and "Do this: ..."), else PowerShell's own error when the script did not even come down, else
+  what the script said after its last step's title (`update::console_says`; a test holds the script to the lines that
+  are read, and the log is read in the console's code page). The banner shows it with Try again. With the app's window out
+  of sight the tray says "Update stopped" for a stop (nothing takes the foreground for it). While the script still runs,
+  an end its file already names is held back (`update_progress`), so the page hears it once, with the reason.
+- **The player can stop it.** The download window is all they see of the script, so closing it ends the script and what
+  it started, and the banner says "The download window was closed. What it has is kept for the next try."
+  (`Script::wait` in `commands/update.rs`: only while the script's progress file says it is at work, and only when the
+  window ended the way a closed one does). Quit ends it too (`stop_for_quit`), but not once the kit is ready: from there
+  the installer has it.
+- **It does not depend on its log.** When `update_console.log` cannot be made, the script runs without one.
 - **Before the script has said anything** the banner shows that it is at work (`KitProgress::at_work`), and a second press
   starts no second script.
 

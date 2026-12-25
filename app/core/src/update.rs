@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::kit_progress::KitProgress;
 use crate::version::{Installed, UNFINISHED, format_kit_version, kit_to_offer};
 
 /// Where the releases are: `https://api.github.com/repos/T-J-X/Koaxia-TTS/releases?per_page=50`.
@@ -257,58 +258,141 @@ pub const UPDATE_CONSOLE_LOG: &str = "update_console.log";
 pub const CONSOLE_LOG_END: u64 = 64 << 10;
 
 /// Why a get-kafka.ps1 that nobody could see ended without installing, from what it wrote (`text`: the end of
-/// [`UPDATE_CONSOLE_LOG`]): its `STOPPED:` lines (what failed, and "Do this: ..."), which it prints before it ends; else
-/// the last two lines it wrote. Colour codes and what is not plain text (the banner's box, in the console's own code
-/// page) are left out. `None`: it wrote nothing that can be read.
+/// [`UPDATE_CONSOLE_LOG`]): its `STOPPED:` lines (what failed, and "Do this: ..."), which it prints before it ends. Else,
+/// when PowerShell itself failed (the script did not even come down), that error's message. Else what the script said
+/// after the title of its last step, three lines at most. Colour codes, a question it asked of nobody and the banner's
+/// box are left out. `None`: it wrote nothing that can be read.
 pub fn console_says(text: &str) -> Option<String> {
-    let plain = without_escapes(text);
-    let lines: Vec<String> = plain
+    // (only the frame and title of a step carry colour codes: `Step` writes them, `Say` leaves colour to the console)
+    let lines: Vec<(String, bool)> = text
         .lines()
-        .map(|line| {
-            let seen: String = line.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').collect();
-            seen.trim().to_string()
-        })
+        .map(|raw| (readable(raw), raw.contains('\u{1b}')))
         .collect();
     const MARK: &str = "STOPPED:";
-    let said = match lines.iter().rposition(|line| line.starts_with(MARK)) {
+    let said = match lines.iter().rposition(|(line, _)| line.starts_with(MARK)) {
         // (the script ends them with an empty line)
         Some(at) => lines[at..]
             .iter()
+            .map(|(line, _)| line.as_str())
             .take_while(|line| !line.is_empty())
-            .map(String::as_str)
             .collect::<Vec<_>>()
             .join(" ")[MARK.len()..]
             .trim()
             .to_string(),
         None => {
-            // (a line that ends in a colon is a question it asked, of nobody)
-            let mut last: Vec<&str> = lines
-                .iter()
-                .rev()
-                .filter(|line| line.chars().any(|c| c.is_ascii_alphabetic()) && !line.ends_with(':'))
-                .take(3)
-                .map(String::as_str)
-                .collect();
-            last.reverse();
-            last.join(" ")
+            let from = lines.iter().rposition(|(_, step)| *step).map_or(0, |at| at + 1);
+            let after: Vec<&str> = lines[from..].iter().map(|(line, _)| line.as_str()).collect();
+            match after.iter().position(|line| line.starts_with("+ CategoryInfo")) {
+                Some(at) => error_message(&after[..at]),
+                None => {
+                    // (a line that ends in a colon is a question it asked, of nobody)
+                    let mut last: Vec<&str> = after
+                        .iter()
+                        .rev()
+                        .filter(|line| line.chars().any(char::is_alphabetic) && !line.ends_with(':'))
+                        .take(3)
+                        .copied()
+                        .collect();
+                    last.reverse();
+                    last.join(" ")
+                }
+            }
         }
     };
     (!said.is_empty()).then_some(said)
 }
 
+/// The message of an error as Windows PowerShell prints it, from the lines above its `+ CategoryInfo`: the message
+/// (which a narrow console breaks into lines), one line that says where (in the language of Windows), then lines that
+/// begin with a plus.
+fn error_message(above: &[&str]) -> String {
+    let mut end = above.len();
+    while end > 0 && above[end - 1].starts_with('+') {
+        end -= 1;
+    }
+    let message = &above[..end.saturating_sub(1)];
+    let from = message.iter().rposition(|line| line.is_empty()).map_or(0, |at| at + 1);
+    message[from..].join(" ")
+}
+
+/// One line of a console as words: no colour codes, no control characters, and nothing of a drawn box (which the
+/// console's code page may have turned into characters that stand for nothing).
+fn readable(line: &str) -> String {
+    without_escapes(line)
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !c.is_control() && !('\u{2500}'..='\u{25ff}').contains(c) && *c != '\u{fffd}')
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 /// The line get-kafka.ps1 writes once the installer it started has installed the kit.
 const SCRIPT_DONE: &str = "KOAXIA TTS // DONE";
+/// What it says when the player closed the installer's window before the install began.
+const SCRIPT_CANCELLED: &str = "Installation was cancelled before starting.";
+/// How both of its sentences end that say the newest kit (or a newer one) is installed.
+const SCRIPT_CURRENT: &str = ": nothing to download.";
 /// A script that ended without a word that can be read.
 const SCRIPT_SILENT: &str = "The update ended without saying why. What it has is kept for the next try.";
+/// The player closed its download window, the one thing of it they could close.
+pub const SCRIPT_CLOSED: &str = "The download window was closed. What it has is kept for the next try.";
 
-/// What the banner says when a get-kafka.ps1 that ran without a window has ended and this app is still here (an install
-/// that begins closes the app). `log_end`: the end of what it wrote. `told`: its own progress file has told the page the
-/// end already (it stopped with a reason, or the newest is installed). `None`: there is nothing more to say.
-pub fn script_stop(log_end: &str, told: bool) -> Option<String> {
-    if told || without_escapes(log_end).contains(SCRIPT_DONE) {
-        return None;
+/// How a get-kafka.ps1 that ran without a window ended, while this app is still here (an install that begins closes
+/// the app).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScriptEnd {
+    /// The kit is installed: there is nothing to say.
+    Installed,
+    /// The newest kit was installed already: nothing was downloaded.
+    Current,
+    /// The player closed the installer before it began: what the banner says. They know, so nothing calls them.
+    Cancelled(String),
+    /// It stopped: why.
+    Stopped(String),
+}
+
+/// Reads that end. `log_end`: the end of what the script wrote. `file`: its own progress file, when it wrote one in
+/// this run (it does when its download window opened). The file's reason comes first: it is the same sentence, and
+/// not in a console's code page.
+pub fn script_end(log_end: &str, file: Option<&KitProgress>) -> ScriptEnd {
+    let plain = without_escapes(log_end);
+    if plain.contains(SCRIPT_DONE) {
+        return ScriptEnd::Installed;
     }
-    Some(console_says(log_end).unwrap_or_else(|| SCRIPT_SILENT.into()))
+    let said = || console_says(log_end).unwrap_or_else(|| SCRIPT_SILENT.into());
+    match file {
+        Some(file) if file.failed => return ScriptEnd::Stopped(file.error.clone().unwrap_or_else(said)),
+        Some(file) if file.current => return ScriptEnd::Current,
+        _ => {}
+    }
+    // (the last lines count: a second run for the full kit writes into the same file)
+    let last = plain
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(4);
+    for line in last {
+        if line == SCRIPT_CANCELLED {
+            return ScriptEnd::Cancelled(SCRIPT_CANCELLED.into());
+        }
+        if line.ends_with(SCRIPT_CURRENT) {
+            return ScriptEnd::Current;
+        }
+    }
+    ScriptEnd::Stopped(said())
+}
+
+/// Whether `command_line` is the download window of the get-kafka.ps1 that runs as process `owner`: the PowerShell
+/// that script starts with `download-ui.ps1 ... -OwnerPid <its own id>`.
+pub fn is_download_window(command_line: &str, owner: u32) -> bool {
+    let line = command_line.to_ascii_lowercase();
+    let words: Vec<&str> = line.split_whitespace().collect();
+    line.contains("download-ui.ps1")
+        && words
+            .windows(2)
+            .any(|pair| pair[0] == "-ownerpid" && pair[1].trim_matches('"') == owner.to_string())
 }
 
 /// The tray's balloon when an update stops while the window is out of sight: the banner says why.
@@ -578,60 +662,150 @@ mod tests {
         assert!(helper.contains("'https://api.github.com/repos/T-J-X/Koaxia-TTS/releases?per_page=50'"));
     }
 
+    /// The title of a step as get-kafka.ps1's `Step` writes it: an empty line, the frame, the title, all in colour.
+    fn step(title: &str) -> String {
+        format!(
+            "\r\n  \u{1b}[38;2;200;46;134m\u{2500}\u{2500}\u{2500}\u{1b}[38;2;62;230;255m\u{2500}\u{2500}\u{2500}\u{1b}[0m\r\n  \
+             \u{1b}[38;2;62;230;255m? \u{1b}[38;2;242;245;249m{title}\u{1b}[0m\r\n"
+        )
+    }
+
     #[test]
     fn a_stop_nobody_saw_is_read_from_what_the_script_wrote() {
         // As get-kafka.ps1 writes it: colours, a box in the console's code page, the reason, what to do, an empty line,
         // and the Enter that nobody is asked for
-        let log = "\u{1b}[38;2;62;230;255m\u{fffd}\u{fffd}\u{fffd}\u{1b}[0m\r\n  \u{1b}[38;2;62;230;255m? \u{1b}[38;2;242;245;249mFinding the newest Kafka kit (alpha channel)\u{1b}[0m\r\n\r\n  \
-                   STOPPED: Could not reach GitHub: The remote name could not be resolved: 'api.github.com'\r\n  Do this: check the internet \
-                   connection. Then click Try again (or Download update) in Koaxia TTS: it carries on where it stopped.\r\n\r\n  Press \
-                   Enter to close this window: \r\n";
+        let log = format!(
+            "{}  STOPPED: Could not reach GitHub: Der Remotename konnte nicht aufgel\u{f6}st werden: 'api.github.com'\r\n  Do this: \
+             check the internet connection. Then click Try again (or Download update) in Koaxia TTS: it carries on where it \
+             stopped.\r\n\r\n  Press Enter to close this window: \r\n",
+            step("Finding the newest Kafka kit (alpha channel)")
+        );
         assert_eq!(
-            console_says(log).unwrap(),
-            "Could not reach GitHub: The remote name could not be resolved: 'api.github.com' Do this: check the internet \
-             connection. Then click Try again (or Download update) in Koaxia TTS: it carries on where it stopped."
+            console_says(&log).unwrap(),
+            "Could not reach GitHub: Der Remotename konnte nicht aufgel\u{f6}st werden: 'api.github.com' Do this: check the \
+             internet connection. Then click Try again (or Download update) in Koaxia TTS: it carries on where it stopped."
         );
         // The last stop counts (a second run for the full kit writes into the same console)
         assert_eq!(
             console_says("  STOPPED: one\n\n  STOPPED: two\n  Do this: three\n").unwrap(),
             "two Do this: three"
         );
-        // No stop: its last words, without the lines that are only a frame
-        let log = "  Koaxia TTS is installed in D:\\Koaxia TTS, and drive D:\\ is not there now.\n  Connect it and start this again: \
-                   that is a small update.\n  Go on without that drive? (y/n): \n  Nothing was changed.\n\u{2500}\u{2500}\u{2500}\n\n";
+        // No stop: what it said after its last step's title, without a question and without the frame
+        let log = format!(
+            "{}  Alpha 0.14.0 (kit-v0.14.0): 4 parts, 7.3 GB in all\r\n{}  Koaxia TTS is installed in D:\\Koaxia TTS, and drive D:\\ \
+             is not there now.\r\n  Connect it and start this again: that is a small update.\r\n  Go on without that drive? (y/n): \r\n  \
+             Nothing was changed.\r\n\u{2500}\u{2500}\u{2500}\r\n\r\n",
+            step("Finding the newest Kafka kit (alpha channel)"),
+            step("Checking what is installed")
+        );
         assert_eq!(
-            console_says(log).unwrap(),
+            console_says(&log).unwrap(),
             "Koaxia TTS is installed in D:\\Koaxia TTS, and drive D:\\ is not there now. Connect it and start this again: \
              that is a small update. Nothing was changed."
+        );
+        // Never the title of a step, nor what came before it
+        let log = format!(
+            "  unpacked fast update to D:\\kit\r\n{}  The Koaxia TTS installer opens its own window.\r\n",
+            step("Installing: click Yes when Windows asks to allow changes.")
+        );
+        assert_eq!(
+            console_says(&log).unwrap(),
+            "The Koaxia TTS installer opens its own window."
+        );
+        // The script did not even come down: PowerShell's own error, its message and not where it happened
+        let log = "irm : The remote name could not be resolved: 'raw.githubusercontent.com'\r\nAt line:1 char:63\r\n+ ... \
+                   $env:KAFKA_KIT_PAUSE='1'; irm https://raw.githubusercontent.com/ ...\r\n+                             \
+                   ~~~~~~~~~~~\r\n    + CategoryInfo          : InvalidOperation: (System.Net.HttpWebRequest:HttpWebRequest) \
+                   [Invoke-RestMethod], WebException\r\n    + FullyQualifiedErrorId : WebCmdletWebResponseException\r\n \r\n";
+        assert_eq!(
+            console_says(log).unwrap(),
+            "irm : The remote name could not be resolved: 'raw.githubusercontent.com'"
         );
         assert_eq!(console_says(""), None);
         assert_eq!(console_says("\u{1b}[0m\r\n \u{2502} \r\n"), None);
         assert_eq!(console_says("  STOPPED: \n"), None);
+        assert_eq!(console_says("    + CategoryInfo          : NotSpecified\n"), None);
         // An escape that never ends takes the rest with it, and nothing else
-        assert_eq!(console_says("fine\n\u{1b}[38;2;"), Some("fine".into()));
+        assert_eq!(console_says("fine\n\u{1b}[38;2;"), None);
+        assert_eq!(console_says("fine\nmore\u{1b}[38;2;"), None);
     }
 
     #[test]
-    fn a_script_that_ended_is_a_stop_unless_it_installed_or_has_said_so_itself() {
+    fn how_a_script_ended_is_read_from_its_file_and_its_last_lines() {
+        use ScriptEnd::{Cancelled, Current, Installed, Stopped};
         let stop = "  STOPPED: The installer needs administrator rights, and Windows did not give them (No was clicked?).\n  \
                     Do this: click Yes when Windows asks.\n\n";
-        assert!(
-            script_stop(stop, false)
-                .unwrap()
-                .starts_with("The installer needs administrator rights")
-        );
-        // Its download window had the reason, and the page has it from there
-        assert_eq!(script_stop(stop, true), None);
-        // The kit is installed (this app was not the one it replaced)
-        let done = "\u{1b}[38;2;62;230;255m> \u{1b}[38;2;242;245;249mKOAXIA TTS // DONE\u{1b}[0m\n  Koaxia TTS Alpha 0.14.0 by TJX is installed.\n";
-        assert_eq!(script_stop(done, false), None);
-        // Cancelled at the installer's first screen: its last words
+        let Stopped(why) = script_end(stop, None) else {
+            panic!("a stop")
+        };
+        assert!(why.starts_with("The installer needs administrator rights"));
+        assert!(why.ends_with("Do this: click Yes when Windows asks."));
+        // Its own file has the reason too, for its download window, which is gone by now: that one is said
+        let file = |failed: bool, current: bool, error: Option<&str>| KitProgress {
+            failed,
+            current,
+            error: error.map(str::to_string),
+            ..KitProgress::at_work(1)
+        };
         assert_eq!(
-            script_stop("  Installation was cancelled before starting.\n", false).unwrap(),
-            "Installation was cancelled before starting."
+            script_end(
+                stop,
+                Some(&file(true, false, Some("No was clicked. Do this: click Yes.")))
+            ),
+            Stopped("No was clicked. Do this: click Yes.".into())
         );
+        assert_eq!(script_end(stop, Some(&file(true, false, None))), Stopped(why));
+        assert_eq!(
+            script_end("", Some(&file(true, false, None))),
+            Stopped(SCRIPT_SILENT.into())
+        );
+        // The kit is installed (this app was not the one it replaced), whatever an earlier try left in the file
+        let done = format!(
+            "{}  Koaxia TTS Alpha 0.14.0 by TJX is installed.\n",
+            step("KOAXIA TTS // DONE")
+        );
+        assert_eq!(script_end(&done, None), Installed);
+        assert_eq!(script_end(&done, Some(&file(true, false, Some("earlier")))), Installed);
+        // Closed at the installer's first screen: its one sentence, and not what was said before it
+        let cancelled = format!(
+            "  unpacked fast update to D:\\kit\r\n{}  The Koaxia TTS installer opens its own window.\r\n  Installation was \
+             cancelled before starting.\r\n",
+            step("Installing: click Yes when Windows asks to allow changes.")
+        );
+        assert_eq!(
+            script_end(&cancelled, Some(&file(false, false, None))),
+            Cancelled("Installation was cancelled before starting.".into())
+        );
+        // The newest is installed: by its file, or (its download window did not open) by what it said
+        assert_eq!(script_end("", Some(&file(false, true, None))), Current);
+        let current = format!(
+            "{}  The Kafka voice Alpha 0.14.0 (kit-v0.14.0) is already installed: nothing to download.\r\n  Install it again \
+             anyway (it repairs a broken install)? (y/n):   To hear her: right-click the Koaxia K by the clock > Test voice.\r\n",
+            step("Checking what is installed")
+        );
+        assert_eq!(script_end(&current, None), Current);
+        let newer = "  Alpha 0.14.1 is installed, and nothing newer is on the stable channel (the newest there is Alpha 0.14.0): \
+                     nothing to download.\n  To hear her: right-click the Koaxia K by the clock > Test voice.\n";
+        assert_eq!(script_end(newer, None), Current);
         // Ended (by another program, or Windows) before it wrote anything
-        assert_eq!(script_stop("", false).unwrap(), SCRIPT_SILENT);
+        assert_eq!(script_end("", None), Stopped(SCRIPT_SILENT.into()));
+    }
+
+    #[test]
+    fn the_download_window_is_known_by_the_script_that_owns_it() {
+        let line = r#""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -STA -NoProfile -ExecutionPolicy Bypass -File "C:\kit\ui\download-ui.ps1" -StateFile "C:\kit\ui\progress.json" -OwnerPid 4242"#;
+        assert!(is_download_window(line, 4242));
+        assert!(!is_download_window(line, 424));
+        assert!(!is_download_window(line, 42420));
+        assert!(is_download_window(
+            &line.replace("-OwnerPid 4242", "-ownerpid \"4242\""),
+            4242
+        ));
+        assert!(!is_download_window(
+            &line.replace("download-ui.ps1", "installer-ui.ps1"),
+            4242
+        ));
+        assert!(!is_download_window("", 0));
     }
 
     #[test]
@@ -645,6 +819,21 @@ mod tests {
         assert!(script.contains("try { Read-Host '  Press Enter to close this window' | Out-Null } catch { }"));
         assert!(script.contains("$FromApp = $env:KAFKA_KIT_PAUSE -eq '1'"));
         assert!(script.contains(&format!("Step '{SCRIPT_DONE}'")));
+        // Its quiet ends: closed before it began (twice: either installer), and the newest is installed (two sentences)
+        assert_eq!(
+            script
+                .matches(&format!("Say '  {SCRIPT_CANCELLED}' 'Yellow'\n"))
+                .count(),
+            2
+        );
+        assert_eq!(script.matches(&format!("{SCRIPT_CURRENT}\" 'Green'\n")).count(), 2);
+        // A step's title is in colour and what is said under it is not: that is how its last words are found
+        assert!(script.contains(
+            "function Say([string]$Text, [string]$Color = 'Gray') { Write-Host $Text -ForegroundColor $Color }"
+        ));
+        assert!(script.contains("Write-Host \"  $cCyn$([char]0x25B8) $cWht$Text$rst\""));
+        // Its download window is started with the script's own process id
+        assert!(script.contains("'-OwnerPid', \"$PID\""));
         // Without a console to type in it carries on by itself (its own check, and the answers an end of input gives)
         assert!(script.contains("[Console]::IsInputRedirected -or [Console]::IsOutputRedirected"));
     }

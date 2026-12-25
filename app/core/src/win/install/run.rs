@@ -1781,21 +1781,32 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
 }
 
 /// The app was open when this began: it opens again, and ends up in front. The installer's window does that when one
-/// follows this install: it has the foreground and can give it to the app, which this process, an administrator's, cannot
-/// (and a window that is to be read stays in front alone until the player closes it). Else through Explorer, which is
-/// allowed in front where Windows lets this process say so. A game in front keeps its place: the app is by the clock,
-/// where the tray task starts it.
+/// follows this install and the app is where the window looks for it: the window has the foreground and can give it to
+/// the app, which this process, an administrator's, cannot (and a window that is to be read stays in front alone until
+/// the player closes it). Else through Explorer, which is allowed in front where Windows lets this process say so. A
+/// game in front keeps its place: the app is by the clock, where the tray task starts it; with no such task it stays
+/// closed, and the line says so.
 fn open_again(o: &InstallOptions, no_task: bool, dirs: &[PathBuf]) {
     if o.no_launch {
         return;
     }
-    if o.window.as_deref().is_some_and(procs::window_follows) {
+    let by_window =
+        o.window.as_deref().is_some_and(procs::window_follows) && crate::win::setup::installed_app().is_some();
+    if by_window {
         console::line("Koaxia TTS was open when this began: the installer's window opens it again.");
         watched::reopen();
     } else if front::game_in_front() {
-        console::line("Koaxia TTS was open when this began. World of Warcraft is in front: it is by the clock.");
-        if !no_task && procs::app_processes().is_empty() {
-            let _ = com::run_task(TRAY_TASK);
+        if !procs::app_processes().is_empty() {
+            console::line("Koaxia TTS was open when this began. World of Warcraft is in front: it is by the clock.");
+        } else if !no_task && com::run_task(TRAY_TASK).is_ok() {
+            console::line(
+                "Koaxia TTS was open when this began. World of Warcraft is in front: it starts by the clock.",
+            );
+        } else {
+            console::line(
+                "Koaxia TTS was open when this began. World of Warcraft is in front, so it stays closed: open it from the \
+                 Start menu when you are done.",
+            );
         }
     } else {
         console::line("Opening Koaxia TTS again (it was open when this began).");

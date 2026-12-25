@@ -157,6 +157,14 @@ build" below has switched `InstallerEngine` to `rust`.
 - [ ] G. A stop in the download: pull the network cable (or switch Wi-Fi off) right after **Download update**. The app's
   banner says why it stopped, with **Try again**. No console window was shown. With the app in the tray, a balloon by the
   clock says "Update stopped".
+- [ ] H. Stopping it yourself (normal settings): click **Download update**, and while the small download window shows the
+  download, close that window. Within a few seconds the app's banner says "The download window was closed. What it has
+  is kept for the next try." and Task Manager shows no `powershell.exe` or `curl.exe` left from it. **Try again** carries
+  on where it stopped. Once more, and this time choose **Quit** from the K by the clock during the download: nothing of
+  it is left running, and Windows asks nothing later.
+- [ ] I. Closing the installer instead of installing (normal settings): let the download finish, click Yes when Windows
+  asks, and close the installer's window on its first screen. The app's banner says "Update not installed" with
+  "Installation was cancelled before starting." and offers it again.
 
 **On Alpha 0.13.8, with the normal settings or the Rust ones**
 

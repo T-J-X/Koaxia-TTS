@@ -16,7 +16,7 @@ use crate::install::names::{APP_EXIT_EVENT, APP_IMAGES_LOWER, SERVER_TASK, TRAY_
 use crate::install::rules::{Role, command_line_names, role};
 use crate::win::OwnedHandle;
 use crate::win::instance::{self, AppInstance, Claim};
-use crate::win::process::{command_line, terminate};
+use crate::win::process::{command_line, end_tree, terminate};
 
 /// A running process: id, parent and image name.
 #[derive(Debug, Clone)]
@@ -205,23 +205,6 @@ pub fn keep_app_closed() -> (bool, Option<AppInstance>) {
     (was_open, None)
 }
 
-/// Ends a process and every process it started (`taskkill /F /T`).
-fn kill_tree(pid: u32) {
-    let all = snapshot();
-    let mut todo = vec![pid];
-    let mut seen = Vec::new();
-    while let Some(p) = todo.pop() {
-        if seen.contains(&p) {
-            continue;
-        }
-        seen.push(p);
-        todo.extend(all.iter().filter(|c| c.parent == p).map(|c| c.pid));
-    }
-    for p in seen.into_iter().rev() {
-        terminate(p);
-    }
-}
-
 /// `Stop-KafkaTray`: the tray's task stopped, its processes ended (and, if they hold on, with what they started).
 pub fn stop_tray() {
     com::stop_task(TRAY_TASK);
@@ -235,7 +218,7 @@ pub fn stop_tray() {
         }
         if i == 1 || i == 5 {
             for p in &left {
-                kill_tree(p.pid);
+                end_tree(p.pid);
             }
         }
         std::thread::sleep(Duration::from_millis(500));
