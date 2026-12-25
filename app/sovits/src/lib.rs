@@ -15,7 +15,7 @@ pub mod text;
 pub mod voice;
 
 pub use config::{SovitsConfig, onnx_status};
-pub use engine::{Fragment, Settings, SovitsEngine, Synthesis};
+pub use engine::{FIRST_CHUNK, Faster, Fragment, Settings, SovitsEngine, Synthesis};
 pub use kafka_lux::{Card, Device, EngineOptions, Error, Provider, Result};
 pub use pick::{Picked, Refused, Way, pick};
 pub use sampler::Sampling;

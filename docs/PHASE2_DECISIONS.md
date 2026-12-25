@@ -432,6 +432,22 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   - **D1:** the Beta comes with the public voice copying Kafka's clip. The owner's trained voice stays on their PC unless
     they say that it may be published.
   - The owner is asked only for what nobody else can do: running it, and saying how she sounds.
+- **2026-12-24. A proposal, not a decision yet: `SpeedTrial`, a fourth switch, and it is off.** The owner's speed
+  work for SoVITS came from their PC as one commit on a work branch: the decoder's inputs padded to fixed lengths for
+  DirectML, a sentence's sound in pieces, and a GPT loop that binds the clip's tokens once. As written there it made
+  every player's lines come in pieces. A change to how a voice sounds is not done until the owner has heard it, and the
+  owner's last two takes on that PC sounded robotic, so task T1 lands the code with both changes to the sound off:
+  - **What is proposed.** `SpeedTrial` under `HKCU\SOFTWARE\KafkaTTS`, then `HKLM`, read as `ServerEngine` is:
+    `padding`, `chunks` or `both`. Not set, `off` or any other word is nothing. The voice worker reads it when it loads
+    the voice, so a change counts from the next load. `padding` runs only on DirectML and `chunks` only on a card.
+  - **Why it needs the owner.** It is a new name in the registry contract of three (`ServerEngine`, `Transport`,
+    `InstallerEngine`), and it changes samples: the decoder has no masks, so a padded sentence is another take of it
+    (measured), and a sentence in pieces is decoded piece by piece. Neither has been heard since it was reviewed.
+  - **What it does not change.** With nothing set, a line is byte for byte what `main` made before (measured on the
+    processor, 18 files), and lines said before are played again as before: a trial has its own saved lines.
+  - **What ends it.** The owner listens to the pairs in `docs/R6_SOVITS_ONNX.md`, "Speed work behind a switch". What is
+    right becomes the default and its word goes; what is not is taken out of the code. `SpeedTrial` is not meant to
+    stay.
 
 ## Rulings between clusters
 
@@ -481,9 +497,11 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-24 07:10 UTC. Alpha 0.13.7 is published from `main` f1882d2, which the phase branch (c62fc85)
-contains. Alpha 0.13.8 comes next, once #150 is in; what it has so far is in `docs/ALPHA_TODO.md`, section 1. Beta 0.1.0, task by
-task: `docs/BETA_TASKS.md`.
+Last check: 2026-12-24 18:00 UTC. Alpha 0.13.8 is published from `main` 0e51302 (14:19 UTC); what it has is in
+`docs/ALPHA_TODO.md`, section 1. The phase branch is merged into `main` and gone: work goes into a branch and a pull
+request against `main`. In 0.13.8 the Rust server and the pipe are the default (9fe0069, the first step of B2.12); the
+installer's default is still `ps`. The rows below are as of 07:10 UTC and do not say that yet (`docs/TASKS.md`, T6).
+Beta 0.1.0, task by task: `docs/BETA_TASKS.md`. What the handover from the owner's PC left to do: `docs/TASKS.md`.
 
 | Part | State | PR | Next |
 | :-- | :-- | :-- | :-- |

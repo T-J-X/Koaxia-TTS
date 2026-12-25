@@ -84,7 +84,6 @@ takes it by hand (`SOVITS_V2PRO.md`).
 
 - What waits for the owner in `REDESIGN.md` section 15: how mature art reaches players, a streamer mode, and whether
   players see the engine switch.
-- The Setup Guide has no `<main>` landmark for screen readers.
 
 ## 4. Smaller things
 

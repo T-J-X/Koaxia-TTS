@@ -6,13 +6,19 @@
 //! same files. A folder exported without `--voice-graphs` cannot encode the clip: its `voice.json` speaks, and the
 //! clip's features are compared all the same. A folder with the GPT as two graphs is held to it in both layouts. Without
 //! the first two the test says so and passes.
+//!
+//! The speed work that changes a line's samples (`kafka_sovits::Faster`) has no PyTorch run to be held to: it is held
+//! to the engine without it, on the same folder. The tokens must be equal; the sound is another take of the sentence,
+//! so only what a take cannot do without being wrong is asked of it: the same length, and loud where the other is loud.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use kafka_lux::dsp::read_wav;
 use kafka_sovits::voice::Clip;
-use kafka_sovits::{EngineOptions, Provider, Settings, SovitsConfig, SovitsEngine, Split, Stop, Voice};
+use kafka_sovits::{
+    EngineOptions, FIRST_CHUNK, Faster, Fragment, Provider, Settings, SovitsConfig, SovitsEngine, Split, Stop, Voice,
+};
 
 fn floats(path: PathBuf) -> Vec<f32> {
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -179,5 +185,117 @@ fn rust_matches_pytorch() {
         let said = engine.say("Keep your voice down.").unwrap();
         assert!(engine.fixed_cache() && said.seconds() > 0.5 && said.seconds() < 8.0);
         eprintln!("half precision: {} tokens, {:.1} s", said.tokens(), said.seconds());
+    }
+}
+
+/// How loud a take is in each 50 ms, for [`alike`]: long enough that a frame more or less does not count.
+fn loudness(audio: &[f32]) -> Vec<f32> {
+    audio
+        .chunks(1600)
+        .map(|c| (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt())
+        .collect()
+}
+
+/// How far two takes of a sentence are loud in the same places: the correlation of their loudness, 1 for the same
+/// take. A take with a piece left out, said twice or out of place falls far under what two takes of one sentence get.
+fn alike(a: &[f32], b: &[f32]) -> f32 {
+    let (a, b) = (loudness(a), loudness(b));
+    let n = a.len().min(b.len());
+    let mean = |x: &[f32]| x.iter().sum::<f32>() / x.len() as f32;
+    let (ma, mb) = (mean(&a[..n]), mean(&b[..n]));
+    let (mut ab, mut aa, mut bb) = (0.0, 0.0, 0.0);
+    for (x, y) in a[..n].iter().zip(&b[..n]) {
+        ab += (x - ma) * (y - mb);
+        aa += (x - ma) * (x - ma);
+        bb += (y - mb) * (y - mb);
+    }
+    ab / (aa * bb).sqrt().max(1e-12)
+}
+
+/// The decoder with its inputs padded, and a sentence's sound in pieces, each against the same line without it.
+#[test]
+fn the_speed_work_says_the_same_line() {
+    let Some(model) = std::env::var_os("KAFKA_SOVITS_MODEL").map(PathBuf::from) else {
+        eprintln!("KAFKA_SOVITS_MODEL is not set: skipped");
+        return;
+    };
+    let opts = EngineOptions {
+        provider: Provider::Cpu,
+        seed: Some(1234),
+        ..EngineOptions::default()
+    };
+    let mut engine = SovitsEngine::load(&model, &opts).unwrap();
+    // Two sentences that come in pieces (the second in several), and one too short for that.
+    let line = "Meet me at the inn in Stormwind after the raid, and bring the potions. Imagine getting accepted like \
+                L G D, celebrating with two liquor chocolates, and strolling into work in a dress. Really?";
+    let trials = [
+        (
+            "padded",
+            Faster {
+                padded_decoder: true,
+                chunks: None,
+            },
+        ),
+        (
+            "in pieces",
+            Faster {
+                padded_decoder: false,
+                chunks: Some(FIRST_CHUNK),
+            },
+        ),
+        (
+            "padded and in pieces",
+            Faster {
+                padded_decoder: true,
+                chunks: Some(FIRST_CHUNK),
+            },
+        ),
+    ];
+    for speed in [1.0, Settings::default().speed] {
+        engine.settings.speed = speed;
+        let mut say = |faster: Faster| {
+            engine.faster = faster;
+            engine.set_seed(Some(1234));
+            let mut pieces: Vec<Fragment> = Vec::new();
+            let said = engine
+                .say_streaming(line, &Stop::new(), &mut |piece| pieces.push(piece.clone()))
+                .unwrap();
+            (said, pieces)
+        };
+        let (whole, handed) = say(Faster::default());
+        assert_eq!(whole.fragments.len(), 3);
+        assert!(handed.iter().all(|f| !f.more) && handed.len() == 3);
+        for (name, faster) in trials {
+            let (said, pieces) = say(faster);
+            let what = format!("{name}, speed {speed}");
+            // What was handed over is the line, piece by piece, and each sentence ends with a piece that is its last.
+            let handed: Vec<f32> = pieces.iter().flat_map(|f| f.audio.iter().copied()).collect();
+            assert!(handed == said.audio, "{what}: the pieces are not the line");
+            assert_eq!(pieces.iter().filter(|f| !f.more).count(), 3, "{what}");
+            assert!(!pieces.last().unwrap().more, "{what}");
+            let joins = pieces.iter().filter(|f| f.more).count();
+            assert_eq!(joins > 0, faster.chunks.is_some(), "{what}: {joins} joins");
+            let mut worst = 1f32;
+            for (i, (ours, theirs)) in said.fragments.iter().zip(&whole.fragments).enumerate() {
+                assert_eq!(ours.tokens, theirs.tokens, "{what}, sentence {i}: the tokens");
+                // Each window of a sentence in pieces is stretched by itself, to a whole frame: up to a frame each.
+                let frames = 1 + ours.tokens.len() / 48;
+                let apart = ours.audio.len().abs_diff(theirs.audio.len());
+                let most = if speed == 1.0 { 0 } else { 640 * frames };
+                assert!(apart <= most, "{what}, sentence {i}: {apart} samples longer or shorter");
+                assert!(ours.audio.iter().all(|s| s.is_finite() && s.abs() <= 1.0), "{what}");
+                let same = alike(&ours.audio, &theirs.audio);
+                worst = worst.min(same);
+                assert!(same > 0.75, "{what}, sentence {i}: loud in other places ({same:.3})");
+            }
+            // A sentence too short for a first piece is decoded whole, with the same noise: the same samples.
+            if !faster.padded_decoder {
+                assert!(
+                    said.fragments[2].audio == whole.fragments[2].audio,
+                    "{what}: the short sentence"
+                );
+            }
+            eprintln!("{what}: the tokens match; {joins} joins; loudness alike to {worst:.3} at least");
+        }
     }
 }
