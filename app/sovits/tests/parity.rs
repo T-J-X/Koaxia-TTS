@@ -7,9 +7,11 @@
 //! clip's features are compared all the same. A folder with the GPT as two graphs is held to it in both layouts. Without
 //! the first two the test says so and passes.
 //!
-//! The speed work that changes a line's samples (`kafka_sovits::Faster`) has no PyTorch run to be held to: it is held
-//! to the engine without it, on the same folder. The tokens must be equal; the sound is another take of the sentence,
-//! so only what a take cannot do without being wrong is asked of it: the same length, and loud where the other is loud.
+//! What a graphics card gets (sentences padded to a few lengths, their sound in windows, `kafka_sovits::decoder`) is held
+//! to PyTorch here as well, on the processor, and at the recipe's speed to the same sentences as they are. A sentence that
+//! is heard in pieces (`SovitsEngine::early`) has no such run to be held to: the tokens must be equal, and of the sound,
+//! which is another take, only what a take cannot do without being wrong is asked: every frame, and loud where the
+//! sentence made whole is loud.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -17,7 +19,7 @@ use std::time::{Duration, Instant};
 use kafka_lux::dsp::read_wav;
 use kafka_sovits::voice::Clip;
 use kafka_sovits::{
-    EngineOptions, FIRST_CHUNK, Faster, Fragment, Provider, Settings, SovitsConfig, SovitsEngine, Split, Stop, Voice,
+    EngineOptions, Fragment, Provider, Settings, SovitsConfig, SovitsEngine, Split, Stop, Synthesis, Voice,
 };
 
 fn floats(path: PathBuf) -> Vec<f32> {
@@ -212,90 +214,69 @@ fn alike(a: &[f32], b: &[f32]) -> f32 {
     ab / (aa * bb).sqrt().max(1e-12)
 }
 
-/// The decoder with its inputs padded, and a sentence's sound in pieces, each against the same line without it.
+/// A line as a graphics card gets it, against the same line as it is, and its long first sentence in pieces.
 #[test]
-fn the_speed_work_says_the_same_line() {
+fn a_card_says_the_same_line_and_a_long_sentence_comes_early() {
     let Some(model) = std::env::var_os("KAFKA_SOVITS_MODEL").map(PathBuf::from) else {
         eprintln!("KAFKA_SOVITS_MODEL is not set: skipped");
         return;
     };
-    let opts = EngineOptions {
-        provider: Provider::Cpu,
-        seed: Some(1234),
-        ..EngineOptions::default()
-    };
-    let mut engine = SovitsEngine::load(&model, &opts).unwrap();
-    // Two sentences that come in pieces (the second in several), and one too short for that.
-    let line = "Meet me at the inn in Stormwind after the raid, and bring the potions. Imagine getting accepted like \
-                L G D, celebrating with two liquor chocolates, and strolling into work in a dress. Really?";
-    let trials = [
-        (
-            "padded",
-            Faster {
-                padded_decoder: true,
-                chunks: None,
-            },
-        ),
-        (
-            "in pieces",
-            Faster {
-                padded_decoder: false,
-                chunks: Some(FIRST_CHUNK),
-            },
-        ),
-        (
-            "padded and in pieces",
-            Faster {
-                padded_decoder: true,
-                chunks: Some(FIRST_CHUNK),
-            },
-        ),
-    ];
-    for speed in [1.0, Settings::default().speed] {
-        engine.settings.speed = speed;
-        let mut say = |faster: Faster| {
-            engine.faster = faster;
-            engine.set_seed(Some(1234));
-            let mut pieces: Vec<Fragment> = Vec::new();
-            let said = engine
-                .say_streaming(line, &Stop::new(), &mut |piece| pieces.push(piece.clone()))
-                .unwrap();
-            (said, pieces)
+    // The second sentence is long as well, but the first leaves the time to make it whole.
+    let line = "Imagine getting accepted like that, and strolling into work in a dress. Meet me at the inn in Stormwind \
+                after the raid. Of course.";
+    let engine = |fixed| {
+        let opts = EngineOptions {
+            provider: Provider::Cpu,
+            fixed_cache: Some(fixed),
+            ..EngineOptions::default()
         };
-        let (whole, handed) = say(Faster::default());
-        assert_eq!(whole.fragments.len(), 3);
-        assert!(handed.iter().all(|f| !f.more) && handed.len() == 3);
-        for (name, faster) in trials {
-            let (said, pieces) = say(faster);
-            let what = format!("{name}, speed {speed}");
-            // What was handed over is the line, piece by piece, and each sentence ends with a piece that is its last.
-            let handed: Vec<f32> = pieces.iter().flat_map(|f| f.audio.iter().copied()).collect();
-            assert!(handed == said.audio, "{what}: the pieces are not the line");
-            assert_eq!(pieces.iter().filter(|f| !f.more).count(), 3, "{what}");
-            assert!(!pieces.last().unwrap().more, "{what}");
-            let joins = pieces.iter().filter(|f| f.more).count();
-            assert_eq!(joins > 0, faster.chunks.is_some(), "{what}: {joins} joins");
-            let mut worst = 1f32;
-            for (i, (ours, theirs)) in said.fragments.iter().zip(&whole.fragments).enumerate() {
-                assert_eq!(ours.tokens, theirs.tokens, "{what}, sentence {i}: the tokens");
-                // Each window of a sentence in pieces is stretched by itself, to a whole frame: up to a frame each.
-                let frames = 1 + ours.tokens.len() / 48;
-                let apart = ours.audio.len().abs_diff(theirs.audio.len());
-                let most = if speed == 1.0 { 0 } else { 640 * frames };
-                assert!(apart <= most, "{what}, sentence {i}: {apart} samples longer or shorter");
-                assert!(ours.audio.iter().all(|s| s.is_finite() && s.abs() <= 1.0), "{what}");
-                let same = alike(&ours.audio, &theirs.audio);
-                worst = worst.min(same);
-                assert!(same > 0.75, "{what}, sentence {i}: loud in other places ({same:.3})");
-            }
-            // A sentence too short for a first piece is decoded whole, with the same noise: the same samples.
-            if !faster.padded_decoder {
-                assert!(
-                    said.fragments[2].audio == whole.fragments[2].audio,
-                    "{what}: the short sentence"
-                );
-            }
-            eprintln!("{what}: the tokens match; {joins} joins; loudness alike to {worst:.3} at least");
+        SovitsEngine::load(&model, &opts).unwrap()
+    };
+    let say = |engine: &mut SovitsEngine, early| -> Synthesis {
+        engine.early = early;
+        engine.set_seed(Some(1234));
+        let mut handed: Vec<Fragment> = Vec::new();
+        let said = engine
+            .say_streaming(line, &Stop::new(), &mut |piece| handed.push(piece.clone()))
+            .unwrap();
+        // What was handed over is the line, and each sentence ends with a piece that is its last.
+        let all: Vec<f32> = handed.iter().flat_map(|f| f.audio.iter().copied()).collect();
+        assert!(all == said.audio, "the pieces are not the line");
+        assert_eq!(handed.iter().filter(|f| !f.more).count(), 3);
+        assert!(!handed.last().unwrap().more && said.audio.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+        said
+    };
+    let (mut plain, mut card) = (engine(false), engine(true));
+    card.warm_decoder().unwrap();
+    let (whole, on_a_card) = (say(&mut plain, false), say(&mut card, false));
+    let (early, early_on_a_card) = (say(&mut plain, true), say(&mut card, true));
+    for (i, whole) in whole.fragments.iter().enumerate() {
+        let [padded, early, early_padded] = [&on_a_card, &early, &early_on_a_card].map(|take| &take.fragments[i]);
+        for take in [padded, early, early_padded] {
+            assert_eq!(take.tokens, whole.tokens, "sentence {i}: other tokens");
         }
+        let far = apart("padded", &padded.audio, &whole.audio);
+        let far_early = apart("early, padded", &early_padded.audio, &early.audio);
+        let (other, alike) = (
+            apart("early", &early.audio, &whole.audio),
+            alike(&early.audio, &whole.audio),
+        );
+        eprintln!(
+            "sentence {i}: as a card gets it {far:.1e}, and early {far_early:.1e}; early and not {other:.1e}, loudness \
+             alike to {alike:.3}"
+        );
+        assert!(
+            far < 5e-3 && far_early < 5e-3,
+            "sentence {i}: padding or windows change it"
+        );
+        // Made in pieces it is another take, of the same length. The others are made whole, and nothing changes.
+        assert!(
+            if i == 0 {
+                other > 5e-3 && alike > 0.9
+            } else {
+                other < 5e-3
+            },
+            "sentence {i}: early and not {other}, loudness alike to {alike}"
+        );
     }
 }
