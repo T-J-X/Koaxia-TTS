@@ -1,7 +1,8 @@
 name: hygiene
 
 # The repo's commit rules on every pull request (tools/hygiene.py): commits authored and committed as
-# TJX, no attribution trailers, and no AI tool names or personal paths in added lines.
+# TJX (what the owner merges on GitHub's pages has GitHub as its committer), no attribution trailers, and no AI tool
+# names or personal paths in added lines.
 
 on:
   pull_request:

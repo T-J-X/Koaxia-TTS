@@ -116,8 +116,8 @@ not reproduced in CI**.
 
 | About | The handover says | What holds |
 | :-- | :-- | :-- |
-| Who commits | The GitHub noreply address, GPG-signed | Both are right, each in its place. On the owner's PC: that identity, signed. In a session without the owner's key: `TJX <TJX@Ngage.com>`. `tools/hygiene.py` passes both and nothing else |
-| `main` | "Push a signed commit to `origin/main`" | A session never pushes to `main`. It pushes its branch and opens a pull request. The owner squashes it into `main` on their PC, signed (owner, 24 December). So every commit on `main` is verified |
+| Who commits | The GitHub noreply address, GPG-signed | Both are right, each in its place. On the owner's PC: that identity, signed. In a session without the owner's key: `TJX <TJX@Ngage.com>`. `tools/hygiene.py` passes both and nothing else, but for GitHub as the committer of what the owner merges there |
+| `main` | "Push a signed commit to `origin/main`" | A session never pushes to `main` and never merges. It pushes its branch and opens a draft pull request. The owner merges it: with GitHub's button, which signs the commit, or by a squash on their PC, signed with their key (owner, 25 December) |
 | The shell | Windows PowerShell 5.1, no `&&` | True on the owner's PC, and for every `.ps1` in the tree. A cloud session runs Linux and bash |
 | Paths and disks | Ask for every path; nothing on the system drive | True on the owner's PC (`AGENTS.md`, "On the owner's Windows PC"). No such path is ever committed |
 | Skills | `rust-skills`, `rust-patterns`, `rust-profiling`, `unsafe-rust-review`, `fluent-windows-11-ui` | None of those exist here. `SKILLS.md` has a table of what to use for each |
@@ -153,7 +153,7 @@ not reproduced in CI**.
 | A cloud session (Linux) | `app/core`, `app/lux`, `app/sovits` tests and clippy, the cross build for Windows, the Python tests, the screenshots, the voice on the processor, the parity tests | Run the exe, a graphics card, DirectML on a card, WoW, the installer, listen |
 | Windows CI | Everything `cfg(windows)`, the exe starting and speaking, both installers, the voice on the processor and on DirectML's software renderer | A graphics card, WoW, listen |
 | The owner's PC | A real card, the game running, a real consent prompt, the owner's trained voice | |
-| The owner | How she sounds. Money, accounts, the signed merge into `main` | |
+| The owner | How she sounds. Money, accounts, the merge into `main` | |
 
 A task in `docs/TASKS.md` says which of these can finish it. If the answer is the owner's PC, the session's job ends
 at a green pull request and an exact list of what to run and what to listen for.

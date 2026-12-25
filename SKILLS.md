@@ -17,7 +17,7 @@ missing. The `SKILL.md` in the checkout always wins; if you cannot copy, read it
 | `kafka-rust-review` | On your Rust diff before the PR leaves draft: correctness against the PowerShell, panics, handles and `unsafe`, the UI thread, security, hygiene. |
 | `kafka-ui-review` | After any UI change: shots of every state and tab, side by side with the approved design (`docs/REDESIGN.md`), the owner's look rules, accessibility, weight. |
 | `kafka-windows-ci` | For `cfg(windows)` code and red CI: cross-compiling, tests that run in the `windows` job, reading logs and artifacts with `gh api`. |
-| `kafka-cluster-finish` | When your cluster seems done: scope, checks, reviews, hygiene, report and merge. |
+| `kafka-cluster-finish` | When your cluster seems done: scope, checks, reviews, hygiene, report, and the owner's merge. |
 | `kafka-onnx-voice` | Before touching `app/sovits`, `app/lux` or an export tool, when measuring a voice, and whenever voice files are handled. |
 | `kafka-voice-worker` | Before changing how the server starts, asks, stops or replaces a process that speaks. |
 | `kafka-voice-listen` | When a voice sounds wrong, and before calling a change to its sound done: the clips first, then one change at a time, the checks that need no ear, and what only the owner's ear decides. |

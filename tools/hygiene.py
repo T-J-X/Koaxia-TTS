@@ -3,8 +3,9 @@
 
     python tools/hygiene.py BASE HEAD
 
-- Every commit is authored and committed as TJX <255649804+T-J-X@users.noreply.github.com> or TJX <TJX@Ngage.com>
-  (merges too: GitHub's merge button and merge API author with the account's personal email, so merges are made locally).
+- Every commit is authored and committed as TJX <255649804+T-J-X@users.noreply.github.com> or TJX <TJX@Ngage.com>.
+  One other committer passes, and only with one of these two as the author: GitHub <noreply@github.com>, who commits
+  what the owner merges on GitHub's pages (AGENTS.md, Rules).
 - No attribution trailers (Co-Authored-By and the like) in commit messages.
 - Lines the range adds contain no AI tool names and no C:\\Users\\<name> paths.
 - No voice model or voice file is added: someone's own trained voice is private and this repository is public.
@@ -30,6 +31,9 @@ IDENTITIES = frozenset({
     IDENTITY,
     ("TJX", "255649804+T-J-X@users.noreply.github.com"),
 })
+# GitHub commits what somebody merges on its pages: a pull request into main, or main into a pull request's branch. The
+# author is whoever did it, so this committer says nothing without the author.
+GITHUB = ("GitHub", "noreply@github.com")
 
 # Kept in rot13 so that this file does not itself name them.
 _NAMES_ROT13 = ("pynhqr", "nagucebcvp", "pbcvybg", "pungtcg", "bcranv", "trzvav", "pbqrk")
@@ -72,7 +76,7 @@ def commit_problems(sha: str, author: tuple[str, str], committer: tuple[str, str
     problems = []
     if author not in IDENTITIES:
         problems.append(f"{sha[:10]}: author is {author[0]} <{author[1]}>, not TJX")
-    if committer not in IDENTITIES:
+    if committer not in IDENTITIES and not (committer == GITHUB and author in IDENTITIES):
         problems.append(f"{sha[:10]}: committer is {committer[0]} <{committer[1]}>, not TJX")
     m = TRAILER_RE.search(message)
     if m:

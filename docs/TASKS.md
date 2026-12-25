@@ -7,7 +7,7 @@ and T8 came from the owner later the same day.
 A task is done when its "Done when" is true on the exact commit. Each task is one thread, with its own branch and
 pull request. Tick it in the pull request that finishes it.
 
-## The owner's paste
+## The owner's part
 
 **T0. Bring the work from the PC to GitHub.**
 
@@ -15,9 +15,15 @@ pull request. Tick it in the pull request that finishes it.
   SoVITS speed work in four files of `app/sovits` and `app/shell`, and the ring in `app/core/src/server/shm.rs`. The
   branch is not merged as it is. T1 takes from it what holds; the ring was measured and is out (T3).
 
-**The merge paste.** When a thread says its pull request is green, this puts it into `main` as one commit, signed with
-your key. It is for Windows PowerShell 5.1, in the repository's folder on the PC. Paste one line at a time, with the
-branch and the title put in. If a line prints an error, stop and send what it printed.
+**The merge.** When a thread says its pull request is green, you merge it; no thread does. There are two ways, and both
+are fine.
+
+- **GitHub's button,** on the pull request's page: "Squash and merge". It makes one commit on `main`, which GitHub
+  signs, and it closes the pull request. "Create a merge commit" brings the branch's own commits into `main` as well,
+  and GitHub does not show those as verified (#173).
+- **The merge paste,** on your PC. It makes one commit, signed with your key. It is for Windows PowerShell 5.1, in the
+  repository's folder. Paste one line at a time, with the branch and the title put in. If a line prints an error, stop
+  and send what it printed.
 
 ```powershell
 git fetch origin

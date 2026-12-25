@@ -486,6 +486,19 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
     "later matter" above is tested now, beside v2 Pro and without anything for players: T7.
   - Which voice they like: Qwen3-TTS "sounds great but it's bright", it is "one ref clip" and "doesn't sound exactly
     like her"; of SoVITS, "it's my king". Likeness comes first. SoVITS v2 Pro stays the voice of Beta 0.1.0.
+- **2026-12-25. The owner merges with GitHub's button; a session still never merges.** On 24 and 25 December the owner
+  merged #170, #171, #173 and #175 to #178 that way. GitHub now writes the account's noreply address as the author. On
+  11 December it wrote the personal one, and that was the reason to keep away from the button. So:
+  - **Two ways, both fine:** GitHub's button, or the squash on the owner's PC, signed with their key. This replaces "the
+    owner squashes it into `main` on the PC, signed" (24 December) as the only way. GitHub signs what its button makes,
+    with `TJX` as the author and GitHub as the committer.
+  - **What the check accepts.** `tools/hygiene.py` passes the committer `GitHub <noreply@github.com>`, spelled exactly
+    so, when the author is one of the two `TJX` identities. Any other committer or author fails as before. Until now it
+    also failed a pull request when the owner had merged `main` into its branch on GitHub's page: #175, #177 and #178.
+  - **Trailers still fail, GitHub's own too.** The squashes of #175 and #178 end with a `Co-authored-by` line, and a
+    range of commits that holds one of them fails. A pull request against `main` never does: they are on `main` already.
+  - **A session never pushes to `main` and never merges,** in any way. It opens a draft pull request, gets every check
+    green and says so. The check cannot see who pressed the button, so this rule is the session's own to keep.
 
 ## Rulings between clusters
 
