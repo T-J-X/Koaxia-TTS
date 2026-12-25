@@ -492,7 +492,7 @@ the takes side by side; none is in the repository. **Not heard.** What can be sa
 | The same, lowest to highest | | 0.46 to 0.91 | 0.43 to 0.93 | (being made) |
 | Brightness: 4 to 11 kHz against 0.3 to 3 kHz | -14.5 dB | -17.7 / -16.4 dB | -16.6 / -15.6 dB | (being made) |
 | Above 12 kHz, of all the energy | nothing (-113 dB) | -38 dB | -47 dB | (being made) |
-| Level (RMS) | -16.9 dBFS | -19.5 dBFS | -17.7 dBFS | (being made) |
+| Level (RMS) | -16.9 dBFS | -19.6 dBFS | -17.8 dBFS | (being made) |
 | Pitch movement, semitones | 12.0 | 9.4 / 9.1 | 8.4 / 9.2 | (being made) |
 | The 16 takes as WAV | | 5.7 MB | 8.5 MB | (being made) |
 
