@@ -141,7 +141,10 @@ build" below has switched `InstallerEngine` to `rust`.
 - [ ] B. Note where the Windows question ("Do you want to allow this app to make changes?") comes up: in front, or
   flashing orange in the taskbar. With the normal settings it now comes from a program without a window, so say which.
 - [ ] C. Leave it alone until it is done. The installer's window closes by itself and Koaxia TTS is in front, alone: no
-  second window behind it or over it, and nothing left in the taskbar but the app.
+  second window behind it or over it, and nothing left in the taskbar but the app. You can type in the app at once
+  (click nothing first: press Tab, and a button in the app gets the outline).
+- [ ] C2. With two monitors: put Koaxia TTS on the second one before you start. Say where the installer's window opened,
+  and where the app came back.
 - [ ] D. Once more with something to read: if the end shows a note (amber), or the install stops, the installer's window
   stays in front alone and no window of the app is open behind it. Click **Close**, or **Open Koaxia TTS**: the app opens
   in front and the installer's window is gone.
