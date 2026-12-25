@@ -441,10 +441,11 @@ verdict on the sound is theirs.
 
 **In short.** V5 keeps v2 Pro's GPT and replaces the part that makes the sound. That part is nine times as large (1,590
 MB of graphs against 175 MB), and on a processor it is far too slow: V5 turbo needed 2.3 to 4.6 s for a second of speech
-where v2 Pro needs 0.6 s, and no line began to sound within the server's 4.8 s. The speaker model puts V5 turbo's takes
-nearer the clip than v2 Pro's in 15 of 16. All of V5's networks export to ONNX and run in ONNX Runtime with the same
-result as PyTorch, so it could run in the Rust engine, on a graphics card only; what that would take is listed below.
-Its code and weights are MIT.
+and V5 dev 26 to 60 s, where v2 Pro needs 0.6 s, and no V5 line began to sound within the server's 4.8 s. The speaker
+model puts V5's takes nearer the clip than v2 Pro's in 15 of 16, with turbo and with dev. The three networks of V5 turbo
+export to ONNX and run in ONNX Runtime with the same result as PyTorch, so the Rust engine could run it. Whether a
+graphics card makes it fast enough was not measured; what it would take is listed below. The makers give code and
+weights as MIT, with one open point under "Licences of V5".
 
 ### What V5 is
 
@@ -452,9 +453,9 @@ Its code and weights are MIT.
 | :-- | :-- | :-- |
 | GPT (text to tokens, 25 a second) | `s1v3.ckpt` | The same file (`config.py:28-31`) |
 | From tokens to sound | One network, straight to sound: a graph of 175 MB | An encoder (179 MB), a flow model (1,353 MB; 22 layers, 1024 wide, `module/models.py:1316-1320`) that makes a picture of the sound (100 bands, 100 frames a second) in several passes, and a vocoder (58 MB, `TTS_infer_pack/TTS.py:735-758`) that turns the picture into sound |
-| Passes of the large network for a sentence | 1 | turbo: 4. dev: 64, which is 32 steps, each run twice for guidance of 1.30 (`module/models_v5.py:53-54`) |
+| Passes of the large network | 1 for a sentence | For each chunk of a sentence (5.25 s of speech with the kit's clip): turbo 4; dev 64, which is 32 steps, each run twice for guidance of 1.30 (`module/models_v5.py:53-54`) |
 | Sample rate | 32 kHz | 48 kHz |
-| The voice comes from | The clip's tokens, 512 numbers from its spectrogram, and the speaker model's 20,480 | The clip's tokens, 512 numbers from its spectrogram (`module/models.py:1297`), and the clip's own sound picture, at most its last 5 s, put in front of every sentence (`module/models_v5.py:55-59`). No speaker model |
+| The voice comes from | The clip's tokens, 1,024 numbers from its spectrogram, and the speaker model's 20,480 | The clip's tokens, 512 numbers from its spectrogram (`module/models.py:1295`), and the clip's own sound picture, at most its last 5 s, put in front of every sentence (`module/models_v5.py:55-59`). No speaker model |
 | Clips | A main one and others for timbre | One, with its exact words (`TTS_infer_pack/TTS.py:1265-1266`, `:1791`) |
 | The makers' weight files | 162 MB | 766 MB for turbo, 766 MB for dev (both in half precision), and a vocoder of 58 MB for both |
 
@@ -472,10 +473,11 @@ owner's trained SoVITS weights are for v2 Pro's decoder, and V5 has another.
 sound half is trained as small added matrices (LoRA, rank 16 to 128, 32 by default, `webui.py:1738-1742`) on the flow
 model's attention (`s2_train_v3_lora.py:153-158`), from the same prepared folders as v2 Pro (text, HuBERT features, 32
 kHz clips), for 2 rounds by default and 16 at most (`webui.py:128-132`). The page sets the batch to the card's memory in
-GB divided by 8, where v2 Pro's is divided by 2 (`webui.py:119`): one clip at a time on a card of 8 to 15 GB. When the
-weights are read the matrices are folded into the flow model (`TTS_infer_pack/TTS.py:655-666`), so a trained V5 would be
-the same graphs with other numbers. How long it takes is not written there and was not measured. The makers' own claim
-for V5 is "Significantly improved voice similarity without SoVITS fine-tuning" (`README.md`, "V5 Release Notes").
+GB divided by 8, where v2 Pro's is divided by 2 (`webui.py:119`): one clip at a time on a card of less than 16 GB. When
+the weights are read the matrices are folded into the flow model (`TTS_infer_pack/TTS.py:655-667`), so a trained V5
+would be the same graphs with other numbers. How long it takes is not written there and was not measured. The makers'
+own claim for V5 is "Significantly improved voice similarity without SoVITS fine-tuning" (`README.md`, "V5 Release
+Notes").
 
 ### The takes
 
@@ -488,55 +490,60 @@ the takes side by side; none is in the repository. **Not heard.** What can be sa
 | | The clip | v2 Pro | V5 turbo | V5 dev |
 | :-- | :-- | :-- | :-- | :-- |
 | Sample rate | 24 kHz | 32 kHz | 48 kHz | 48 kHz |
-| Likeness to the clip by the speaker model, middle take of seed 1234 / of seed 4321 | 0.88 between its two halves | 0.83 / 0.74 | 0.89 / 0.85 | (being made) |
-| The same, lowest to highest | | 0.46 to 0.91 | 0.43 to 0.93 | (being made) |
-| Brightness: 4 to 11 kHz against 0.3 to 3 kHz | -14.5 dB | -17.7 / -16.4 dB | -16.6 / -15.6 dB | (being made) |
-| Above 12 kHz, of all the energy | nothing (-113 dB) | -38 dB | -47 dB | (being made) |
-| Level (RMS) | -16.9 dBFS | -19.6 dBFS | -17.8 dBFS | (being made) |
-| Pitch movement, semitones | 12.0 | 9.4 / 9.1 | 8.4 / 9.2 | (being made) |
-| The 16 takes as WAV | | 5.7 MB | 8.5 MB | (being made) |
+| Likeness to the clip by the speaker model, middle take of seed 1234 / of seed 4321 | 0.88 between its two halves | 0.83 / 0.74 | 0.89 / 0.85 | 0.88 / 0.84 |
+| The same, lowest to highest | | 0.46 to 0.91 | 0.43 to 0.93 | 0.48 to 0.92 |
+| Brightness: 4 to 11 kHz against 0.3 to 3 kHz | -14.5 dB | -17.7 / -16.4 dB | -16.6 / -15.6 dB | -16.9 / -16.4 dB |
+| Above 12 kHz, of all the energy | nothing (-113 dB) | -38 dB | -47 dB | -46 dB |
+| Level (RMS) | -16.9 dBFS | -19.6 dBFS | -17.8 dBFS | -17.5 dBFS |
+| Pitch movement, semitones | 12.0 | 9.4 / 9.1 | 8.4 / 9.2 | 9.6 / 10.0 |
+| The 16 takes as WAV | | 5.7 MB | 8.5 MB | 8.5 MB |
 
-- **Likeness** is the speaker model the export already holds (ERes2NetV2): 1 is the same voice by its measure. It is
-  kinder to v2 Pro than to V5, because v2 Pro's decoder is given that very vector and V5 never sees it. Even so V5
-  turbo is ahead in 15 of the 16 pairs. The two shouts of one or two seconds score 0.43 to 0.62 with both models: on so
-  little speech, and shouted, the number says little. It is a model's opinion, not an ear's.
+- **Likeness** is the speaker model the export already holds (ERes2NetV2): 1 is the same voice by its measure. It
+  should be kinder to v2 Pro than to V5, since v2 Pro's decoder is given that very vector and V5 never sees it; that was
+  not tested. Even so V5 turbo is ahead of v2 Pro in 15 of the 16 pairs (two of them by 0.002 or less), and V5 dev in 15
+  too. Dev is no nearer than turbo: turbo is ahead of dev in 12 of 16. The two shouts of one or two seconds score 0.43
+  to 0.62 with all three: on so little speech, and shouted, the number says little. It is a model's opinion, not an
+  ear's.
 - **Brightness** is the energy from 4 to 11 kHz against that from 0.3 to 3 kHz; both bands lie under the 12 kHz the
-  clip's file can hold. Both models are duller than the clip by it: v2 Pro by 2 to 3 dB, V5 turbo by 1 to 2 dB. The
-  number moves with the words of a line (-23 to -15 dB over the eight), which are the same for both.
+  clip's file can hold. All three are duller than the clip by it: v2 Pro by 2 to 3 dB, V5 turbo by 1 to 2 dB, V5 dev
+  by 2 dB. The number moves with the words of a line (-23 to -14 dB over the eight), which are the same for all.
 - **Above 12 kHz** V5's 48 kHz files hold less than v2 Pro's 32 kHz files, not more: the clip is a 24 kHz file with
-  nothing up there, and V5 follows the clip's sound picture. A clip with sound above 12 kHz was not tried. The game's
-  sound path is 24 kHz (`app/core/src/server/frames.rs`), so nothing above 12 kHz reaches a player either way.
+  nothing up there, which fits V5 taking its sound from the clip's own picture. A clip with sound above 12 kHz was not
+  tried. The game's sound path is 24 kHz (`app/core/src/server/frames.rs`), so nothing above 12 kHz reaches a player
+  either way.
 - No take has a sample at full scale, and none is silent.
 
 ### Speed and memory, on a processor
 
 The session's container (a shared Xeon at 2.3 GHz, 4 vCPUs, with VNNI, 15 GB), the 16 takes, each model in turn. v2 Pro
 is `sovits-say` with ONNX Runtime 1.32. V5 is the same run's GPT time with V5's decoder in PyTorch 2.7.1 at full
-precision in place of v2 Pro's.
+precision in place of v2 Pro's. Other light work ran beside some of the dev takes, so dev's times are rough.
 
 | | v2 Pro, full precision | V5 turbo | V5 dev |
 | :-- | :-- | :-- | :-- |
-| Work for a second of speech | 0.57 to 0.64 s | 2.3 to 4.6 s, in the middle 2.7 s | (being made) |
+| Work for a second of speech | 0.57 to 0.64 s | 2.3 to 4.6 s, in the middle 2.7 s | 26 to 60 s, in the middle 33 s |
 | Of that the GPT | 0.42 s | the same | the same |
-| Of that the part that makes the sound | 0.19 s | 1.9 to 4.2 s: flow model 1.6 to 3.8 s, vocoder 0.2 to 0.3 s | (being made) |
-| First sound: shortest, middle, longest | 0.8 / 2.3 / 7.0 s | 5.7 / 9.8 / 30.7 s | (being made) |
-| Lines of 16 that began within 4.8 s | 14 | none | (being made) |
-| Peak memory | 1.2 GB, the GPT included | 3.2 GB for the sound part alone | (being made) |
-| Load | 1.0 to 1.1 s | 3.1 to 3.3 s, and 0.6 s for the clip | (being made) |
+| Of that the part that makes the sound | 0.19 s | 1.9 to 4.2 s: flow model 1.6 to 3.8 s, vocoder 0.2 to 0.3 s | 25 to 60 s, all but 0.2 to 0.3 s of it the flow model |
+| First sound: shortest, middle, longest | 0.8 / 2.3 / 7.0 s | 5.7 / 9.8 / 30.7 s | 62 / 110 / 387 s |
+| Lines of 16 that began within 4.8 s | 14 | none | none |
+| Peak memory | 1.2 GB, the GPT included | 3.2 GB for the sound part alone | 3.1 GB for the sound part alone |
+| Load | 1.0 to 1.1 s | 3.1 to 3.3 s, and 0.6 s for the clip | 3.3 to 3.5 s, and 0.7 s for the clip |
 
-(v2 Pro with the int8 GPT, seed 1234: 0.46 s for a second of speech, first sound 1.6 s in the middle, 1.0 GB.)
+(v2 Pro with the int8 GPT, seed 1234: 0.42 to 0.54 s for a second of speech, first sound 1.6 s in the middle, 1.0 GB.)
 
 - **Short lines cost V5 the most** for each second, because the clip's 475 frames go through the flow model with every
-  sentence: "Behind you!" is 1.2 s of sound and 5.2 s of work.
+  sentence: "Behind you!" is 1.2 s of sound, and the sound part alone works 5.2 s for it with turbo and 74 s with dev.
 - **V5 needs the whole sentence before the first sound** as the makers' ordinary path runs it: all the GPT's tokens,
   then every pass, then the vocoder; a request to stream falls back to whole pieces (`TTS_infer_pack/TTS.py:1214-1217`).
-- **In ONNX Runtime** on the same ten sentences in turn, the flow model took 1.2 to 2.0 times PyTorch's time (in the
-  middle 1.3; PyTorch keeps the text's part of the work between passes and the exported graph does it again each pass),
-  the vocoder 0.9 times. ONNX Runtime with the flow model and the vocoder alone: 2.8 GB at the peak, loaded in 3 s.
+- **In ONNX Runtime** on the ten sentences of seed 1234 in turn (the three longest cut to their first chunk), V5 turbo's
+  flow model took 1.2 to 2.0 times PyTorch's time (in the middle 1.3; PyTorch keeps the text's part of the work between
+  passes and the exported graph does it again each pass), the vocoder 0.9 times. ONNX Runtime with the flow model and
+  the vocoder alone: 2.8 GB at the peak, loaded in 3 s.
 
 ### Could it run in the Rust engine
 
-**The networks export.** The three of V5 turbo were exported with PyTorch 2.7.1's exporter at opset 17, in standard
+**The networks export.** The three of V5 turbo were exported (dev has the same networks; its weights and its second
+pass for guidance were not put through the graphs) with PyTorch 2.7.1's exporter at opset 17, in standard
 operators only, and held to PyTorch in ONNX Runtime 1.32 at lengths they were not traced with:
 
 | Graph | Takes | Gives | Size, full precision | Against PyTorch |
@@ -545,8 +552,8 @@ operators only, and held to PyTorch in ONNX Runtime 1.32 at lengths they were no
 | One pass of the flow model | the picture so far, the clip's picture, the features (each `[1,·,F]`), the time | the step to take | 1,353 MB | 1.3e-6 after all 4 passes at 1,000 frames |
 | Vocoder | the picture `[1,100,F]` | sound `[1,1,480F]` | 58 MB | 4.7e-7 at 437 frames |
 
-A sentence made wholly in ONNX Runtime differs from PyTorch's by 3.4e-4 at most in the sound, over ten sentences. The
-loop of passes, the noise and the cutting into chunks are a few lines of arithmetic outside the graphs
+A sentence made wholly in ONNX Runtime differs from PyTorch's by 3.4e-4 at most in the sound, over those ten sentences.
+The loop of passes, the noise and the cutting into chunks are a few lines of arithmetic outside the graphs
 (`module/models.py:1121-1193`, `module/models_v5.py:55-83`). Nothing was written in Rust.
 
 **What changes shape:** the count of tokens and phonemes, and the count of frames, which is the clip's (at most 500) and
@@ -567,20 +574,20 @@ mask input yet; that, and the vocoder at a fixed length, are untried.
    48 kHz brought down to the sound path's 24 kHz.
 5. Speaking in pieces, if a card is not fast enough for whole sentences: the makers have an optional path that makes
    2 s windows as the tokens arrive, with 0.12 s of the sound to come, 0.5 s of tokens held back and a 40 ms crossfade
-   (`TTS_infer_pack/streaming.py:210-315`). The first window then waits for some 2.6 s of speech in tokens and one run
-   of the passes over the clip and the window.
+   (`TTS_infer_pack/streaming.py:32-35`, `:210-315`). The first window then waits for some 2.6 s of speech in tokens
+   and one run of the passes over the clip and the window.
 6. The licence texts (below), and a download.
 
 **The download** would grow. For a card in half precision, by the sizes above (half precision was not made): the flow
 model some 677 MB, the encoder 90 MB, the vocoder 29 MB and the GPT's two graphs 318 MB as now: about 1.1 GB, against
 406 MB for v2 Pro. A second V5 variant adds another 0.77 GB.
 
-**The 4.8 s to first sound.** On a processor V5 cannot keep it: the shortest line took 5.7 s and the middle one 9.8 s
-with turbo, and dev is (being made). With windows of 2 s it still could not here: the tokens for the first
-window take about 1 s, and one run of four passes over the clip and the window about 6 s by the times measured. So V5
-is for a graphics card or not at all, and a PC without one keeps v2 Pro with the int8 GPT. Whether a card keeps the
-4.8 s is the first thing to measure: the GPT's share is the same as v2 Pro's, and in place of a decoder of 175 MB run
-once V5 has a flow model of 1,353 MB run four times, and a vocoder.
+**The 4.8 s to first sound.** On a processor V5 cannot keep it: with turbo the shortest line took 5.7 s and the middle
+one 9.8 s, and dev takes 16 times turbo's time in the flow model, a minute at the least. With windows of 2 s turbo still
+could not here: the tokens for the first window take about 1 s, and one run of four passes over the clip and the window
+about 6 s by the times measured. So on a processor V5 is out, and a PC without a graphics card keeps v2 Pro with the
+int8 GPT. Whether a card keeps the 4.8 s is not known and is the first thing to measure: the GPT's share is the same as
+v2 Pro's, and in place of a decoder of 175 MB run once V5 has a flow model of 1,353 MB run four times, and a vocoder.
 
 ### Licences of V5
 
