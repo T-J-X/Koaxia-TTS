@@ -241,7 +241,6 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
         use std::time::Instant;
-        use windows_sys::Win32::NetworkManagement::IpHelper::TCP_TABLE_OWNER_PID_CONNECTIONS;
         fn ms(d: Duration) -> f64 {
             d.as_secs_f64() * 1000.0
         }
@@ -283,53 +282,70 @@ mod tests {
                 n.lock().unwrap().push(ms(t.elapsed()));
             }
         });
-        let ways: [(&str, i32, usize, bool, u64); 6] = [
-            ("as today", TCP_TABLE_OWNER_PID_ALL, 0, true, 0),
-            ("today, yields", TCP_TABLE_OWNER_PID_ALL, 0, false, 0),
-            ("one call, yields", TCP_TABLE_OWNER_PID_ALL, 1 << 18, false, 0),
-            ("connections, one call", TCP_TABLE_OWNER_PID_CONNECTIONS, 1 << 18, false, 0),
-            ("as today, 20 ms apart", TCP_TABLE_OWNER_PID_ALL, 0, true, 20),
-            ("one call, 20 ms apart", TCP_TABLE_OWNER_PID_ALL, 1 << 18, false, 20),
+        // How the connection is made, and what is waited for before Windows is asked.
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        enum Before {
+            Nothing,
+            Spin(u64),
+            Nap(u64),
+        }
+        let ways: [(&str, bool, usize, Before); 8] = [
+            ("connect, two calls", false, 0, Before::Nothing),
+            ("connect_timeout, two calls (the line)", true, 0, Before::Nothing),
+            ("connect_timeout, one call", true, 1 << 18, Before::Nothing),
+            ("connect_timeout, spin 0.1 ms, two calls", true, 0, Before::Spin(100)),
+            ("connect_timeout, spin 0.3 ms, two calls", true, 0, Before::Spin(300)),
+            ("connect_timeout, nap 1 ms, two calls", true, 0, Before::Nap(1000)),
+            ("connect_timeout, two calls (the line) again", true, 0, Before::Nothing),
+            ("connect, one call", false, 1 << 18, Before::Nothing),
         ];
-        for (name, class, ready, sleeps, apart) in ways {
-            let takes = if apart > 0 { 300 } else { 1000 };
+        for (name, timed, ready, before) in ways {
+            let takes = 700;
             let (mut all, mut slow, mut tries, mut seen) = (Vec::new(), Vec::new(), [0usize; 8], 0);
+            let (mut query, mut fill, mut spare) = (0, 0, 0);
             for _ in 0..takes {
-                std::thread::sleep(Duration::from_millis(apart));
                 let t = Instant::now();
-                let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                let stream = if timed {
+                    TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_secs(2)).unwrap()
+                } else {
+                    TcpStream::connect(("127.0.0.1", port)).unwrap()
+                };
                 let connect = ms(t.elapsed());
                 let (SocketAddr::V4(here), SocketAddr::V4(there)) = (stream.local_addr().unwrap(), stream.peer_addr().unwrap()) else {
                     unreachable!()
                 };
                 let (theirs, mine) = (Row::address(there), Row::address(here));
                 let t = Instant::now();
-                let (mut calls, mut naps, mut looks) = (Vec::new(), Vec::new(), 0);
+                match before {
+                    Before::Nothing => {}
+                    Before::Spin(us) => while t.elapsed() < Duration::from_micros(us) { std::hint::spin_loop() },
+                    Before::Nap(us) => std::thread::sleep(Duration::from_micros(us)),
+                }
+                let (mut calls, mut looks) = (Vec::new(), 0);
                 let pid = loop {
                     looks += 1;
-                    let table = read(class, ready, &mut calls);
+                    let table = read(TCP_TABLE_OWNER_PID_ALL, ready, &mut calls);
                     seen = rows(&table).len();
                     if let Some(row) = rows(&table).iter().map(Row::of).find(|r| r.local == theirs && r.remote == mine) {
                         break row.pid;
                     }
                     assert!(t.elapsed() < Duration::from_secs(2), "never listed");
-                    let nap = Instant::now();
-                    if sleeps {
-                        std::thread::sleep(Duration::from_millis(2));
-                    } else {
-                        std::thread::yield_now();
-                    }
-                    naps.push(ms(nap.elapsed()));
+                    std::thread::yield_now();
                 };
-                let listed = ms(t.elapsed());
                 let who = Instant::now();
                 assert_eq!(runs_as_me(pid), Ok(Some(true)));
                 let who = ms(who.elapsed());
                 let total = ms(t.elapsed());
                 tries[looks.min(7)] += 1;
-                if total > 5.0 {
+                for (kind, took) in &calls {
+                    if *took > 6.0 {
+                        if *kind == 'q' { query += 1 } else { fill += 1 }
+                    }
+                }
+                if who > 6.0 { spare += 1 }
+                if total > 6.0 {
                     slow.push(format!(
-                        "    {total:.1} ms (connect {connect:.1}): listed after {listed:.1} in {looks} looks, calls {}, naps {naps:.1?}, whose {who:.2}",
+                        "    {total:.1} ms (connect {connect:.1}) in {looks} looks, calls {}, whose {who:.2}",
                         calls.iter().map(|(k, v)| format!("{k}{v:.1}")).collect::<Vec<_>>().join(" ")
                     ));
                 }
@@ -338,12 +354,41 @@ mod tests {
             all.sort_by(f64::total_cmp);
             let at = |p: usize| all[(all.len() * p).div_ceil(100) - 1];
             println!(
-                "{name}: {:.2} / {:.2} / {:.2} / {:.2} ms (middle / 95 / 99 of 100 / longest), {} of {takes} above 5 ms; looks {tries:?}; {seen} rows",
+                "{name}: {:.2} / {:.2} / {:.2} / {:.2} ms (middle / 95 / 99 of 100 / longest), {} of {takes} above 6 ms \
+                 (slow calls: size {query}, rows {fill}, user {spare}); looks {tries:?}; {seen} rows",
                 at(50), at(95), at(99), at(100), slow.len()
             );
-            for line in slow.iter().take(14) {
+            for line in slow.iter().take(8) {
                 println!("{line}");
             }
+        }
+        // No connection of its own: Windows asked again and again, alone and while another thread opens and closes some.
+        for churn in [false, true] {
+            let end = Arc::new(AtomicBool::new(false));
+            let e = end.clone();
+            let other = std::thread::spawn(move || {
+                let mut made = 0;
+                while churn && !e.load(Ordering::SeqCst) {
+                    drop(TcpStream::connect(("127.0.0.1", port)));
+                    made += 1;
+                    std::thread::sleep(Duration::from_micros(500));
+                }
+                made
+            });
+            let (mut took, began) = (Vec::new(), Instant::now());
+            while began.elapsed() < Duration::from_secs(5) {
+                let mut calls = Vec::new();
+                read(TCP_TABLE_OWNER_PID_ALL, 1 << 20, &mut calls);
+                took.extend(calls.iter().map(|(_, v)| *v));
+            }
+            end.store(true, Ordering::SeqCst);
+            let made = other.join().unwrap();
+            took.sort_by(f64::total_cmp);
+            println!(
+                "asked {} times while {made} connections came and went: middle {:.2}, 99 of 100 {:.2}, longest {:.2} ms, {} above 6 ms",
+                took.len(), took[took.len() / 2], took[took.len() * 99 / 100], took[took.len() - 1],
+                took.iter().filter(|v| **v > 6.0).count()
+            );
         }
         over.store(true, Ordering::SeqCst);
         control.join().unwrap();

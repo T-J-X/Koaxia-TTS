@@ -25,4 +25,3 @@ jobs:
         working-directory: app
         run: |
           cargo test --release -p kafka_app_core --locked --lib check_costs -- --ignored --nocapture
-          cargo test --release -p kafka_app_core --locked --lib check_costs -- --ignored --nocapture
