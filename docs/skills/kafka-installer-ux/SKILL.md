@@ -30,7 +30,8 @@ Read this before you change which installer runs, what it shows, when its window
   opens the kit's window (`fetch::open_window`) and the installer gets `--window <run>`: no console. When
   `fetch::updater()` is `None` (not the installed exe, or a folder others can change), it is the `ps` row again.
 - **`--setup` shows no window** as administrator, without WebView2, or when its page says nothing for `PAGE_WAIT`
-  (45 s): `win::setup::install_in_console`. `--install` without `--window` opens a console (`console::open`).
+  (45 s): `win::setup::install_in_console`, or with `--watch` only the exit code 1, since that install runs
+  already. `--install` without `--window` opens a console (`console::open`).
 
 The default stays `ps` until the owner says otherwise (`AGENTS.md`). The decision of 2026-12-22 asks first for the
 audit's findings fixed, green Windows CI with all three switches on, the owner's live check and the owner's OK. So "a
@@ -114,7 +115,7 @@ ask again. Code that brings a window up for the installer asks first, and leaves
   end of `install-live.log`; "Open the log file" is Notepad by its full path).
 - The player sees one window hand over to the next, never a console, and after an update the app (`REDESIGN.md`,
   "When it shows" and "Done"). Setup stays long enough to read "Koaxia TTS is installed", not longer.
-- Exit codes are a contract with `get-kafka.ps1` (0, 3, 5; with a window also 4 and 6). It waits with
+- Exit codes are a contract with `get-kafka.ps1` (0, 1, 3, 5; with a window also 4 and 6). It waits with
   `$run.WaitForExit()`, not `-Wait`, so that the app the window opens does not hold it.
 
 ## 5. The look

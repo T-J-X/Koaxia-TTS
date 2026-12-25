@@ -5,11 +5,12 @@ description: Sound between two Koaxia TTS processes through shared memory (the u
 
 # A ring of sound in shared memory (KafkaShm)
 
-This was written before the code was seen. `shm.rs` is in no branch here yet: it comes on `wip/kafka-shm`, never
-compiled, never tested. Its author describes a mapping (`CreateFileMappingW`, `MapViewOfFile`), named auto-reset
-events, a ring of 1.5 MiB for one writer and one reader, the counters `req_gen` and `cancel_gen`, changes to
-`Cargo.toml`, `server/mod.rs` and `win/pipe.rs`, and nothing wired into `worker.rs`, `voice_worker.rs` or
-`supervisor.rs`. Check each section against the branch when it comes. "Must" is a requirement, not what exists.
+`app/core/src/server/shm.rs` is on `wip/speed-pipelines`, in one commit with the SoVITS speed work. It is not merged,
+and no check has run on it: it was read here, not built. It holds a mapping (`CreateFileMappingW`, `MapViewOfFile`),
+two named auto-reset events and a ring of 786,432 16-bit samples (1.5 MiB) for one writer and one reader. The commit
+also adds `Win32_System_Memory` to `app/core/Cargo.toml` and `pub mod shm;` to `server/mod.rs`, and makes `Security`
+in `win/pipe.rs` `pub(crate)`. Nothing calls the module. The sections below are requirements, not what exists: the
+one before the last lists where the branch does not meet them.
 
 ## Before you finish it: the measured reason
 
@@ -30,11 +31,12 @@ says otherwise." So the first work is a number, not code.
 
 ## Which link, and what stays
 
-Which link the ring was meant for is not in this repository. Settle it from `shm.rs` and the handover.
+`shm.rs` names its link: the server and its Rust voice worker, in place of the connection each line makes today. It
+carries the request as well (the line's text and rate), not only the sound.
 
 | Link | Today | With a ring |
 | :-- | :-- | :-- |
-| Voice worker to server | `Service::speak` to `Supervisor::relay`, a port of 127.0.0.1 | Likely: its ends are unwired |
+| Voice worker to server | `Service::speak` to `Supervisor::relay`, a port of 127.0.0.1 | `shm.rs` is for it; unwired |
 | Server to bridge | The pipe: `win/pipe.rs`, `bridge/src/pipe.rs` | A second copy in `bridge/`, inside WoW |
 | Backup voice to server | stdin and stdout (`piper.rs`) | Its process is Python today |
 
@@ -58,7 +60,7 @@ Which link the ring was meant for is not in this repository. Settle it from `shm
   The pipe's name is no model: it is the user's SID (`launch::pipe_name`), safe only by descriptor and owner check.
 - The descriptor: `Security::for_me()` in `win/pipe.rs`, from `sddl_for`: owned by this user, inheritance cut off,
   network and anonymous logons denied, everything allowed to this user's SID alone, the handle not inherited. Private
-  to `pipe.rs` today: share it inside `win`, no second SDDL. Never null attributes, never a null DACL.
+  to `pipe.rs` on `main`, `pub(crate)` on the branch: share it, no second SDDL. Never null attributes or a null DACL.
 - Creating: when the name exists, Windows opens that object as it is and still returns a handle, with
   `ERROR_ALREADY_EXISTS`. That is a failure: read it as `only_server` (`win/pipe.rs`) and `claim_as` do. Opening:
   the least access that works, and the owner checked first, as `owner_is_mine` does for the pipe (check this).
@@ -99,13 +101,15 @@ Which link the ring was meant for is not in this repository. Settle it from `shm
 - Store the counter, then set the event, every time. Leaving out the set because "nobody waits" is the lost
   wake-up, unless both ends use `SeqCst` for that flag and look again after setting it.
 - Never `INFINITE` on what the other process sets. A wait of at most `Timings::look` keeps the checks of
-  `Supervisor::relay` running. Or wait on the event and the other's process handle, as `AppInstance::wait` does.
+  `Supervisor::relay` running. Or wait on the event and the other's process handle in one call
+  (`WaitForMultipleObjects`: `AppInstance::wait` uses it for its two events, with no process handle).
 
 ## Request and cancel counters
 
-- What they should mean (check this against `shm.rs`): the asking end owns both. `req_gen` names the line asked
-  last, `cancel_gen` the newest line nobody wants. Both only grow, as `u64`. A line's number is taken once, when
-  it is asked, and kept in a local: current means equal to it.
+- What they mean, and `shm.rs` has them so: the asking end owns both. `req_gen` names the line asked last,
+  `cancel_gen` the newest line nobody wants. Both only grow, as `u64`. A line's number is taken once, when it is
+  asked, and kept in a local: current means equal to it. The worker stores `resp_gen`, the line it took, and holds
+  a line for cancelled when `cancel_gen` has reached it or `req_gen` has passed it (`is_cancelled`).
 - Sound carries its line's number inside the ring. Time cannot tell lines apart: a writer that has not seen the
   cancel still writes after the reader has emptied the ring.
 - The reader skips sound of an older line whole: never passed on, never counted (`said`, `first_sound_after`,
@@ -116,7 +120,8 @@ Which link the ring was meant for is not in this repository. Settle it from `shm
 ## Lifetimes and failure
 
 - `OwnedHandle` in `win/mod.rs` closes the mapping's and the events' handles on drop, and `Security` frees its
-  descriptor. A view has no owner type yet: write one that calls `UnmapViewOfFile` on drop and lends no pointer.
+  descriptor. A view needs an owner type that calls `UnmapViewOfFile` on drop and lends no pointer or reference:
+  `main` has none, and the branch's `Mapping` unmaps on drop but lends `&Layout`.
 - The other end dies in a write: `head` did not move, so the reader sees silence, and the limits decide as today.
   The backup voice takes a line with no sound yet (`Supervisor::speak`), a line with sound stops.
 - A new worker gets a new mapping under a new name. The worker is in the server's Job Object (`proc::Spawner`,
@@ -134,8 +139,8 @@ Which link the ring was meant for is not in this repository. Settle it from `shm
 - Ask of each block: where was each length and offset checked? Can the other process change one between the check
   and the use? Does a reference leave the block? Is the pointer aligned? Is the view still mapped? What if the
   call fails? An `unsafe impl Send` or `Sync` for the view says who may touch which counter.
-- The memory calls need a `windows-sys` feature that `app/core/Cargo.toml` does not list (`Win32_System_Memory`:
-  check this). No new crate: nothing like `loom` is in either lock file, and one needs a reason in the PR body.
+- The memory calls need `windows-sys`'s `Win32_System_Memory`, which the branch adds to `app/core/Cargo.toml`
+  (`Cargo.lock` does not change). No new crate: nothing like `loom` is in either lock file, and one needs a reason.
 
 ## Tests
 
@@ -151,9 +156,45 @@ Which link the ring was meant for is not in this repository. Settle it from `shm
   `cargo clippy -p kafka_app_core --all-targets --locked -- -D warnings`, both again with `--features test-hooks`
   after `--locked`, `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu --locked -- -D warnings`.
 
+## Where `wip/speed-pipelines` stands against this
+
+Read in `shm.rs` on 24 December, not built or run. The rules above stand: every gap here is work to do.
+
+- **It does not compile:** `gen` is a keyword in edition 2024 (`app/Cargo.toml`), and it is a field, a parameter
+  and a local here, on Windows and off it. After a rename, `-D warnings` would stop on Windows at the unused `null`
+  and `null_mut`, and at `sample_rate`, which is written and never read.
+- **No measurement.** "< 15 us wake" is a comment. Every read copies into a new `Vec`: it is not "zero-copy".
+- **Place and tests:** the `unsafe`, the Windows calls and the ring's logic are all in `server/shm.rs` behind
+  `cfg(windows)`, with stubs off Windows: nothing of it runs on Linux. One test, Windows only, two threads in one
+  process. Its 50 ms limit times the `cancel()` call, not the worker's stop.
+- **Names:** `Local\KoaxiaShm-<128 random bits>`, and the events with `-req` and `-data` after it: not the
+  `KafkaTTS-` prefix. `ERROR_ALREADY_EXISTS` is read after none of the three creates. The worker opens with
+  `FILE_MAP_ALL_ACCESS` and `EVENT_ALL_ACCESS` and checks no owner. Nothing sets `SHM_ENV` or takes it out. Met:
+  all three are made with `Security::for_me()`.
+- **Layout:** `HostCtrl` (`magic`, `version`, `ring_cap`, `sample_rate`, `req_gen`, `cancel_gen`, `read_pos`,
+  `req_rate`, `req_text_len`) and `WorkerCtrl` (`worker_ready`, `resp_gen`, `state`, `write_pos`, `err_len`) are
+  `repr(C, align(64))` with implicit padding, no `const` assertion and no header length. `magic` is written first.
+  The opener compares `magic`, `version` and `ring_cap`. Positions count samples, as `u64`, `% RING_SAMPLES`.
+- **References:** `Mapping::layout` lends `&Layout` over all of it (plain fields, both text areas, the ring) while
+  the other process writes. `accept_request` and `read_err` make `&[u8]` over it. `write_samples` reads its own
+  `write_pos` back from the mapping, and more waiting than the ring holds is not refused.
+- **Not the contract:** bare samples, no counts, no end frame: a line ends by `state`. The text and the rate go
+  through the mapping too, where requests stay HTTP. Sound has no line number: both positions start at 0 for each
+  line, and the reader goes by `resp_gen`.
+- **Two lines:** `begin` waits for the line before only while `resp_gen` equals it. One cancelled before the worker
+  took it is not waited for: `req_text` is then written while `accept_request` may read it, against both `SAFETY`
+  comments. The server's `turn` lock lasts a whole line, so a line said before waits behind the one being made.
+  `Mapping` is `Sync` and `write_samples` takes `&self`: nothing stops two writers.
+- **A lost tail:** `ShmCall::next` loads `write_pos`, then `state`. Samples written between the two are dropped
+  when the state is already an end: look at `write_pos` again after an end.
+- **Waiting:** `wait_request`, `wait_signal` and a full ring in `write_samples` share one event, and a set wakes one
+  of them. `write_samples` waits for room with no time limit. No wait looks at the other process.
+- **Failure:** a view stays mapped when an event cannot be made or opened after it. A failed `SetEvent` is not
+  seen. The second `CreateEventW` and the second `OpenEventW` have no `SAFETY` comment of their own.
+
 ## Not known yet
 
-- Whether a measurement justifies the ring at all, and which link it is for.
-- What is in `shm.rs`: the header's fields, what the counters mean, how many events, who creates the mapping.
-- How a line's three endings and its line number are written in the ring, and whether two lines share a ring.
+- Whether a measurement justifies the ring at all. The branch has none.
+- Whether the branch builds once `gen` is renamed, and whether its one test passes: no build or run is reported.
+- How sound gets its line's number, and how a line said before plays while another is made, with one ring.
 - Whether an unnamed mapping, its handle given to the child, fits how `proc::Spawner` starts it: no name to take.

@@ -71,9 +71,10 @@ python tools/sovits_table.py "before 1=<out>/a-1.json" "after 1=<out>/b-1.json" 
 - The seed is 1234 unless `--seed` gives another, so a line's takes are the same tokens. Keep it on both sides.
 - Name `--threads` on a processor: left out, ONNX Runtime takes its own count, and the worker takes 2 to 4.
   `--cache fixed|growing` sets the GPT's two layouts side by side on one device.
-- Name the provider: `cpu`, `cuda` or `directml`. `auto` takes the first device that loads the graphs, without a
-  word. Then read `device` ("CPU", "CUDA", "DirectML"), `card`, `driver`, `fp16`, `int8` and `fixed_cache` in the
-  report. With `--pick`, read `picked.way` and each `picked.refused[].why`; its test lines are inside `load_ms`.
+- Name the provider: `cpu`, `cuda` or `directml` (`directml-software` is what CI's runners have). `auto` takes the
+  first device that loads the graphs, without a word. Then read `device` ("CPU", "CUDA", "DirectML", "DirectML in
+  software"), `card`, `driver`, `fp16`, `int8` and `fixed_cache` in the report. With `--pick`, read `picked.way` and
+  each `picked.refused[].why`; its test lines are inside `load_ms`.
 - `tools/sovits_table.py "name=file" ...`: a column for each report. A dash is a number the report does not have.
 
 ## DirectML: a build is not speed
@@ -83,8 +84,9 @@ python tools/sovits_table.py "before 1=<out>/a-1.json" "after 1=<out>/b-1.json" 
   that may not take a changing parameter are listed there and in `kafka-onnx-voice` ("Devices").
 - Shapes known when a session is made move work from the first call to the load (ONNX Runtime's DirectML page).
   `session_with` sets the step graph's `room` that way, so that time is in `load_ms`: report it too. The start
-  graph's phonemes are padded to a multiple of `PADDED` (128). The decoder is not padded: `vocode` gives it the
-  sentence's own lengths, so a new length may be a build (`docs/R6_SOVITS_ONNX.md`, "Still built again").
+  graph's phonemes are padded to a multiple of `PADDED` (128). In this tree the decoder is not padded: `vocode`
+  gives it the sentence's own lengths, so a new length may be a build (`docs/R6_SOVITS_ONNX.md`, "Still built
+  again"). `wip/speed-pipelines` pads it: see the section on that branch below.
 - A build that happens once is not speed, and it is a player's wait. Keep it out of the time for a second of
   speech, and report `first_line_after_load_s`, `warm_up` and each line's `warm_up_first_audio_s` beside the middle.
   A build that comes back with every new length is paid by every line: it counts in both.
@@ -150,10 +152,44 @@ A small table: before, after, the takes, the middle and 95 of 100. Under it the 
 the ONNX Runtime version, the precision, the layout, the threads and the date. Say "public voice" or "own voice": no
 name, file or folder of a private voice, no path of a PC. End with what was not measured (`docs/R6_SOVITS_ONNX.md`).
 
+## What `wip/speed-pipelines` changes (one commit on `main`, not merged)
+
+Read in the branch's code on 24 December. Nothing of it was built or run here, and none of its speed numbers has
+been reproduced outside the owner's PC: each is **as reported** until it is taken again as this skill says.
+
+- **A padded decoder, on DirectML only.** `vocode_with` (`app/sovits/src/engine.rs`) pads `codes` to the next of
+  `VITS_CODE_BUCKETS` (64, 128, 192, 256, 384, 512) by repeating the last token, and `phones` to
+  `VITS_PHONE_BUCKETS` (128, 256) with id 0. The graph gets no mask and no length: its inputs are still `codes`,
+  `phones`, `ge`, `noise` and `noise_scale`. The noise is drawn for the padded length. The audio is cut back to the
+  sentence's own frames times `SAMPLES_PER_FRAME` (640). Over 512 tokens or 256 phonemes nothing is padded, and
+  nothing is refused. So of the three proofs above only the cut is there, and no test compares padded audio with
+  unpadded: the DirectML step of `sovits.yml` holds the tokens, which the decoder does not make.
+- **Chunks.** `Settings::stream_chunk_tokens` is `None` by default. `app/shell/src/sovits.rs` sets `Some(24)` after
+  `pick`, on every device, and so does `sovits-say --stream-chunks` (no value; its usage text does not list it).
+  `say_piece_chunked` then decodes the first 24 tokens once `STREAM_RIGHT_CTX` (4) more are made, and each later
+  chunk of `STREAM_NEXT_CHUNK` (48) the same way with `STREAM_LEFT_CTX` (6) tokens before it, and crossfades over
+  `STREAM_FADE_SAMPLES` (640, 20 ms). A sentence under 28 tokens is made whole. So first sound is 28 tokens and one
+  decoder call **[code]**, `first_audio_s` is the first chunk's, and `decoder_ms` and `vits_ms` add up several calls
+  a sentence, each with up to 10 tokens of context and, on DirectML, its bucket's padding. The second chunk needs 48
+  more tokens and a decoder call while the first one's second of sound plays, or the sentence has a gap
+  **[estimate]**.
+  Chunk `n` draws its noise from the seed plus 31 `n`: a chunked take is another take, not the same one sooner
+  (`kafka-voice-listen`, suspects 6 and 7). Keep the flag off the baseline, and report `rtf` beside first sound.
+- **`token_ms` is not like for like.** On `main` a token's clock starts at the top of the loop in `Gpt::generate`,
+  so the sampler is in it. On the branch (`generate_with_callback`) it starts just before the graph's call: the
+  sampler, the chunk's callback and its decoder call are outside. Between the two trees compare `rtf` and
+  `first_audio_s`, not `token_ms`.
+- **The loop still allocates.** `Fixed::next` fills `Room::hidden_buf` and clones it into a new tensor for every
+  token, with the three `ints` tensors as before. `Fixed::first` binds the voice's tokens again only when their
+  count changes (`Room::prompt_len`).
+- **The decoder's warm-up is not reached on a card.** `warm_up` decodes zeros at the first bucket (two without
+  chunks) on DirectML. Only `pick` calls it, and only for the processor: on a card `pick` says `say_warm_up` and a
+  timed line, whole, before the app turns chunks on. Whether the first chunk's shape is built by then is not known.
+
 ## Not known yet
 
 - Every number on a card, with the game running, or on an AMD or Intel card. The tree has none of its own.
 - What a build costs on DirectML, and whether an earlier shape's program is kept. The check above is not yet run.
-- Whether a padded decoder is faster for the short sentences players write. None is in this tree. Nor is chunked
-  streaming, or a token loop without the allocations above: all three are as reported from the owner's PC.
+- Whether a padded decoder is faster for the short sentences players write, and what chunks do to first sound and
+  to the time for a second of speech. Both are on the branch only: no number for them was taken in this tree.
 - What the allocations of a token cost. Nobody has timed the loop here with and without them.

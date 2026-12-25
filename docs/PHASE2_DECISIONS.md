@@ -432,6 +432,33 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   - **D1:** the Beta comes with the public voice copying Kafka's clip. The owner's trained voice stays on their PC unless
     they say that it may be published.
   - The owner is asked only for what nobody else can do: running it, and saying how she sounds.
+- **2026-12-24. A handover from the owner's PC; `main` takes only the owner's signed squash.** A session on the owner's
+  PC handed over speed work on SoVITS (tested there, on no branch), an unfinished ring of shared memory, and a voice
+  that sounds robotic. Owner: "come back to me with an ultimate 39 years context , agents.md, skills.md, task.md also
+  setup agents to go and get skills". Asked four things, and then three more, the owner chose:
+  - **The context** is `docs/CONTEXT.md`, written to the bar of an engineer with 39 years behind them: what the project
+    is, how it got here, where it stands, and the habits work is held to. `docs/TASKS.md` has the handover's tasks.
+  - **The work on the PC comes from the owner**, who pushes it; nobody rebuilds it from a description. It came the same
+    evening as one branch, `wip/speed-pipelines` (`docs/TASKS.md`, T0).
+  - **GPG.** Owner: "I would like to use the gpg though". The owner's key stays on their PC. A session commits as
+    `TJX <TJX@Ngage.com>` on its own branch and opens a pull request; when it is green the owner squashes it into
+    `main` on the PC, signed. This replaces "merge locally, as TJX" (ruling of 11 December) and the baseline's
+    "sessions merge their own green PRs into the phase branch": that branch is merged into `main` and gone. The entry
+    of 15 December still holds: no session re-authors a TJX commit under another address.
+  - **Skills.** Four project skills are written for what the handover named and this repository lacked:
+    `kafka-voice-listen`, `kafka-hot-path`, `kafka-shm-ring`, `kafka-installer-ux`. They are written from this code and
+    from the makers' own documents. No plugin and no skill from elsewhere is taken in for it.
+  - **The voice.** Owner: "en voice sounding robotic", and of the lines they sent: "original voice lines but also the
+    ones I had to make a higher kHz for Sovits maybe why robotic". The owner shares those lines and their GPT-SoVITS
+    folder with one session for a short time. They stay in that session's scratch and reach no commit, pull request or
+    log. Task T2.
+  - The ring of shared memory is not finished before a number says that the transport costs time: `docs/RUST_PLAN.md`,
+    section 3, stands until then. Task T3.
+  - **Rust only.** Owner, the same day: "The end product is rust only don't forget that ever". It is the first rule in
+    `AGENTS.md` now. It does not change what Beta 0.1.0 is; it says that nothing built on the way there may add to what
+    needs Python on a player's PC, and that a check or a tool for players is written in Rust. Python stays where the
+    plan has it, on the build side. What earlier entries keep outside Rust stays: the page in WebView2 (14 December),
+    `get-kafka.ps1` (14 December) and the phoneme helper (D4).
 - **2026-12-24. A proposal, not a decision yet: `SpeedTrial`, a fourth switch, and it is off.** The owner's speed
   work for SoVITS came from their PC as one commit on a work branch: the decoder's inputs padded to fixed lengths for
   DirectML, a sentence's sound in pieces, and a GPT loop that binds the clip's tokens once. As written there it made
@@ -448,6 +475,17 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   - **What ends it.** The owner listens to the pairs in `docs/R6_SOVITS_ONNX.md`, "Speed work behind a switch". What is
     right becomes the default and its word goes; what is not is taken out of the code. `SpeedTrial` is not meant to
     stay.
+- **2026-12-24. Koaxia TTS is not just for Kafka; the guide, the README and V5.** Later the same evening the owner said:
+  - "No error we build protocols and pipelines never even imagined this is Koaxia tts not just for Kafka". So Koaxia TTS is
+    the product and Kafka is the first voice in it: what is new takes the voice as something that can change. The names
+    that players' PCs already know stay (`SOFTWARE\KafkaTTS`, the DLL). For the shared-memory ring the session took it
+    as: finish it behind a switch that is off, and let the numbers decide the default (`docs/TASKS.md`, T3). That
+    reading is the session's own.
+  - The Setup Guide should look "unreal", and the README on GitHub is "alright" but not yet "insane": T8.
+  - "Don't forget we did plan to test I believe Sovits V5 tts that released recently would be nice to see". So the
+    "later matter" above is tested now, beside v2 Pro and without anything for players: T7.
+  - Which voice they like: Qwen3-TTS "sounds great but it's bright", it is "one ref clip" and "doesn't sound exactly
+    like her"; of SoVITS, "it's my king". Likeness comes first. SoVITS v2 Pro stays the voice of Beta 0.1.0.
 
 ## Rulings between clusters
 

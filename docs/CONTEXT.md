@@ -33,7 +33,10 @@ says which wins.
 ## 2. What it is
 
 A Windows text-to-speech kit for World of Warcraft. WoW speaks chat lines through a SAPI 5 voice; this kit is that
-voice, and the voice is Kafka.
+voice. **Koaxia TTS is the product, and Kafka is the first voice in it**, not the only one it is for (owner, 24
+December: "this is Koaxia tts not just for Kafka"). So a new feature takes the voice as something that can change: its
+name, its files, its picture. What still says Kafka by name (the registry key, the DLL, `KafkaShm`) stays for the kits
+that are out.
 
 ```
 WoW -> voice bridge (Rust DLL) -> named pipe -> Koaxia TTS.exe --server          word list, routing, deadlines
@@ -74,7 +77,7 @@ Beta 0.1.0.
 ## 4. Where it stands on 2026-12-24
 
 - **`main` is 0e51302, and Alpha 0.13.8 was published from it** (a pre-release, 14:19 UTC). The phase branch was merged
-  into `main` and is gone. No pull request is open.
+  into `main` and is gone. The tasks of `docs/TASKS.md` each have a thread, a branch and a draft pull request.
 - **The Rust server and the pipe are the default in 0.13.8** (commit 9fe0069, the first step of task B2.12): with
   nothing saved, a player gets `rust` and `pipe`. `server/tests/switch_vectors.txt` is the table. The installer's
   default is still `ps`. `docs/ALPHA_TODO.md` section 2 and the status table of the decisions log were written before
@@ -91,24 +94,24 @@ Beta 0.1.0.
 - **CI.** Since 0e51302 the long workflows (`sovits`, `lux`) start by hand only, and `bridge` on pull requests only.
   `hygiene` runs on every pull request. `app`, `ui` and `kit tools` run for their own paths.
 
-## 5. What exists only on the owner's PC
+## 5. What came from the owner's PC
 
-A session on the owner's Windows PC handed over on 24 December. None of the following is on GitHub. Every number is
-**as reported from that PC, not reproduced in CI**.
+A session on the owner's Windows PC handed over on 24 December. Its code is on GitHub since that evening, in one commit
+on the branch `wip/speed-pipelines`, and is not merged. Every number in the last column is **as reported from that PC,
+not reproduced in CI**.
 
-| Work | State there | Reported |
+| Work | What reading and trying it here showed | Reported |
 | :-- | :-- | :-- |
-| The decoder's inputs padded to fixed lengths, so DirectML builds its program once; a warm-up for each length | Tested, not committed. Files: `app/sovits/src/gpt.rs`, `engine.rs`, `bin/sovits_say.rs`, `app/shell/src/sovits.rs` | The crate's tests and clippy pass |
-| Sound sent in chunks of 24 tokens, joined with 20 ms crossfades | The same four files | On an RTX 3070 Ti, half precision, DirectML: first sound after 0.16 to 0.17 s, 0.12 to 0.13 s of work for a second of speech, 713 MB of memory, 676 MB of graphics memory |
-| The GPT's loop without allocation, and a callback for each token | The same four files | |
-| `KafkaShm`: a ring of shared memory for the sound | Unfinished, never compiled, wired into nothing | |
-| The owner's trained voice with seven clips | Installed there | **The last two takes sounded robotic to the owner** |
+| The decoder's inputs padded to fixed lengths, so DirectML builds its program once; a warm-up for each length | **It changes the sound.** The decoder has no masks, so the filling is read as phonemes. A design with masks holds (`docs/TASKS.md`, T1) | The crate's tests and clippy pass |
+| Sound sent in pieces of 24 tokens and then 48, joined with 20 ms crossfades | **The pieces do not meet in phase.** Joining them inside the decoder does (T1) | On an RTX 3070 Ti, half precision, DirectML: first sound after 0.16 to 0.17 s, 0.12 to 0.13 s of work for a second of speech, 713 MB of memory, 676 MB of graphics memory |
+| The GPT's loop with fewer allocations, and a callback for each token | A clone for each token is still there (`kafka-hot-path`) | |
+| `KafkaShm`: a ring of shared memory for the sound | Does not compile yet, wired into nothing (T3) | |
+| The owner's trained voice with seven clips | Stays on that PC. What was found out about it: T2 | **The last two takes sounded robotic to the owner** |
 
 - The fixed lengths are what task B1.10 asks for, and the numbers are evidence for gate A. They count once they are
-  taken again by `sovits-say` from a commit.
+  taken again by `sovits-say` from a commit, with a decoder that gives the same sound.
 - `docs/RUST_PLAN.md` section 3 says: do not build a shared-memory ring, the sound is 48 KB a second, unless profiling
-  says otherwise. So `KafkaShm` needs a measured reason before anyone finishes it (`docs/TASKS.md`, T3).
-- How that code reaches the repository, and the robotic voice: `docs/TASKS.md`.
+  says otherwise. So `KafkaShm` is measured first (T3).
 
 ## 6. Where that handover and this repository disagree
 
@@ -128,10 +131,13 @@ A session on the owner's Windows PC handed over on 24 December. None of the foll
   report.
 - DirectML builds a graph again when a shape changes, and also when a value it reads in processor memory changes. A
   first run of a new shape is a compile, not speed.
+- The SoVITS decoder reads everything it is given: it has no masks. Filling its inputs up to a fixed length changes the
+  sound unless the graph is told the real lengths (`docs/TASKS.md`, T1).
 - "Steady" never means `top_k` 1: one line ran on for 23 seconds. The recipe's settings are fixed
   (`docs/SOVITS_V2PRO.md`).
 - A clip does not need a higher sample rate. `Clip::prepare` in `app/sovits/src/voice.rs` resamples it, as upstream
-  does. Raising the rate by another tool adds nothing and can add a metallic sound.
+  does. Raising the rate by another tool adds nothing above the old band. Training wants the best original there is: a
+  voice trained on raised copies never saw what the originals have above it.
 - A new model inherits nothing from the old one's failures only because the record is cleared when another model is
   picked. Keep that when you touch loading.
 - The guards know a private voice by its file name. A voice under another name is nobody's but its owner's to look
