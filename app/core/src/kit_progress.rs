@@ -66,6 +66,25 @@ impl KitProgress {
         }
     }
 
+    /// The newest kit is installed already, which the app heard another way than from the script's own file.
+    pub fn current(updated_ms: u64) -> KitProgress {
+        KitProgress {
+            percent: 100.0,
+            failed: false,
+            closed: true,
+            current: true,
+            label: CURRENT.into(),
+            error: None,
+            ..KitProgress::stopped("", updated_ms)
+        }
+    }
+
+    /// Whether this is an end without an install: stopped, nothing newer, or its window closed before the kit was
+    /// ready (`isOver` in `js/update.js`).
+    pub fn is_over(&self) -> bool {
+        self.failed || self.current || (self.closed && !self.done)
+    }
+
     /// An update that runs and has written nothing about how far it is.
     pub fn at_work(updated_ms: u64) -> KitProgress {
         KitProgress {
@@ -79,6 +98,7 @@ impl KitProgress {
 
 const STOPPED: &str = "Download stopped";
 const AT_WORK: &str = "Working";
+const CURRENT: &str = "Already up to date";
 /// The banner promised a fast update, and the new kit needs all of it (`js/update.js` says why on the card).
 const FULL_KIT: &str = "Full kit";
 
@@ -191,7 +211,7 @@ pub fn progress_from(value: &Value, partial_len: Option<u64>, updated_ms: u64) -
     let label = if failed {
         STOPPED
     } else if current {
-        "Already up to date"
+        CURRENT
     } else if done {
         "Ready to install"
     } else if flag("wow") {

@@ -23,7 +23,7 @@ use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, Open
 use super::install::{console, run, steps, sys};
 use super::{OwnedHandle, elevate, front, hardware, settings, sysstats, wide, wow};
 use crate::install::folder;
-use crate::install::names::{APP_EXE, INSTALL_MUTEX};
+use crate::install::names::{APP_EXE, INSTALL_MUTEX, LEGACY_APP_EXES};
 use crate::install::options::{EXIT_CANCELLED, EXIT_FAILED};
 use crate::setup::choices::{self, Drive, Folder, SetupOptions};
 use crate::setup::probes::{self, Info};
@@ -299,11 +299,18 @@ const APP_IN_FRONT: Duration = Duration::from_secs(12);
 /// this window has the foreground to give, and goes once the app has it. `asked`: the player pressed for it; else a game
 /// in front keeps its place (`front::open_app`).
 pub fn open_app(asked: bool) -> io::Result<front::Opened> {
-    let exe = settings::installed_dir()
-        .map(|dir| dir.join(APP_EXE))
-        .filter(|exe| exe.is_file())
-        .ok_or_else(|| io::Error::other("Koaxia TTS is not where it was installed."))?;
+    let exe = installed_app().ok_or_else(|| io::Error::other("Koaxia TTS is not where it was installed."))?;
     front::open_app(&exe, asked, APP_IN_FRONT)
+}
+
+/// The app in the folder the install registered: by today's name, or an earlier kit's (an install that stopped before
+/// it put the new one there leaves that one). `None`: there is none for the window to open.
+pub fn installed_app() -> Option<PathBuf> {
+    let dir = settings::installed_dir()?;
+    std::iter::once(APP_EXE)
+        .chain(LEGACY_APP_EXES)
+        .map(|name| dir.join(name))
+        .find(|exe| exe.is_file())
 }
 
 /// Whether World of Warcraft is in front: then this window shows without taking its place.

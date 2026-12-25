@@ -27,7 +27,8 @@ Read this before you change which installer runs, what it shows, when its window
 - **The app with `ps`:** `sys::run_update` in `app/shell/src/commands/update.rs` starts `powershell.exe` with
   `update::update_args` and `CREATE_NO_WINDOW` (task T4): no console. It has no input, and what it writes goes to
   `update_console.log` in the app's data folder. The player sees the download screen, the WPF installer and the app's
-  banner, which says why the script stopped when it did (`update::script_stop`). Windows asks after the download.
+  banner, which says how the script ended when this app is still there (`update::script_end`). Windows asks after the
+  download. Closing the download window, or Quit, ends the script (`Script::wait`, `stop_for_quit`).
 - **The app with `rust`:** `fetch::start` starts `--update` as administrator, and Windows asks at the click. The app
   opens the kit's window (`fetch::open_window`) and the installer gets `--window <run>`: no console. When
   `fetch::updater()` is `None` (not the installed exe, or a folder others can change), it is the `ps` row again.
@@ -60,8 +61,10 @@ PowerShell window in an update ended before that decision, with a change to how 
   console, and `python::hardened` gives what it starts none (`watched::is()`).
 - A hidden console that waits for a key waits for ever. `update::update_command` sets `KAFKA_KIT_PAUSE=1`, and
   `get-kafka.ps1` then ends a stop with `Read-Host`. So `run_update` gives the script no input: each `Read-Host` gets
-  an end of input and the script ends. Its stop is read from `update_console.log` (`update::console_says`), and a
-  test holds `get-kafka.ps1` to the lines that are read. Hide any other console only with both of these.
+  an end of input and the script ends. Its stop is read from its progress file or from `update_console.log`
+  (`update::script_end`, `update::console_says`), and a test holds `get-kafka.ps1` to the lines that are read. A hidden
+  program also needs a way to be stopped: here closing the download window, and Quit. Hide any other console only with
+  all three of these.
 - When a console appears, read its title ("installing, do not close this window" is `console::open`) and the logs:
   `app.log` has "download update: get-kafka.ps1" or "the console installer runs", the updater's `update.log` has
   "no window came for the installer: it opens a console" (none within 15 s).

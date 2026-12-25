@@ -1483,6 +1483,22 @@ pub fn in_code_page(text: &str, page: u32) -> Vec<u8> {
     }
 }
 
+/// Bytes in one of them as text (what a console program wrote into a file). What is in no code page reads as U+FFFD.
+pub fn from_code_page(bytes: &[u8], page: u32) -> String {
+    use windows::Win32::Globalization::{MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
+    if bytes.is_empty() {
+        return String::new();
+    }
+    // SAFETY: the output buffer is sized by the first call, and the second writes at most that many.
+    unsafe {
+        let n = MultiByteToWideChar(page, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, None);
+        let mut wide = vec![0u16; n.max(0) as usize];
+        let n = MultiByteToWideChar(page, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, Some(&mut wide));
+        wide.truncate(n.max(0) as usize);
+        String::from_utf16_lossy(&wide)
+    }
+}
+
 /// Whether a path is on another computer (a share, or a drive letter that stands for one).
 pub fn is_remote(path: &str) -> bool {
     use windows::Win32::Storage::FileSystem::GetDriveTypeW;
@@ -1553,6 +1569,17 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         long_path(&d)
+    }
+
+    #[test]
+    fn a_consoles_bytes_read_as_the_text_they_were() {
+        assert_eq!(from_code_page(b"", OEM), "");
+        assert_eq!(from_code_page(b"plain words: 12", OEM), "plain words: 12");
+        // Whatever this PC's console page is, what it can write comes back as written
+        let said = "Could not reach GitHub: 'api.github.com'";
+        assert_eq!(from_code_page(&in_code_page(said, OEM), OEM), said);
+        // Code page 850 (western Europe's console): the letter UTF-8 would have lost
+        assert_eq!(from_code_page(b"aufgel\x94st", 850), "aufgel\u{f6}st");
     }
 
     /// Wine (a quick local run of these tests) has no junctions; every real Windows does.

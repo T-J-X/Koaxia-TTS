@@ -1120,6 +1120,7 @@ fn quit_now<R: Runtime>(app: &AppHandle<R>) {
     }
     log("quit: stopping the server, the model worker and Piper");
     crate::commands::voice::stop_current();
+    crate::commands::update::stop_for_quit();
     tray::remove(app);
     for label in [MAIN, tray::MENU] {
         if let Some(w) = app.get_webview_window(label) {
