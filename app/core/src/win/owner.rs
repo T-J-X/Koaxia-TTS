@@ -232,4 +232,127 @@ mod tests {
         assert!(why.contains("as another user"), "{why}");
         assert!(!port_is_mine(135) && port_is_held(135));
     }
+
+    /// Scratch, never merged: where the time of the check goes, and what other ways of asking cost.
+    #[test]
+    #[ignore]
+    fn check_costs() {
+        use std::io::Read;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::time::Instant;
+        use windows_sys::Win32::NetworkManagement::IpHelper::TCP_TABLE_OWNER_PID_CONNECTIONS;
+        fn ms(d: Duration) -> f64 {
+            d.as_secs_f64() * 1000.0
+        }
+        /// One read of the table: the rows' bytes, and what each call into Windows took.
+        fn read(class: i32, ready: usize, calls: &mut Vec<(char, f64)>) -> Vec<u64> {
+            let mut table = vec![0u64; ready / 8];
+            let mut size = ready as u32;
+            loop {
+                let buffer = if table.is_empty() { null_mut() } else { table.as_mut_ptr().cast() };
+                let t = Instant::now();
+                // SAFETY: as in `tcp_table`.
+                let status = unsafe { GetExtendedTcpTable(buffer, &mut size, 0, u32::from(AF_INET), class, 0) };
+                calls.push((if table.is_empty() { 'q' } else { 'f' }, ms(t.elapsed())));
+                if status == NO_ERROR && !table.is_empty() {
+                    return table;
+                }
+                assert_eq!(status, ERROR_INSUFFICIENT_BUFFER);
+                size += 4096;
+                table = vec![0u64; (size as usize).div_ceil(8)];
+            }
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for s in listener.incoming() {
+                let Ok(mut s) = s else { continue };
+                std::thread::spawn(move || {
+                    let _ = s.read(&mut [0u8; 8]);
+                });
+            }
+        });
+        // Is the whole machine late now and then, or only the check? A thread that sleeps 1 ms and notes long nights.
+        let (over, nights) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::new())));
+        let (o, n) = (over.clone(), nights.clone());
+        let control = std::thread::spawn(move || {
+            while !o.load(Ordering::SeqCst) {
+                let t = Instant::now();
+                std::thread::sleep(Duration::from_millis(1));
+                n.lock().unwrap().push(ms(t.elapsed()));
+            }
+        });
+        let ways: [(&str, i32, usize, bool, u64); 6] = [
+            ("as today", TCP_TABLE_OWNER_PID_ALL, 0, true, 0),
+            ("today, yields", TCP_TABLE_OWNER_PID_ALL, 0, false, 0),
+            ("one call, yields", TCP_TABLE_OWNER_PID_ALL, 1 << 18, false, 0),
+            ("connections, one call", TCP_TABLE_OWNER_PID_CONNECTIONS, 1 << 18, false, 0),
+            ("as today, 20 ms apart", TCP_TABLE_OWNER_PID_ALL, 0, true, 20),
+            ("one call, 20 ms apart", TCP_TABLE_OWNER_PID_ALL, 1 << 18, false, 20),
+        ];
+        for (name, class, ready, sleeps, apart) in ways {
+            let takes = if apart > 0 { 300 } else { 1000 };
+            let (mut all, mut slow, mut tries, mut seen) = (Vec::new(), Vec::new(), [0usize; 8], 0);
+            for _ in 0..takes {
+                std::thread::sleep(Duration::from_millis(apart));
+                let t = Instant::now();
+                let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                let connect = ms(t.elapsed());
+                let (SocketAddr::V4(here), SocketAddr::V4(there)) = (stream.local_addr().unwrap(), stream.peer_addr().unwrap()) else {
+                    unreachable!()
+                };
+                let (theirs, mine) = (Row::address(there), Row::address(here));
+                let t = Instant::now();
+                let (mut calls, mut naps, mut looks) = (Vec::new(), Vec::new(), 0);
+                let pid = loop {
+                    looks += 1;
+                    let table = read(class, ready, &mut calls);
+                    seen = rows(&table).len();
+                    if let Some(row) = rows(&table).iter().map(Row::of).find(|r| r.local == theirs && r.remote == mine) {
+                        break row.pid;
+                    }
+                    assert!(t.elapsed() < Duration::from_secs(2), "never listed");
+                    let nap = Instant::now();
+                    if sleeps {
+                        std::thread::sleep(Duration::from_millis(2));
+                    } else {
+                        std::thread::yield_now();
+                    }
+                    naps.push(ms(nap.elapsed()));
+                };
+                let listed = ms(t.elapsed());
+                let who = Instant::now();
+                assert_eq!(runs_as_me(pid), Ok(Some(true)));
+                let who = ms(who.elapsed());
+                let total = ms(t.elapsed());
+                tries[looks.min(7)] += 1;
+                if total > 5.0 {
+                    slow.push(format!(
+                        "    {total:.1} ms (connect {connect:.1}): listed after {listed:.1} in {looks} looks, calls {}, naps {naps:.1?}, whose {who:.2}",
+                        calls.iter().map(|(k, v)| format!("{k}{v:.1}")).collect::<Vec<_>>().join(" ")
+                    ));
+                }
+                all.push(total);
+            }
+            all.sort_by(f64::total_cmp);
+            let at = |p: usize| all[(all.len() * p).div_ceil(100) - 1];
+            println!(
+                "{name}: {:.2} / {:.2} / {:.2} / {:.2} ms (middle / 95 / 99 of 100 / longest), {} of {takes} above 5 ms; looks {tries:?}; {seen} rows",
+                at(50), at(95), at(99), at(100), slow.len()
+            );
+            for line in slow.iter().take(14) {
+                println!("{line}");
+            }
+        }
+        over.store(true, Ordering::SeqCst);
+        control.join().unwrap();
+        let mut nights = nights.lock().unwrap().clone();
+        nights.sort_by(f64::total_cmp);
+        println!(
+            "the control thread: {} naps of 1 ms, middle {:.2}, 99 of 100 {:.2}, longest {:.2}, {} above 5 ms",
+            nights.len(), nights[nights.len() / 2], nights[nights.len() * 99 / 100], nights[nights.len() - 1],
+            nights.iter().filter(|n| **n > 5.0).count()
+        );
+    }
 }

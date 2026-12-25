@@ -1,0 +1,28 @@
+name: scratch-port
+on:
+  push:
+    branches: [olive/happy-carson-myy268]
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        take: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: app-windows-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: app-windows-
+      - name: Where the check's time goes
+        working-directory: app
+        run: |
+          cargo test --release -p kafka_app_core --locked --lib check_costs -- --ignored --nocapture
+          cargo test --release -p kafka_app_core --locked --lib check_costs -- --ignored --nocapture
