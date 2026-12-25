@@ -9,6 +9,8 @@ use super::super::frames::{END, FrameEnd};
 use super::super::tuning;
 use super::*;
 
+mod link;
+
 type Line = Box<dyn FnMut(&str, &AtomicBool, &mut dyn FnMut(&[f32])) -> Result<(), SayError> + Send>;
 
 /// A voice that says a line as the test wants it.

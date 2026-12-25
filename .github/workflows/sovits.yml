@@ -79,7 +79,7 @@ jobs:
         env:
           KAFKA_SOVITS_MODEL: ${{ runner.temp }}/sovits-onnx
           KAFKA_SOVITS_FIXTURES: ${{ runner.temp }}/sovits-fixtures
-        run: cargo test --release -p kafka_sovits --locked --test parity --test packages -- --nocapture 2>&1 | tee "$RUNNER_TEMP/parity.txt"
+        run: cargo test --release -p kafka_sovits --locked --lib --test parity --test packages -- --nocapture 2>&1 | tee "$RUNNER_TEMP/parity.txt"
       - name: v2 Pro Plus, exported and held to PyTorch too
         run: |
           weights=~/gpt-sovits/GPT_SoVITS/pretrained_models/v2Pro/s2Gv2ProPlus.pth
@@ -234,7 +234,7 @@ jobs:
         env:
           KAFKA_SOVITS_MODEL: ${{ runner.temp }}/sovits/sovits-onnx
           KAFKA_SOVITS_FIXTURES: ${{ runner.temp }}/sovits/sovits-fixtures
-        run: cargo test --release -p kafka_sovits --locked --test parity --test packages -- --nocapture
+        run: cargo test --release -p kafka_sovits --locked --lib --test parity --test packages -- --nocapture
       - name: The same with v2 Pro Plus
         working-directory: app
         env:
@@ -273,7 +273,10 @@ jobs:
         timeout-minutes: 15
         run: |
           $exe = (Resolve-Path app/target/release/sovits-say.exe).Path
-          $ways = @('cpu', 'growing'), @('directml-software', 'growing'), @('directml-software', 'fixed'), @('directml-software', 'fixed', '--fp16')
+          # The last way has the speed work that is off for players (SpeedTrial): the padded decoder and a sentence in
+          # pieces run on DirectML here, and the GPT makes the same tokens beside them.
+          $ways = @('cpu', 'growing'), @('directml-software', 'growing'), @('directml-software', 'fixed'), @('directml-software', 'fixed', '--fp16'),
+            @('directml-software', 'fixed', '--pad-decoder', '--stream-chunks')
           $tokens = foreach ($way in $ways) {
             $provider, $cache = $way
             $more = @($way | Select-Object -Skip 2)
@@ -297,7 +300,7 @@ jobs:
             throw "picked: $($report.picked | ConvertTo-Json -Compress -Depth 5)"
           }
           # Half precision may pick another token now and then; the export's check has its limits.
-          if ($tokens[0] -ne $tokens[1] -or $tokens[0] -ne $tokens[2]) { throw "other tokens on DirectML:`n$($tokens -join "`n")" }
+          if ($tokens[0] -ne $tokens[1] -or $tokens[0] -ne $tokens[2] -or $tokens[0] -ne $tokens[4]) { throw "other tokens on DirectML:`n$($tokens -join "`n")" }
       - name: The owner's starter pack
         run: |
           pip download --no-deps --only-binary=:all: -d "$env:RUNNER_TEMP/wheels" onnxruntime-directml==1.24.4 onnxruntime-gpu==1.26.0

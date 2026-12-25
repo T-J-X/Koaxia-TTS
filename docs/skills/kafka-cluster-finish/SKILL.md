@@ -1,6 +1,6 @@
 ---
 name: kafka-cluster-finish
-description: The checklist a Koaxia TTS session runs before its PR leaves draft and is merged into the phase branch, and how to report. Use when you think your work is done, before asking for or doing a merge.
+description: The checklist a Koaxia TTS session runs before its PR leaves draft and is handed to the owner for the signed merge into main, and how to report. Use when you think your work is done, before asking for a merge.
 ---
 
 # Finishing a cluster
@@ -27,7 +27,10 @@ Go through every item. If one fails, fix it and start the list again.
       `node tools/ui_contrast.js --installer`; you looked at every shot (skill `kafka-ui-review`).
 - [ ] CI on the PR is green on the current head: every check run, with each `windows` job that ran (`app`, `lux`,
       `sovits`) and `bridge-windows` (skill `kafka-windows-ci`).
-- [ ] The phase branch is merged into yours and the checks above ran after that merge.
+- [ ] `main` is merged into your branch and the checks above ran after that merge.
+- [ ] A change to how a voice sounds: the takes to compare are named, and the report says "not heard" until the owner
+      has listened (skill `kafka-voice-listen`). A change meant to be faster: the numbers from before and after
+      (skill `kafka-hot-path`).
 
 ## Reviews (the owner does not review; you do)
 
@@ -42,36 +45,27 @@ Go through every item. If one fails, fix it and start the list again.
 ## Hygiene
 
 ```
-git log --format='%an <%ae>%n%b' origin/<phase branch>..HEAD | grep -v '^TJX <TJX@Ngage.com>$' | grep -v '^$'
-git diff origin/<phase branch>...HEAD | grep -n -i -E '^\+.*(co-authored|C:\\Users\\)'
+git log --format='%an <%ae>%n%b' origin/main..HEAD | grep -v -E '^TJX <(TJX@Ngage\.com|[0-9]+\+T-J-X@users\.noreply\.github\.com)>$' | grep -v '^$'
+git diff origin/main...HEAD | grep -n -i -E '^\+.*(co-authored|C:\\Users\\)'
 ```
 
-- [ ] Every commit is `TJX <TJX@Ngage.com>` with no trailer (the first command prints nothing but merge
-      message bodies).
+- [ ] Every commit is `TJX <TJX@Ngage.com>`, or the owner's own signed one with the GitHub noreply address, with no
+      trailer (the first command prints nothing but merge message bodies).
 - [ ] No AI tool names (including branch names that start with one), real names or personal paths in the diff.
-- [ ] `python tools/hygiene.py origin/<phase branch> HEAD` prints `hygiene: ok` (CI runs it too: the job `commits`
+- [ ] `python tools/hygiene.py origin/main HEAD` prints `hygiene: ok` (CI runs it too: the job `commits`
       of `hygiene.yml`).
-      Merge messages name the cluster, not the branch (a default message names the branch).
+      Merge messages name the work, not the branch (a default message names the branch).
 - [ ] `.ps1` changes are pure ASCII with LF endings; the KIT and HERO blocks are identical in the three screens.
 
 ## Report and merge
 
 1. PR body: what it does, what is tested where, which reviews ran and what they changed (and which ran as an agent
-   because the skill was not loaded), shared files touched, what is left, and the shots artifact link for UI work.
-2. Send the Manager a short report (PR number, what it changes) when you open or update the PR.
-3. When everything above holds, merge into the phase branch **locally, as TJX**. Never use GitHub's merge
-   button or the merge API: GitHub authors those merge commits with the account owner's personal email.
-
-   ```
-   git fetch origin
-   git checkout -B phase origin/<phase branch>
-   git -c user.name=TJX -c user.email=TJX@Ngage.com merge --no-ff -m "Merge <cluster>: <what it adds>" origin/<your branch>
-   git log -1 --format='%an <%ae> | %cn <%ce>'   # must print TJX <TJX@Ngage.com> twice
-   # run the checks again on the result, then:
-   git push origin phase:<phase branch>
-   ```
-
-   GitHub marks the PR merged when the push lands. If the push is refused because the phase branch moved,
-   fetch and do it again. If it conflicts, or you cannot push, ask the merge orchestrator.
-4. Send the Manager one short message: PR number, merge SHA, done and tested, left.
-5. Never push to `main` and never start `kit.yml`: a release needs the owner's OK.
+   because the skill was not loaded), shared files touched, what is left, what was not measured or not heard, and
+   the shots artifact link for UI work.
+2. When everything above holds, take the PR out of draft and tell the owner it is ready, with the merge paste of
+   `docs/TASKS.md` filled in: the branch and the title. The owner squashes it into `main` on their PC, signed with
+   their key (owner, 2026-12-24). A session never merges into `main`, by a push, GitHub's merge button or the merge
+   API.
+3. When the squash is on `main`, close the PR with a line that names the commit: GitHub does not mark a PR as merged
+   after a squash made by hand. Then one short report: PR number, the commit on `main`, done and tested, left.
+4. Never start `kit.yml`: a release needs the owner's OK.
