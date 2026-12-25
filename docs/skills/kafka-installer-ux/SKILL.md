@@ -17,7 +17,7 @@ Read this before you change which installer runs, what it shows, when its window
 | Entry | `ps` (the default) | `rust` |
 | :-- | :-- | :-- |
 | The pasted line, `get-kafka.ps1` | PowerShell, download screen, WPF installer | the first two, then `--setup` |
-| Download update in the app | a new PowerShell window, then the row above | banner, then `--setup --watch` |
+| Download update in the app | PowerShell without a window, then the row above | banner, then `--setup --watch` |
 | `install/Install.cmd` in a kit | cmd window, then the WPF installer | the same: it never reads the setting |
 | `--install`, `--update`, `--uninstall` by hand | not read | not read |
 
@@ -25,7 +25,9 @@ Read this before you change which installer runs, what it shows, when its window
   `installer-ui.ps1` (WPF) as administrator, and Windows asks first. With `rust` it starts the kit's
   `Koaxia TTS.exe --setup` as the player (a kit with `install\setup-window.txt`): Windows asks when Install is pressed.
 - **The app with `ps`:** `sys::run_update` in `app/shell/src/commands/update.rs` starts `powershell.exe` with
-  `update::update_args` and `CREATE_NEW_CONSOLE`. That window stays for the whole download. Windows asks after it.
+  `update::update_args` and `CREATE_NO_WINDOW` (task T4): no console. It has no input, and what it writes goes to
+  `update_console.log` in the app's data folder. The player sees the download screen, the WPF installer and the app's
+  banner, which says why the script stopped when it did (`update::script_stop`). Windows asks after the download.
 - **The app with `rust`:** `fetch::start` starts `--update` as administrator, and Windows asks at the click. The app
   opens the kit's window (`fetch::open_window`) and the installer gets `--window <run>`: no console. When
   `fetch::updater()` is `None` (not the installed exe, or a folder others can change), it is the `ps` row again.
@@ -33,8 +35,8 @@ Read this before you change which installer runs, what it shows, when its window
   (45 s): `win::setup::install_in_console`. `--install` without `--window` opens a console (`console::open`).
 
 The default stays `ps` until the owner says otherwise (`AGENTS.md`). The decision of 2026-12-22 asks first for the
-audit's findings fixed, green Windows CI with all three switches on, the owner's live check and the owner's OK. So "a
-PowerShell window in an update" ends with that decision, or with a change to how `run_update` shows the script.
+audit's findings fixed, green Windows CI with all three switches on, the owner's live check and the owner's OK. The
+PowerShell window in an update ended before that decision, with a change to how `run_update` runs the script.
 
 ## 2. Console windows
 
@@ -46,7 +48,7 @@ PowerShell window in an update" ends with that decision, or with a change to how
 
 | Where | Starts | Window |
 | :-- | :-- | :-- |
-| `commands/update.rs` `sys::run_update` | PowerShell, the pasted line | `CREATE_NEW_CONSOLE`: visible |
+| `commands/update.rs` `sys::run_update` | PowerShell, the pasted line | `CREATE_NO_WINDOW`: none |
 | `get-kafka.ps1` `Start-DownloadHud` | PowerShell, `download-ui.ps1` | `Start-Process -WindowStyle Hidden` |
 | `get-kafka.ps1` step 7, `ps` | PowerShell: `installer-ui.ps1`, else `install.ps1` | `-Verb RunAs`, the first hidden |
 | `common.ps1` `New-InstallerStartInfo` | `cmd.exe /c`, PowerShell, `install.ps1` | `CreateNoWindow` |
@@ -57,7 +59,9 @@ PowerShell window in an update" ends with that decision, or with a change to how
 - Already done: the release exe is a GUI program (`app/shell/src/main.rs`). With `--window`, `run::install` opens no
   console, and `python::hardened` gives what it starts none (`watched::is()`).
 - A hidden console that waits for a key waits for ever. `update::update_command` sets `KAFKA_KIT_PAUSE=1`, and
-  `get-kafka.ps1` then ends a stop with `Read-Host`. Hide that window and a stopped update hangs unseen.
+  `get-kafka.ps1` then ends a stop with `Read-Host`. So `run_update` gives the script no input: each `Read-Host` gets
+  an end of input and the script ends. Its stop is read from `update_console.log` (`update::console_says`), and a
+  test holds `get-kafka.ps1` to the lines that are read. Hide any other console only with both of these.
 - When a console appears, read its title ("installing, do not close this window" is `console::open`) and the logs:
   `app.log` has "download update: get-kafka.ps1" or "the console installer runs", the updater's `update.log` has
   "no window came for the installer: it opens a console" (none within 15 s).
@@ -71,8 +75,11 @@ that may can hand the right on with `AllowSetForegroundWindow(pid)`. The next in
 
 - `run::reopen_app` calls `com::open_as_user`: `explorer.exe <the Start menu entry, else the exe>`. `Start-VoiceStudio`
   (`common.ps1`) calls `Open-AsUser`: the same, or a task of the player's (`Invoke-AsPlayer`) when another account
-  approved the install. Both run only when the app was open, and neither hands on a right: Explorer starts the app, and
-  nothing in the repository calls `AllowSetForegroundWindow`.
+  approved the install. Both run only when the app was open and no window follows the installer, and neither can hand
+  on a right by itself: Explorer starts the app.
+- Since task T4 the installer's window opens the app, because it is the one in front: `win::front::open_app` (the
+  `--setup` window) and `Open-AppInFront` (`installer-ui.ps1`) call `AllowSetForegroundWindow` for any process, start
+  the app, and the window goes once the app's is in front (12 s at most).
 - Unless Start with Windows is off, step 6 has started the tray task, so the app is in the tray. The reopen is then a
   second start: `host::claim_instance` signals `SHOW_EVENT` and ends, and the first app runs `host::show_main`
   (`show`, `set_focus`, `set_always_on_top` on and off).
@@ -80,16 +87,19 @@ that may can hand the right on with `AllowSetForegroundWindow(pid)`. The next in
   Windows refuses, and asks again. `show` in `setup.rs` calls it too. Both can take the foreground from anything.
 - Both windows are 1224 x 700 and centred (`begin` in `setup.rs` copies the main window's): one covers the other.
 
-The order at the end, by engine and entry:
+The order at the end is one rule for both engines and both entries (`session::at_the_end`; `Show-InstallDone` and
+`Add_Closing` in `installer-ui.ps1`): one window is in front, never two.
 
-1. `rust`, update from the app: `reopen_app` runs in `install_inner`, before `watched::done` in `run::install`. The
-   window reads Done within `LOOK` (400 ms) and, with nothing to read, `over` exits after `DONE_FOR` (4 s). So both
-   are up for about four seconds. Which one is on top is not known.
-2. `rust`, the pasted line (no `--watch`): Done stays until Finish, although `reopen_app` may have opened the app.
-3. `ps` (where the PowerShell window shows): `setup.rs` does not run. `install.ps1` calls `Start-VoiceStudio` at its
-   end, and the WPF window of `installer-ui.ps1`, an administrator's, stays on Done until the player closes it.
+1. The app was open and the install left nothing to read: the window opens the app in front and goes by itself.
+2. Something to read (a stop, a note): the window stays alone. When the player closes it, or presses Open Koaxia TTS,
+   the app opens in front and the window goes.
+3. The app was not open: Done stays until Finish, and only Open Koaxia TTS opens the app.
+4. The installer does not open the app when a window follows it: `rules::window_follows` (`--window <run>` and a
+   live `--setup` process) writes `reopen` to the progress file; `install.ps1 -NoReopen` writes an `Open again:` line.
+   A console install opens it as before, but not over a game.
 
-A fix takes one of these ways, and says in the PR what it does for each engine:
+Before task T4 both windows were up together and nobody knew which was on top. A later change takes one of these
+ways, and says in the PR what it does for each engine:
 
 - **Setup makes way first.** The window hides or exits before the app is asked to open.
 - **The window opens the app when it is done.** `win::setup::open_app` starts the installed exe as the player, and
@@ -101,14 +111,18 @@ A fix takes one of these ways, and says in the PR what it does for each engine:
 **Hard rule: never take the foreground from a running game.** WoW is known by `wow::is_wow_exe` (`PROCESS_NAMES`),
 asked by `win::process::wow_running` (`Test-WowRunning` in `common.ps1`). Installers wait for it only before they
 change anything: `run.rs` (`watched::game`), `fetch::wait_for_the_game`, `install.ps1`, step 7 of `get-kafka.ps1`.
-The player may start WoW after that: `reopen_app`, `Start-VoiceStudio`, `show_main` and `show` in `setup.rs` do not
-ask again. Code that brings a window up for the installer asks first, and leaves the app in the tray meanwhile.
+The player may start WoW after that, so code that brings a window up for the installer asks first whether the window
+in front is the game's (`win::front::game_in_front`, `Test-GameInFront`), and leaves the app in the tray meanwhile:
+`front::open_app`, `run::open_again`, `show` in `setup.rs`, `$openAppAgain` in `install.ps1`, `installer-ui.ps1`.
+`show_main` does not ask: it answers the player's own click. A game that comes to the front in the second between
+that question and the app's window is not seen.
 
 ## 4. When setup closes
 
 - The screens and their words are `Screen` and `View` in `app/core/src/setup/session.rs`. Never an exit code.
-- `over` in `app/shell/src/setup.rs`: an update with nothing to read (`session::nothing_to_read`: Done, no notes) stays
-  `DONE_FOR` and exits. Done with amber notes stays. A first install's Done stays until Finish or Open Koaxia TTS.
+- `over` in `app/shell/src/setup.rs` does what `session::at_the_end` says (section 3). With nothing to read and an
+  app to open, the window goes as soon as the app is in front; with no app to open, an update's Done stays `DONE_FOR`
+  and exits. Done with amber notes stays. A first install's Done stays until Finish or Open Koaxia TTS.
   Closed while it installs, the window hides: it comes back for a stop or a note, else it exits.
 - It never closes on a failure: Stopped keeps the reason, Try again, Close and Show log (`win::setup::log_end`, the
   end of `install-live.log`; "Open the log file" is Notepad by its full path).
@@ -130,8 +144,12 @@ pictures. The PowerShell screens keep their look (decision of 2026-12-23) and th
 - The `windows` job of `.github/workflows/app.yml`: `install/tests/setup_window_checks.ps1` ("the installer it started
   has no window of its own"), `update_checks.ps1` ("the app that was open is closed, and opened again after the stop")
   and `switches_checks.ps1` ("the window is gone: closed, or by itself with nothing to read": it knows `DONE_FOR`).
-- No test asks which window is in front: `KafkaWindows` (`app/shell/tests/windows.ps1`) knows `Shown` and `Close`.
-  Most checks pass `--no-launch`. A runner has no Windows question, and its game is a hidden `ping` named `Wow.exe`.
+- `KafkaWindows` (`app/shell/tests/windows.ps1`) knows `Shown`, `Open`, `FrontPid`, `ToFront`, `Visible` and `Close`.
+  `setup_window_checks.ps1` asks which window is in front at the end ("One window in front at the end": a stop that
+  stays alone, an update whose window goes, a game in front) and runs Download update without a console.
+  `reinstall_checks.ps1` checks the PowerShell helpers. Most other checks pass `--no-launch`.
+- A runner has no Windows question, and its game in front is a file the test build is told of
+  (`KAFKA_APP_TEST_GAME_IN_FRONT`): a real game's window is the owner's check.
 
 So these go to the owner, as steps for `docs/ALPHA_TODO.md` section 10:
 
