@@ -1,6 +1,6 @@
 ---
 name: kafka-hot-path
-description: Measure speed and memory before and after a change in app/ or bridge/. Use before a speed or memory claim.
+description: Prove that a change makes Koaxia TTS faster or lighter, that is what each speed number means and where it is printed, where a line's time goes, measuring the voice with sovits-say before and after in turn, why a DirectML build is not speed, what padding has to prove, allocations in the GPT's loop, what each machine can show, the limits of gate A, and the idle, start and pipe cost of the app and the bridge. Use before a change that is meant to be faster or use less memory, before any speed or memory claim, and when a number comes from another session or PC.
 ---
 
 # Hot paths: a number before, a number after

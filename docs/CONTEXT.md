@@ -1,10 +1,10 @@
 # Koaxia TTS: the whole picture
 
-Written on 2026-12-24 for a session that starts with nothing but a clone. Read `AGENTS.md` first, then this, then
-`SKILLS.md`, then `docs/TASKS.md`. It tells you what the project is, how it got here, where it stands, and how work
-is expected to be done. It decides nothing: the owner's dated decisions in `docs/PHASE2_DECISIONS.md` win over every
-other document, this one included. Where a document and the code disagree about what *is*, the code is right and the
-document is behind.
+Written on 2026-12-24 and brought up to date on 2026-12-25, for a session that starts with nothing but a clone. Read
+`AGENTS.md` first, then this, then `SKILLS.md`, then `docs/TASKS.md`. It tells you what the project is, how it got here,
+where it stands, and how work is expected to be done. It decides nothing: the owner's dated decisions in
+`docs/PHASE2_DECISIONS.md` win over every other document, this one included. Where a document and the code disagree
+about what *is*, the code is right and the document is behind.
 
 ## 1. The bar
 
@@ -48,7 +48,7 @@ Koaxia TTS.exe --install / --update    the installer, with its own window (--set
 - **Deadlines.** The server gives the main voice 4.8 s to make its first sound; then the backup voice says the line.
   The bridge gives up at 6 s. Every speed number is read against these two.
 - **Three settings** under `SOFTWARE\KafkaTTS` (HKCU first, then HKLM) choose what runs: `ServerEngine` (`rust` or
-  `python`), `Transport` (`pipe` or `http`), `InstallerEngine` (`ps` or `rust`).
+  `python`), `Transport` (`pipe` or `http`), `InstallerEngine` (`ps` or `rust`). The first of each is the default.
 - **The end product is Rust only** (owner, 24 December). Python is still in the Alphas: the old server, the model
   worker for Qwen3-TTS and LuxTTS, the backup voice. Beta 0.1.0 is the kit without it (`docs/BETA_PLAN.md`), and
   nothing new may lean on it. Python stays on the build side: exporting a voice, building a kit, the tests.
@@ -67,37 +67,45 @@ Koaxia TTS.exe --install / --update    the installer, with its own window (--set
 | 23 December, 0.13.5 and 0.13.6 | The new bridge, the finished look, installer fixes |
 | 23 December | The owner asks for Beta 0.1.0: SoVITS, all in Rust, no Python. Answers D2, D3, D4 and D6 |
 | 24 December, 0.13.7 | Rules for keeping a player's files in both installers |
-| 24 December, 0.13.8 | The Rust build: SoVITS speaks in the app, ONNX Runtime in the kit, the installer's own window |
+| 24 December, 0.13.8 | The Rust build: the Rust server and the pipe for everyone, SoVITS speaks in the app, ONNX Runtime in the kit, the installer's own window |
+| 24 and 25 December, `main` | In no kit yet: the new README and Setup Guide, SoVITS's speed work (off), GPT-SoVITS V5 measured |
 
 R1 to R6 are the tracks that moved the rest into Rust: R1 the server, R2 the pipe, R3 the installer, R4 LuxTTS on ONNX
 (built, not used by the app), R5 a fast processor voice (not started), R6 GPT-SoVITS v2 Pro on ONNX, which became
 Beta 0.1.0.
 
-## 4. Where it stands on 2026-12-24
+## 4. Where it stands on 2026-12-25
 
-- **`main` is 0e51302, and Alpha 0.13.8 was published from it** (a pre-release, 14:19 UTC). The phase branch was merged
-  into `main` and is gone. The tasks of `docs/TASKS.md` each have a thread, a branch and a draft pull request.
-- **The Rust server and the pipe are the default in 0.13.8** (commit 9fe0069, the first step of task B2.12): with
-  nothing saved, a player gets `rust` and `pipe`. `server/tests/switch_vectors.txt` is the table. The installer's
-  default is still `ps`. `docs/ALPHA_TODO.md` section 2 and the status table of the decisions log were written before
-  that commit and still say `python` and `http`: the code is right.
-- **Beta 0.1.0, by `docs/BETA_TASKS.md`.** Done: the engine, two fixed-shape graphs for cards, half precision, the
-  voice worker, the text rules, the phrase cache, the own voice as a card, the runtime in the kit, the name. Open:
-  B1.10 (choose the device by a test line, with the owner's numbers), B2.12 (its "done when": what players report),
-  B4.4 (speed and pause controls), all of phase 3 (B3, B5.2, B5.4 to B5.10, B4.6, B4.7) and phase 4 (B6).
+- **Alpha 0.13.8 is the last release**, a pre-release of 24 December, published from `main` 0e51302. The phase branch
+  was merged into `main` and is gone.
+- **What `main` has since then, in no kit yet:** this page, `docs/TASKS.md` and four skills (#170), the README (#173)
+  and the Setup Guide (#175), SoVITS's speed work, switched off (#177), GPT-SoVITS V5 measured beside v2 Pro (#178,
+  #179), and what was written to decide about the shared-memory ring (#171, #176; T3 says what came of it).
+  `docs/TASKS.md` says where each of its tasks stands.
+- **The Rust server and the pipe are the default since 0.13.8** (commit 9fe0069, the first step of task B2.12): with
+  nothing saved, a player gets `rust` and `pipe`; a saved `python` or `http` is kept. `server/tests/switch_vectors.txt`
+  is the table. The installer's default is still `ps`. Alpha 0.14.0 is to be the one in which all three are Rust for
+  everyone (`docs/ALPHA_TODO.md`, section 2).
+- **Beta 0.1.0, by `docs/BETA_TASKS.md`.** Done: the engine, two fixed-shape graphs for cards, half precision, the voice
+  worker, the text rules, the phrase cache, the own voice as a card, the runtime in the kit, the name. Open: B1.10
+  (choose the device by a test line, with the owner's numbers), B2.12 (its "done when": what players report), B4.4 (the
+  two controls for speed and pause: the voice worker's side is in), all of phase 3 (B3, B5.2, B5.4 to B5.10, B4.6, B4.7)
+  and phase 4 (B6).
 - **Gates.** A (fast enough on the owner's card, and is it her?) is open. B (the owner's own voice in WoW, on an Alpha)
   can be tried on 0.13.8. C and D are far.
 - **The owner's own tasks** are O2 to O6 in `docs/BETA_TASKS.md`, and the live checks in `docs/ALPHA_TODO.md`
   section 10. Still waiting for the owner (`docs/ALPHA_TODO.md` section 5): a licence for the repository (D5), release
   signing, a trademark search, the plugins for Rust skills.
-- **CI.** Since 0e51302 the long workflows (`sovits`, `lux`) start by hand only, and `bridge` on pull requests only.
-  `hygiene` runs on every pull request. `app`, `ui` and `kit tools` run for their own paths.
+- **CI.** The long workflows (`sovits`, `lux`) start by hand only, `bridge` on pull requests or by hand. `hygiene` runs
+  on every pull request. `app`, `ui` and `kit tools` run for their own paths, on `main` too, but there `app` has no
+  Windows job.
 
 ## 5. What came from the owner's PC
 
-A session on the owner's Windows PC handed over on 24 December. Its code is on GitHub since that evening, in one commit
-on the branch `wip/speed-pipelines`, and is not merged. Every number in the last column is **as reported from that PC,
-not reproduced in CI**.
+A session on the owner's Windows PC handed over on 24 December. Its code came in one commit on the branch
+`wip/speed-pipelines`, which is not merged as it is. The first three rows are in `main` since #177, reworked, with the
+padding and the pieces off for everyone: `docs/R6_SOVITS_ONNX.md`, "Speed work behind a switch". Every number in the
+last column is **as reported from that PC, not reproduced in CI**.
 
 | Work | What reading and trying it here showed | Reported |
 | :-- | :-- | :-- |
@@ -137,6 +145,8 @@ not reproduced in CI**.
 - A clip does not need a higher sample rate. `Clip::prepare` in `app/sovits/src/voice.rs` resamples it, as upstream
   does. Raising the rate by another tool adds nothing above the old band. Training wants the best original there is: a
   voice trained on raised copies never saw what the originals have above it.
+- The extra clips set more than the timbre: calm ones make a flat voice. Take ten to fifteen in the speaker's normal
+  range, lively ones too (`docs/SOVITS_V2PRO.md`, section 5).
 - A new model inherits nothing from the old one's failures only because the record is cleared when another model is
   picked. Keep that when you touch loading.
 - The guards know a private voice by its file name. A voice under another name is nobody's but its owner's to look

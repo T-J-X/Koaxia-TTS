@@ -4,6 +4,21 @@ The tasks that came out of the handover from the owner's PC (`docs/CONTEXT.md`, 
 0.1.0's own tasks are in `docs/BETA_TASKS.md` and are not repeated here: a task below says which of them it feeds. T7
 and T8 came from the owner later the same day.
 
+Where they stand on 25 December. The owner merges a green pull request with GitHub's button; the merge paste below is
+the other way.
+
+| Task | State | Pull requests |
+| :-- | :-- | :-- |
+| T0. The work from the PC | Done | |
+| T1. The speed work | In `main`, with both changes to the sound off. Two designs that keep the sound are being built on the branch `voice/real-lengths` | #177 |
+| T2. The robotic voice | The cause is found. The fix is being built with T1's, the owner has takes to listen to, and the verdict is open | |
+| T3. The shared-memory ring | Closed: today's link costs too little for a ring to win anything | #171, #176. #172, an earlier measurement, is open and not needed any more |
+| T4. The installer's windows | A draft | #174 |
+| T5. A fresh repository | Not begun: it waits for B6.6 and D5 | |
+| T6. Documents behind the code | Done | |
+| T7. GPT-SoVITS V5 | Measured on a processor. The owner has the takes, and the verdict is open | #178, #179 |
+| T8. The Setup Guide and the README | Done | #173, #175 |
+
 A task is done when its "Done when" is true on the exact commit. Each task is one thread, with its own branch and
 pull request. Tick it in the pull request that finishes it.
 
@@ -43,6 +58,8 @@ the commit's id.
 - **Feeds:** B1.10 and gate A (`docs/BETA_TASKS.md`).
 - **What:** the three parts of `wip/speed-pipelines` in `app/sovits`: fixed shapes for the decoder on DirectML, sound
   in pieces, and the GPT's loop. Off for every player until the owner has heard it.
+- **In `main` since 24 December (#177):** all three, reworked. The first two change the sound, and are off unless
+  `SpeedTrial` asks for them (`docs/R6_SOVITS_ONNX.md`, "Speed work behind a switch").
 - **Files:** `app/sovits/src/{gpt,engine}.rs`, `app/sovits/src/bin/sovits_say.rs`, `app/shell/src/sovits.rs`,
   `tools/sovits_arch.py`, `tools/export_sovits_onnx.py`, `app/sovits/tests/parity.rs`, `docs/R6_SOVITS_ONNX.md`.
 - **Skills:** `kafka-onnx-voice`, `kafka-hot-path`, `kafka-voice-listen`, `kafka-rust-review`, `kafka-windows-ci`.
@@ -51,11 +68,12 @@ the commit's id.
   - **The padding changes the sound.** The decoder's graph has no masks (`tools/sovits_arch.py`: "no padding, so there
     are no masks"), and the branch fills the phonemes up with id 0, which is "!". Of the real frames' attention over the
     phonemes, 41% lands on that filling, and 57% inside the text encoder. With the same tokens and the same noise the
-    sound moves by 3.7 to 5.9 dB (log-mel distance); a whole new noise seed moves it by 3.9 to 4.2 dB. The noise is
-    also drawn for the padded length, so the real frames get other noise than they would alone.
+    sound moves by 3.7 to 5.9 dB (log-mel distance); a whole new noise seed moves it by 3.9 to 4.2 dB. The noise was
+    also drawn for the padded length, so the real frames got other noise than they would alone: put right with #177.
   - **The pieces do not meet in phase.** Nothing lines two pieces up before the fade: of 16 joins inside speech, 12
     had a correlation under 0.5, and the level dips by 2.4 dB in the middle one and 4.8 dB in the worst.
-- **Two designs that hold, tried in PyTorch with a trained voice:**
+- **Two designs that hold**, tried in PyTorch with a trained voice. They are being built on `voice/real-lengths`, and
+  `SpeedTrial` goes when they are in and the owner has heard them.
   - **A decoder that knows the real lengths.** The engine hands in masks for the phonemes, the content and the frames,
     and the place each frame reads its content from. Every shape stays fixed. Padded and alone then differ by -92 to
     -105 dB, and past the end there is exact silence.
@@ -75,30 +93,25 @@ the commit's id.
 ## T2. The robotic voice
 
 - [ ] Done
-- **After:** nothing for the clips. T0 for the three suspects that are only on the PC.
-- **What the owner hears:** the trained voice, made with seven clips, sounds robotic in English. The owner raised
-  the sample rate of the original lines "for SoVITS" and suspects that.
-- **Skill:** `kafka-voice-listen` has the order of suspects and the checks that need no ear. In short:
-  1. **The clips.** A clip never needs a higher rate: `Clip::prepare` in `app/sovits/src/voice.rs` takes the common
-     rates, 24 000 among them, and resamples by itself. Raising the rate elsewhere adds nothing above the old band,
-     and a poor tool leaves mirror images there. Make the voice again from the original lines and compare.
-  2. **Which clips set the timbre**, and how many: `voice.json` says (`"timbre"`).
-  3. **The epochs** (`docs/SOVITS_V2PRO.md`, section 4).
-  4. **Half precision against full**, on the same line with the same seed.
-  5. **The padding and the chunks** of T1: each off, then on.
-  6. **After the engine:** WoW's speech-rate setting stretches the sound in the server
-     (`app/core/src/server/stretch.rs`). Compare `sovits-say`'s own file with what WoW plays, at the game's normal
-     rate.
-- **Candidate fix in the tree:** the refusal for an unusual rate says "save it at 32000, 44100 or 48000". Reword it
-  so that nobody raises the rate of a clip that already has a common one, and say in the starter pack's words that
-  the original recording is the best clip.
+- **What the owner heard:** the trained voice, made with seven clips, sounded robotic in English. The owner had raised
+  the sample rate of the original lines "for SoVITS" and suspected that.
+- **The cause** (measured on a processor on 24 and 25 December, not heard):
+  - **The speed work.** What the owner heard had both parts of T1 in it. Padding makes another take of a sentence, and
+    the pieces do not meet in phase: the numbers are under T1.
+  - **The clips.** The ones that set the timbre also set how lively the voice is, and calm ones make it flat
+    (`docs/SOVITS_V2PRO.md`, section 5).
+- **The fix:** T1's two designs, and a voice made again from ten to fifteen clips in the speaker's normal range.
+- **The takes** are with the owner, outside the repository. The verdict is open.
+- **Still to do in the tree:** the starter pack's words. It asks for two or three more clips: it is to ask for ten to
+  fifteen, and to say that the original recording is the best clip. The refusal for an unusual rate says "save it at
+  32000, 44100 or 48000": reword it so that nobody raises the rate of a clip that already has a common one.
+- **Skill:** `kafka-voice-listen` has the suspects in their order and the checks that need no ear.
 - **Rust only.** Scripts that measure a clip are for finding the cause and stay in scratch. If a check turns out to
   be worth having for every voice (a clip whose rate was raised, a clip that clips), it is written in Rust in
   `app/sovits`, where `Clip::prepare` already reads the clip, and it says what it found in words a player can act on.
 - **Done when:** the cause is named with its number and its picture, the fix is in, and the owner has heard the
   line before and after and says it is her.
-- **Who can finish it:** the clips, the numbers and the pictures: a cloud session, if the owner gives it the files.
-  The verdict: the owner's ear.
+- **Who can finish it:** the fix and the takes: a cloud session. The verdict: the owner's ear.
 
 ## T3. `KafkaShm`: a number first
 
@@ -123,6 +136,7 @@ the commit's id.
 ## T4. The installer: no PowerShell window, and the app in front
 
 - [ ] Done
+- **Where it stands:** a draft, #174. It has to be green on Windows before it goes to the owner.
 - **What the owner saw:** a PowerShell window during an update; and at the end of an install the app opened behind
   the setup window.
 - **Why:**
@@ -163,11 +177,10 @@ the commit's id.
 
 ## T6. Documents that are behind the code
 
-- [ ] Done
-- **After:** nothing. Small.
-- `docs/ALPHA_TODO.md` ("Start here" and section 2) and the status table of `docs/PHASE2_DECISIONS.md` say that work
-  goes into the phase branch, and that `ServerEngine` and `Transport` default to `python` and `http`. Since 0.13.8
-  there is no phase branch, and the defaults are `rust` and `pipe` (commit 9fe0069).
+- [x] Done, 25 December. `docs/ALPHA_TODO.md` ("Start here", sections 1, 2 and 10) and the status table of
+  `docs/PHASE2_DECISIONS.md` said that work goes into the phase branch, and that `ServerEngine` and `Transport` default
+  to `python` and `http`. Since 0.13.8 there is no phase branch, and the defaults are `rust` and `pipe` (commit
+  9fe0069).
 - **Done when:** both say what the code does, and section 10's steps for the Rust build no longer ask the owner to
   switch on what is on already.
 
@@ -175,7 +188,10 @@ the commit's id.
 
 - [ ] Done
 - **Why:** owner, 24 December: "Don't forget we did plan to test I believe Sovits V5 tts that released recently would be
-  nice to see". Until then it was "a later matter" (`docs/PHASE2_DECISIONS.md`). Its weights came out on 6 October 2026.
+  nice to see". Until then it was "a later matter" (`docs/PHASE2_DECISIONS.md`). Its weights came out in October 2026.
+- **Where it stands:** turbo and dev are measured beside v2 Pro on a processor (#178, #179: `docs/R6_SOVITS_ONNX.md`,
+  "GPT-SoVITS V5 beside v2 Pro"), where V5 is far too slow for the game. The takes are with the owner. Left: the owner's
+  ear, a number from a graphics card, and the next step.
 - **What the owner listens for:** likeness. Of Qwen3-TTS from one clip: it "sounds great but it's bright" and "doesn't
   sound exactly like her"; of SoVITS: "it's my king".
 - **What:** V5 in PyTorch, in scratch, on the same lines and the same clip as v2 Pro: likeness by the speaker model,
@@ -188,7 +204,7 @@ the commit's id.
 
 ## T8. The Setup Guide and the README
 
-- [ ] Done
+- [x] Done, 24 December: the README with #173, the Setup Guide with #175.
 - **Why:** owner, 24 December: the guide page should look "unreal", and the one on GitHub is "alright" but not yet
   "insane"; and "this is Koaxia tts not just for Kafka".
 - **What:** `install/tutorial.html` and `README.md`, in the Stage look. Koaxia TTS is the product, and Kafka is the

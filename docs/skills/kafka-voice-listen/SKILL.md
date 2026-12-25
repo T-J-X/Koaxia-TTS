@@ -168,7 +168,8 @@ Rust only). No tool in the tree does 1 to 5.
   44100 or 48000": a rate outside `RATES`), resample once to 32 000 with a good band-limited resampler.
 - Trim in pauses, never inside a word. Leave the level alone: never normalise into clipping.
 - One main clip of about 5 to 6 s at a natural pace, not slow or breathy, with its exact words in a text file.
-- 2 to 3 more clips of the same voice for the timbre. WAV files (`sovits-say --ref` reads nothing else).
+- Ten to fifteen more clips of the same voice for the timbre, in the speaker's normal range, lively ones too: they set
+  how lively the voice is (`docs/SOVITS_V2PRO.md`, section 5). WAV files (`sovits-say --ref` reads nothing else).
 
 ## What the owner gets
 

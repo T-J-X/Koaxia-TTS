@@ -1,13 +1,13 @@
 # Koaxia TTS: what is left (Alpha)
 
-As of 2026-12-24, with everything for Alpha 0.13.8 in the phase branch. The owner's dated decisions in
-`PHASE2_DECISIONS.md` win over this file.
+As of 2026-12-25, with Alpha 0.13.8 published. The owner's dated decisions in `PHASE2_DECISIONS.md` win over this file.
 
 ## Start here
 
-- **Where things are.** `main` is the last release. Work for the next one goes into the phase branch by PR. The
-  one-line installer reads `get-kafka.ps1`, its download screen and its art straight from `main`, so a push there
-  reaches players at once. Everything else reaches them with a kit.
+- **Where things are.** Alpha 0.13.8 was published from `main` 0e51302. Work for the next one goes into `main` by pull
+  request, each from a branch of its own; there is no phase branch any more. The one-line installer reads
+  `get-kafka.ps1`, its download screen and its art straight from `main`, so a change to them reaches players at once.
+  Everything else reaches them with a kit.
 - **Rules, layout and commands** are in `AGENTS.md`, reviews in `SKILLS.md`, versions and releasing in
   `VERSIONING.md`.
 - **On an installed PC**, the tests that need PyTorch use the installed Python. Program Files is read-only, so put
@@ -25,8 +25,9 @@ As of 2026-12-24, with everything for Alpha 0.13.8 in the phase branch. The owne
 
 ## 1. Alpha 0.13.8: what is in it
 
-It is the Rust build for the owner's PC. For everybody else the three settings below stay at their defaults, and what is
-new for Beta 0.1.0 lies unused.
+It is the Rust build. With nothing saved, a player gets the Rust server and the pipe (#162); whoever saved `python` or
+`http` keeps it. The installer is still the PowerShell one (section 2). The voice in the exe, new for Beta 0.1.0, speaks
+only for a player who has a voice of their own.
 
 - **With the Rust server, SoVITS speaks in the app** (#83, #125, #127, #129, #130, #140, #144, #146): GPT-SoVITS v2 Pro in
   the exe itself, on the graphics card, else on the processor. ONNX Runtime and DirectML for it lie beside the app, with
@@ -54,22 +55,23 @@ new for Beta 0.1.0 lies unused.
 - **A Beta reads as one** (#151): this app will offer `kit-v0.100.0` as "Beta 0.1.0" (`VERSIONING.md`).
 
 The owner left the decision to publish it to the Manager on 24 December ("all I want is rust build"). It needs every check
-green on the exact commit released. What Alpha 0.13.7 brought is in this file's history (e6047cc) and in the pull requests
-#115 and #117 to #123.
+green on the exact commit released. Alpha 0.13.8 was published that day, from `main` 0e51302. What Alpha 0.13.7 brought
+is in this file's history (e6047cc) and in the pull requests #115 and #117 to #123.
 
 ## 2. Next: the full Rust build
 
-Three settings under `SOFTWARE\KafkaTTS` choose what runs. An audit of 0.13.4 found none of the three ready to change.
-Each one needs its findings fixed, green Windows CI with all three on, the owner's live check and the owner's OK.
+Three settings under `SOFTWARE\KafkaTTS` choose what runs. Since Alpha 0.13.8 the server and the pipe are the Rust ones
+for everyone who did not choose (task B2.12: #162, commit 9fe0069). Only the installer is still the PowerShell one.
 
-| Setting | Default | The Rust value | What is in the way |
+| Setting | With nothing saved | The other value | What is left |
 | :-- | :-- | :-- | :-- |
-| `ServerEngine` | `python` | `rust` | Never tried on a real PC with WoW: the owner's check in section 10, on 0.13.8. The audit's findings are fixed since 0.13.6 |
-| `Transport` | `http` | `pipe` | The same. Only from 0.13.6 on: the bridge up to 0.13.4 has no pipe, and with 0.13.5 a Rust server that cannot run leaves only the backup voice |
-| `InstallerEngine` | `ps` | `rust` | Since 0.13.7 it keeps what is not the kit's, as `ps` does. Since 0.13.8 it has a window of its own (`R3_INSTALLER.md`). Never tried on a real PC: the same check |
+| `ServerEngine` | `rust`, since 0.13.8 | `python`: whoever saved it keeps it | The owner's check with WoW (section 10, on 0.13.8), and what players report |
+| `Transport` | `pipe`, since 0.13.8 | `http`: whoever saved it keeps it. With `python` it is always `http` | The same |
+| `InstallerEngine` | `ps` | `rust` | #174 (an update without a console window, one window in front at the end), then the owner's check of `rust` on a real PC and the owner's OK. It keeps what is not the kit's since 0.13.7, and has a window of its own since 0.13.8 (`R3_INSTALLER.md`) |
 
-When all three run well on the owner's PC with WoW, they go on for everyone in the Alpha after it, `get-kafka.ps1` on
-`main` with them.
+**Alpha 0.14.0 is the one in which all three are Rust for everyone**: a changed default is a new MINOR
+(`VERSIONING.md`). It needs green Windows CI with all three on. `get-kafka.ps1` on `main` starts the installer of every
+player's one-line install, so its own default changes only when a kit with the fixed installer is out.
 
 **SoVITS is Beta 0.1.0** (owner, 23 December): GPT-SoVITS v2 Pro inside the app, with no Python and no second server.
 `BETA_PLAN.md` and `BETA_TASKS.md` say what is built, in which order, and what the owner is asked. The Python server still
@@ -84,9 +86,9 @@ takes it by hand (`SOVITS_V2PRO.md`).
 
 - Two update windows left open while WoW runs both go on when it closes. The second install is refused while the first
   works, but Windows asks twice.
-- Pipe mode: with two accounts signed in, one on `pipe` and one on `http`, the second gets the backup voice. A server
-  that runs without the port, because another account has it, is not seen by Kafka Doctor and Test Kafka Voice. A Python
-  server started as administrator is not used over the port.
+- The pipe, which is the default since 0.13.8: with two accounts signed in, one on `pipe` and one that saved `http`, the
+  second gets the backup voice. A server that runs without the port, because another account has it, is not seen by
+  Kafka Doctor and Test Kafka Voice. A Python server started as administrator is not used over the port.
 - The PowerShell installer does not know the mark `.kafka-made` of the one in the exe. An environment that this one has
   begun beside another program's things is set aside then, not taken away. One word in `Test-KitsVenv`.
 - LuxTTS on ONNX (`R4_LUXTTS_ONNX.md`) is built and tested, but nothing in the app uses it yet.
@@ -108,7 +110,10 @@ rest is in this file's history before 2026-12-22.
 
 ## 10. Checks for a release
 
-### Automated: green on the phase branch first
+### Automated: green on the exact commit first
+
+Of the workflows here a push to `main` starts only `app` (on Linux, not on Windows), `ui screens` and `kit tools`, each
+for its own paths. So run `app`, `bridge and server` and `sovits` by hand on the commit that is to be released.
 
 - `app`: the Rust tests and lints on Linux and Windows, every screen without an error, the exe starting, speaking and
   quitting cleanly, a clean reinstall and the move from the old folder with both installers, and the server tests
@@ -117,7 +122,7 @@ rest is in this file's history before 2026-12-22.
 - `ui screens`: the PowerShell screens. `kit tools`: the kit builder, the joiner, the one-liner.
 - `sovits`: the voice in the exe held to PyTorch; the small update over the published kit by the pasted line with all three
   switches on, the voice worker and a voice of the player's own from that install; a PC without Microsoft's C++ runtime.
-  It starts only for its own paths: where they did not start it on the commit released, run it by hand there.
+  It starts by hand only.
 - `hygiene`, on every PR: who made each commit, no trailers, no personal paths.
 
 ### The owner's live checks
@@ -127,8 +132,11 @@ what they find goes into the next one.
 
 **On Alpha 0.13.8, with the normal settings or the Rust ones**
 
-- [ ] 1. First of all: WoW speaks a chat line with Spoken Players Kafka (`/sp` shows the voice). The bridge came with
-  0.13.6, and nobody has reported yet that it speaks in WoW. (The one before it passed on 23 December.)
+The normal settings are the Rust server and the pipe, with the PowerShell installer (section 2).
+
+- [ ] 1. First of all: WoW speaks a chat line with Spoken Players Kafka (`/sp` shows the voice). The bridge is new in
+  0.13.8 and goes to the Rust server over the pipe, and nobody has reported yet that it speaks in WoW. (The one of
+  0.13.5 passed on 23 December.)
 - [ ] 2. The update downloaded no voice model again. The models, the edits to `lexicon.txt`, the saved name and a voice
   engine added by hand in `server\engines` are still there.
 - [ ] 3. Task Manager, the Start menu (Koaxia TTS > Koaxia TTS), the window and the tray all say Koaxia TTS, and the
@@ -177,11 +185,12 @@ what they find goes into the next one.
 **The Rust build, on Alpha 0.13.8: about fifteen minutes.** Do this first. The starter pack (`R6_SOVITS_ONNX.md`) has made
 your own voice before that, or comes later: then leave out step 5.
 
-- [ ] 1. Close WoW. Click Start, type PowerShell, press Enter, and paste this. It switches the three settings on and gets
-  the update:
+- [ ] 1. Close WoW. Click Start, type PowerShell, press Enter, and paste this. The Rust server and the pipe are on
+  already; it switches the Rust installer on and gets the update. (If you once went back with the line of step 6, undo
+  that first: step 6 says how.)
 
   ```powershell
-  'ServerEngine=rust','Transport=pipe','InstallerEngine=rust' | ForEach-Object { $n, $v = $_ -split '='; reg add HKCU\SOFTWARE\KafkaTTS /v $n /d $v /f }; irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
+  reg add HKCU\SOFTWARE\KafkaTTS /v InstallerEngine /d rust /f; irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
   ```
 
 - [ ] 2. The installer opens in its own new window. Click **Update**, and **Yes** when Windows asks about Koaxia TTS. It
@@ -196,6 +205,8 @@ your own voice before that, or comes later: then leave out step 5.
   ```powershell
   'ServerEngine=python','Transport=http','InstallerEngine=ps' | ForEach-Object { $n, $v = $_ -split '='; reg add HKCU\SOFTWARE\KafkaTTS /v $n /d $v /f }
   ```
+
+  To undo it later, paste it once more with `rust`, `pipe` and `rust` in it.
 
 **Once, when it suits**
 

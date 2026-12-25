@@ -18,8 +18,8 @@ the owner's answers (plan, section 4).
 - [ ] **O5. Gate B:** put your voice folder in its place, pick it in the Models tab, and play.
 - [ ] **O6. Gate D:** the checklist on the trial kit, then your OK for Beta 0.1.0.
 
-Also needed, from the current work: the Rust server and pipe check on 0.13.6, and the Rust installer check once its
-window is in a kit.
+Also needed, from the current work: the checks of the Rust server, the pipe and the Rust installer in WoW. Alpha 0.13.8
+has all three (`docs/ALPHA_TODO.md`, section 10).
 
 ## The Manager's task
 
@@ -134,6 +134,8 @@ CUDA as a download and the processor. B2 goes on either way.
   - Done when: a voice on the processor shows why, and the keys of `/health` are unchanged.
 - [ ] **B2.12 The Rust server and the pipe for everyone.** *After: the owner's check on 0.13.6; D6.* The default changes
   in the app, the bridge (new DLL) and `kafka_server.py` together with `switch_vectors.txt`.
+  - The defaults are changed (#162, commit 9fe0069), and out with Alpha 0.13.8 since 24 December. Left: the owner's
+    check of it in WoW (`docs/ALPHA_TODO.md`, section 10), and what players report.
   - Done when: an Alpha with it has been out before B5.5 lands, and what players reported is fixed.
 - [x] **B4.1 Which device, and why.** *After: B2.11.* From `backend` and `worker.status` into one place in core; the
   pages read it from there, with the name of the card the voice chose.
@@ -147,6 +149,9 @@ CUDA as a download and the processor. B2 goes on either way.
   - Done when: no page names the graphics card while the processor speaks, and every page still fits without scrolling.
 - [ ] **B4.4 Speed and pause.** *After: B4.2, B2.7, B2.8.* Two controls with "back to the recipe", kept in a file of
   their own.
+  - The part below the window is in `main` (#159): the file `own-voice.json` (`app/core/src/server/tuning.rs`), which
+    the voice worker looks at before each line. Left: the two controls with "back to the recipe", and what writes the
+    file for them.
   - Done when: a change is heard on the next line without a restart, and no HTTP route changed.
 - [x] **B4.5 Previews.** *After: B4.3.* The four states on SoVITS, plus: processor with a reason, resting, an own voice.
   - Done when: `node tools/shot_app.js --state all --tab all` ends without an error and every new state is in the PR.

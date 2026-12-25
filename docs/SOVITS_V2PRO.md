@@ -71,9 +71,24 @@ These are the `SETTINGS` in the worked example's `sovits_backend.py`.
 |---|---|
 | The primary reference (`ref_audio_path`) is a clip of about 5 to 6 s at a natural pace, with its **exact** transcript in `prompt_text`. | The primary sets the cadence and the pauses, and a wrong transcript throws off the alignment. |
 | Avoid a slow or breathy primary. | Its pace and breath come through in every line. |
-| Add 2 to 3 other clips of the voice as `aux_ref_audio_paths`. | They set the timbre: GPT-SoVITS uses their mean, so their order barely matters. |
+| Add ten to fifteen other clips of the voice as `aux_ref_audio_paths`: ones that sound like the speaker's normal range, lively ones too, and not two or three calm ones. | They set the timbre, and with it how lively the voice is (below). GPT-SoVITS uses their mean, so their order barely matters. |
 | Set them in `PRIMARY_REF`, `PRIMARY_TEXT` and `AUX_REFS` at the top of `sovits_backend.py`; left as `None`, the engine uses Kafka's clip from `<kit>\refs\` that every engine is given. | One place to change them, next to the settings. |
 | Give paths the GPT-SoVITS server can read on this PC. | It opens the files itself; the kit only sends their paths. |
+
+**The clips that set the timbre also set how lively the voice is.** Measured on 25 December with a trained voice, on a
+processor: the same spoken tokens, and only the timbre clips changed. Not heard.
+
+| Timbre from | Pitch range | Likeness | Brightness |
+|---|---|---|---|
+| Five calm clips | 5.4 semitones | 0.889 | -13.0 dB |
+| Thirteen of the speaker's normal clips | 7.7 semitones | 0.905 | -12.3 dB |
+| The speaker's own recordings, to compare with | 8.1 semitones | 0.901 | -11.3 dB |
+
+It holds with a second seed (5.1 against 7.6 semitones), and on eight lines the speaker never said (5.3 against 7.6). On
+those eight the likeness went down a little, from 0.884 to 0.874.
+
+Pitch range is how far the voice goes up and down in a line. Likeness is the speaker model's score against the speaker's
+other recordings. Brightness is the energy from 4 to 11 kHz against that from 0.3 to 3 kHz, as in `R6_SOVITS_ONNX.md`.
 
 ## 6. Text: what the shared lexicon does and what the engine's own does
 

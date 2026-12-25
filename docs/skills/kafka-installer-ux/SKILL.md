@@ -1,6 +1,6 @@
 ---
 name: kafka-installer-ux
-description: Which Koaxia TTS installer runs, its windows and consoles, who is in front. Use before changing them.
+description: What a player sees while Koaxia TTS installs or updates, that is which installer runs (PowerShell or the one in the exe) and how each is started, where console windows come from, which window is in front and why a running game never loses the foreground, when setup closes, and what only the owner's PC can show. Use before changing get-kafka.ps1, install/, the installer or its window in app/, or the app's Download update, and when someone reports a stray PowerShell window, an app that opens behind setup, or a setup window that stays open.
 ---
 
 # Installers and the setup window

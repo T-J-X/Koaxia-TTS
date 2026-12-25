@@ -2,8 +2,8 @@
 
 The owner asked for it on 2026-12-15: "if I can get this in rust and not python the size and speed will be insane"
 (`docs/PHASE2_DECISIONS.md`). Stage 1, this report, measured it on the public base weights. Stage 2 is Beta 0.1.0
-(`docs/BETA_PLAN.md`). Until that puts it in the app, nothing in the app, the server or the kit uses it. The settings
-are the recipe's (`docs/SOVITS_V2PRO.md`).
+(`docs/BETA_PLAN.md`). Since Alpha 0.13.8 the app speaks with it for a player who has a voice of their own; no kit
+brings such a voice yet (`docs/ALPHA_TODO.md`, section 1). The settings are the recipe's (`docs/SOVITS_V2PRO.md`).
 
 ## The short answer
 
@@ -57,7 +57,8 @@ What the reference clips come to is worked out once, by the export, and kept in 
 tokens and transcript, and the voice embedding (the timbre). With extra clips the embedding is averaged over those
 alone, as GPT-SoVITS's own window does (its `inp_refs`), and the file says so (`"timbre": "extra"`); `--timbre all`
 averages the first clip in, as its `api_v2` does. So the HuBERT and speaker models (another
-660 MB) are never needed to speak. `--voice-graphs` exports them too, for an app that takes a new clip by itself.
+660 MB) are never needed to speak. `--voice-graphs` exports them too, for an app that takes a new clip by itself. Which
+clips to take for the timbre, and how many: `docs/SOVITS_V2PRO.md`, section 5.
 
 ### The GPT for graphics cards: two graphs of fixed shapes
 
@@ -80,8 +81,8 @@ longest answer do not fit takes the longer cache by itself; only one that really
 long to say in one go". Old exports work as before.
 
 **Still built again:** the decoder, whose shapes follow the line's length. Every line of a new length may wait for
-DirectML there. How long that is, only a card can show (the speed test says lines of six lengths). If it is much, the
-decoder needs a few fixed lengths too.
+DirectML there. How long that is, only a card can show (the speed test says lines of six lengths). A few fixed lengths
+for the decoder are in the engine, but off: "Speed work behind a switch".
 
 **Half precision** (`--fp16`) writes those two and the decoder again at half the size, for cards. The caches are half
 precision too, the logits stay full. Held to PyTorch at full precision on the public weights, on a processor: the GPT's
@@ -227,6 +228,51 @@ Runners differ, so this says nothing about 1.24.4 against 1.32.
 (`--provider directml-software`) and gets the processor's greedy tokens, all of them. So the graphs work there. Its speed
 means nothing for a card.
 
+## Speed work behind a switch
+
+Two changes that let a line start sooner on a graphics card came from the owner's PC, and are in the engine since 24
+December (#177). Both change a line's samples, and nobody has said yet that the voice is still right with them. So both
+are off for everyone. `SpeedTrial` switches them on for a test: a text value under `HKCU\SOFTWARE\KafkaTTS`, else under
+`HKLM`, which the voice worker reads when it loads the voice. It is a proposal and not a setting for players
+(`docs/PHASE2_DECISIONS.md`, 24 December).
+
+| `SpeedTrial` | What it does | Where |
+| :-- | :-- | :-- |
+| `padding` | The decoder's inputs are filled up to fixed lengths: the tokens to 64, 128, 192, 256, 384 or 512 with the last one again, the phonemes to 128 or 256 with id 0. So DirectML builds its program once for a length, not for every sentence. The sound is cut back to the sentence's own length. A longer sentence goes in as it is | DirectML |
+| `chunks` | A sentence's sound goes out in pieces while its tokens are still being made: the first after 24 tokens (0.96 s of speech), then one every 48. Each is decoded with up to 6 tokens before it and up to 4 after it, and faded into the next over 20 ms. A sentence under 28 tokens is made whole | Any graphics card |
+| `both` | The two together | |
+
+Nothing set, `off` or any other word is neither. A line is then byte for byte what it was before (measured on a
+processor, 18 files). A line said with a trial on is saved apart, and is never played for the same line without it.
+
+**How it was measured.** `app/sovits/tests/parity.rs` holds each part to the same line without it, on a processor: the
+same tokens, a length within a frame (20 ms) for each piece, loud in the same places. It cannot say that a take sounds
+right. `sovits-say --pad-decoder` and `--stream-chunks` switch the parts on for a take, and its report says so
+(`padded_decoder`, `chunks`, and in `joins_s` where the pieces meet). On the owner's PC (RTX 3070 Ti, half precision,
+DirectML) both together gave the first sound after 0.16 to 0.17 s, with 0.12 to 0.13 s of work for a second of speech.
+Those numbers are as reported from there, with the code as it came, and were not taken again from this tree.
+
+**What is known about the sound.** To the owner, both together sounded robotic on that PC. What a processor shows of it
+(the numbers are in `docs/TASKS.md`, T1):
+
+- **A padded sentence is another take.** The decoder as exported has no masks, and it stretches all it is given by one
+  factor. So it reads the padding as a part of the sentence.
+- **The pieces do not meet in phase.** Each is decoded apart from the rest of its sentence, and nothing lines two of
+  them up before the fade.
+
+The pairs for the ear are the same line with the same seed, one part off and then on. Nobody has heard such a pair yet.
+
+**What ends it.** Two designs replace the two parts. Both are proven in PyTorch, on a processor, and are being built on
+the branch `voice/real-lengths`:
+
+- **The decoder is told the real lengths.** A padded sentence is then the unpadded one: what differs is 92 to 105 dB
+  below the speech.
+- **The decoder is cut before its generator.** The pieces are joined as the generator's input, and not as sound. With 10
+  frames of context on each side the generator makes in pieces what it makes in one go: what differs is 117 dB below the
+  speech.
+
+When they are in and the owner has heard them, `SpeedTrial` goes.
+
 ## v2 Pro Plus beside v2 Pro
 
 The makers offer two sizes, and their README (read on 24 December) does not compare them. (No version is called Ultra.)
@@ -354,7 +400,8 @@ is, only the owner's PC can show.
 ## Not measured
 
 - **On a graphics card**: speed, memory, and what DirectML's building its program again for every token costs (the cache
-  grows). The caches are bound on the device, so they should not cross main memory; that is untested.
+  grows). The caches are bound on the device, so they should not cross main memory; that is untested. The one report
+  from a card is under "Speed work behind a switch".
 - **The owner's trained weights**: the export takes them (the starter pack, or by hand as below); only they have them.
   Its test loads a checkpoint saved the way GPT-SoVITS saves trained ones.
 - **With the game running.** It was not, for any number here.

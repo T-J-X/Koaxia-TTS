@@ -548,19 +548,18 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-24 18:00 UTC. Alpha 0.13.8 is published from `main` 0e51302 (14:19 UTC); what it has is in
-`docs/ALPHA_TODO.md`, section 1. The phase branch is merged into `main` and gone: work goes into a branch and a pull
-request against `main`. In 0.13.8 the Rust server and the pipe are the default (9fe0069, the first step of B2.12); the
-installer's default is still `ps`. The rows below are as of 07:10 UTC and do not say that yet (`docs/TASKS.md`, T6).
-Beta 0.1.0, task by task: `docs/BETA_TASKS.md`. What the handover from the owner's PC left to do: `docs/TASKS.md`.
+Last check: 2026-12-25. Alpha 0.13.8 is the last release, published on 24 December from `main` 0e51302; what it has is
+in `docs/ALPHA_TODO.md`, section 1. The phase branch is merged into `main` and gone: work goes into a branch and a pull
+request against `main`. Beta 0.1.0, task by task: `docs/BETA_TASKS.md`. What the handover from the owner's PC left to
+do: `docs/TASKS.md`.
 
 | Part | State | PR | Next |
 | :-- | :-- | :-- | :-- |
 | C1 to C8, the app in Rust | Shipped since 0.13.0 | #12 | - |
 | The Stage look | Shipped: finished in 0.13.5, the penthouse in 0.13.6. A third arm in two pictures is gone since 0.13.7 | #95, #109, #120 | - |
-| R1 and R2: the server in Rust and the pipe | In the kit, switched off (`ServerEngine`, `Transport`) | #45, #94, #99, #105 | On for the owner with Alpha 0.13.8. When it runs well there with WoW, on for everyone in the Alpha after it |
-| R3: the installer in the exe | In the kit, switched off (`InstallerEngine`). Its window and the last rules are on the phase branch | #102, #104, #116, #118, #121, #139 | The same: the owner's PC with Alpha 0.13.8, then everyone |
+| R1 and R2: the server in Rust and the pipe | The default for everyone since Alpha 0.13.8; a saved `python` or `http` is kept (`ServerEngine`, `Transport`) | #45, #94, #99, #105, #162 | The owner's check with WoW, and what players report (B2.12) |
+| R3: the installer in the exe | In the kit, switched off (`InstallerEngine`), with a window of its own since 0.13.8 | #102, #104, #116, #118, #121, #139 | No console window in an update, and the app in front at the end (#174). The owner's check, then on for everyone in Alpha 0.14.0 |
 | R4: LuxTTS in Rust | The engine is in the tree (`app/lux`), not in the app: LuxTTS still runs in the Python worker | #39 | GPU numbers from the owner's PC; wiring it in comes after R6 |
 | R5: a fast CPU voice in Rust | Not started; may fold into R6 | - | - |
-| R6: SoVITS v2 Pro in Rust, now Beta 0.1.0 | Going. The engine, the voice worker, the own voice as a card in the Models tab and the starter pack are on the phase branch. Nobody but the owner sees any of it | #83, #125, #127, #129 to #131, #140, #144, #146, #147, #149 | ONNX Runtime in the kit (#150), then Alpha 0.13.8 (gate B). After it: the backup voice without Python (B3), the kit without Python (B5), the proof (B6) |
+| R6: SoVITS v2 Pro in Rust, now Beta 0.1.0 | Going. The engine, the voice worker, the own voice as a card in the Models tab and ONNX Runtime are in 0.13.8. Only a player with a voice of their own hears it | #83, #125, #127, #129 to #131, #140, #144, #146, #147, #149, #150, #152, #159, #177 | Gate B on 0.13.8. Then the backup voice without Python (B3), the kit without Python (B5), the proof (B6) |
 | Qwen3-TTS | Stays in the Python worker: there is no Rust version of it | - | - |
