@@ -236,6 +236,11 @@ fn today(port: u16, text: &str, shape: &Shape, script: &Script) -> Take {
             ms(take.reached),
             ms(take.first)
         );
+        #[cfg(windows)]
+        {
+            static BEGAN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            println!("    at {} ms: {}", ms(BEGAN.get_or_init(|| asked).elapsed()), crate::win::owner::steps::told());
+        }
     }
     take
 }

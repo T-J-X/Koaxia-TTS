@@ -21,7 +21,13 @@ jobs:
             app/target
           key: app-windows-${{ hashFiles('app/Cargo.lock') }}
           restore-keys: app-windows-
-      - name: Where the check's time goes
+      - name: The stopwatch, twice
         working-directory: app
+        shell: bash
         run: |
-          cargo test --release -p kafka_app_core --locked --lib check_costs -- --ignored --nocapture
+          stopwatch() { cargo test --release -p kafka_app_core --locked --lib link_overhead -- --ignored --nocapture || true; }
+          if [ "${{ matrix.take }}" = 1 ]; then
+            echo "== as today"; stopwatch; echo "== one call"; KAFKA_ONE_CALL=1 stopwatch
+          else
+            echo "== one call"; KAFKA_ONE_CALL=1 stopwatch; echo "== as today"; stopwatch
+          fi

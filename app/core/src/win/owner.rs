@@ -91,6 +91,8 @@ pub(super) fn runs_as_me(pid: u32) -> Result<Option<bool>, String> {
 /// connection itself, not of the port, so nobody can take the port between this and what is sent. A port has no
 /// owner as a pipe has: a process whose user cannot be read is not taken to be this user's.
 pub fn peer_is_mine(stream: &TcpStream) -> Result<(), String> {
+    #[cfg(test)]
+    steps::STEPS.with_borrow_mut(Vec::clear);
     let (here, there) = match (stream.local_addr(), stream.peer_addr()) {
         (Ok(SocketAddr::V4(here)), Ok(SocketAddr::V4(there))) if there.ip().is_loopback() => (here, there),
         _ => return Err("it is not on this PC".into()),
@@ -99,7 +101,11 @@ pub fn peer_is_mine(stream: &TcpStream) -> Result<(), String> {
     for attempt in 0..5 {
         if attempt > 0 {
             // The server's end of a connection just made can be a moment late in the table.
+            #[cfg(test)]
+            let step = steps::begin();
             std::thread::sleep(Duration::from_millis(2));
+            #[cfg(test)]
+            steps::end('n', step, 0);
         }
         let rows = tcp_table().ok_or("Windows lists no connections")?;
         if let Some(row) = rows.iter().find(|r| r.local == theirs && r.remote == mine) {
@@ -108,7 +114,12 @@ pub fn peer_is_mine(stream: &TcpStream) -> Result<(), String> {
             if pid == 0 {
                 return Err("Windows does not say which program it is".into());
             }
-            return match runs_as_me(pid)? {
+            #[cfg(test)]
+            let step = steps::begin();
+            let whose = runs_as_me(pid)?;
+            #[cfg(test)]
+            steps::end('w', step, 0);
+            return match whose {
                 Some(true) => Ok(()),
                 Some(false) => Err(format!("process {pid} runs as another user")),
                 None => Err(format!(
@@ -172,17 +183,30 @@ impl Row {
 fn tcp_table() -> Option<Vec<Row>> {
     let mut size = 0u32;
     let mut table: Vec<u64> = Vec::new();
+    #[cfg(test)]
+    if std::env::var_os("KAFKA_ONE_CALL").is_some() {
+        size = 1 << 18;
+        table = steps::KEPT.with_borrow_mut(std::mem::take);
+        table.resize(1 << 15, 0);
+    }
     for _ in 0..8 {
         let buffer = if table.is_empty() {
             null_mut()
         } else {
             table.as_mut_ptr().cast()
         };
+        #[cfg(test)]
+        let step = steps::begin();
         // SAFETY: Windows writes at most `size` bytes into the buffer, which has that many (none the first time).
         let status =
             unsafe { GetExtendedTcpTable(buffer, &mut size, 0, u32::from(AF_INET), TCP_TABLE_OWNER_PID_ALL, 0) };
+        #[cfg(test)]
+        steps::end(if table.is_empty() { 'q' } else { 'f' }, step, size as usize / 24);
         if status == NO_ERROR && !table.is_empty() {
-            return Some(rows(&table).iter().map(Row::of).collect());
+            let out = rows(&table).iter().map(Row::of).collect();
+            #[cfg(test)]
+            steps::KEPT.set(table);
+            return Some(out);
         }
         if status != ERROR_INSUFFICIENT_BUFFER {
             return None;
@@ -192,6 +216,57 @@ fn tcp_table() -> Option<Vec<Row>> {
         table = vec![0u64; (size as usize).div_ceil(8)];
     }
     None
+}
+
+#[cfg(test)]
+pub(crate) mod steps {
+    use std::cell::RefCell;
+    use std::time::Instant;
+    use windows_sys::Win32::System::Threading::GetCurrentThread;
+
+    thread_local! {
+        pub(super) static KEPT: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+        /// What was done, after how long it was over, the share of that time this thread ran, and the rows.
+        pub(crate) static STEPS: RefCell<Vec<(char, f64, f64, usize)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn QueryThreadCycleTime(thread: windows_sys::Win32::Foundation::HANDLE, cycles: *mut u64) -> i32;
+    }
+
+    fn cycles() -> u64 {
+        let mut n = 0;
+        // SAFETY: the pseudo handle of this thread, and a place for the answer.
+        unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut n) };
+        n
+    }
+
+    fn a_millisecond() -> f64 {
+        static RATE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+        *RATE.get_or_init(|| {
+            let (t, c) = (Instant::now(), cycles());
+            while t.elapsed().as_millis() < 20 {}
+            (cycles() - c) as f64 / 20.0
+        })
+    }
+
+    pub(super) fn begin() -> (Instant, u64) {
+        a_millisecond();
+        (Instant::now(), cycles())
+    }
+
+    pub(super) fn end(kind: char, (t, c): (Instant, u64), rows: usize) {
+        let took = t.elapsed().as_secs_f64() * 1000.0;
+        let ran = (cycles() - c) as f64 / a_millisecond();
+        STEPS.with_borrow_mut(|s| s.push((kind, took, ran, rows)));
+    }
+
+    pub(crate) fn told() -> String {
+        STEPS.with_borrow(|s| {
+            s.iter().map(|(k, took, ran, rows)| format!("{k} {took:.2} (ran {ran:.2}, {rows} rows)")).collect::<Vec<_>>().join(", ")
+        })
+    }
 }
 
 fn rows(table: &[u64]) -> &[MIB_TCPROW_OWNER_PID] {
