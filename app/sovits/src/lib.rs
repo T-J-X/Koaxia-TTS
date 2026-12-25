@@ -5,6 +5,7 @@
 //! per process for every in-process engine). See `docs/R6_SOVITS_ONNX.md`.
 
 pub mod config;
+pub mod decoder;
 pub mod dsp;
 pub mod engine;
 pub mod gpt;
@@ -15,7 +16,7 @@ pub mod text;
 pub mod voice;
 
 pub use config::{SovitsConfig, onnx_status};
-pub use engine::{FIRST_CHUNK, Faster, Fragment, Settings, SovitsEngine, Synthesis};
+pub use engine::{Fragment, Settings, SovitsEngine, Synthesis};
 pub use kafka_lux::{Card, Device, EngineOptions, Error, Provider, Result};
 pub use pick::{Picked, Refused, Way, pick};
 pub use sampler::Sampling;

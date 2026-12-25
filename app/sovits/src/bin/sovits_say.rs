@@ -4,8 +4,7 @@
 //! sovits-say --model <onnx folder> [--voice <voice.json>] [--provider auto|cpu|cuda|directml] [--pick]
 //!            [--threads N] [--int8|--fp16] [--cache fixed|growing] [--runtime <onnxruntime library>] [--seed N]
 //!            [--top-k N] [--top-p F] [--temperature F] [--speed F] [--split cut0|cut3|cut4] [--interval S]
-//!            [--pad-decoder] [--stream-chunks]
-//!            [--bench N] [--for SECONDS] [--json <file>] [--out <folder>] [--until-closed]
+//!            [--early] [--bench N] [--for SECONDS] [--json <file>] [--out <folder>] [--until-closed]
 //!            [--lines <file>] "<text>" ["<text>" ...]
 //! sovits-say --model <onnx folder> --ref <clip> --ref-text <file> [--aux <clip>]... [--timbre extra|all]
 //!            [--save-voice <file>] ...
@@ -14,9 +13,9 @@
 //!
 //! `--pick` takes the first of the provider's devices, or the processor, that says a test line right and in time.
 //!
-//! `--pad-decoder` and `--stream-chunks` switch on the speed work that changes a line's samples (`kafka_sovits::Faster`:
-//! the decoder's inputs padded to fixed lengths, on any device; a sentence's sound in pieces, the first after 24
-//! tokens). Both are off without their flag, and the report says which were on (`padded_decoder`, `chunks`).
+//! `--early` hands a long sentence over in pieces while it is still being made (`SovitsEngine::early`), on any device: it
+//! is another take of the sentence. The report says so (`early`). `--cache fixed` gives the graphs the few lengths that a
+//! card gets, which changes nothing that can be heard.
 //!
 //! `--until-closed` ends it when its standard input ends: with the program that started it.
 //!
@@ -46,10 +45,7 @@ use kafka_lux::card::peak_memory_mb;
 use kafka_lux::dsp::wav_bytes;
 use kafka_lux::engine::runtime_version;
 use kafka_sovits::text::{FrontEnd, fragments};
-use kafka_sovits::{
-    Card, EngineOptions, Error, FIRST_CHUNK, Faster, Settings, SovitsConfig, SovitsEngine, Stop, Synthesis, Timbre,
-    Voice,
-};
+use kafka_sovits::{Card, EngineOptions, Error, Settings, SovitsConfig, SovitsEngine, Stop, Synthesis, Timbre, Voice};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -62,7 +58,7 @@ struct Args {
     save_voice: Option<PathBuf>,
     opts: EngineOptions,
     settings: Settings,
-    faster: Faster,
+    early: bool,
     bench: usize,
     limit: Option<Duration>,
     pick: bool,
@@ -75,7 +71,7 @@ struct Args {
 const USAGE: &str = "usage: sovits-say --model <folder> [--voice file | --ref clip --ref-text file [--aux clip]... \
                      [--timbre extra|all] [--save-voice file]] [--provider auto|cpu|cuda|directml] [--pick] [--threads N] [--int8|--fp16] [--cache fixed|growing] \
                      [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--speed F] \
-                     [--split cut0|cut3|cut4] [--interval S] [--pad-decoder] [--stream-chunks] [--bench N] [--for seconds] [--json file] \
+                     [--split cut0|cut3|cut4] [--interval S] [--early] [--bench N] [--for seconds] [--json file] \
                      [--out folder] [--until-closed] [--phones] [--lines file] \"text\" [\"text\" ...]";
 
 /// The checkout of this repository that `path` is in, or would be made in: this one, another clone or a worktree.
@@ -149,8 +145,7 @@ fn parse() -> Result<Args, String> {
             "--speed" => a.settings.speed = number(name, value()?)?,
             "--split" => a.settings.split = value()?.parse()?,
             "--interval" => a.settings.fragment_interval = number(name, value()?)?,
-            "--pad-decoder" => a.faster.padded_decoder = true,
-            "--stream-chunks" => a.faster.chunks = Some(FIRST_CHUNK),
+            "--early" => a.early = true,
             "--bench" => a.bench = number(name, value()?)?,
             "--for" => a.limit = Some(Duration::from_secs(number(name, value()?)?)),
             "--lines" => {
@@ -307,7 +302,7 @@ fn line_report(text: &str, first: &Synthesis, joins: &[usize], takes: &[Take]) -
             "norm": f.phones.norm, "symbols": f.phones.symbols, "ids": f.phones.ids, "tokens": f.tokens,
             "audio_s": f.audio.len() as f64 / f64::from(first.sample_rate),
         })).collect::<Vec<_>>(),
-        // With --stream-chunks: where one piece of a sentence ends and the next begins in the kept take.
+        // With --early: where one piece that was handed over ends and the next begins in the kept take.
         "joins_s": joins.iter().map(|&at| at as f64 / f64::from(first.sample_rate)).collect::<Vec<_>>(),
         "runs": takes.len(),
         "warm_up_first_audio_s": first.first_audio.as_secs_f64(),
@@ -410,8 +405,7 @@ fn run(a: Args) -> Result<(), String> {
         "voice_encode_ms": encode.as_millis() as u64,
         "load_ms": load.as_millis() as u64,
         "settings": format!("{:?}", a.settings),
-        "padded_decoder": a.faster.padded_decoder,
-        "chunks": a.faster.chunks,
+        "early": a.early,
     });
     let result = engine.map_err(e).and_then(|engine| measure(&a, engine, &mut report));
     if let Err(why) = &result {
@@ -426,7 +420,7 @@ fn run(a: Args) -> Result<(), String> {
 /// Says the lines and fills in the report as far as it gets.
 fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(), String> {
     engine.settings = a.settings;
-    engine.faster = a.faster;
+    engine.early = a.early;
     let device = engine.device();
     let card = device.card();
     report["device"] = json!(device.name());
