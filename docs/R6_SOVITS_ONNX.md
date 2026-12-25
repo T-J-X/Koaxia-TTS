@@ -435,14 +435,16 @@ Python are thrown away once the Rust server calls the engine itself.
 The owner asked to see it: "Sovits V5 tts that released recently would be nice to see". It was set up in scratch on 24
 and 25 December, from the makers' code at commit `6d51ffc` (the one `tools/fetch_sovits_weights.py` pins) and their
 weights (`lj1995/GPT-SoVITS` at `8f88575`, folder `gsv-v5-pretrained/`). File and line below are in that code, under
-`GPT_SoVITS/`. **Everything here is from a processor. Nothing was measured on a graphics card, and nobody has heard a
-take:** the takes went to the owner, and the verdict on the sound is theirs.
+`GPT_SoVITS/`; `config.py`, `webui.py`, `README.md` and `LICENSE` are in its root. **Everything here is from a
+processor. Nothing was measured on a graphics card, and nobody has heard a take:** the takes went to the owner, and the
+verdict on the sound is theirs.
 
-**In short.** V5 keeps v2 Pro's GPT and replaces the part that makes the sound. That part is nine times as large
-(1,590 MB of graphs against 175 MB), and on a processor it is far too slow: V5 turbo needed 2.3 to 4.6 s for a second of speech where v2 Pro needs 0.6 s, and
-no line began to sound within the server's 4.8 s. The speaker model puts V5 turbo's takes nearer the clip than v2 Pro's
-in 15 of 16. All of V5's networks export to ONNX and run in ONNX Runtime with the same result as PyTorch, so it could
-run in the Rust engine, on a graphics card only; what that would take is listed below. Its code and weights are MIT.
+**In short.** V5 keeps v2 Pro's GPT and replaces the part that makes the sound. That part is nine times as large (1,590
+MB of graphs against 175 MB), and on a processor it is far too slow: V5 turbo needed 2.3 to 4.6 s for a second of speech
+where v2 Pro needs 0.6 s, and no line began to sound within the server's 4.8 s. The speaker model puts V5 turbo's takes
+nearer the clip than v2 Pro's in 15 of 16. All of V5's networks export to ONNX and run in ONNX Runtime with the same
+result as PyTorch, so it could run in the Rust engine, on a graphics card only; what that would take is listed below.
+Its code and weights are MIT.
 
 ### What V5 is
 
@@ -452,7 +454,7 @@ run in the Rust engine, on a graphics card only; what that would take is listed 
 | From tokens to sound | One network, straight to sound: a graph of 175 MB | An encoder (179 MB), a flow model (1,353 MB; 22 layers, 1024 wide, `module/models.py:1316-1320`) that makes a picture of the sound (100 bands, 100 frames a second) in several passes, and a vocoder (58 MB, `TTS_infer_pack/TTS.py:735-758`) that turns the picture into sound |
 | Passes of the large network for a sentence | 1 | turbo: 4. dev: 64, which is 32 steps, each run twice for guidance of 1.30 (`module/models_v5.py:53-54`) |
 | Sample rate | 32 kHz | 48 kHz |
-| The voice comes from | The clip's tokens, 512 numbers from its spectrogram, and the speaker model's 20,480 | The clip's tokens, 512 numbers from its spectrogram (`module/models.py:1298-1302`), and the clip's own sound picture, at most its last 5 s, put in front of every sentence (`module/models_v5.py:55-59`). No speaker model |
+| The voice comes from | The clip's tokens, 512 numbers from its spectrogram, and the speaker model's 20,480 | The clip's tokens, 512 numbers from its spectrogram (`module/models.py:1297`), and the clip's own sound picture, at most its last 5 s, put in front of every sentence (`module/models_v5.py:55-59`). No speaker model |
 | Clips | A main one and others for timbre | One, with its exact words (`TTS_infer_pack/TTS.py:1265-1266`, `:1791`) |
 | The makers' weight files | 162 MB | 766 MB for turbo, 766 MB for dev (both in half precision), and a vocoder of 58 MB for both |
 
@@ -468,20 +470,20 @@ owner's trained SoVITS weights are for v2 Pro's decoder, and V5 has another.
 
 **Training V5 on a speaker's clips**, by the makers' code, none of it run here: the GPT is trained as for v2 Pro. The
 sound half is trained as small added matrices (LoRA, rank 16 to 128, 32 by default, `webui.py:1738-1742`) on the flow
-model's attention (`s2_train_v3_lora.py:153-158`), from the same prepared folders as v2 Pro (text, HuBERT features, 32 kHz clips), for 2
-rounds by default and 16 at most (`webui.py:128-132`). The page sets the batch to the card's memory in GB divided by 8,
-against 2 for v2 Pro (`webui.py:119`): one clip at a time on a card of 8 to 15 GB. When the weights are read the
-matrices are folded into the flow model (`TTS_infer_pack/TTS.py:655-666`), so a trained V5 would be the same graphs with
-other numbers. How long it takes is not written there and was not measured. The makers' own claim for V5 is "Significantly
-improved voice similarity without SoVITS fine-tuning" (`README.md`, "V5 Release Notes").
+model's attention (`s2_train_v3_lora.py:153-158`), from the same prepared folders as v2 Pro (text, HuBERT features, 32
+kHz clips), for 2 rounds by default and 16 at most (`webui.py:128-132`). The page sets the batch to the card's memory in
+GB divided by 8, where v2 Pro's is divided by 2 (`webui.py:119`): one clip at a time on a card of 8 to 15 GB. When the
+weights are read the matrices are folded into the flow model (`TTS_infer_pack/TTS.py:655-666`), so a trained V5 would be
+the same graphs with other numbers. How long it takes is not written there and was not measured. The makers' own claim
+for V5 is "Significantly improved voice similarity without SoVITS fine-tuning" (`README.md`, "V5 Release Notes").
 
 ### The takes
 
 Eight lines written for this (two shouts, a long sentence, a question, numbers, a fantasy name, a calm paragraph of
 three sentences, a call in a fight), English, the kit's clip and its words, the recipe's settings, seeds 1234 and 4321.
-v2 Pro is the Rust engine at full precision. The V5 takes were made from the same tokens, so in every row the words,
-the pace and the length are the same and only the part that makes the sound differs. They went to the owner as one page
-with the takes side by side; none is in the repository. **Not heard.** What can be said without an ear, 16 takes of each:
+v2 Pro is the Rust engine at full precision. The V5 takes were made from the same tokens, so in every row the words, the
+pace and the length are the same and only the part that makes the sound differs. They went to the owner as one page with
+the takes side by side; none is in the repository. **Not heard.** What can be said without an ear, 16 takes of each:
 
 | | The clip | v2 Pro | V5 turbo | V5 dev |
 | :-- | :-- | :-- | :-- | :-- |
@@ -586,12 +588,13 @@ once V5 has a flow model of 1,353 MB run four times, and a vocoder.
 - The weights: the makers' model card (`lj1995/GPT-SoVITS`, `README.md`) says `license: mit` and "pretrained models used
   in https://github.com/RVC-Boss/GPT-SoVITS". The folder `gsv-v5-pretrained/` holds the three weight files and no
   licence file of its own.
-- The flow model's code is the makers' copy of F5-TTS's network (`GPT_SoVITS/f5_tts/`), which carries no licence file
-  there. Before anything of V5 ships, that origin's licence text has to be found and go with it, as the texts for v2 Pro
-  must.
+- The flow model's code is the makers' copy of F5-TTS's network (`f5_tts/`; their `README.md:466` names where it is
+  from), and it carries no licence file there. Before anything of V5 ships, that origin's licence text has to be found
+  and go with it, as the texts for v2 Pro must.
 
 ### Not measured, for V5
 
-A graphics card, in any way. Half precision, fixed shapes and DirectML. The makers' graphics-card speed-ups (`cuda_graph`,
-`flash_attention`). A clip with sound above 12 kHz. A trained V5, and training itself. Languages other than English.
-Qwen3-TTS on the same lines: it needs the Python worker and a card, so it was left out. And the sound itself: not heard.
+A graphics card, in any way. Half precision, fixed shapes and DirectML. The makers' graphics-card speed-ups
+(`cuda_graph`, `flash_attention`). A clip with sound above 12 kHz. A trained V5, and training itself. Languages other
+than English. Qwen3-TTS on the same lines: that would have meant setting up the kit's Python worker and its model here,
+so it was left out. And the sound itself: not heard.
