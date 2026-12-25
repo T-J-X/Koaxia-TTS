@@ -637,7 +637,8 @@ mod tests {
     #[test]
     fn the_script_still_writes_a_stop_the_way_it_is_read() {
         // (get-kafka.ps1 on `main` is what every installed app runs: this holds the reader to it)
-        let script = include_str!("../../../get-kafka.ps1");
+        // (a checkout on Windows may have given it other line ends)
+        let script = include_str!("../../../get-kafka.ps1").replace("\r\n", "\n");
         assert!(script.contains("Say \"  STOPPED: $said\" 'Red'\n    Say ''"));
         assert!(script.contains("function Fail([string]$What, [string]$Fix) { throw \"$What`n  Do this: $Fix\" }"));
         // What it asks is answered by an end of input, and after a stop its Enter is caught
