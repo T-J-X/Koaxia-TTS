@@ -6,11 +6,13 @@ none is left over. Nothing here imports GPT-SoVITS; the export needs its weights
 
 - `Gpt`: the text-to-semantic model, a post-norm transformer over the phonemes and the semantic tokens.
 - `Sovits`: the decoder (a VITS text encoder with cross-attention to the phonemes, a coupling flow run backwards, and
-  a HiFi-GAN generator) and the parts that read a reference clip (the quantizer and the style encoder).
+  a HiFi-GAN generator), whole or cut in two before the generator, and the parts that read a reference clip (the quantizer and the style encoder).
 - `SpeakerNet`: ERes2NetV2 up to the features v2 Pro takes its speaker embedding from.
 
 The designs are GPT-SoVITS's (RVC-Boss, MIT), VITS's and HiFi-GAN's (MIT) and 3D-Speaker's ERes2NetV2 (Apache-2.0).
-One line at a time: every tensor has a batch of 1 and no padding, so there are no masks.
+One line at a time: every tensor has a batch of 1. A line may be given more room than it needs, so that a graphics
+card meets the same shapes again: `real` is then 1 where the line is and 0 past its end, and what is past the end
+changes none of it (`only`, `Attention`). Without `real` everything is the line.
 """
 
 from __future__ import annotations
@@ -265,6 +267,11 @@ class Gpt(nn.Module):
 # The SoVITS decoder
 
 
+def only(x, real):
+    """What of `x` is the line: past its end a convolution then sees the zeros it sees past the end of a line alone."""
+    return x if real is None else x * real
+
+
 class ChannelNorm(nn.Module):
     """Layer norm over the channels of (1, channels, frames)."""
 
@@ -278,7 +285,8 @@ class ChannelNorm(nn.Module):
 
 class Attention(nn.Module):
     """Attention over (1, channels, frames). With a `window`, learned embeddings for the frames up to `window` before
-    and after are added to the keys and the values (Shaw et al., as VITS uses them)."""
+    and after are added to the keys and the values (Shaw et al., as VITS uses them). `real`, (1, 1, context), is 0 for
+    what of the context nothing may attend to."""
 
     def __init__(self, channels: int, heads: int, window: int = 0):
         super().__init__()
@@ -288,7 +296,7 @@ class Attention(nn.Module):
             self.emb_rel_k = nn.Parameter(torch.zeros(1, 2 * window + 1, self.head))
             self.emb_rel_v = nn.Parameter(torch.zeros(1, 2 * window + 1, self.head))
 
-    def forward(self, x, context):
+    def forward(self, x, context, real=None):
         q = self.conv_q(x).reshape(1, self.heads, self.head, -1).transpose(2, 3) * (1.0 / math.sqrt(self.head))
         k = self.conv_k(context).reshape(1, self.heads, self.head, -1)
         v = self.conv_v(context).reshape(1, self.heads, self.head, -1).transpose(2, 3)
@@ -300,6 +308,8 @@ class Attention(nn.Module):
             near = F.pad(torch.matmul(q, self.emb_rel_k.unsqueeze(0).transpose(2, 3)), (1, 1))
             offset = (at.unsqueeze(0) - at.unsqueeze(1)).clamp(-w - 1, w + 1) + w + 1
             scores = scores + near.gather(3, offset.unsqueeze(0).unsqueeze(0).expand(1, self.heads, -1, -1))
+        if real is not None:
+            scores = scores + (real.unsqueeze(1) - 1) * 1e4  # within half precision, and nothing after the softmax
         p = torch.softmax(scores, dim=-1)
         y = torch.matmul(p, v)
         if self.window:
@@ -318,8 +328,8 @@ class FeedForward(nn.Module):
         self.conv_1 = nn.Conv1d(channels, inner, kernel, padding=kernel // 2)
         self.conv_2 = nn.Conv1d(inner, channels, kernel, padding=kernel // 2)
 
-    def forward(self, x):
-        return self.conv_2(torch.relu(self.conv_1(x)))
+    def forward(self, x, real=None):
+        return self.conv_2(only(torch.relu(self.conv_1(only(x, real))), real))
 
 
 class Encoder(nn.Module):
@@ -332,10 +342,10 @@ class Encoder(nn.Module):
         self.ffn_layers = nn.ModuleList(FeedForward(channels, inner, kernel) for _ in range(layers))
         self.norm_layers_2 = nn.ModuleList(ChannelNorm(channels) for _ in range(layers))
 
-    def forward(self, x):
+    def forward(self, x, real=None):
         for attn, n1, ffn, n2 in zip(self.attn_layers, self.norm_layers_1, self.ffn_layers, self.norm_layers_2):
-            x = n1(x + attn(x, x))
-            x = n2(x + ffn(x))
+            x = n1(x + attn(x, x, real))
+            x = n2(x + ffn(x, real))
         return x
 
 
@@ -348,9 +358,9 @@ class Mrte(nn.Module):
         self.c_pre, self.text_pre = nn.Conv1d(channels, width, 1), nn.Conv1d(channels, width, 1)
         self.c_post = nn.Conv1d(width, channels, 1)
 
-    def forward(self, content, text, voice):
+    def forward(self, content, text, voice, real=None):
         content = self.c_pre(content)
-        return self.c_post(self.cross_attention(content, self.text_pre(text)) + content + voice)
+        return self.c_post(self.cross_attention(content, self.text_pre(text), real) + content + voice)
 
 
 class TextEncoder(nn.Module):
@@ -369,12 +379,21 @@ class TextEncoder(nn.Module):
         self.encoder2 = Encoder(*shape, m["n_layers"] // 2, m["kernel_size"])
         self.proj = nn.Conv1d(c, 2 * self.out_channels, 1)
 
+    def read(self, content, phones, voice, content_real=None, phones_real=None):
+        y = self.encoder_ssl(self.ssl_proj(content), content_real)
+        text = self.encoder_text(self.text_embedding(phones).transpose(1, 2), phones_real)
+        return self.encoder2(self.mrte(y, text, voice, phones_real), content_real)
+
     def forward(self, content, phones, voice, frames):
-        y = self.encoder_ssl(self.ssl_proj(content))
-        text = self.encoder_text(self.text_embedding(phones).transpose(1, 2))
-        y = self.encoder2(self.mrte(y, text, voice))
         # The speaking speed: the frames stretched to the length asked for (the same length is the identity).
-        y = F.interpolate(y, size=frames, mode="linear", align_corners=False)
+        y = F.interpolate(self.read(content, phones, voice), size=frames, mode="linear", align_corners=False)
+        return self.proj(y).split(self.out_channels, dim=1)
+
+    def at(self, content, phones, voice, content_real, phones_real, left, right, part):
+        """The same with the stretching told from outside: each frame lies `part` of the way from content frame `left`
+        to content frame `right`. `F.interpolate` would stretch all of a line's room by one factor."""
+        y = self.read(content, phones, voice, content_real, phones_real)
+        y = y.index_select(2, left) * (1 - part) + y.index_select(2, right) * part
         return self.proj(y).split(self.out_channels, dim=1)
 
 
@@ -391,7 +410,7 @@ class GatedConvs(nn.Module):
         self.res_skip_layers = nn.ModuleList(
             nn.Conv1d(channels, channels if i == layers - 1 else 2 * channels, 1) for i in range(layers))
 
-    def forward(self, x, voice):
+    def forward(self, x, voice, real=None):
         cond = self.cond_layer(voice).split(2 * self.channels, dim=1)
         total = 0
         for i, (inp, out) in enumerate(zip(self.in_layers, self.res_skip_layers)):
@@ -399,7 +418,7 @@ class GatedConvs(nn.Module):
             y = out(torch.tanh(a) * torch.sigmoid(b))
             if i < len(self.in_layers) - 1:
                 residual, y = y.split(self.channels, dim=1)
-                x = x + residual
+                x = only(x + residual, real)
             total = total + y
         return total
 
@@ -412,9 +431,9 @@ class Coupling(nn.Module):
         self.enc = GatedConvs(hidden, 5, 4, voice)
         self.post = nn.Conv1d(hidden, self.half, 1)
 
-    def backwards(self, x, voice):
+    def backwards(self, x, voice, real=None):
         a, b = x.split(self.half, dim=1)
-        return torch.cat([a, b - self.post(self.enc(self.pre(a), voice))], dim=1)
+        return only(torch.cat([a, b - self.post(self.enc(only(self.pre(a), real), voice, real))], dim=1), real)
 
 
 class Flow(nn.Module):
@@ -424,9 +443,9 @@ class Flow(nn.Module):
         super().__init__()
         self.flows = nn.ModuleDict({str(2 * i): Coupling(channels, hidden, voice) for i in range(4)})
 
-    def forward(self, x, voice):
+    def forward(self, x, voice, real=None):
         for i in (6, 4, 2, 0):
-            x = self.flows[str(i)].backwards(x.flip(1), voice)
+            x = self.flows[str(i)].backwards(x.flip(1), voice, real)
         return x
 
 
@@ -437,9 +456,9 @@ class ResBlock(nn.Module):
             nn.Conv1d(channels, channels, kernel, dilation=d, padding=d * (kernel - 1) // 2) for d in dilations)
         self.convs2 = nn.ModuleList(nn.Conv1d(channels, channels, kernel, padding=(kernel - 1) // 2) for _ in dilations)
 
-    def forward(self, x):
+    def forward(self, x, real=None):
         for a, b in zip(self.convs1, self.convs2):
-            x = x + b(F.leaky_relu(a(F.leaky_relu(x, 0.1)), 0.1))
+            x = x + only(b(F.leaky_relu(only(a(F.leaky_relu(x, 0.1)), real), 0.1)), real)
         return x
 
 
@@ -460,12 +479,15 @@ class Generator(nn.Module):
                 self.resblocks.append(ResBlock(c, k, d))
         self.conv_post = nn.Conv1d(c, 1, 7, padding=3, bias=False)
 
-    def forward(self, x, voice):
-        x = self.conv_pre(x) + self.cond(voice)
+    def forward(self, x, voice, real=None):
+        x = only(self.conv_pre(x) + self.cond(voice), real)
         for i, up in enumerate(self.ups):
-            x = up(F.leaky_relu(x, 0.1))
-            x = sum(block(x) for block in self.resblocks[i * self.kernels : (i + 1) * self.kernels]) / self.kernels
-        return torch.tanh(self.conv_post(F.leaky_relu(x)))
+            if real is not None:
+                real = real.repeat_interleave(up.stride[0], dim=2)
+            x = only(up(F.leaky_relu(x, 0.1)), real)
+            blocks = self.resblocks[i * self.kernels : (i + 1) * self.kernels]
+            x = sum(block(x, real) for block in blocks) / self.kernels
+        return only(torch.tanh(self.conv_post(F.leaky_relu(x))), real)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -586,13 +608,35 @@ class Sovits(nn.Module):
 
     def decode(self, codes, phones, voice, noise, noise_scale):
         """codes (1, T) at 25 a second and the line's phonemes to samples (1, 1, 640 L), L being the noise's frames:
-        2T at speed 1, `int(2T / speed) + 1` otherwise."""
+        2T at speed 1, `int(2T / speed) + 1` otherwise. GPT-SoVITS's own way, which `latent` and `sound` are held to."""
         kind = self.codebook.weight.dtype
         voice, noise, noise_scale = voice.to(kind), noise.to(kind), noise_scale.to(kind)
         content = self.codebook(codes).transpose(1, 2).repeat_interleave(2, dim=2)
         narrow = self.ge_to512(voice.transpose(1, 2)).transpose(1, 2)
         mean, log_deviation = self.enc_p(content, phones, narrow, noise.shape[2])
         return self.dec(self.flow(mean + noise * torch.exp(log_deviation) * noise_scale, voice), voice).float()
+
+    def latent(self, codes, phones, voice, noise, noise_scale, codes_real, phones_real, frames_real, left, right, part):
+        """The first half of `decode`: the line's frames as the generator reads them, (1, inter_channels, L). `codes`,
+        `phones` and `noise` may be longer than the line: codes_real (1, 1, T), phones_real (1, 1, N) and frames_real
+        (1, 1, L) are 1 for what is real and 0 after it. left (L), right (L) and part (1, 1, L) say where each frame
+        lies between two content frames, of which a code makes two."""
+        kind = self.codebook.weight.dtype
+        voice, noise, noise_scale, part = (x.to(kind) for x in (voice, noise, noise_scale, part))
+        codes_real, phones_real, frames_real = (x.to(kind) for x in (codes_real, phones_real, frames_real))
+        content = self.codebook(codes).transpose(1, 2).repeat_interleave(2, dim=2)
+        narrow = self.ge_to512(voice.transpose(1, 2)).transpose(1, 2)
+        mean, log_deviation = self.enc_p.at(content, phones, narrow, codes_real.repeat_interleave(2, dim=2), phones_real,
+                                            left, right, part)
+        x = only(mean + noise * torch.exp(log_deviation) * noise_scale, frames_real)
+        return self.flow(x, voice, frames_real).float()
+
+    def sound(self, latent, voice, frames_real):
+        """The other half: frames (1, inter_channels, F), zeros where frames_real (1, 1, F) is 0, to samples
+        (1, 1, 640 F). It reads a frame together with the ten before and the ten after it and no others, so a line in
+        windows that overlap by that much is the line in one go."""
+        kind = self.codebook.weight.dtype
+        return self.dec(latent.to(kind), voice.to(kind), frames_real.to(kind)).float()
 
 
 # ---------------------------------------------------------------------------------------------------------------

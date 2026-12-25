@@ -24,7 +24,7 @@ sys.path.insert(0, str(TOOLS))
 import export_sovits_onnx as tool  # noqa: E402
 import sovits_arch as arch  # noqa: E402
 
-GRAPHS = ["t2s", *tool.TWO_GRAPHS, "vits", *tool.HALF_GRAPHS]
+GRAPHS = ["t2s", *tool.TWO_GRAPHS, *tool.DECODER, *tool.HALF_GRAPHS]
 SYMBOLS = [*sorted({*" ".join([*tool.LINES, tool.TRANSCRIPT]).split()}), *(f"other{i}" for i in range(20))]
 GPT = {
     "model": {"hidden_dim": 32, "embedding_dim": 32, "head": 4, "n_layer": 2, "vocab_size": 1025, "EOS": 1024,
@@ -209,7 +209,8 @@ def test_graphs_of_other_weights_fail(nets, exported):
     other = tool.Networks(arch.Gpt(GPT).eval(), arch.Sovits(SOVITS, len(SYMBOLS)).eval())
     failed = " ".join(tool.verify(other, GRAPHS, None, voice(), SYMBOLS, exported).failed)
     for what in ("the logits of a line's", "the two graphs' logits",
-                 "half precision: its logits", "half precision: audio", "int8", "audio at speed 1", "audio at speed 0.95"):
+                 "half precision: its logits", "half precision: audio", "int8", "audio at speed 1, as", "audio at speed 0.95, as",
+                 "audio at speed 1, padded", "audio at speed 0.95, padded"):
         assert what in failed, failed
 
 
@@ -220,10 +221,10 @@ def test_a_damaged_int8_gpt_fails(nets, exported, tmp_path):
     model = onnx.load(str(exported / "t2s_int8.onnx"))
     weights = max((t for t in model.graph.initializer if t.name.endswith("_quantized")), key=lambda t: len(t.raw_data))
     weights.CopyFrom(numpy_helper.from_array(0 * numpy_helper.to_array(weights), weights.name))
-    for name in ("t2s.onnx", "vits.onnx"):
+    for name in ("t2s.onnx", *(f"{g}.onnx" for g in tool.DECODER)):
         (tmp_path / name).write_bytes((exported / name).read_bytes())
     onnx.save(model, str(tmp_path / "t2s_int8.onnx"))
-    failed = tool.verify(nets, ["t2s", "vits"], None, voice(), SYMBOLS, tmp_path).failed
+    failed = tool.verify(nets, ["t2s", *tool.DECODER], None, voice(), SYMBOLS, tmp_path).failed
     assert failed and all("int8" in what for what in failed), failed
 
 
@@ -232,12 +233,12 @@ def test_a_step_graph_directml_would_build_again_is_refused(nets, exported):
     from onnx import TensorProto, helper
 
     good = onnx.load(str(exported / "t2s_step.onnx"))
-    assert tool.rebuilds(good, 512) == []
+    assert tool.rebuilds(good, {"room": 512}) == []
 
     def with_nodes(*nodes):
         model = onnx.ModelProto.FromString(good.SerializeToString())
         model.graph.node.extend(nodes)
-        return " ".join(tool.rebuilds(model, 512))
+        return " ".join(tool.rebuilds(model, {"room": 512}))
 
     # The write position as a parameter: here, and after sums that hide where it came from.
     axes = helper.make_node("Constant", [], ["zero"], value=helper.make_tensor("", TensorProto.INT64, [1], [0]))
@@ -254,10 +255,10 @@ def test_a_step_graph_directml_would_build_again_is_refused(nets, exported):
 
     free = onnx.ModelProto.FromString(good.SerializeToString())
     next(v for v in free.graph.input if v.name == "k0").type.tensor_type.shape.dim[2].dim_param = "S"
-    assert "the input k0 has a free shape" in " ".join(tool.rebuilds(free, 512))
+    assert "the input k0 has a free shape" in " ".join(tool.rebuilds(free, {"room": 512}))
     newer = onnx.ModelProto.FromString(good.SerializeToString())
     newer.opset_import[0].version = 21
-    assert "opset 17 to 20" in " ".join(tool.rebuilds(newer, 512))
+    assert "opset 17 to 20" in " ".join(tool.rebuilds(newer, {"room": 512}))
 
 
 def test_half_precision_keeps_full_inputs_and_outputs(exported):
@@ -271,7 +272,8 @@ def test_half_precision_keeps_full_inputs_and_outputs(exported):
     assert kinds["t2s_step_fp16"]["k0"] == kinds["t2s_step_fp16"]["v1_out"] == "tensor(float16)"
     assert kinds["t2s_start_fp16"]["k0_out"] == "tensor(float16)"
     full = [kinds["t2s_start_fp16"]["logits"], kinds["t2s_step_fp16"]["logits"],
-            *(kinds["vits_fp16"][n] for n in ("ge", "noise", "noise_scale", "audio"))]
+            *(kinds["vits_latent_fp16"][n] for n in ("ge", "noise", "noise_scale", "codes_real", "part", "latent")),
+            *(kinds["vits_sound_fp16"][n] for n in ("latent", "ge", "frames_real", "audio"))]
     assert set(full) == {"tensor(float)"}
 
 
