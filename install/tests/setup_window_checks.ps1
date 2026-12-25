@@ -107,7 +107,8 @@ $consoleLog = Join-Path $env:LOCALAPPDATA 'KafkaTTS\update_console.log'
 function Get-InstalledApp { @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { "$($_.ExecutablePath)" -eq $installed -and "$($_.CommandLine)" -notmatch '--(server|voice-worker|backup-voice|speak|install|update|uninstall|setup)' }) }
 function Test-AppOpen { return [bool]@(Get-InstalledApp | Where-Object { [KafkaWindows]::Open([uint32]$_.ProcessId, $appTitle) }).Count }
 function Test-AppInFront { return (@(Get-InstalledApp | ForEach-Object { [uint32]$_.ProcessId }) -contains [KafkaWindows]::FrontPid()) }
-# How many windows a console program shows: its own, and its console's (which belongs to the console host it started)
+# How many windows a console program shows: its own, and those of the console host it started. (A console that Windows
+# Terminal shows is neither: [KafkaWindows]::Consoles counts those, on the whole desktop)
 function Get-ConsoleWindows([int]$Id) {
     $hosts = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ParentProcessId -eq $Id -and $_.Name -eq 'conhost.exe' })
     $count = [KafkaWindows]::Visible([uint32]$Id)
@@ -127,10 +128,17 @@ function Start-InstalledApp {
     try { Start-Process -FilePath $installed -WorkingDirectory $home1 } finally { $env:KAFKA_APP_TEST_BROWSER_ARGS = "--remote-debugging-port=$PagePort" }
     return (Wait-Until { Test-AppOpen } 120)
 }
+# Ended, with its WebView2 (the browser process is the app's child, and its other processes go with it): while that one
+# still runs it keeps the app's data folder, and an app started with another port for its page gets no window
 function Stop-InstalledApp {
-    Get-InstalledApp | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    [void](Wait-Until { -not (Get-InstalledApp) } 20)
+    $ids = @(Get-InstalledApp | ForEach-Object { $_.ProcessId })
+    $ids | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+    [void](Wait-Until { -not (Get-InstalledApp) -and -not @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.ParentProcessId }).Count } 20)
 }
+# The Windows PowerShell processes that the apps with these ids started (Download update runs its script in one)
+function Get-AppShells([object[]]$Parents) { @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $Parents -contains $_.ParentProcessId }) }
+# The download screen get-kafka.ps1 opens: a PowerShell of its own that runs download-ui.ps1
+function Get-DownloadScreens { @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { "$($_.CommandLine)" -match 'download-ui\.ps1' }) }
 # One of the app's own commands, as its page calls it: what it answered
 function Invoke-App([string]$Command, [string]$Arguments = '{}') {
     return Invoke-Page @"
@@ -284,7 +292,7 @@ try {
         Start-Sleep -Seconds 6
         Check 'the window stays to be read, alone: the app is not opened behind it or over it' ((Test-Shown $p) -and -not (Get-InstalledApp)) "shown $(Test-Shown $p); $(@(Get-InstalledApp | ForEach-Object { $_.CommandLine }) -join '; ')"
         # (the player reads it: it is the window in front, as it is on their PC)
-        Check 'and can be in front' ([KafkaWindows]::ToFront([uint32]$p.Id, $title) -and [KafkaWindows]::FrontPid() -eq $p.Id) (Get-Front)
+        Check 'and can be in front' ((Wait-Until { [KafkaWindows]::ToFront([uint32]$p.Id, $title) } 10) -and [KafkaWindows]::FrontPid() -eq $p.Id) (Get-Front)
     } finally { $held.Dispose() }
     [void](Invoke-Page "document.getElementById('finish').click()")
     $ended = $p.WaitForExit(40000)
@@ -302,10 +310,12 @@ try {
     $first = @(Get-InstalledApp)[0].ProcessId
     $from = Get-AppLogLength
     $p = Start-Update 'v0.99.3'
-    Check 'the window is in front while it installs' ([KafkaWindows]::ToFront([uint32]$p.Id, $title)) (Get-Front)
+    # (the page is ready a moment before the window is shown: wait for the window)
+    Check 'the window is in front while it installs' (Wait-Until { [KafkaWindows]::ToFront([uint32]$p.Id, $title) } 10) (Get-Front)
     $ended = $p.WaitForExit(300000)
     Show-Log
-    Check 'with nothing to read the window goes by itself when the update is done' ($ended -and $p.ExitCode -eq 0) "ended $ended, code $($p.ExitCode); $(Get-Screen | ConvertTo-Json -Compress)"
+    # (what the page shows is asked only of a window that is still there: one that has gone has no page to answer)
+    Check 'with nothing to read the window goes by itself when the update is done' ($ended -and $p.ExitCode -eq 0) "ended $ended, code $($p.ExitCode); $(if (-not $ended) { Get-Screen | ConvertTo-Json -Compress })"
     Check 'the update is installed' ("$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt'))" -like 'kit-v0.99.3*')
     Check 'the app that was open was closed, and is open again' ((Wait-Until { Test-AppOpen } 60) -and @(Get-InstalledApp).Count -eq 1 -and @(Get-InstalledApp)[0].ProcessId -ne $first) (@(Get-InstalledApp | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }) -join '; ')
     $how = Get-AppLogSince $from
@@ -320,7 +330,7 @@ try {
     $p = Start-Update 'v0.99.4'
     [IO.File]::WriteAllText($gameFront, '')
     $ended = $p.WaitForExit(300000)
-    Check 'with the game in front the window still goes when the update is done' ($ended -and $p.ExitCode -eq 0) "ended $ended, code $($p.ExitCode); $(Get-Screen | ConvertTo-Json -Compress)"
+    Check 'with the game in front the window still goes when the update is done' ($ended -and $p.ExitCode -eq 0) "ended $ended, code $($p.ExitCode); $(if (-not $ended) { Get-Screen | ConvertTo-Json -Compress })"
     Check 'the app runs again, by the clock' (Wait-Until { @(Get-InstalledApp).Count -eq 1 } 60) (@(Get-InstalledApp | ForEach-Object { $_.CommandLine }) -join '; ')
     Start-Sleep -Seconds 10
     $how = Get-AppLogSince $from
@@ -330,30 +340,45 @@ try {
     # ---- Download update in the app, with the PowerShell installer (the default) -------------------------------------
     Write-Host '==== Download update: no console window, and a stop is said in the app'
     Check 'the installer in PowerShell is the one in use here' (-not (Get-RegValue $hkcu 'InstallerEngine') -and -not (Get-RegValue $SettingsKey 'InstallerEngine'))
-    # (the check must be able to see a console window when there is one)
+    # (the check must be able to see a console window when there is one. Counted on the whole desktop, by the window's
+    # kind: whether the console host or Windows Terminal shows a console is this PC's setting, not the product's)
+    $consoles = [KafkaWindows]::Consoles()
     $control = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-Command', 'Start-Sleep -Seconds 20' -PassThru
-    $seesConsoles = Wait-Until { (Get-ConsoleWindows $control.Id) -gt 0 } 10
+    $null = $control.Handle
+    $seesConsoles = Wait-Until { [KafkaWindows]::Consoles() -gt $consoles } 10
+    $withControl = [KafkaWindows]::Consoles()
     Stop-Process -Id $control.Id -Force -ErrorAction SilentlyContinue
-    Check 'a PowerShell started the usual way has a console window (what the next check looks for)' $seesConsoles
+    Check 'a PowerShell started the usual way has a console window (what the next check looks for)' ($seesConsoles) "$consoles console window(s) before it, $withControl with it"
+    # (its window goes with it: one that went later would hide a new one from the count below)
+    if (-not (Wait-Until { [KafkaWindows]::Consoles() -le $consoles } 15)) { Write-Host "note: the console window of that PowerShell stays open ($([KafkaWindows]::Consoles()) now, $consoles before it)" }
     Stop-InstalledApp
     $env:KAFKA_KIT_DIR = Join-Path $root 'no kit yet'   # (where the app looks for the script's progress)
-    # A stand-in for get-kafka.ps1 that asks what it asks, stops as it stops, and waits for Enter as it does
-    $env:KAFKA_APP_TEST_UPDATE_COMMAND = "Start-Sleep -Seconds 12; `$a = Read-Host '  Go on without that drive? (y/n)'; Write-Host ('  answer=[' + `$a + ']'); Write-Host '  STOPPED: the test stop'; Write-Host '  Do this: nothing at all.'; Write-Host ''; try { Read-Host '  Press Enter to close this window' | Out-Null } catch { }"
+    # A stand-in for get-kafka.ps1 that asks what it asks, stops as it stops, and waits for Enter as it does. It is at work
+    # until the file named in KAFKA_CHECK_GO is there (2 minutes at most), not for a time a slow runner could outlast
+    $env:KAFKA_CHECK_GO = Join-Path $root 'the script may go on'
+    $env:KAFKA_APP_TEST_UPDATE_COMMAND = "`$i = 0; while (-not (Test-Path -LiteralPath `$env:KAFKA_CHECK_GO) -and `$i -lt 600) { Start-Sleep -Milliseconds 200; `$i++ }; `$a = Read-Host '  Go on without that drive? (y/n)'; Write-Host ('  answer=[' + `$a + ']'); Write-Host '  STOPPED: the test stop'; Write-Host '  Do this: nothing at all.'; Write-Host ''; try { Read-Host '  Press Enter to close this window' | Out-Null } catch { }"
     Check 'the app opens' (Start-InstalledApp)
+    $appIds = @(Get-InstalledApp | ForEach-Object { $_.ProcessId })
+    $consoles = [KafkaWindows]::Consoles()
     $said = Invoke-App 'download_update'
     Check 'the button starts the script' ("$said" -match '"window":true') "$said"
     $shell = $null
-    $runs = Wait-Until { $script:shell = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'powershell.exe' -and (@(Get-InstalledApp | ForEach-Object { $_.ProcessId }) -contains $_.ParentProcessId) })[0]; [bool]$script:shell } 10
-    Check 'Windows PowerShell runs it' $runs
+    $runs = Wait-Until { $script:shell = @(Get-AppShells $appIds) | Select-Object -First 1; [bool]$script:shell } 10
+    Check 'Windows PowerShell runs it' ($runs)
     if ($runs) {
         Start-Sleep -Seconds 3
-        Check 'with no console window, and no other window of its own' ((Get-ConsoleWindows $shell.ProcessId) -eq 0) "$(Get-ConsoleWindows $shell.ProcessId) window(s): $($shell.CommandLine)"
+        $consolesNow = [KafkaWindows]::Consoles()
+        $own = Get-ConsoleWindows $shell.ProcessId
+        Check 'with no console window, and no other window of its own' ($consolesNow -le $consoles -and $own -eq 0) "console windows: $consoles before the button, $consolesNow now; $own window(s) of its own: $($shell.CommandLine)"
         $during = Invoke-App 'update_progress'
         Check 'the banner hears that it is at work' ("$during" -match '"label":"Working"' -and "$during" -match '"failed":false') "$during"
-        Check 'and a page made again would go on with it' ("$(Invoke-App 'update_info')" -match '"updating":\{"window":true') "$(Invoke-App 'update_info')"
+        $info = Invoke-App 'update_info'
+        Check 'and a page made again would go on with it' ("$info" -match '"updating":\{"window":true') "$info"
         Check 'a second press starts no second one' ("$(Invoke-App 'download_update')" -eq "$said" -and @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'powershell.exe' -and $_.ParentProcessId -eq $shell.ParentProcessId }).Count -eq 1)
-        Check 'what it asks gets an end of input, not a wait: it ends by itself' (Wait-Until { -not (Get-Process -Id $shell.ProcessId -ErrorAction SilentlyContinue) } 60)
     }
+    # (only now may the stand-in go on: every check above met it at work)
+    [IO.File]::WriteAllText($env:KAFKA_CHECK_GO, '')
+    if ($runs) { Check 'what it asks gets an end of input, not a wait: it ends by itself' (Wait-Until { -not (Get-Process -Id $shell.ProcessId -ErrorAction SilentlyContinue) } 60) }
     $after = ''
     $over = Wait-Until { $script:after = Invoke-App 'update_progress'; "$after" -match '"failed":true' } 30
     Check 'the banner says why it stopped, in the script''s own words' ($over -and "$after" -match '"error":"the test stop Do this: nothing at all\."') "$after"
@@ -361,19 +386,49 @@ try {
     $wrote = "$(Get-Content -LiteralPath $consoleLog -Raw -ErrorAction SilentlyContinue)"
     Check 'what it wrote is kept, the empty answer too' ($wrote -match 'answer=\[\]' -and $wrote -match 'STOPPED: the test stop') $wrote
 
-    # get-kafka.ps1 itself, run that way, against a GitHub that does not answer
+    # Stopping it. The download window is all the player sees of the script: closing it ends the script and what it
+    # started. A stand-in that says it downloads (its progress file), starts a program as the script starts curl, and has a
+    # download window that closes the way a closed one does, after 15 seconds; left alone it would go on for 5 minutes
+    Stop-InstalledApp
+    $env:KAFKA_KIT_DIR = Join-Path $root 'closed kit'
+    $env:KAFKA_APP_TEST_UPDATE_COMMAND = "`$ui = Join-Path `$env:KAFKA_KIT_DIR 'ui'; `$null = New-Item -ItemType Directory -Force -Path `$ui; [IO.File]::WriteAllText((Join-Path `$ui 'progress.json'), (@{ stage = 2; pct = 20 } | ConvertTo-Json -Compress)); Start-Process -FilePath ping.exe -ArgumentList '-n', '300', '127.0.0.1' -WindowStyle Hidden; Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', ('Start-Sleep -Seconds 15; exit 0 # download-ui.ps1 -OwnerPid ' + `$PID); Start-Sleep -Seconds 300; Write-Host '  STOPPED: nobody ended it'"
+    Check 'the app opens for a download that is stopped' (Start-InstalledApp)
+    $appIds = @(Get-InstalledApp | ForEach-Object { $_.ProcessId })
+    $said = Invoke-App 'download_update'
+    $shell = $null
+    $runs = Wait-Until { $script:shell = @(Get-AppShells $appIds) | Select-Object -First 1; [bool]$script:shell } 10
+    Check 'a script with a download window runs' ($runs) "$said"
+    if ($runs) {
+        $ping = $null
+        $has = Wait-Until { $script:ping = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($shell.ProcessId)" -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'ping.exe' }) | Select-Object -First 1; [bool]$script:ping } 15
+        $during = Invoke-App 'update_progress'
+        Check 'it downloads, and has started a program of its own' ($has -and "$during" -match '"label":"Downloading"') "$during"
+        $ended = Wait-Until { -not (Get-Process -Id $shell.ProcessId -ErrorAction SilentlyContinue) } 60
+        Check 'its download window closes, and the script is ended' ($ended)
+        if ($has) { Check 'with what it had started' (Wait-Until { -not (Get-Process -Id $ping.ProcessId -ErrorAction SilentlyContinue) } 15) }
+        $over = Wait-Until { $script:after = Invoke-App 'update_progress'; "$after" -match '"failed":true' } 30
+        Check 'the banner says that the window was closed, and that nothing is lost' ($over -and "$after" -match '"error":"The download window was closed\. What it has is kept for the next try\."') "$after"
+        Check 'and the app runs nothing any more' ("$(Invoke-App 'update_info')" -match '"updating":null')
+    }
+
+    # get-kafka.ps1 itself, run that way. Not offline: only its question about the release goes to an address that does not
+    # answer. Before it asks, it fetches its download screen from main over the network and opens it (Start-DownloadHud),
+    # as in switches_checks.ps1: main's download-ui.ps1, in a PowerShell of its own, which closes when the script has gone
     Stop-InstalledApp
     $env:KAFKA_KIT_DIR = Join-Path $root 'hidden kit'
     $getKafka = (Join-Path $repo 'get-kafka.ps1') -replace "'", "''"
     $env:KAFKA_APP_TEST_UPDATE_COMMAND = "`$env:KAFKA_KIT_PAUSE = '1'; `$env:KAFKA_KIT_TEST = '1'; `$env:KAFKA_KIT_API = 'http://127.0.0.1:9'; & '$getKafka'"
     Check 'the app opens again' (Start-InstalledApp)
+    $appIds = @(Get-InstalledApp | ForEach-Object { $_.ProcessId })
     $said = Invoke-App 'download_update'
     $over = Wait-Until { $script:after = Invoke-App 'update_progress'; "$after" -match '"failed":true' } 240
     $wrote = "$(Get-Content -LiteralPath $consoleLog -Raw -ErrorAction SilentlyContinue)"
     Write-Host (($wrote -replace "$([char]27)\[[0-9;]*m", '') -split "`n" | ForEach-Object { "  | $_" } | Out-String)
     Check 'get-kafka.ps1 without a console stops in words, and the banner has them' ("$said" -match '"window":true' -and $over -and "$after" -match '"error":"[^"]{12,}' -and "$after" -notmatch 'RawUI|IsInputRedirected|handle is invalid') "$said $after"
     Check 'it wrote its stop where the app reads it' ($wrote -match 'STOPPED: ') ''
-    Check 'and did not wait for the Enter nobody can press' (Wait-Until { @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'powershell.exe' -and (@(Get-InstalledApp | ForEach-Object { $_.ProcessId }) -contains $_.ParentProcessId) }).Count -eq 0 } 30)
+    Check 'and did not wait for the Enter nobody can press' (Wait-Until { @(Get-AppShells $appIds).Count -eq 0 } 30)
+    # (its download screen sees that within a moment and closes: nothing of it is left when the kit comes off below)
+    if (-not (Wait-Until { -not (Get-DownloadScreens) } 30)) { Write-Host 'note: the download screen of that run is still open' }
     Stop-InstalledApp
     $r = Invoke-Exe (Join-Path $home1 $exeName) @('--uninstall', '--yes')
     Check 'and it comes off again' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $home1)) "exit $($r.Code) $($r.Said)"
@@ -382,6 +437,10 @@ try {
 } finally {
     Get-Ours | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     if ($game) { Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue }
+    if ($control -and -not $control.HasExited) { Stop-Process -Id $control.Id -Force -ErrorAction SilentlyContinue }
+    # The installed app, with a script it started without a window that still waits, and that script's download screen
+    @(Get-AppShells @(Get-InstalledApp | ForEach-Object { $_.ProcessId })) + @(Get-DownloadScreens) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Stop-InstalledApp
     foreach ($t in $TaskName, $TrayTaskName) { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $home1) {
         @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { "$($_.ExecutablePath)" -like "$home1\*" }) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -391,7 +450,7 @@ try {
     if ($null -ne $savedName) { Set-ItemProperty -LiteralPath $hkcu -Name 'PlayerName' -Value $savedName } else { Remove-ItemProperty -LiteralPath $hkcu -Name 'PlayerName' -ErrorAction SilentlyContinue }
     Remove-Folder $root
     if ($failed) { Get-Content -LiteralPath $appLog -Tail 40 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  | $_" } }
-    'KAFKA_APP_TEST_BROWSER_ARGS', 'KAFKA_APP_TEST_SETUP_SAYS_NO', 'KAFKA_APP_TEST_SETUP_ELEVATED', 'KAFKA_APP_TEST_SETUP_NO_WINDOW', 'KAFKA_APP_TEST_SKIP_GPU', 'KAFKA_APP_TEST_KIT_CONTENT', 'KAFKA_APP_TEST_INSTALL_ARGS', 'KAFKA_APP_TEST_GAME_IN_FRONT', 'KAFKA_APP_TEST_UPDATE_COMMAND', 'KAFKA_KIT_DIR' | ForEach-Object { Remove-Item "Env:\$_" -ErrorAction SilentlyContinue }
+    'KAFKA_APP_TEST_BROWSER_ARGS', 'KAFKA_APP_TEST_SETUP_SAYS_NO', 'KAFKA_APP_TEST_SETUP_ELEVATED', 'KAFKA_APP_TEST_SETUP_NO_WINDOW', 'KAFKA_APP_TEST_SKIP_GPU', 'KAFKA_APP_TEST_KIT_CONTENT', 'KAFKA_APP_TEST_INSTALL_ARGS', 'KAFKA_APP_TEST_GAME_IN_FRONT', 'KAFKA_APP_TEST_UPDATE_COMMAND', 'KAFKA_KIT_DIR', 'KAFKA_CHECK_GO' | ForEach-Object { Remove-Item "Env:\$_" -ErrorAction SilentlyContinue }
 }
 if ($failed) { Write-Host "$failed check(s) failed" -ForegroundColor Red; exit 1 }
 'the installer''s window: every check passed'

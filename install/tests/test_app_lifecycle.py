@@ -164,17 +164,45 @@ def test_the_installers_window_opens_the_app_again_and_the_installer_then_does_n
 def test_at_the_end_the_app_is_in_front_alone_or_the_window_is():
     done = function(UI, "Show-InstallDone")
     # Nothing to read: the app comes up and the window goes. Something to read: the window stays, alone
-    assert "if ($script:appWasOpen -and -not $notes -and -not (Test-GameInFront)) { Close-ForApp }" in done
+    assert "if ($script:appWasOpen -and -not $notes -and -not (Test-GameInFront)) { [void](Close-ForApp) }" in done
     leave = function(UI, "Close-ForApp")
-    assert leave.index("$script:leaving = $true") < leave.index("Open-AppInFront $script:finalDir") < leave.index("$leaveTimer.Start()")
+    assert leave.index("$script:leaving = $true") < leave.index("Open-AppInFront (Get-AppFolders)") < leave.index("$leaveTimer.Start()")
     assert "$window.Close()" not in leave  # only once the app's window is there, or the wait is over
+    # The app is looked for where install.ps1 would have: the folder it installs into, then the earlier installs
+    folders = function(UI, "Get-AppFolders")
+    assert "Get-EarlierInstalls $script:finalDir | Where-Object {" in folders
+    assert "return @($script:finalDir) + $earlier" in folders
+    kept_out = "-not ($Kit -ieq $_ -or $Kit.StartsWith(\"$_\\\", 'OrdinalIgnoreCase') -or $_.StartsWith(\"$Kit\\\", 'OrdinalIgnoreCase'))"
+    assert kept_out in folders and kept_out in INSTALL_PS1  # (never the kit's own folder: the same line in both)
+    # With no app to start nothing waits: the window is not on its way out, and says so to whoever asked
+    none = leave[leave.index("if (-not $started) {"):leave.index("$leaveTimer.Start()")]
+    assert "$script:leaving = $false" in none and "return $false" in none
+    assert leave.rstrip().endswith("return $true\n}")
     tick = block(UI, "$leaveTimer.Add_Tick({", "\n})")
     assert "if ((Test-AppInFront) -or $script:leaveTicks -ge 60) {" in tick and "$window.Close()" in tick
+    # It never closes the window over a running install, nor from inside the window's own question about one
+    running = tick.index("if ($script:proc -and -not $script:proc.HasExited) {")
+    assert tick.index("if ($script:askingStop) { return }") < running < tick.index("$window.Close()")
+    assert "$leaveTimer.Stop()\n        $script:leaving = $false\n        return" in tick[running:]
+    press = block(UI, "(Find-El 'InstallBtn').Add_Click({", "\n})")
+    assert press.index("$script:installStarted = $true") < press.index("$leaveTimer.Stop()\n    $script:leaving = $false") < press.index("[void]$p.Start()")
     # Open Koaxia TTS, and closing the window after an install that had closed the app, do the same
     assert "Close-ForApp" in block(UI, "(Find-El 'DoneHelperBtn').Add_Click({", "\n})")
     closing = block(UI, "$window.Add_Closing({", "\n})")
     assert closing.index("Stop the install and close this window?") < closing.index("if ($script:appWasOpen -and -not $script:leaving")
-    assert "$e.Cancel = $true\n        Close-ForApp" in closing
+    assert "if (Close-ForApp) { $e.Cancel = $true }" in closing  # (no app to start: the window closes at once)
+    # A try the player stops in its first step changed nothing: the app an earlier try closed opens once, with no wait
+    stopped = closing[closing.index("taskkill.exe"):closing.index("# The install ended while the question was up")]
+    assert "$script:appWasOpen -and -not $script:leaving -and $script:currentStep -le 1 -and -not (Test-GameInFront)" in stopped
+    assert "[void](Open-AppInFront (Get-AppFolders))" in stopped and stopped.rstrip().endswith("return\n        }")
+    # An install that ended while the question was up is not stopped: the close goes on as one after the end
+    assert closing.index("if (-not $script:proc.HasExited) {") < closing.index("taskkill.exe")
+    ended = closing[closing.index("# The install ended while the question was up"):closing.index("# The app this install closed comes up")]
+    assert "$script:appWasOpen = $script:appWasOpen -or (Test-AppWasOpen)" in ended and "return" not in ended
+    # Try again keeps a window that was on its way out for the app
+    retry = UI[UI.index("(Find-El 'RetryInstallBtn').Add_Click({"):]
+    assert retry.index("$leaveTimer.Stop()\n    $script:leaving = $false") < retry.index("(Find-El 'SetupPanel').Visibility = 'Visible'")
+    assert "Close-ForApp" not in stopped and "$e.Cancel" not in stopped and "$leaveTimer" not in stopped
     # A stop that removed nothing keeps the app for when its window is closed; a second try in the window keeps the fact
     assert "$script:appWasOpen = $script:appWasOpen -or (Test-AppWasOpen)" in function(UI, "Show-InstallFailed")
     assert "$script:appWasOpen = $script:appWasOpen -or (Test-AppWasOpen)" in done
@@ -183,6 +211,18 @@ def test_at_the_end_the_app_is_in_front_alone_or_the_window_is():
 def test_the_foreground_is_given_not_taken_and_a_game_keeps_it():
     front = function(COMMON, "Open-AppInFront")
     assert front.index("AllowSetForegroundWindow([uint32]::MaxValue)") < front.index("Start-VoiceStudio $InstallDir")
+    # Both say whether anything was started, and the installer never prints that into the log its window reads
+    assert "return (Start-VoiceStudio $InstallDir)" in front
+    start = function(COMMON, "Start-VoiceStudio")
+    assert "if (-not $first) { return $false }\n    Open-AsUser $first\n    return $true" in start
+    for line in INSTALL_PS1.splitlines():
+        if re.search(r"\b(Open-AppInFront|Start-VoiceStudio) \$", line):
+            assert re.search(r"\[void\]\((Open-AppInFront|Start-VoiceStudio) \$\w+\)", line), line.strip()
+    # The window compiles the calls as it starts, in the folder just made for it: none of its handlers compiles later
+    assert "    Protect-InstallerEnvironment   # before anything here compiles or starts a program\n" in UI
+    first = UI.index("[void](Initialize-FrontCalls)")
+    assert UI.index("    Protect-InstallerEnvironment ") < first < UI.index("Add-Type -AssemblyName PresentationFramework, PresentationCore")
+    assert block(UI, "if (-not $PreviewOnly) {\n    Assert-Admin", "\n}\n").rstrip().endswith("[void](Initialize-FrontCalls)")
     calls = function(COMMON, "Initialize-FrontCalls")
     for call in ("GetForegroundWindow", "GetWindowThreadProcessId", "AllowSetForegroundWindow"):
         assert call in calls

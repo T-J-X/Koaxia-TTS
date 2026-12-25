@@ -327,7 +327,7 @@ $openAppAgain = {
     if ($NoReopen) { Write-Host '  Open again: Koaxia TTS was open, and the installer''s window opens it.'; return }
     if (Test-GameInFront) { Write-Host '  Koaxia TTS was open. World of Warcraft is in front: open the app from the Koaxia K by the clock, or the Start menu.'; return }
     Write-Host '  Opening Koaxia TTS again (it was open when the update started).'
-    Open-AppInFront $Dirs
+    [void](Open-AppInFront $Dirs)   # (whether it started is not asked here, and must not be printed into the log)
 }
 Stop-KafkaTray
 # The bridge DLL still in use (WoW or another program speaking with the voice) would stop the copy below (or the
@@ -857,7 +857,7 @@ if ($interactiveInstall) {
             $guide = Join-Path $InstallDir 'tutorial.html'
             Open-AsUser $guide   # as the signed-in user, not in an administrator's browser
         } elseif ($next -eq '2') {
-            Start-VoiceStudio $InstallDir
+            [void](Start-VoiceStudio $InstallDir)
         } elseif ($next -eq '3') {
             [void](Start-KitWindow $User $InstallDir 'test-voice.ps1' $VoiceName '-Interactive')   # in a window of the player's
         } elseif ($next -eq '4') {

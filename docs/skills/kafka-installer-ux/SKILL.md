@@ -147,9 +147,12 @@ pictures. The PowerShell screens keep their look (decision of 2026-12-23) and th
 - The `windows` job of `.github/workflows/app.yml`: `install/tests/setup_window_checks.ps1` ("the installer it started
   has no window of its own"), `update_checks.ps1` ("the app that was open is closed, and opened again after the stop")
   and `switches_checks.ps1` ("the window is gone: closed, or by itself with nothing to read": it knows `DONE_FOR`).
-- `KafkaWindows` (`app/shell/tests/windows.ps1`) knows `Shown`, `Open`, `FrontPid`, `ToFront`, `Visible` and `Close`.
+- `KafkaWindows` (`app/shell/tests/windows.ps1`) knows `Shown`, `Open`, `FrontPid`, `ToFront`, `Visible`, `Consoles`
+  (console windows on the whole desktop, whoever hosts them) and `Close`.
   `setup_window_checks.ps1` asks which window is in front at the end ("One window in front at the end": a stop that
-  stays alone, an update whose window goes, a game in front) and runs Download update without a console.
+  stays alone, an update whose window goes, a game in front) and runs Download update without a console: a stand-in
+  script that stops in words, one whose download window is closed (the script and what it started are ended), and
+  `get-kafka.ps1` itself. A stand-in waits for a file the check writes, never for a time a slow runner could outlast.
   `reinstall_checks.ps1` checks the PowerShell helpers. Most other checks pass `--no-launch`.
 - A runner has no Windows question, and its game in front is a file the test build is told of
   (`KAFKA_APP_TEST_GAME_IN_FRONT`): a real game's window is the owner's check.
