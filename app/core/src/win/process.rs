@@ -4,14 +4,14 @@
 use std::time::{Duration, Instant};
 
 use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
-use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+use windows_sys::Win32::Foundation::{FILETIME, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetExitCodeProcess, INFINITE, NORMAL_PRIORITY_CLASS, OpenProcess,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, SetPriorityClass, TerminateProcess,
-    WaitForSingleObject,
+    ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, INFINITE,
+    NORMAL_PRIORITY_CLASS, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    SetPriorityClass, TerminateProcess, WaitForSingleObject,
 };
 
 use super::OwnedHandle;
@@ -170,15 +170,19 @@ impl Held {
     }
 }
 
-/// Ends a process and every process it started, the last started first (`taskkill /F /T`).
+/// Ends a process and every process it started, the last started first (`taskkill /F /T`). A process counts as started
+/// by another only when it is also the younger of the two: Windows gives the id of a program that has ended to a new
+/// one, and what the earlier owner of an id started is nobody's to end.
 pub fn end_tree(pid: u32) {
     let mut found = vec![pid];
     let mut at = 0;
     let all = list();
     while at < found.len() {
         let parent = found[at];
+        let since = started(parent);
         for p in &all {
-            if p.parent == parent && !found.contains(&p.pid) {
+            let younger = || matches!((since, started(p.pid)), (Some(parent), Some(child)) if child >= parent);
+            if p.parent == parent && !found.contains(&p.pid) && younger() {
                 found.push(p.pid);
             }
         }
@@ -186,6 +190,22 @@ pub fn end_tree(pid: u32) {
     }
     for p in found.into_iter().rev() {
         terminate(p);
+    }
+}
+
+/// When a running process started (Windows' own count of time). `None`: there is none by that id, or this user may not
+/// ask about it, and then may not end it either.
+fn started(pid: u32) -> Option<u64> {
+    let zero = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: opening a process by id; the handle is owned, and the four times go to locals.
+    unsafe {
+        let process = OwnedHandle::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid))?;
+        (GetProcessTimes(process.raw(), &mut created, &mut exited, &mut kernel, &mut user) != 0)
+            .then_some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
     }
 }
 

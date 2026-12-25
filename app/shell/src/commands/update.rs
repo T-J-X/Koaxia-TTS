@@ -275,6 +275,8 @@ fn ended<R: Runtime>(app: &AppHandle<R>, end: ScriptEnd) {
 /// is kept for the next try. Not once the kit is ready: from there the installer has it, which outlives this app as it
 /// does when it closes it.
 pub fn stop_for_quit() {
+    // (the lock is kept to the end: the thread that waits for the script lets go of its process only under it, so the
+    // id is the script's own until then)
     let mut updater = lock(&UPDATER);
     let (Some(run), Some(pid)) = (updater.running, updater.script) else {
         return;

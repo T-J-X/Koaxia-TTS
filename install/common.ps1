@@ -1268,12 +1268,16 @@ function Start-VoiceStudio([string[]]$InstallDir) {
     # As the signed-in user, never as administrator (Open-AsUser): the Start menu entry when there is one, else the exe
     # from the install folder: the first of the folders given that has it, by today's name or an earlier kit's (an
     # install that stopped before it moved).
+    # $true when there was one to open, $false when there is none (a kit without the app, an install that stopped half
+    # way). A caller that does not ask takes it with [void]: left alone it is printed, into the install's log too.
     $open = @(Join-Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName) $AppShortcutName)
     foreach ($dir in @($InstallDir | Where-Object { $_ })) {
         foreach ($name in @($AppExeName) + $LegacyAppExeNames) { $open += Join-Path $dir $name }
     }
     $first = @($open | Where-Object { Test-Path -LiteralPath $_ }) | Select-Object -First 1
-    if ($first) { Open-AsUser $first }
+    if (-not $first) { return $false }
+    Open-AsUser $first
+    return $true
 }
 
 # ---- One window in front at the end (docs/R3_INSTALLER.md) -----------------------------------------------------------
@@ -1281,7 +1285,8 @@ function Start-VoiceStudio([string[]]$InstallDir) {
 # end of an install: it says so, opens the app and goes once the app's window is there. A game in front keeps its place.
 
 function Initialize-FrontCalls {
-    # user32's three calls about the window in front, compiled once (after Protect-InstallerEnvironment, as every Add-Type)
+    # user32's three calls about the window in front, compiled once (after Protect-InstallerEnvironment, as every Add-Type:
+    # the installer's window does it as it starts, so that nothing it does later compiles)
     if ('KafkaFront' -as [type]) { return $true }
     try {
         Add-Type -Namespace '' -Name KafkaFront -MemberDefinition @'
@@ -1316,8 +1321,9 @@ function Test-AppInFront {
 function Open-AppInFront([string[]]$InstallDir) {
     # Start-VoiceStudio, and whichever program asks next may take the foreground (ASFW_ANY): the app does when it shows
     # its window. Windows hears that only from the program in front, which this one is while the player looks at it.
+    # $true when the app was started, as Start-VoiceStudio says.
     if (Initialize-FrontCalls) { [void][KafkaFront]::AllowSetForegroundWindow([uint32]::MaxValue) }
-    Start-VoiceStudio $InstallDir
+    return (Start-VoiceStudio $InstallDir)
 }
 
 function Install-AppExe([string]$Kit, [string]$InstallDir) {

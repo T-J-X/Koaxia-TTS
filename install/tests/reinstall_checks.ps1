@@ -322,8 +322,11 @@ try {
             Check 'the app counts as in front only when its window is' ((Test-AppInFront) -eq ($apps.Count -eq 1 -and $apps[0].ProcessId -eq $frontId)) "$frontId"
         } else { Write-Host 'note: no window is in front on this runner: the game in front is checked by the Rust test only' }
         # (Explorer opens it as the player: where there is no desktop to hand it to, nothing happens, and nothing is harmed)
-        Open-AppInFront @($dir)
-        Start-Sleep -Seconds 5
+        # (a second start lives until it has told the first to show its window: it is given a moment to begin, then
+        # waited for, not counted while it is still there)
+        [void](Open-AppInFront @($dir))
+        Start-Sleep -Seconds 2
+        [void](Wait-Until { @(Get-AppProcesses).Count -eq 1 } 30)
         $apps = @(Get-AppProcesses)
         Check 'Open-AppInFront, with the app open, leaves the one app there is' ($apps.Count -eq 1 -and "$($apps[0].ExecutablePath)" -eq $appExe) (@($apps | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }) -join '; ')
         Write-Host "note: in front after it: $([KafkaWindows]::FrontPid()) (the app is $(@($apps | ForEach-Object { $_.ProcessId }) -join ', '))"

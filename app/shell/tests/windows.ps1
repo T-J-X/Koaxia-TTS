@@ -1,7 +1,7 @@
 # [KafkaWindows], for the scripts that check the exe's windows. Whether one is on screen (what the player sees, not what the
 # app thinks): a visible top-level window of the process with the window's title. (Not MainWindowHandle: the event loop's
-# own helper window is a zero-size window Windows counts as visible.) Also which process has the window in front, and how
-# many windows of a process can be seen at all.
+# own helper window is a zero-size window Windows counts as visible.) Also which process has the window in front, how
+# many windows of a process can be seen at all, and how many console windows the desktop shows.
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -12,6 +12,7 @@ public static class KafkaWindows {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int max);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
@@ -50,13 +51,28 @@ public static class KafkaWindows {
         SetForegroundWindow(hwnd);
         return GetForegroundWindow() == hwnd;
     }
-    // How many windows of a process can be seen, whatever their title (a console window is its console host's).
+    // How many windows of a process can be seen, whatever their title. (A console window counts for the program in it
+    // or for its console host, and not at all when Windows Terminal shows it: Consoles sees that one too.)
     public static int Visible(uint pid) {
         int count = 0;
         EnumWindows((hwnd, lparam) => {
             uint owner;
             GetWindowThreadProcessId(hwnd, out owner);
             if (owner == pid && IsWindowVisible(hwnd)) { count++; }
+            return true;
+        }, IntPtr.Zero);
+        return count;
+    }
+    // How many console windows can be seen on the whole desktop, whoever started them and whichever program shows them:
+    // the console host's own window, or Windows Terminal's. By the window's class, which no title or owner changes.
+    public static int Consoles() {
+        int count = 0;
+        EnumWindows((hwnd, lparam) => {
+            if (!IsWindowVisible(hwnd)) { return true; }
+            var name = new StringBuilder(256);
+            GetClassName(hwnd, name, name.Capacity);
+            string kind = name.ToString();
+            if (kind == "ConsoleWindowClass" || kind == "CASCADIA_HOSTING_WINDOW_CLASS") { count++; }
             return true;
         }, IntPtr.Zero);
         return count;

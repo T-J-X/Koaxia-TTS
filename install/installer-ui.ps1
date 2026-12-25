@@ -42,6 +42,9 @@ try {
 if (-not $PreviewOnly) {
     Assert-Admin
     Protect-InstallerEnvironment   # before anything here compiles or starts a program
+    # The calls about the window in front compile now, in the TEMP just made for this run: this window may stay open
+    # for days, and nothing it does later (the end of an install, its close) compiles
+    [void](Initialize-FrontCalls)
 }
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
@@ -85,6 +88,13 @@ $freeGB = try { [Math]::Floor((New-Object IO.DriveInfo $drive).AvailableFreeSpac
 function Get-EarlierInstalls([string]$Folder) {
     # The earlier install folders that move into $Folder (common.ps1 Get-EarlierKitFolders); none for a path that is not one
     try { return @(Get-EarlierKitFolders $Folder) } catch { return @() }
+}
+function Get-AppFolders {
+    # Where the app may be: the folder it installs into, then the earlier installs that move there, as install.ps1 takes
+    # them (its $moveFrom: never the kit's own folder). An install that stopped before the move still has its app in one.
+    $earlier = @(Get-EarlierInstalls $script:finalDir | Where-Object {
+        -not ($Kit -ieq $_ -or $Kit.StartsWith("$_\", 'OrdinalIgnoreCase') -or $_.StartsWith("$Kit\", 'OrdinalIgnoreCase')) })
+    return @($script:finalDir) + $earlier   # callers take it with @()
 }
 $existingInstall = (Test-Path -LiteralPath (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierInstalls $InstallDir).Count -gt 0)
 $hasOfflineKit = Test-KitWheels $Kit
@@ -3269,8 +3279,9 @@ function Show-InstallDone {
     (Find-El 'DoneDock').Visibility   = 'Visible'
     # The app this install closed (or an earlier try in this window did): with nothing to read here it comes up now, in
     # front, and this window goes. Else it does when the player closes this window. A game in front keeps its place.
+    # With no app to open (a kit without it) Done stays, as after a first install.
     $script:appWasOpen = $script:appWasOpen -or (Test-AppWasOpen)
-    if ($script:appWasOpen -and -not $notes -and -not (Test-GameInFront)) { Close-ForApp }
+    if ($script:appWasOpen -and -not $notes -and -not (Test-GameInFront)) { [void](Close-ForApp) }
 }
 
 function Test-AppWasOpen {
@@ -3279,12 +3290,20 @@ function Test-AppWasOpen {
 }
 
 $script:appWasOpen = $false
-$script:leaving = $false
+$script:leaving = $false     # the app was opened and this window waits for it ($leaveTimer runs)
+$script:askingStop = $false  # the question about stopping a running install is up
 $script:leaveTicks = 0
 $leaveTimer = New-Object Windows.Threading.DispatcherTimer
 $leaveTimer.Interval = [TimeSpan]::FromMilliseconds(200)
 $leaveTimer.Add_Tick({
     # Until the app's window is in front, 12 seconds at most: then this one goes, and never lies over the app
+    if ($script:askingStop) { return }   # (that question is up, inside a close of this window: it is answered first)
+    if ($script:proc -and -not $script:proc.HasExited) {
+        # An install runs again (Try again, while this waited): the window stays for it, and a close would ask to stop it
+        $leaveTimer.Stop()
+        $script:leaving = $false
+        return
+    }
     $script:leaveTicks++
     if ((Test-AppInFront) -or $script:leaveTicks -ge 60) {
         $leaveTimer.Stop()
@@ -3295,11 +3314,19 @@ $leaveTimer.Add_Tick({
 function Close-ForApp {
     # The app opens in front and this window goes. This window runs as administrator and is the one in front: it lets
     # the app take the foreground (common.ps1 Open-AppInFront), which the app cannot take from it by itself.
-    if ($script:leaving) { return }
+    # $true when the app was started and this window waits for it. $false when there is no app to start (a kit without
+    # it, an install that stopped half way): nothing would come to the front, so the window is left as it is.
+    if ($script:leaving) { return $true }
     $script:leaving = $true
-    try { Open-AppInFront $script:finalDir } catch { }
+    $started = $false
+    try { $started = [bool](Open-AppInFront (Get-AppFolders)) } catch { }
+    if (-not $started) {
+        $script:leaving = $false
+        return $false
+    }
     $script:leaveTicks = 0
     $leaveTimer.Start()
+    return $true
 }
 
 function Show-InstallFailed([int]$exitCode, [int]$failedStep) {
@@ -3342,6 +3369,9 @@ function Open-LiveLogFile {
 (Find-El 'OpenLogBtn').Add_Click({ Open-LiveLogFile })
 (Find-El 'FailOpenLogsBtn').Add_Click({ Open-AsUser (Split-Path $script:logFile) })
 (Find-El 'RetryInstallBtn').Add_Click({
+    # (a window on its way out for the app stays: the player asks for another try)
+    $leaveTimer.Stop()
+    $script:leaving = $false
     (Find-El 'ProgressPanel').Visibility = 'Collapsed'
     (Find-El 'SetupPanel').Visibility = 'Visible'
     Update-DirTelemetry (Find-El 'InstallDirBox').Text
@@ -3390,6 +3420,10 @@ $pollTimer.Add_Tick({
     $script:finalVoice = $VoiceName
     $script:installStarted = $true
     $script:installSucceeded = $false
+    # A window that was on its way out for the app (Close after a stop, then Try again while it waited) stays for this
+    # install: it does not close over it, and opens the app again at its end
+    $leaveTimer.Stop()
+    $script:leaving = $false
 
     (Find-El 'SetupPanel').Visibility = 'Collapsed'
     (Find-El 'ProgressPanel').Visibility = 'Visible'
@@ -3445,7 +3479,7 @@ $pollTimer.Add_Tick({
 (Find-El 'DoneHelperBtn').Add_Click({
     # The installed Koaxia TTS.exe, opened as the signed-in user (this window runs as administrator), in front; this
     # window goes
-    Close-ForApp
+    [void](Close-ForApp)
 })
 # Both open as the player, without administrator rights (this window has them)
 $startForPlayer = {
@@ -3460,27 +3494,44 @@ $startForPlayer = {
 $window.Add_Closing({
     param($sender, $e)
     if ($script:proc -and (-not $script:proc.HasExited) -and (-not $env:KAFKA_UI_SHOT)) {
-        $ans = [Windows.MessageBox]::Show(
-            "Koaxia TTS is still installing. Closing now will leave setup unfinished.`n`nStop the install and close this window?",
-            'Install in progress',
-            [Windows.MessageBoxButton]::YesNo,
-            [Windows.MessageBoxImage]::Warning
-        )
+        $script:askingStop = $true
+        try {
+            $ans = [Windows.MessageBox]::Show(
+                "Koaxia TTS is still installing. Closing now will leave setup unfinished.`n`nStop the install and close this window?",
+                'Install in progress',
+                [Windows.MessageBoxButton]::YesNo,
+                [Windows.MessageBoxImage]::Warning
+            )
+        } finally { $script:askingStop = $false }
         if ($ans -ne [Windows.MessageBoxResult]::Yes) {
             $e.Cancel = $true
             return
         }
-        try {
-            & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID $script:proc.Id /T /F 2>&1 | Out-Null
-        } catch {
-            try { $script:proc.Kill() } catch { }
+        if (-not $script:proc.HasExited) {
+            try {
+                & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID $script:proc.Id /T /F 2>&1 | Out-Null
+            } catch {
+                try { $script:proc.Kill() } catch { }
+            }
+            # The app an earlier try in this window closed is still closed. A try stopped in its first step changed
+            # nothing: the app opens now, once, and the window goes without waiting for it. From step 2 on the app's
+            # files may be half written, and it stays closed. (The log is read first: it has the step the try reached.)
+            try { Read-InstallLog } catch { }
+            try {
+                if ($script:appWasOpen -and -not $script:leaving -and $script:currentStep -le 1 -and -not (Test-GameInFront)) {
+                    [void](Open-AppInFront (Get-AppFolders))
+                }
+            } catch { }
+            return
         }
-        return
+        # The install ended while the question was up: there is nothing to stop, and this is a close after the end.
+        # (The log is read first: the timer may not have seen yet that the install closed the app.)
+        try { Read-InstallLog; $script:appWasOpen = $script:appWasOpen -or (Test-AppWasOpen) } catch { }
     }
-    # The app this install closed comes up in this window's place, first (Close-ForApp closes the window then)
+    # The app this install closed comes up in this window's place, first (Close-ForApp closes the window then). With
+    # no app to start, the window closes at once.
     if ($script:appWasOpen -and -not $script:leaving -and -not $env:KAFKA_UI_SHOT -and -not (Test-GameInFront)) {
-        $e.Cancel = $true
-        Close-ForApp
+        if (Close-ForApp) { $e.Cancel = $true }
     }
 })
 
