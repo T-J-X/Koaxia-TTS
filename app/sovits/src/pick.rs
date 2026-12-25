@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use kafka_lux::engine::candidates;
 
+use crate::config::decoder_of;
 use crate::{Device, EngineOptions, Error, Provider, Result, SovitsEngine, Stop, Synthesis, Voice};
 
 /// A device, and the version of the model that suits it.
@@ -51,8 +52,8 @@ const LINE_TIME: Duration = Duration::from_secs(20);
 const TOO_SLOW: f64 = 1.0;
 /// From here the processor may be as fast, so it is measured too, and the faster of the two speaks.
 const MAYBE_SLOWER: f64 = 0.4;
-/// The line that is timed: of an ordinary length, and another one than the warm-up's. The decoder's shapes follow the
-/// length, and DirectML may build it again for each, as it will in play.
+/// The line that is timed: of an ordinary length, and another one than the warm-up's. In a folder of format 2 the
+/// decoder's shapes follow the length, and DirectML may build it again for each, as it will in play.
 const TIMED: &str = "The guards at the northern gate change their watch when the second bell rings.";
 /// A louder sample than this is in every spoken line.
 const SILENT: f32 = 0.01;
@@ -62,7 +63,10 @@ const SILENT: f32 = 0.01;
 fn ways(folder: &Path, provider: Provider) -> Vec<Way> {
     let has = |file: &str| folder.join(file).is_file();
     let (half, small, full) = (
-        has("t2s_start_fp16.onnx") && has("t2s_step_fp16.onnx") && has("vits_fp16.onnx"),
+        ["t2s_start", "t2s_step"]
+            .iter()
+            .chain(decoder_of(folder))
+            .all(|graph| has(&format!("{graph}_fp16.onnx"))),
         has("t2s_int8.onnx"),
         has("t2s.onnx"),
     );
@@ -250,7 +254,8 @@ mod tests {
             "t2s_int8.onnx",
             "t2s_start_fp16.onnx",
             "t2s_step_fp16.onnx",
-            "vits_fp16.onnx",
+            "vits_latent_fp16.onnx",
+            "vits_sound_fp16.onnx",
         ] {
             put(f);
         }
