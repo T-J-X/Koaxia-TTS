@@ -31,6 +31,7 @@ permissions; `com` scheduled tasks and shortcuts; `sign`; `procs`; `python`; `st
 4. While World of Warcraft runs, it waits. Then it asks the app, through its progress file, to open the kit's own window
    (below), starts the same command without `--check` but with `--window <run>`, and ends: the installer closes the app
    and installs. When no window comes within 15 s (the app has closed), the installer gets a console instead.
+5. At the end the window opens the app again, in front, and goes ("The end", below).
 
 Every kit is unpacked into a folder of its own (`kit\<tag>-1`, `-2`...: an installer that waits for Enter still runs from
 its one). A full kit stays there until an install has finished, and the next try uses it again when it is whole and still
@@ -44,6 +45,37 @@ These arguments and exit codes are a contract between kits: the updater of one k
 When the installed exe or a folder above it could be changed by other programs (a custom folder inside one the player
 owns, such as `D:\Games`), the app does not start it as administrator: get-kafka.ps1 does the update, as with
 `InstallerEngine` `ps`, and starts the kit's own exe.
+
+### With `InstallerEngine` `ps`: get-kafka.ps1, without a console
+
+The default still runs `get-kafka.ps1` in Windows PowerShell (`update::update_args`; the script is the one on `main`, and
+is not changed for this). Since task T4 that PowerShell has no window (`commands/update.rs` `run_update`): the player sees
+the script's download window, then the installer's, and the app's banner. What the hidden script needs from the app:
+
+- **Nothing to type.** Its input is empty, so each question it asks (go on without a drive that is gone, install the same
+  version again, Enter after a stop) gets an end of input and it goes on or ends; it never waits for a key nobody can press.
+- **Its words are kept.** Everything it writes goes to `%LOCALAPPDATA%\KafkaTTS\update_console.log`, a new file each time.
+- **Its end is said in the app, once.** When the script has ended and the app is still there, the app reads how
+  (`update::script_end`): the kit is installed (`KOAXIA TTS // DONE`: nothing to say); the newest was installed already
+  (the banner says so); the player closed the installer before it began (the script's one sentence); or it stopped. For a
+  stop the reason is the one in the script's own progress file when it wrote one, else the `STOPPED:` lines at the end of
+  the log (what failed, and "Do this: ..."), else PowerShell's own error when the script did not even come down, else
+  what the script said after its last step's title (`update::console_says`; a test holds the script to the lines that
+  are read, and the log is read in the console's code page). The banner shows it with Try again. With the app's window out
+  of sight the tray says "Update stopped" for a stop (nothing takes the foreground for it). While the script still runs,
+  an end its file already names is held back (`update_progress`), so the page hears it once, with the reason.
+- **The player can stop it.** The download window is all they see of the script, so closing it ends the script and what
+  it started, and the banner says "The download window was closed. What it has is kept for the next try."
+  (`Script::wait` in `commands/update.rs`: only while the script's progress file says it is at work, and only when the
+  window ended the way a closed one does). Quit ends it too (`stop_for_quit`), but not once the kit is ready: from there
+  the installer has it.
+- **It does not depend on its log.** When `update_console.log` cannot be made, the script runs without one.
+- **Before the script has said anything** the banner shows that it is at work (`KitProgress::at_work`), and a second press
+  starts no second script.
+
+What stays as it was: Windows asks after the download, the download window and `installer-ui.ps1`, and a kit without
+`installer-ui.ps1` (a very old one) still gets the console installer in a console of its own. When the player quits the
+app while the script downloads and it then stops, only the log has the reason; the next Download update carries on.
 
 ## Before anything changes, and after a stop
 
@@ -119,6 +151,23 @@ says, tested on Linux) and `app/core/src/win/setup.rs`. It never runs as adminis
   installer looks at it only before it changes anything.
 - **Closed while it installs**, the window hides and waits for the installer. It comes back when the install stopped or
   left something to read.
+- **The end: one window in front** (`setup::session::at_the_end`). The app that was open when the install began is opened
+  again by the window, never by the installer behind it, and the window goes once the app's window is in front
+  (`win::front::open_app`; 12 s at most). That happens by itself when the install worked and left nothing to read; when
+  the player presses Open Koaxia TTS; and when the player closes a window that had something to read (a stop, a note), which
+  until then stays in front alone, with no app behind it. An app that was not open is opened only by the button.
+  Windows lets a program take the foreground only when the one that has it agrees: the window has it, says so
+  (`AllowSetForegroundWindow`) and then starts the app, so neither takes anything by force. The installer knows that a window
+  follows it from `--window <run>`, which every updater passes already, and from that window's process being there
+  (`rules::window_follows`); it then writes `reopen` to the progress file instead of starting the app. Without a window
+  it opens the app itself, as before.
+- **A game in front keeps its place.** When the window in front is World of Warcraft's, nothing opens over it by itself:
+  the app starts by the clock (`--minimized`) and the window goes; one with something to read stays where it is, and one
+  the player had closed comes back in the taskbar, which flashes. A button the player presses still opens the app.
+- **The PowerShell installer does the same** with its own window (`installer-ui.ps1`): it passes `-NoReopen` to
+  `install.ps1`, which then writes an `Open again:` line instead of starting the app; the window opens the app
+  (`common.ps1` `Open-AppInFront`) and closes once the app is in front, by the same rule. With a game in front it stays on
+  its last screen until the player comes back to it (the app is by the clock already when it starts with Windows).
 - **No window** as an administrator, without the WebView2 Runtime, when Windows cannot make the window, or when its page has
   said nothing for 45 seconds: `--setup` starts the console installer. It ends with the
   installer's exit code (3: closed before anything began). As an administrator it loads DLLs from `System32` only.
@@ -275,7 +324,7 @@ earlier one (`steps::earlier_note`, `steps::aside_note`).
 | `Get-VoiceChecks`, `Show-VoiceChecks`: stop on a problem | `win::checks::facts` + `checks::evaluate` (the Health tab's checks), the player's Wine key | `checks::tests::*`; migration checks (rust) |
 | `Register-StudioTrayTask`, started, wait for the app; `Get-StartWithWindows`, `Save-StartWithWindows` | `steps::register_tray_task`, `procs::app_processes`; `steps::start_with_windows` | reinstall checks: "the tray task starts the exe --minimized at logon" (both); `rules::tests::start_with_windows_stays_as_the_player_had_it`; keep-files checks (both) |
 | `test-voice.ps1 -StartServer -WaitSeconds 600` (elevated) | `run::voice_test`: the server's task, `/health` until ready (an error the server gets over by itself is waited for: `rules::gave_up`; the window says every 15 s what it waits for), then the app's `--speak` run as the player through a short-lived task (nothing written as administrator in the player's folders). Which voice spoke is what the server counted (`rules::who_spoke`): the window never calls a backup voice Kafka | `rules::tests::a_server_that_starts_its_worker_again_has_not_given_up`, `what_the_voice_test_waits_for`, `who_spoke_the_test_line`, `a_task_that_has_not_started_yet_has_not_ended`; update checks (a runner has no sound device); the voice itself: the owner's live check |
-| Summary box, `Get-AddedEnginesNote`, `Get-EarlierLeftNote`, `Get-MovedAsideNote`, `Start-VoiceStudio` when it was open | `run::install_inner` end, `steps::engines_note`, `steps::earlier_note`, `steps::aside_note`, `run::reopen_app` (through Explorer, as the player) | `rules::tests::what_became_of_the_engines_added_by_hand`, `the_end_names_what_stayed_behind_and_what_was_set_aside`; update checks |
+| Summary box, `Get-AddedEnginesNote`, `Get-EarlierLeftNote`, `Get-MovedAsideNote`, `Start-VoiceStudio` when it was open | `run::install_inner` end, `steps::engines_note`, `steps::earlier_note`, `steps::aside_note`, `run::open_again`: the installer's window opens it ("The end", above), else `run::reopen_app` (through Explorer, as the player; not over a game in front) | `rules::tests::what_became_of_the_engines_added_by_hand`, `the_end_names_what_stayed_behind_and_what_was_set_aside`; update checks |
 | Window titles (working, finished, stopped) and the red stop text | `console::open` (QuickEdit off: a click must not stop the install), `console::title`, `run::install` (`%ProgramData%\KafkaTTS\install-live.log`; a stop waits for Enter, unless nobody watches: `--yes`) | `options::tests::a_stopped_update_stays_on_screen_unless_nobody_is_there` |
 
 ## uninstall.ps1
@@ -370,8 +419,9 @@ Not with 0.13.4 or 0.13.5: their Rust installer has the faults this document's s
 first kit after them:
 
 1. With `InstallerEngine` `rust` (`reg add HKCU\SOFTWARE\KafkaTTS /v InstallerEngine /d rust /f`): Download update in the
-   app. Windows asks at once; the banner shows the download; then the installer's window opens, shows its seven steps and
-   opens the app at the end; WoW speaks with "Spoken Players Kafka"; the models were not downloaded again.
+   app. Windows asks at once; the banner shows the download; then the installer's window opens and shows its seven steps;
+   at the end it goes and the app is the one window in front (`ALPHA_TODO.md` section 10 has the steps for both
+   installers); WoW speaks with "Spoken Players Kafka"; the models were not downloaded again.
 2. The renamed app: Task Manager shows "Koaxia TTS"; Start menu > Koaxia TTS > Koaxia TTS opens it; the window says
    Koaxia TTS.
 3. Old names gone: no `C:\Program Files\KafkaTTS`, no "Kafka voice" Start menu folder, no `True Kafka TTS.exe`

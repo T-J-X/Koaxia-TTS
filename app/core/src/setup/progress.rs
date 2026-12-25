@@ -244,6 +244,8 @@ pub struct Report {
     /// A fast update cannot keep this PC's Python: only the full kit installs.
     full_kit: bool,
     notes: Vec<Note>,
+    /// The app was open when the install began, and the installer leaves opening it again to the window.
+    reopen: bool,
 }
 
 impl Report {
@@ -259,6 +261,7 @@ impl Report {
             why: None,
             full_kit: false,
             notes: Vec::new(),
+            reopen: false,
         }
     }
 
@@ -307,8 +310,20 @@ impl Report {
         self.notes = notes.to_vec();
     }
 
+    /// The app was open when the install began: the window opens it again when the install is over, in front, and
+    /// makes way for it. The installer, which cannot give a window the foreground, then does not.
+    pub fn reopen(&mut self) {
+        self.reopen = true;
+    }
+
     pub fn state(&self) -> State {
         self.state
+    }
+
+    /// The file's text (tests).
+    #[cfg(test)]
+    pub(crate) fn json_text(&self, now_ms: u64) -> String {
+        self.json(now_ms).to_string()
     }
 
     fn json(&self, now_ms: u64) -> Value {
@@ -324,6 +339,7 @@ impl Report {
             "why": self.why,
             "full_kit": self.full_kit,
             "notes": self.notes.iter().map(|n| n.word()).collect::<Vec<_>>(),
+            "reopen": self.reopen,
         })
     }
 }
@@ -355,6 +371,8 @@ pub struct Reading {
     pub why: Option<String>,
     pub full_kit: bool,
     pub notes: Vec<Note>,
+    /// The app is this window's to open again.
+    pub reopen: bool,
     since_ms: u64,
     written_ms: u64,
 }
@@ -393,6 +411,7 @@ impl Reading {
                     }
                     notes
                 }),
+            reopen: flag("reopen"),
             since_ms,
             written_ms: get("written_ms").and_then(Value::as_u64).unwrap_or(since_ms),
         })
@@ -749,6 +768,24 @@ mod tests {
             assert_eq!((Note::parse(word), note.word()), (Some(note), word));
             assert!(!note.text().is_empty());
         }
+    }
+
+    #[test]
+    fn the_app_is_the_windows_to_open_only_when_the_installer_says_so() {
+        let mut r = Report::new(RUN, true, T0);
+        assert!(!follow(&r, T0).last().unwrap().reopen);
+        r.reopen();
+        r.done(&[]);
+        let read = follow(&r, T0);
+        let last = read.last().unwrap();
+        assert!(last.reopen && last.state == State::Done);
+        // A kit before this one writes no such word: its installer opens the app itself
+        let old = at(&r, T0).replace(r#","reopen":true"#, "");
+        assert!(!old.contains("reopen"), "{old}");
+        assert!(!Reading::parse(&old, RUN).unwrap().reopen);
+        // Only `true` is a yes
+        let odd = at(&r, T0).replace(r#""reopen":true"#, r#""reopen":"yes""#);
+        assert!(!Reading::parse(&odd, RUN).unwrap().reopen);
     }
 
     #[test]

@@ -258,7 +258,7 @@ def test_the_install_folder_is_checked_again_after_the_setup_menu():
 
 def test_a_dll_in_use_opens_the_closed_app_again():
     stop = INSTALL[INSTALL.index("[IO.FileShare]::None"):INSTALL.index("Nothing was removed.")]
-    assert "if ($studioWasOpen) { try { Start-VoiceStudio (@($InstallDir) + $moveFrom) }" in stop
+    assert "if ($studioWasOpen) { try { & $openAppAgain (@($InstallDir) + $moveFrom) }" in stop
 
 
 def test_the_elevated_installer_treats_what_a_user_can_write_as_data():

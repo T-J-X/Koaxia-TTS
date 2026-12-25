@@ -658,6 +658,20 @@ pub fn role(command_line: &str) -> Role {
     }
 }
 
+/// Whether a process of the app's exe is the installer's window that follows the install called `run`, from its
+/// command line: the one that started that installer itself (`--setup`, which watches nothing else), or the one the
+/// updater had opened for it (`--setup ... --watch <run>`). Such a window opens the app again at the end.
+pub fn window_follows(command_line: &str, run: &str) -> bool {
+    use crate::setup::choices::{SETUP_ARG, WATCH_ARG};
+    if role(command_line) != Role::Installer {
+        return false;
+    }
+    let mut words = command_line.split_whitespace();
+    let watched = words.by_ref().skip_while(|word| *word != WATCH_ARG).nth(1);
+    let has = |arg: &str| command_line.split_whitespace().any(|word| word == arg);
+    has(SETUP_ARG) && watched.is_none_or(|other| other == run)
+}
+
 /// The graphics cards when `nvidia-smi` named none (it is missing, or fails because the driver is broken or the card is
 /// gone): `Err` stops the install, `Ok` is a warning. `cards`: what Windows lists.
 pub fn no_gpu_line(cards: &[String]) -> Result<String, String> {
@@ -1300,6 +1314,31 @@ mod tests {
         assert_eq!(role(r"C:\k\true_kafka_tts.exe --server"), Role::Server);
         assert_eq!(role(r"C:\k\true_kafka_tts.exe"), Role::App);
         assert_eq!(role(""), Role::App);
+    }
+
+    #[test]
+    fn a_window_follows_its_own_install_and_no_other() {
+        let exe = r#""D:\Kafka Kit\kit\Koaxia TTS.exe""#;
+        let run = "0011223344556677";
+        // The window that started the installer itself (get-kafka.ps1 opened it)
+        assert!(window_follows(
+            &format!(r"{exe} --setup --kit D:\kit --fast-update"),
+            run
+        ));
+        // The one the updater had opened, for this install and for no other
+        let watching = format!(r"{exe} --setup --kit D:\kit --watch {run}");
+        assert!(window_follows(&watching, run));
+        assert!(!window_follows(&watching, "8899aabbccddeeff"));
+        // Not the installer, the app, or a kit in a folder with a telling name
+        for other in [
+            format!(r"{exe} --install --kit D:\kit --window {run}"),
+            exe.to_string(),
+            format!("{exe} --minimized"),
+            format!(r"{exe} --install --kit D:\--setup"),
+            String::new(),
+        ] {
+            assert!(!window_follows(&other, run), "{other}");
+        }
     }
 
     #[test]
