@@ -91,8 +91,6 @@ pub(super) fn runs_as_me(pid: u32) -> Result<Option<bool>, String> {
 /// connection itself, not of the port, so nobody can take the port between this and what is sent. A port has no
 /// owner as a pipe has: a process whose user cannot be read is not taken to be this user's.
 pub fn peer_is_mine(stream: &TcpStream) -> Result<(), String> {
-    #[cfg(test)]
-    steps::STEPS.with_borrow_mut(Vec::clear);
     let (here, there) = match (stream.local_addr(), stream.peer_addr()) {
         (Ok(SocketAddr::V4(here)), Ok(SocketAddr::V4(there))) if there.ip().is_loopback() => (here, there),
         _ => return Err("it is not on this PC".into()),
@@ -101,11 +99,7 @@ pub fn peer_is_mine(stream: &TcpStream) -> Result<(), String> {
     for attempt in 0..5 {
         if attempt > 0 {
             // The server's end of a connection just made can be a moment late in the table.
-            #[cfg(test)]
-            let step = steps::begin();
             std::thread::sleep(Duration::from_millis(2));
-            #[cfg(test)]
-            steps::end('n', step, 0);
         }
         let rows = tcp_table().ok_or("Windows lists no connections")?;
         if let Some(row) = rows.iter().find(|r| r.local == theirs && r.remote == mine) {
@@ -114,12 +108,7 @@ pub fn peer_is_mine(stream: &TcpStream) -> Result<(), String> {
             if pid == 0 {
                 return Err("Windows does not say which program it is".into());
             }
-            #[cfg(test)]
-            let step = steps::begin();
-            let whose = runs_as_me(pid)?;
-            #[cfg(test)]
-            steps::end('w', step, 0);
-            return match whose {
+            return match runs_as_me(pid)? {
                 Some(true) => Ok(()),
                 Some(false) => Err(format!("process {pid} runs as another user")),
                 None => Err(format!(
@@ -183,30 +172,17 @@ impl Row {
 fn tcp_table() -> Option<Vec<Row>> {
     let mut size = 0u32;
     let mut table: Vec<u64> = Vec::new();
-    #[cfg(test)]
-    if std::env::var_os("KAFKA_ONE_CALL").is_some() {
-        size = 1 << 18;
-        table = steps::KEPT.with_borrow_mut(std::mem::take);
-        table.resize(1 << 15, 0);
-    }
     for _ in 0..8 {
         let buffer = if table.is_empty() {
             null_mut()
         } else {
             table.as_mut_ptr().cast()
         };
-        #[cfg(test)]
-        let step = steps::begin();
         // SAFETY: Windows writes at most `size` bytes into the buffer, which has that many (none the first time).
         let status =
             unsafe { GetExtendedTcpTable(buffer, &mut size, 0, u32::from(AF_INET), TCP_TABLE_OWNER_PID_ALL, 0) };
-        #[cfg(test)]
-        steps::end(if table.is_empty() { 'q' } else { 'f' }, step, size as usize / 24);
         if status == NO_ERROR && !table.is_empty() {
-            let out = rows(&table).iter().map(Row::of).collect();
-            #[cfg(test)]
-            steps::KEPT.set(table);
-            return Some(out);
+            return Some(rows(&table).iter().map(Row::of).collect());
         }
         if status != ERROR_INSUFFICIENT_BUFFER {
             return None;
@@ -216,57 +192,6 @@ fn tcp_table() -> Option<Vec<Row>> {
         table = vec![0u64; (size as usize).div_ceil(8)];
     }
     None
-}
-
-#[cfg(test)]
-pub(crate) mod steps {
-    use std::cell::RefCell;
-    use std::time::Instant;
-    use windows_sys::Win32::System::Threading::GetCurrentThread;
-
-    thread_local! {
-        pub(super) static KEPT: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
-        /// What was done, after how long it was over, the share of that time this thread ran, and the rows.
-        pub(crate) static STEPS: RefCell<Vec<(char, f64, f64, usize)>> = const { RefCell::new(Vec::new()) };
-    }
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn QueryThreadCycleTime(thread: windows_sys::Win32::Foundation::HANDLE, cycles: *mut u64) -> i32;
-    }
-
-    fn cycles() -> u64 {
-        let mut n = 0;
-        // SAFETY: the pseudo handle of this thread, and a place for the answer.
-        unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut n) };
-        n
-    }
-
-    fn a_millisecond() -> f64 {
-        static RATE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-        *RATE.get_or_init(|| {
-            let (t, c) = (Instant::now(), cycles());
-            while t.elapsed().as_millis() < 20 {}
-            (cycles() - c) as f64 / 20.0
-        })
-    }
-
-    pub(super) fn begin() -> (Instant, u64) {
-        a_millisecond();
-        (Instant::now(), cycles())
-    }
-
-    pub(super) fn end(kind: char, (t, c): (Instant, u64), rows: usize) {
-        let took = t.elapsed().as_secs_f64() * 1000.0;
-        let ran = (cycles() - c) as f64 / a_millisecond();
-        STEPS.with_borrow_mut(|s| s.push((kind, took, ran, rows)));
-    }
-
-    pub(crate) fn told() -> String {
-        STEPS.with_borrow(|s| {
-            s.iter().map(|(k, took, ran, rows)| format!("{k} {took:.2} (ran {ran:.2}, {rows} rows)")).collect::<Vec<_>>().join(", ")
-        })
-    }
 }
 
 fn rows(table: &[u64]) -> &[MIB_TCPROW_OWNER_PID] {
@@ -306,173 +231,5 @@ mod tests {
         let why = peer_is_mine(&service).unwrap_err();
         assert!(why.contains("as another user"), "{why}");
         assert!(!port_is_mine(135) && port_is_held(135));
-    }
-
-    /// Scratch, never merged: where the time of the check goes, and what other ways of asking cost.
-    #[test]
-    #[ignore]
-    fn check_costs() {
-        use std::io::Read;
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::{Arc, Mutex};
-        use std::time::Instant;
-        fn ms(d: Duration) -> f64 {
-            d.as_secs_f64() * 1000.0
-        }
-        /// One read of the table: the rows' bytes, and what each call into Windows took.
-        fn read(class: i32, ready: usize, calls: &mut Vec<(char, f64)>) -> Vec<u64> {
-            let mut table = vec![0u64; ready / 8];
-            let mut size = ready as u32;
-            loop {
-                let buffer = if table.is_empty() { null_mut() } else { table.as_mut_ptr().cast() };
-                let t = Instant::now();
-                // SAFETY: as in `tcp_table`.
-                let status = unsafe { GetExtendedTcpTable(buffer, &mut size, 0, u32::from(AF_INET), class, 0) };
-                calls.push((if table.is_empty() { 'q' } else { 'f' }, ms(t.elapsed())));
-                if status == NO_ERROR && !table.is_empty() {
-                    return table;
-                }
-                assert_eq!(status, ERROR_INSUFFICIENT_BUFFER);
-                size += 4096;
-                table = vec![0u64; (size as usize).div_ceil(8)];
-            }
-        }
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for s in listener.incoming() {
-                let Ok(mut s) = s else { continue };
-                std::thread::spawn(move || {
-                    let _ = s.read(&mut [0u8; 8]);
-                });
-            }
-        });
-        // Is the whole machine late now and then, or only the check? A thread that sleeps 1 ms and notes long nights.
-        let (over, nights) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::new())));
-        let (o, n) = (over.clone(), nights.clone());
-        let control = std::thread::spawn(move || {
-            while !o.load(Ordering::SeqCst) {
-                let t = Instant::now();
-                std::thread::sleep(Duration::from_millis(1));
-                n.lock().unwrap().push(ms(t.elapsed()));
-            }
-        });
-        // How the connection is made, and what is waited for before Windows is asked.
-        #[derive(Clone, Copy, PartialEq, Debug)]
-        enum Before {
-            Nothing,
-            Spin(u64),
-            Nap(u64),
-        }
-        let ways: [(&str, bool, usize, Before); 8] = [
-            ("connect, two calls", false, 0, Before::Nothing),
-            ("connect_timeout, two calls (the line)", true, 0, Before::Nothing),
-            ("connect_timeout, one call", true, 1 << 18, Before::Nothing),
-            ("connect_timeout, spin 0.1 ms, two calls", true, 0, Before::Spin(100)),
-            ("connect_timeout, spin 0.3 ms, two calls", true, 0, Before::Spin(300)),
-            ("connect_timeout, nap 1 ms, two calls", true, 0, Before::Nap(1000)),
-            ("connect_timeout, two calls (the line) again", true, 0, Before::Nothing),
-            ("connect, one call", false, 1 << 18, Before::Nothing),
-        ];
-        for (name, timed, ready, before) in ways {
-            let takes = 700;
-            let (mut all, mut slow, mut tries, mut seen) = (Vec::new(), Vec::new(), [0usize; 8], 0);
-            let (mut query, mut fill, mut spare) = (0, 0, 0);
-            for _ in 0..takes {
-                let t = Instant::now();
-                let stream = if timed {
-                    TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_secs(2)).unwrap()
-                } else {
-                    TcpStream::connect(("127.0.0.1", port)).unwrap()
-                };
-                let connect = ms(t.elapsed());
-                let (SocketAddr::V4(here), SocketAddr::V4(there)) = (stream.local_addr().unwrap(), stream.peer_addr().unwrap()) else {
-                    unreachable!()
-                };
-                let (theirs, mine) = (Row::address(there), Row::address(here));
-                let t = Instant::now();
-                match before {
-                    Before::Nothing => {}
-                    Before::Spin(us) => while t.elapsed() < Duration::from_micros(us) { std::hint::spin_loop() },
-                    Before::Nap(us) => std::thread::sleep(Duration::from_micros(us)),
-                }
-                let (mut calls, mut looks) = (Vec::new(), 0);
-                let pid = loop {
-                    looks += 1;
-                    let table = read(TCP_TABLE_OWNER_PID_ALL, ready, &mut calls);
-                    seen = rows(&table).len();
-                    if let Some(row) = rows(&table).iter().map(Row::of).find(|r| r.local == theirs && r.remote == mine) {
-                        break row.pid;
-                    }
-                    assert!(t.elapsed() < Duration::from_secs(2), "never listed");
-                    std::thread::yield_now();
-                };
-                let who = Instant::now();
-                assert_eq!(runs_as_me(pid), Ok(Some(true)));
-                let who = ms(who.elapsed());
-                let total = ms(t.elapsed());
-                tries[looks.min(7)] += 1;
-                for (kind, took) in &calls {
-                    if *took > 6.0 {
-                        if *kind == 'q' { query += 1 } else { fill += 1 }
-                    }
-                }
-                if who > 6.0 { spare += 1 }
-                if total > 6.0 {
-                    slow.push(format!(
-                        "    {total:.1} ms (connect {connect:.1}) in {looks} looks, calls {}, whose {who:.2}",
-                        calls.iter().map(|(k, v)| format!("{k}{v:.1}")).collect::<Vec<_>>().join(" ")
-                    ));
-                }
-                all.push(total);
-            }
-            all.sort_by(f64::total_cmp);
-            let at = |p: usize| all[(all.len() * p).div_ceil(100) - 1];
-            println!(
-                "{name}: {:.2} / {:.2} / {:.2} / {:.2} ms (middle / 95 / 99 of 100 / longest), {} of {takes} above 6 ms \
-                 (slow calls: size {query}, rows {fill}, user {spare}); looks {tries:?}; {seen} rows",
-                at(50), at(95), at(99), at(100), slow.len()
-            );
-            for line in slow.iter().take(8) {
-                println!("{line}");
-            }
-        }
-        // No connection of its own: Windows asked again and again, alone and while another thread opens and closes some.
-        for churn in [false, true] {
-            let end = Arc::new(AtomicBool::new(false));
-            let e = end.clone();
-            let other = std::thread::spawn(move || {
-                let mut made = 0;
-                while churn && !e.load(Ordering::SeqCst) {
-                    drop(TcpStream::connect(("127.0.0.1", port)));
-                    made += 1;
-                    std::thread::sleep(Duration::from_micros(500));
-                }
-                made
-            });
-            let (mut took, began) = (Vec::new(), Instant::now());
-            while began.elapsed() < Duration::from_secs(5) {
-                let mut calls = Vec::new();
-                read(TCP_TABLE_OWNER_PID_ALL, 1 << 20, &mut calls);
-                took.extend(calls.iter().map(|(_, v)| *v));
-            }
-            end.store(true, Ordering::SeqCst);
-            let made = other.join().unwrap();
-            took.sort_by(f64::total_cmp);
-            println!(
-                "asked {} times while {made} connections came and went: middle {:.2}, 99 of 100 {:.2}, longest {:.2} ms, {} above 6 ms",
-                took.len(), took[took.len() / 2], took[took.len() * 99 / 100], took[took.len() - 1],
-                took.iter().filter(|v| **v > 6.0).count()
-            );
-        }
-        over.store(true, Ordering::SeqCst);
-        control.join().unwrap();
-        let mut nights = nights.lock().unwrap().clone();
-        nights.sort_by(f64::total_cmp);
-        println!(
-            "the control thread: {} naps of 1 ms, middle {:.2}, 99 of 100 {:.2}, longest {:.2}, {} above 5 ms",
-            nights.len(), nights[nights.len() / 2], nights[nights.len() * 99 / 100], nights[nights.len() - 1],
-            nights.iter().filter(|n| **n > 5.0).count()
-        );
     }
 }
