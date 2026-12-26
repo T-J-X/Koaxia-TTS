@@ -22,7 +22,7 @@ py="$stage/build/bin/python"
     transformers==4.57.6 huggingface-hub==0.36.2 tokenizers==0.22.2 safetensors==0.8.0 resampy==0.4.3 \
     soundfile==0.14.0 numba==0.68.1 llvmlite==0.50.0 cabarchive==0.2.5
 "$py" -m pip install --only-binary=:all: --no-deps g2p_en==2.1.0 wordsegment==1.3.1
-"$py" -I tools/fetch_sovits_weights.py "$stage/public"
+"$py" -I tools/fetch_sovits_weights.py --v2pro-only "$stage/public"
 "$py" -I tools/export_sovits_onnx.py --gpt-sovits "$stage/public" --out "$inputs/voice" \
     --two-graphs --fp16 --int8 --verify
 "$py" tools/kit.py runtime --out "$inputs/runtime"
