@@ -315,3 +315,12 @@ jobs:
         run: |
           echo "Dry run of $TITLE. [Download the checked files]($TRIAL_URL) within three days." | tee -a "$GITHUB_STEP_SUMMARY"
           cat "$WORK/release/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+  native-lifecycle:
+    needs: [plan, kit]
+    if: inputs.dry_run && needs.plan.outputs.beta == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-lifecycle.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}

@@ -200,3 +200,16 @@ def test_workflow_gates_and_artifacts():
     for script in re.findall(r"^        run: \|\n((?:          .*\n)+)", WORKFLOW, re.MULTILINE):
         if "shell: powershell" not in WORKFLOW[:WORKFLOW.index(script)].rsplit("      - name:", 1)[-1]:
             subprocess.run(["bash", "-n"], input=textwrap.dedent(script), text=True, check=True)
+
+
+def test_native_lifecycle_consumes_only_the_matching_dry_run():
+    job = WORKFLOW.split("  native-lifecycle:", 1)[1]
+    assert "needs: [plan, kit]" in job
+    assert "if: inputs.dry_run && needs.plan.outputs.beta == 'true'" in job
+    assert "contents: read" in job and "write" not in job and "secrets:" not in job
+    assert "uses: ./.github/workflows/native-lifecycle.yml" in job
+    assert "version: ${{ needs.plan.outputs.version }}" in job
+    trial = (REPO / ".github/workflows/native-lifecycle.yml").read_text(encoding="utf-8")
+    assert "workflow_call:" in trial and "workflow_dispatch:" not in trial
+    assert "KafkaTTS_${{ inputs.version }}-dry-run" in trial
+    assert "install/tests/native_lifecycle.ps1" in trial.replace(chr(92), "/")
