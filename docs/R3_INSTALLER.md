@@ -138,6 +138,13 @@ over a simulated 0.13.3 install (the Koaxia rename's migration), `rust` running 
 
 ## The window
 
+The PowerShell installer still runs its own WPF window on Windows PowerShell 5.1. The foreground grant
+belongs to that process. Its `Initialize-FrontCalls` in `install/common.ps1` binds three functions in the
+Windows system copy of `user32.dll` in memory, using the .NET Framework. It reads the foreground window
+and its process id and grants permission with `AllowSetForegroundWindow`. If policy blocks interop,
+opening the app as the signed-in player still works and Windows decides which window comes forward.
+The Rust installer makes those calls directly in `app/core/src/win/front.rs`.
+
 `<kit>\app\Koaxia TTS.exe --setup --kit <kit> [--fast-update] [--watch <run>]` is the installer's window
 (`REDESIGN.md` section 12): `app/ui/installer.html`, `app/shell/src/setup.rs`, `app/core/src/setup/` (what it shows and
 says, tested on Linux) and `app/core/src/win/setup.rs`. It never runs as administrator.

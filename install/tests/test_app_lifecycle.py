@@ -223,7 +223,7 @@ def test_the_foreground_is_given_not_taken_and_a_game_keeps_it():
     for line in INSTALL_PS1.splitlines():
         if re.search(r"\b(Open-AppInFront|Start-VoiceStudio) \$", line):
             assert re.search(r"\[void\]\((Open-AppInFront|Start-VoiceStudio) \$\w+\)", line), line.strip()
-    # The window compiles the calls as it starts, in the folder just made for it: none of its handlers compiles later
+    # Bind the Windows calls after protecting the installer environment and before starting any window handlers.
     assert "    Protect-InstallerEnvironment   # before anything here compiles or starts a program\n" in UI
     first = UI.index("[void](Initialize-FrontCalls)")
     assert UI.index("    Protect-InstallerEnvironment ") < first < UI.index("Add-Type -AssemblyName PresentationFramework, PresentationCore")
