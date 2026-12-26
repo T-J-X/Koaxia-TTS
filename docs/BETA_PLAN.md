@@ -219,6 +219,15 @@ The contract, field by field, is in `docs/skills/kafka-voice-worker/SKILL.md`. I
 - **Proof:** the same phoneme numbers as today's Piper on several hundred lines. The sound cannot match bit for bit,
   because the model draws its own noise, so the owner listens.
 
+**Backup rate conversion.** [measured] 26 December 2026, shared Linux x86-64 host, AMD EPYC 9V74, two logical CPUs,
+Rust 1.101.0 release, ONNX Runtime 1.32.0 CPU FP32, two threads. A standalone test took the first sentence in
+rescue mode from each of the six lines in `app/sovits/tests/data/lines.txt` at normal speed. For each model output
+it alternated the original and cached 22,050 to 24,000 Hz filters twice, reversing the order on half the takes.
+After warm-up, 20 takes per line gave median / p95 conversion times of 10.93 / 23.08 ms before and 0.57 / 1.49 ms
+after. The median paired saving was 10.31 ms. Two runs of the original differed by 0.33 ms in the median.
+Including warm-up, all 9,722,626 samples matched bit for bit in both float and 16-bit PCM. Inference still took
+95% of the original time to the first frame. Windows rescue timing and the owner's listening check remain open.
+
 ### B4. The app, the words and the tools
 
 - **Say which device speaks, and why.** No API change: `backend` becomes "GPT-SoVITS v2 Pro (DirectML)" or "(CPU)", and

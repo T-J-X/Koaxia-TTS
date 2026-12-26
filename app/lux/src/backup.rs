@@ -183,10 +183,10 @@ fn sound(raw: &[f32], rate: u32) -> Result<Vec<f32>> {
     } else {
         raw.iter().map(|x| x / peak).collect()
     };
-    Ok(if rate == dsp::SAMPLE_RATE {
-        samples
-    } else {
-        dsp::resample(&samples, rate, dsp::SAMPLE_RATE)
+    Ok(match rate {
+        dsp::SAMPLE_RATE => samples,
+        22_050 => dsp::resample_backup_22050(&samples),
+        _ => dsp::resample(&samples, rate, dsp::SAMPLE_RATE),
     })
 }
 
@@ -257,10 +257,14 @@ mod tests {
     fn normalises_the_sentence_before_resampling() {
         let x = [0.0, -0.04, -0.5, 0.25];
         let expected = [0.0, -0.08, -1.0, 0.5];
-        assert_eq!(sound(&x, 24_000).unwrap(), expected);
-        assert_eq!(sound(&x, 22_050).unwrap(), dsp::resample(&expected, 22_050, 24_000));
-        assert_eq!(sound(&[1e-10, 0.0], 24_000).unwrap(), [0.0; 2]);
-        assert!(sound(&[0.1, f32::NAN], 24_000).is_err());
-        assert!(sound(&[f32::INFINITY], 24_000).is_err());
+        for rate in [8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000] {
+            assert_eq!(sound(&x, rate).unwrap(), dsp::resample(&expected, rate, 24_000));
+            assert_eq!(
+                sound(&[1e-10, 0.0], rate).unwrap(),
+                dsp::resample(&[0.0; 2], rate, 24_000)
+            );
+            assert!(sound(&[0.1, f32::NAN], rate).is_err());
+            assert!(sound(&[f32::INFINITY], rate).is_err());
+        }
     }
 }
