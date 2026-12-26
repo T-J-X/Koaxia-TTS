@@ -129,8 +129,18 @@ fn rust_matches_pytorch() {
             let symbols: Vec<String> = serde_json::from_value(line["symbols"].clone()).unwrap();
             assert_eq!(phones.symbols, symbols, "line {i}: the phonemes of {}", line["text"]);
             let theirs = ints(&line["semantic"]);
+            let expected = engine.greedy_reference(&phones.ids, &theirs, &Stop::new()).unwrap();
+            let cut = expected.len() < theirs.len();
+            if cut {
+                eprintln!(
+                    "line {i}: all {} greedy tokens match, the player keeps {}",
+                    theirs.len(),
+                    expected.len()
+                );
+            }
             let made = engine.generate(&phones.ids, 1, &Stop::new()).unwrap();
-            assert_eq!(made.tokens, theirs, "line {i}: greedy tokens");
+            assert_eq!(made.cut, cut, "line {i}: generation limit");
+            assert!(made.tokens == expected, "line {i}: greedy tokens differ");
             let seed = summary["seed"].as_u64().unwrap();
             let audio = engine.vocode(&theirs, &phones.ids, seed).unwrap();
             let far = apart("audio", &audio, &floats(reference.join(format!("line{i}.f32"))));
@@ -141,7 +151,7 @@ fn rust_matches_pytorch() {
                 } else {
                     "caches that grow"
                 },
-                theirs.len(),
+                expected.len(),
                 1e3 * made.steps.iter().sum::<Duration>().as_secs_f64() / made.steps.len() as f64
             );
             assert!(far < 5e-3, "line {i}: the audio drifted by {far}");
@@ -152,7 +162,7 @@ fn rust_matches_pytorch() {
             let e = engine.generate(&phones.ids, 1, &Stop::at(Instant::now() + time)).err();
             assert!(matches!(e, Some(kafka_sovits::Error::Stopped)), "{e:?}");
             let (start, steps) = engine.unfinished();
-            assert!(steps.len() < theirs.len());
+            assert!(steps.len() < expected.len());
             if let Some((_, before)) = steps.split_last() {
                 assert!(
                     start + before.iter().sum::<Duration>() <= time,
@@ -160,7 +170,14 @@ fn rust_matches_pytorch() {
                 );
             }
             let again = engine.generate(&phones.ids, 1, &Stop::new()).unwrap();
-            assert_eq!(again.tokens, theirs, "line {i}: after a line that was stopped");
+            assert_eq!(
+                again.cut, cut,
+                "line {i}: generation limit after a line that was stopped"
+            );
+            assert!(
+                again.tokens == expected,
+                "line {i}: tokens differ after a line that was stopped"
+            );
         }
         // Short, usual, too long for the usual cache, and short again: the two layouts say the same in every cache.
         let long = LONG.join(", ");

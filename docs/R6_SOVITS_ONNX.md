@@ -149,6 +149,13 @@ again: drop the engine, then load once more. `warm_up` says a line nobody hears;
 
 ## Does it say the same as GPT-SoVITS
 
+A greedy PyTorch fixture can keep repeating long after the player would have stopped the line.
+In that case the Rust parity test first reproduces the complete token sequence, including the point
+where it ends, and compares the audio from all of it. It also checks the player separately. The
+player stops after six tokens per phoneme plus 75, drops the first token on overflow as upstream
+does, and must produce the same capped result again after cancellation. An exact match here can
+still be a poor take. Listen for repetition and check the cut flag on the lines you intend to use.
+
 `tools/sovits_reference.py` ran GPT-SoVITS's own code once (its checkout of 2026-11-12, the public weights, the kit's
 clip, the six lines of `app/sovits/tests/data/lines.txt`, greedy, speed 1, not split). Against that run, at full
 precision:

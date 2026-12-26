@@ -454,6 +454,32 @@ impl SovitsEngine {
             .generate(&phones, &self.voice.prompt, limit, &self.settings.sampling, seed, stop)
     }
 
+    /// The tokens to expect in the player from an uncapped greedy PyTorch fixture. A trained model
+    /// can repeat a word for much longer than the player's safety limit. In that case check the
+    /// **complete** upstream sequence first, without playing it, before checking the shorter take.
+    /// Returns a slice of the supplied fixture, never a way to play past the limit.
+    pub fn greedy_reference<'a>(&mut self, line_ids: &[i64], expected: &'a [i64], stop: &Stop) -> Result<&'a [i64]> {
+        let limit = token_limit(line_ids.len());
+        if expected.len() <= limit {
+            return Ok(expected);
+        }
+        let phones = [&self.transcript_ids[..], line_ids].concat();
+        let greedy = Sampling {
+            top_k: 1,
+            ..Sampling::default()
+        };
+        let full = self
+            .gpt
+            .generate(&phones, &self.voice.prompt, expected.len(), &greedy, 1, stop)?;
+        if full.cut || full.tokens != expected {
+            return Err(Error::Runtime(
+                "the complete greedy reference differs before the player limit is applied".into(),
+            ));
+        }
+        // The generator discards the first token on reaching its limit and keeps the next 'limit'.
+        Ok(&expected[1..=limit])
+    }
+
     /// Upstream's `SynthesizerTrn.decode`: semantic tokens and the fragment's phonemes to 32 kHz audio, with
     /// the noise `torch.manual_seed(seed)` would draw. Samples past full scale are scaled back, as
     /// `TTS.audio_postprocess` does.
