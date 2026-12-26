@@ -256,6 +256,29 @@ def test_voice_export_checks_the_same_pins_as_packaging(tmp_path, monkeypatch):
         native.public_voice(out)
 
 
+def test_public_export_reports_every_changed_pin(tmp_path, monkeypatch):
+    out = tmp_path / "graphs"
+    out.mkdir()
+    expected = {"voice.json": b"reference", "t2s.onnx": b"graph", "LICENSES.txt": b"notice"}
+    observed = {"voice.json": b"reference!", "t2s.onnx": b"other", "LICENSES.txt": b"notice"}
+    for name, data in observed.items():
+        (out / name).write_bytes(data)
+    pins = {name: (hashlib.sha256(data).hexdigest(), len(data)) for name, data in expected.items()}
+    original = native.pins
+    monkeypatch.setattr(native, "pins", lambda stem: pins if stem == "sovits-v2pro" else original(stem))
+    with pytest.raises(ValueError, match="Changed kit input") as err:
+        native.public_voice(out)
+    message = str(err.value)
+    for name in ("voice.json", "t2s.onnx"):
+        assert name in message
+        assert pins[name][0] in message
+        assert hashlib.sha256(observed[name]).hexdigest() in message
+    assert "LICENSES.txt" not in message
+    for name, data in expected.items():
+        (out / name).write_bytes(data)
+    assert set(native.public_voice(out)) == {native.PUBLIC + name for name in expected}
+
+
 @pytest.mark.parametrize("library", ["numpy", "torch"])
 def test_voice_export_needs_a_fresh_process(tmp_path, monkeypatch, library):
     monkeypatch.setitem(sys.modules, library, object())

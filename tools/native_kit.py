@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import stat
@@ -220,7 +221,19 @@ def public_voice(folder: Path) -> dict[str, File]:
     check_reference()
     voice = pins("sovits-v2pro")
     exact(folder, voice)
-    return {PUBLIC + name: File.read(folder / name, pin) for name, pin in voice.items()}
+    files = {}
+    changed = []
+    for name, pin in voice.items():
+        item = File.read(folder / name)
+        if (item.sha, item.size) != pin:
+            changed.append(f"{name}: expected {pin[0]} ({pin[1]} bytes), "
+                           f"got {item.sha} ({item.size} bytes)")
+        files[PUBLIC + name] = item
+    if changed:
+        # These are reviewed public files only. Report all mismatches rather
+        # than hiding any graph drift behind the first changed reference file.
+        raise ValueError("Changed kit input: " + "; ".join(changed))
+    return files
 
 
 def export_voice(source: Path, out: Path) -> None:
@@ -239,6 +252,19 @@ def export_voice(source: Path, out: Path) -> None:
     torch.backends.mkldnn.enabled = False
     if torch.get_num_threads() != 1 or torch.backends.cpu.get_cpu_capability() != "NO AVX":
         raise ValueError("The build requires the single-threaded baseline x86 CPU kernels")
+    cpu = platform.processor() or platform.machine()
+    if sys.platform == "linux":
+        try:
+            lines = Path("/proc/cpuinfo").read_text(encoding="ascii", errors="replace").splitlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            if line.startswith("model name") and ":" in line:
+                cpu = line.split(":", 1)[1].strip()
+                break
+    print(f"Public export host: {platform.system()} {platform.machine()}, CPU {cpu}, "
+          f"Python {platform.python_version()}, PyTorch {torch.__version__}")
+    print(torch.__config__.parallel_info())
     import export_sovits_onnx
 
     if export_sovits_onnx.main(["--gpt-sovits", str(source), "--out", str(out),
