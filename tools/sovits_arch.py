@@ -634,8 +634,8 @@ class Sovits(nn.Module):
 
     def sound(self, latent, voice, frames_real):
         """The other half: frames (1, inter_channels, F), zeros where frames_real (1, 1, F) is 0, to samples
-        (1, 1, 640 F). It reads a frame together with the ten before and the ten after it and no others, so a line in
-        windows that overlap by that much is the line in one go."""
+        (1, 1, 640 F). Both v2 Pro models need eleven neighbours on each side. The export checks this from the
+        checkpoint so the Rust engine can keep the right part of each window."""
         kind = self.codebook.weight.dtype
         return self.dec(latent.to(kind), voice.to(kind), frames_real.to(kind)).float()
 
