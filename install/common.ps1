@@ -1284,25 +1284,55 @@ function Start-VoiceStudio([string[]]$InstallDir) {
 # Windows lets a program take the foreground only when the one that has it says so. The installer's window has it at the
 # end of an install: it says so, opens the app and goes once the app's window is there. A game in front keeps its place.
 
+$script:FrontCalls = $null
 function Initialize-FrontCalls {
-    # user32's three calls about the window in front, compiled once (after Protect-InstallerEnvironment, as every Add-Type:
-    # the installer's window does it as it starts, so that nothing it does later compiles)
-    if ('KafkaFront' -as [type]) { return $true }
+    # The process that owns the foreground must grant it. WPF has no public API for that grant.
+    # Bind exactly these three calls in memory, using Windows' own user32 and no kit DLL or compiler.
+    if ($null -ne $script:FrontCalls) { return [bool]$script:FrontCalls }
     try {
-        Add-Type -Namespace '' -Name KafkaFront -MemberDefinition @'
-[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
-[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hwnd, out uint pid);
-[DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(uint pid);
-'@ -ErrorAction Stop
+        if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return $false }
+        $user32 = [IO.Path]::Combine([Environment]::SystemDirectory, 'user32.dll')
+        $name = [Reflection.AssemblyName]::new('KoaxiaInstallerForeground')
+        $run = [Reflection.Emit.AssemblyBuilderAccess]::Run
+        $assembly = if ($PSVersionTable.PSVersion.Major -eq 5) {
+            [AppDomain]::CurrentDomain.DefineDynamicAssembly($name, $run)
+        } else {
+            [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly($name, $run)
+        }
+        $module = $assembly.DefineDynamicModule('Foreground')
+        $api = $module.DefineType('WindowOwner', [Reflection.TypeAttributes]'Public, Abstract, Sealed')
+        $flags = [Reflection.MethodAttributes]'Public, Static, PinvokeImpl'
+        $managed = [Reflection.CallingConventions]::Standard
+        $winapi = [Runtime.InteropServices.CallingConvention]::Winapi
+        $charset = [Runtime.InteropServices.CharSet]::None
+        $window = $api.DefinePInvokeMethod('GetForegroundWindow', $user32, $flags, $managed,
+            [IntPtr], [Type[]]@(), $winapi, $charset)
+        $owner = $api.DefinePInvokeMethod('GetWindowThreadProcessId', $user32, $flags, $managed,
+            [uint32], [Type[]]@([IntPtr], [uint32].MakeByRefType()), $winapi, $charset)
+        $grant = $api.DefinePInvokeMethod('AllowSetForegroundWindow', $user32, $flags, $managed,
+            [int], [Type[]]@([uint32]), $winapi, $charset)
+        foreach ($method in $window, $owner, $grant) {
+            $method.SetImplementationFlags($method.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+        }
+        $script:FrontCalls = $api.CreateType()
         return $true
-    } catch { return $false }
+    } catch {
+        # A restricted host may refuse interop. Leave the normal open-as-player path available.
+        $script:FrontCalls = $false
+        return $false
+    }
 }
 
 function Get-FrontProcess {
     # The process whose window is in front; $null when no window is, or Windows does not say
     if (-not (Initialize-FrontCalls)) { return $null }
     $id = [uint32]0
-    [void][KafkaFront]::GetWindowThreadProcessId([KafkaFront]::GetForegroundWindow(), [ref]$id)
+    $api = $script:FrontCalls
+    try {
+        $window = $api::GetForegroundWindow()
+        if ($window -eq [IntPtr]::Zero) { return $null }
+        [void]$api::GetWindowThreadProcessId($window, [ref]$id)
+    } catch { return $null }
     if (-not $id) { return $null }
     return Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue
 }
@@ -1322,7 +1352,10 @@ function Open-AppInFront([string[]]$InstallDir) {
     # Start-VoiceStudio, and whichever program asks next may take the foreground (ASFW_ANY): the app does when it shows
     # its window. Windows hears that only from the program in front, which this one is while the player looks at it.
     # $true when the app was started, as Start-VoiceStudio says.
-    if (Initialize-FrontCalls) { [void][KafkaFront]::AllowSetForegroundWindow([uint32]::MaxValue) }
+    if (Initialize-FrontCalls) {
+        $api = $script:FrontCalls
+        try { [void]$api::AllowSetForegroundWindow([uint32]::MaxValue) } catch { }
+    }
     return (Start-VoiceStudio $InstallDir)
 }
 

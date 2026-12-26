@@ -72,9 +72,8 @@ the commit's id.
   6. **After the engine:** WoW's speech-rate setting stretches the sound in the server
      (`app/core/src/server/stretch.rs`). Compare `sovits-say`'s own file with what WoW plays, at the game's normal
      rate.
-- **Candidate fix in the tree:** the refusal for an unusual rate says "save it at 32000, 44100 or 48000". Reword it
-  so that nobody raises the rate of a clip that already has a common one, and say in the starter pack's words that
-  the original recording is the best clip.
+- **Progress:** both the unusual-rate message and starter pack recommend the original recordings.
+  A 24 kHz input is already supported. That advice alone does not identify the cause of the robotic sound.
 - **Rust only.** Scripts that measure a clip are for finding the cause and stay in scratch. If a check turns out to
   be worth having for every voice (a clip whose rate was raised, a clip that clips), it is written in Rust in
   `app/sovits`, where `Clip::prepare` already reads the clip, and it says what it found in words a player can act on.
@@ -87,13 +86,12 @@ the commit's id.
 
 - [ ] Done
 - **Progress:** #171 defines the gate in `docs/RUST_PLAN.md` section 3. #176 (d8cb4c5) brought in the
-  benchmark from #172 and a scratch ring for comparison. Only the benchmark uses it. Compare #172 against
-  the current tree before proceeding to avoid losing the comparison.
-- **First:** investigate the Windows `link_overhead` failure. Separate the cost of checking the port from
-  moving audio. Measure on the owner's PC with T1 chunks on, using the thresholds already agreed.
+  benchmark from #172 and a ring for comparison. Only Windows unit tests build the ring. Two Windows
+  runners passed the gate with the checked socket kept open between lines. Section 3 has the numbers.
+- **Next:** measure on the owner's PC with T1 chunks on, using the thresholds already agreed.
 - **Scope:** the native voice worker to the server. Keep the HTTP API, guard and
   `app/core/src/server/frames.rs` contract. Leave the production path alone unless measurements justify a change.
-- **Files:** `app/core/src/server/shm.rs`, `app/core/src/server/voice_worker/tests/link.rs`,
+- **Files:** `app/core/src/win/shm.rs`, `app/core/src/server/voice_worker/tests/link.rs`,
   `app/core/src/win/` and `app/core/src/server/{worker,voice_worker,supervisor}.rs`.
 - **Skills:** `kafka-shm-ring`, `kafka-voice-worker`, `kafka-rust-review`, `kafka-windows-ci`, `kafka-hot-path`.
 - **Done when:** either a note in `docs/RUST_PLAN.md` with the measured numbers and the ring out of production, or

@@ -6,48 +6,14 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-};
 use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
 
 use super::com;
 use crate::install::names::{APP_EXIT_EVENT, APP_IMAGES_LOWER, SERVER_TASK, TRAY_TASK};
-use crate::install::rules::{Role, command_line_names, role};
-use crate::win::OwnedHandle;
+use crate::install::rules::{self, Role, command_line_names, role};
 use crate::win::instance::{self, AppInstance, Claim};
-use crate::win::process::{command_line, end_tree, terminate};
-
-/// A running process: id, parent and image name.
-#[derive(Debug, Clone)]
-pub struct Proc {
-    pub pid: u32,
-    pub parent: u32,
-    pub name: String,
-}
-
-fn snapshot() -> Vec<Proc> {
-    let mut out = Vec::new();
-    // SAFETY: a process snapshot read with a correctly sized entry; the handle is owned.
-    unsafe {
-        let Some(snap) = OwnedHandle::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)) else {
-            return out;
-        };
-        let mut e: PROCESSENTRY32W = std::mem::zeroed();
-        e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut more = Process32FirstW(snap.raw(), &mut e) != 0;
-        while more {
-            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            out.push(Proc {
-                pid: e.th32ProcessID,
-                parent: e.th32ParentProcessID,
-                name: String::from_utf16_lossy(&e.szExeFile[..len]),
-            });
-            more = Process32NextW(snap.raw(), &mut e) != 0;
-        }
-    }
-    out
-}
+pub use crate::win::process::ProcessEntry as Proc;
+use crate::win::process::{command_line, end_tree, list as snapshot, terminate};
 
 fn is_powershell(name: &str) -> bool {
     matches!(name.to_ascii_lowercase().as_str(), "powershell.exe" | "pwsh.exe")
@@ -72,12 +38,11 @@ fn of_the_exe(what: Role) -> Vec<Proc> {
 
 /// Whether the installer's window that `exe` opened for the install called `run` is there.
 pub fn window_of(exe: &Path, run: &str) -> bool {
-    use crate::setup::choices::{SETUP_ARG, WATCH_ARG};
     let exe = exe.display().to_string().to_lowercase();
     of_the_exe(Role::Installer).iter().any(|p| {
-        let line = command_line(p.pid).unwrap_or_default();
-        let has = |arg: &str| line.split_whitespace().any(|word| word == arg);
-        line.to_lowercase().contains(&exe) && has(SETUP_ARG) && has(WATCH_ARG) && has(run)
+        command_line(p.pid)
+            .and_then(|line| rules::setup_window(&line))
+            .is_some_and(|(program, options)| program.to_lowercase() == exe && options.watch.as_deref() == Some(run))
     })
 }
 
@@ -85,7 +50,7 @@ pub fn window_of(exe: &Path, run: &str) -> bool {
 pub fn window_follows(run: &str) -> bool {
     of_the_exe(Role::Installer)
         .iter()
-        .any(|p| command_line(p.pid).is_some_and(|line| crate::install::rules::window_follows(&line, run)))
+        .any(|p| command_line(p.pid).is_some_and(|line| rules::window_follows(&line, p.pid, run)))
 }
 
 /// The app: the exe (its speak mode too), and `helper-ui.ps1` under Windows PowerShell or pwsh. Never the server in

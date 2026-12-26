@@ -768,6 +768,7 @@ try {
     Check 'uninstall -KeepFiles: the models stay' (Test-Path (Join-Path $dir 'models\Another-Engine--voice\weights.bin'))
     Check 'uninstall -KeepFiles: the voice engines added by hand stay' ((Get-TreeText (Join-Path $dir 'server\engines')) -eq $enginesBefore)
 } finally {
+    Remove-WindowProbe
     Set-StrictMode -Off
     Stop-Ours
     Remove-Tasks

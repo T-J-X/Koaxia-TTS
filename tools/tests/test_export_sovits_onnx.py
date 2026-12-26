@@ -24,7 +24,7 @@ sys.path.insert(0, str(TOOLS))
 import export_sovits_onnx as tool  # noqa: E402
 import sovits_arch as arch  # noqa: E402
 
-GRAPHS = ["t2s", *tool.TWO_GRAPHS, "vits", *tool.HALF_GRAPHS]
+GRAPHS = ["t2s", *tool.TWO_GRAPHS, *tool.DECODER, *tool.HALF_GRAPHS]
 SYMBOLS = [*sorted({*" ".join([*tool.LINES, tool.TRANSCRIPT]).split()}), *(f"other{i}" for i in range(20))]
 GPT = {
     "model": {"hidden_dim": 32, "embedding_dim": 32, "head": 4, "n_layer": 2, "vocab_size": 1025, "EOS": 1024,
@@ -128,6 +128,22 @@ def test_a_checkpoint_gives_back_the_networks(tiny, nets):
     assert nets.version == "v2Pro"
 
 
+def test_the_player_can_read_the_exports_dimensions(nets, monkeypatch):
+    assert tool.engine_config(nets)["hop_length"] == 640
+    with monkeypatch.context() as patch:
+        patch.setitem(nets.sovits.data, "sampling_rate", 32003)
+        with pytest.raises(SystemExit, match="32 kHz"):
+            tool.engine_config(nets)
+    with monkeypatch.context() as patch:
+        patch.setitem(nets.sovits.model, "inter_channels", 65536)
+        with pytest.raises(SystemExit, match="model dimensions"):
+            tool.engine_config(nets)
+    with monkeypatch.context() as patch:
+        patch.setattr(nets.gpt, "heads", 0)
+        with pytest.raises(SystemExit, match="model dimensions"):
+            tool.engine_config(nets)
+
+
 def test_fine_tuned_weights_with_their_settings_object_load(tiny, tmp_path, monkeypatch):
     # GPT-SoVITS saves a trained SoVITS with its settings as utils.HParams objects, and its version over the zip's "PK".
     _, _, sovits = tiny
@@ -204,12 +220,88 @@ def test_the_graphs_match_pytorch(nets, exported):
     assert tool.verify(nets, GRAPHS, None, voice(), SYMBOLS, exported).failed == []
 
 
+def test_decoder_checks_the_rooms_the_engine_uses():
+    assert tool.decoder_room(1, 1, 0.95) == (128, 128, 321)
+    assert tool.decoder_room(128, 128, 2.0) == (128, 128, 321)
+    assert tool.decoder_room(129, 20, 0.8) == (256, 128, 641)
+    assert tool.decoder_room(20, 129, 0.95) == (512, 256, 1281)
+    assert tool.decoder_room(128, 1, 0.79) == (128, 128, 513)
+    assert tool.decoder_room(1, 257, 1.0) == (1, 257, 2)
+    assert tool.decoder_room(513, 42, 1.0) == (513, 42, 1026)
+    assert tool.decoder_shapes("vits_sound_fp16") == [{"F": 128}]
+    assert [s["L"] for s in tool.decoder_shapes("vits_latent")] == [321, 513, 641, 1025, 1281, 2049]
+
+
+@pytest.mark.parametrize("kernel", [16, 20])
+def test_sound_windows_keep_the_complete_context_for_both_pro_models(kernel):
+    model = {"upsample_rates": [10, 8, 2, 2, 2], "upsample_kernel_sizes": [kernel, 16, 8, 2, 2],
+             "resblock_kernel_sizes": [3, 7, 11], "resblock_dilation_sizes": [[1, 3, 5]] * 3}
+    assert tool.sound_context(model) == tool.LEAD == 11
+    model["resblock_dilation_sizes"][-1] = [1, 5, 9]
+    assert tool.sound_context(model) > tool.LEAD
+
+
+@pytest.mark.parametrize("precision", ["", "_fp16"])
+def test_decoder_masks_ignore_every_padded_input(exported, precision):
+    """Change only the spare places. Real frames and samples must stay the same, and the spare outputs zero."""
+    import onnxruntime as ort
+
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 1
+    latent, sound = (ort.InferenceSession(str(exported / f"{g}{precision}.onnx"), opts, providers=["CPUExecutionProvider"])
+                     for g in tool.DECODER)
+    mask = lambda n: np.array([[[1.0] * n + [0.0] * 7]], np.float32)
+    codes, phones, frames = 14, 11, 28
+    rng = np.random.default_rng(9)
+    floats = lambda *shape: rng.standard_normal(shape).astype(np.float32)
+    feed = {"codes": rng.integers(0, 1024, (1, codes + 7), dtype=np.int64),
+            "phones": rng.integers(0, len(SYMBOLS), (1, phones + 7), dtype=np.int64),
+            "ge": floats(1, 12, 1), "noise": floats(1, 8, frames + 7), "noise_scale": np.array(0.5, np.float32),
+            "codes_real": mask(codes), "phones_real": mask(phones), "frames_real": mask(frames),
+            "left": np.arange(frames + 7, dtype=np.int64), "right": np.arange(frames + 7, dtype=np.int64),
+            "part": np.zeros((1, 1, frames + 7), np.float32)}
+    expected = latent.run(None, feed)[0]
+    for key in ("codes", "phones", "noise", "left", "right", "part"):
+        feed[key][..., -7:] = 1
+    actual = latent.run(None, feed)[0]
+    assert not np.any(actual[..., frames:])
+    np.testing.assert_array_equal(actual, expected)
+    to_sound = {"latent": actual, "ge": feed["ge"], "frames_real": mask(frames)}
+    expected = sound.run(None, to_sound)[0]
+    to_sound["latent"][..., frames:] = floats(1, 8, 7)
+    actual = sound.run(None, to_sound)[0]
+    assert not np.any(actual[..., frames * 640:])
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_decoder_windows_agree_with_a_whole_sentence_at_the_inner_edges(nets, exported):
+    import onnxruntime as ort
+
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 1
+    graphs = [ort.InferenceSession(str(exported / f"{g}.onnx"), opts, providers=["CPUExecutionProvider"])
+              for g in tool.DECODER]
+    # A window exactly full, then a window short by one frame, then several windows at a slower speed.
+    for count, speed in [(64, 1.0), (64, 0.999), (129, 0.75)]:
+        codes = torch.arange(count).unsqueeze(0)
+        phones = torch.arange(13).unsqueeze(0)
+        noise = tool.noise_for(count, speed, 8)
+        ge = torch.randn(1, 12, 1)
+        args = (codes, phones, ge, noise, torch.tensor(0.5))
+        line = dict(zip(("codes", "phones", "ge", "noise", "noise_scale"), (a.numpy() for a in args)))
+        target = nets.sovits.decode(*args).numpy()
+        got = tool.decoded(*graphs, line, speed, True)
+        assert got.shape == (1, 1, 640 * noise.shape[-1])
+        np.testing.assert_allclose(got, target, atol=1e-5)
+
+
 def test_graphs_of_other_weights_fail(nets, exported):
     torch.manual_seed(8)
     other = tool.Networks(arch.Gpt(GPT).eval(), arch.Sovits(SOVITS, len(SYMBOLS)).eval())
     failed = " ".join(tool.verify(other, GRAPHS, None, voice(), SYMBOLS, exported).failed)
     for what in ("the logits of a line's", "the two graphs' logits",
-                 "half precision: its logits", "half precision: audio", "int8", "audio at speed 1", "audio at speed 0.95"):
+                 "half precision: its logits", "half precision: audio", "int8", "audio at speed 1, as", "audio at speed 0.95, as",
+                 "audio at speed 1, padded", "audio at speed 0.95, padded"):
         assert what in failed, failed
 
 
@@ -220,10 +312,10 @@ def test_a_damaged_int8_gpt_fails(nets, exported, tmp_path):
     model = onnx.load(str(exported / "t2s_int8.onnx"))
     weights = max((t for t in model.graph.initializer if t.name.endswith("_quantized")), key=lambda t: len(t.raw_data))
     weights.CopyFrom(numpy_helper.from_array(0 * numpy_helper.to_array(weights), weights.name))
-    for name in ("t2s.onnx", "vits.onnx"):
+    for name in ("t2s.onnx", *(f"{g}.onnx" for g in tool.DECODER)):
         (tmp_path / name).write_bytes((exported / name).read_bytes())
     onnx.save(model, str(tmp_path / "t2s_int8.onnx"))
-    failed = tool.verify(nets, ["t2s", "vits"], None, voice(), SYMBOLS, tmp_path).failed
+    failed = tool.verify(nets, ["t2s", *tool.DECODER], None, voice(), SYMBOLS, tmp_path).failed
     assert failed and all("int8" in what for what in failed), failed
 
 
@@ -232,12 +324,12 @@ def test_a_step_graph_directml_would_build_again_is_refused(nets, exported):
     from onnx import TensorProto, helper
 
     good = onnx.load(str(exported / "t2s_step.onnx"))
-    assert tool.rebuilds(good, 512) == []
+    assert tool.rebuilds(good, {"room": 512}) == []
 
     def with_nodes(*nodes):
         model = onnx.ModelProto.FromString(good.SerializeToString())
         model.graph.node.extend(nodes)
-        return " ".join(tool.rebuilds(model, 512))
+        return " ".join(tool.rebuilds(model, {"room": 512}))
 
     # The write position as a parameter: here, and after sums that hide where it came from.
     axes = helper.make_node("Constant", [], ["zero"], value=helper.make_tensor("", TensorProto.INT64, [1], [0]))
@@ -254,10 +346,10 @@ def test_a_step_graph_directml_would_build_again_is_refused(nets, exported):
 
     free = onnx.ModelProto.FromString(good.SerializeToString())
     next(v for v in free.graph.input if v.name == "k0").type.tensor_type.shape.dim[2].dim_param = "S"
-    assert "the input k0 has a free shape" in " ".join(tool.rebuilds(free, 512))
+    assert "the input k0 has a free shape" in " ".join(tool.rebuilds(free, {"room": 512}))
     newer = onnx.ModelProto.FromString(good.SerializeToString())
     newer.opset_import[0].version = 21
-    assert "opset 17 to 20" in " ".join(tool.rebuilds(newer, 512))
+    assert "opset 17 to 20" in " ".join(tool.rebuilds(newer, {"room": 512}))
 
 
 def test_half_precision_keeps_full_inputs_and_outputs(exported):
@@ -271,7 +363,8 @@ def test_half_precision_keeps_full_inputs_and_outputs(exported):
     assert kinds["t2s_step_fp16"]["k0"] == kinds["t2s_step_fp16"]["v1_out"] == "tensor(float16)"
     assert kinds["t2s_start_fp16"]["k0_out"] == "tensor(float16)"
     full = [kinds["t2s_start_fp16"]["logits"], kinds["t2s_step_fp16"]["logits"],
-            *(kinds["vits_fp16"][n] for n in ("ge", "noise", "noise_scale", "audio"))]
+            *(kinds["vits_latent_fp16"][n] for n in ("ge", "noise", "noise_scale", "codes_real", "part", "latent")),
+            *(kinds["vits_sound_fp16"][n] for n in ("latent", "ge", "frames_real", "audio"))]
     assert set(full) == {"tensor(float)"}
 
 

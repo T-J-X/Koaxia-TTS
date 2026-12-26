@@ -155,7 +155,10 @@ def test_the_script_and_the_export_agree():
     """The files it counts to say how far it is, the options it gives, and the words it finds in a failed check."""
     pack, export = SCRIPTS["sovits_pack.ps1"], (TOOLS / "export_sovits_onnx.py").read_text(encoding="utf-8")
     steps = re.findall(r"'([\w.]+)'", re.search(r"^\$steps = (.*)$", pack, re.M)[1])
-    assert steps == ["voice.json", *(f"{n}.onnx" for n in ("t2s", "t2s_start", "t2s_step", "vits", "t2s_start_fp16", "t2s_step_fp16", "vits_fp16", "t2s_int8"))]
+    assert steps == ["voice.json", *(f"{n}.onnx" for n in (
+        "t2s", "t2s_start", "t2s_step", "vits_latent", "vits_sound", "t2s_start_fp16", "t2s_step_fp16",
+        "vits_latent_fp16", "vits_sound_fp16", "t2s_int8"))]
+    assert set(bundle.VOICE) == {"sovits-onnx.json", *steps} - {"t2s.onnx", "t2s_start.onnx", "t2s_step.onnx"}
     assert re.search(r"^\$stepNames = (.*)$", pack, re.M)[1].count("', '") == len(steps)
     for option in set(re.findall(r"'(--[a-z][a-z0-9-]+)'", pack.split("export_sovits_onnx.py")[1].split("python.exe")[0])):
         assert f'add_argument("{option}"' in export, option

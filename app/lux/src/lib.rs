@@ -71,18 +71,34 @@ impl From<ort::Error> for Error {
     }
 }
 
-/// DXGI's answers for a removed, hung or reset device and for a driver that failed; then CUDA's for no device left, and
-/// for a failure after which its process can do nothing more on the card.
-const LOST: [&str; 8] = [
-    "887A0005",
-    "887A0006",
-    "887A0007",
-    "887A0020",
-    "CUDA failure 46:",
-    "CUDA failure 700:",
-    "CUDA failure 719:",
-    "CUDA failure 999:",
-];
+/// Different DirectML builds print an HRESULT with or without 0x, or its symbolic name.
+/// A tensor label or a longer number containing the same digits must not restart the worker.
+fn lost_device(said: &str) -> bool {
+    const DXGI: [(&str, &str); 4] = [
+        ("887A0005", "DXGI_ERROR_DEVICE_REMOVED"),
+        ("887A0006", "DXGI_ERROR_DEVICE_HUNG"),
+        ("887A0007", "DXGI_ERROR_DEVICE_RESET"),
+        ("887A0020", "DXGI_ERROR_DRIVER_INTERNAL_ERROR"),
+    ];
+    // No CUDA device left, or a failure after which the process can do nothing more on the card.
+    const CUDA: [&str; 4] = [
+        "CUDA failure 46:",
+        "CUDA failure 700:",
+        "CUDA failure 719:",
+        "CUDA failure 999:",
+    ];
+    CUDA.iter().any(|sign| said.contains(sign))
+        || said
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|word| {
+                let number = word
+                    .strip_prefix("0x")
+                    .or_else(|| word.strip_prefix("0X"))
+                    .unwrap_or(word);
+                DXGI.iter()
+                    .any(|(code, name)| number.eq_ignore_ascii_case(code) || word.eq_ignore_ascii_case(name))
+            })
+}
 
 /// What ONNX Runtime says of a failed call. It has only the text for it. A CUDA failure carries the PC's own name,
 /// which does not belong in a log that a player may send.
@@ -92,7 +108,7 @@ fn failure(said: &str) -> Error {
         let end = said[at..].find(" ;").map_or(said.len(), |n| at + n);
         said.replace_range(at..end, "hostname=-");
     }
-    if LOST.iter().any(|sign| said.contains(sign)) {
+    if lost_device(&said) {
         Error::CardLost(said)
     } else {
         Error::Runtime(said)
@@ -119,6 +135,40 @@ pub(crate) fn read_file(path: &std::path::Path) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directml_loses_the_card_by_hresult_or_name_only_for_a_whole_code() {
+        for (code, name) in [
+            ("887a0005", "DXGI_ERROR_DEVICE_REMOVED"),
+            ("887A0006", "DXGI_ERROR_DEVICE_HUNG"),
+            ("887a0007", "DXGI_ERROR_DEVICE_RESET"),
+            ("887A0020", "DXGI_ERROR_DRIVER_INTERNAL_ERROR"),
+        ] {
+            for error in [
+                format!("DmlFusedNode returned HRESULT 0x{code}."),
+                format!("Exception(3) tid(1a2c) {code} while loading"),
+                format!("DirectML returned {name}"),
+                format!("Device error ({})", name.to_ascii_lowercase()),
+            ] {
+                let Error::CardLost(message) = failure(&error) else {
+                    panic!("missed a device failure in {error}");
+                };
+                assert_eq!(message, error);
+            }
+        }
+        for other in [
+            "0x887a0001 (DXGI_ERROR_INVALID_CALL)",
+            "DXGI_ERROR_WAS_STILL_DRAWING",
+            "0x887A00050",
+            "0x1887A0005",
+            "tensor_887A0006",
+            "DXGI_ERROR_DEVICE_RESET_COUNT",
+            "value 0xDXGI_ERROR_DEVICE_RESET",
+            "CUDA failure 7190: unrelated",
+        ] {
+            assert!(matches!(failure(other), Error::Runtime(_)), "{other}");
+        }
+    }
 
     #[test]
     fn a_lost_card_is_told_from_any_other_failure() {

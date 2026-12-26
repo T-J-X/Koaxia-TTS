@@ -20,6 +20,9 @@ pub mod process;
 pub mod session;
 pub mod settings;
 pub mod setup;
+// Only Windows unit tests can use the comparison transport.
+#[cfg(test)]
+pub(crate) mod shm;
 pub mod speech;
 pub mod sysstats;
 pub mod time;

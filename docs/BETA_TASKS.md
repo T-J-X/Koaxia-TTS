@@ -146,7 +146,8 @@ CUDA as a download and the processor. B2 goes on either way.
 - [x] **B4.3 The tabs.** *After: B4.1.* Health, Models and Voice words, the resting stability row, the counters.
   - Done when: no page names the graphics card while the processor speaks, and every page still fits without scrolling.
 - [ ] **B4.4 Speed and pause.** *After: B4.2, B2.7, B2.8.* Two controls with "back to the recipe", kept in a file of
-  their own. #159 added the worker side. The controls and listening check remain.
+  their own. #159 added the worker side. The Alpha 0.14.0 candidate adds the controls on Models.
+  The next-line listening check and a return to the recipe still need a live voice.
   - Done when: a change is heard on the next line without a restart, and no HTTP route changed.
 - [x] **B4.5 Previews.** *After: B4.3.* The four states on SoVITS, plus: processor with a reason, resting, an own voice.
   - Done when: `node tools/shot_app.js --state all --tab all` ends without an error and every new state is in the PR.

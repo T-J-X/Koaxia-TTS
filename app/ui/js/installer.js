@@ -253,8 +253,14 @@ function wake(on) {
   }
 }
 
-function open(what) {
-  return call('setup_open', { what }).catch((err) => text('more', errorText(err)));
+async function open(what) {
+  try {
+    await call('setup_open', { what });
+    return true;
+  } catch (err) {
+    text('more', errorText(err));
+    return false;
+  }
 }
 
 function wire() {
@@ -279,9 +285,11 @@ function wire() {
     // The host opens the app in front and then ends this window; a second press while it waits for that starts nothing
     const button = $('open-app');
     button.disabled = true;
-    await open('app');
-    button.disabled = false;
-    if (!$('more').textContent) close();
+    if (await open('app')) close();
+    else {
+      button.disabled = false;
+      button.focus();
+    }
   });
   $('finish').addEventListener('click', close);
   $('btn-close').addEventListener('click', close);

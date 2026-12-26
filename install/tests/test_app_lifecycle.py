@@ -197,8 +197,13 @@ def test_at_the_end_the_app_is_in_front_alone_or_the_window_is():
     assert "[void](Open-AppInFront (Get-AppFolders))" in stopped and stopped.rstrip().endswith("return\n        }")
     # An install that ended while the question was up is not stopped: the close goes on as one after the end
     assert closing.index("if (-not $script:proc.HasExited) {") < closing.index("taskkill.exe")
-    ended = closing[closing.index("# The install ended while the question was up"):closing.index("# The app this install closed comes up")]
-    assert "$script:appWasOpen = $script:appWasOpen -or (Test-AppWasOpen)" in ended and "return" not in ended
+    # A process that ended just before Close gets the same final log and exit status as one the timer saw end.
+    assert closing.index("# The install ended while the question was up") < closing.index("\n    Complete-Install\n") < closing.index("# The app this install closed comes up")
+    tick = block(UI, "$pollTimer.Add_Tick({", "\n})")
+    assert tick.index("if ($script:askingStop) { return }") < tick.index("Complete-Install")
+    finish = function(UI, "Complete-Install")
+    assert finish.index("HasExited") < finish.index("$pollTimer.Stop()") < finish.index("Read-InstallLog") < finish.index("$script:proc.ExitCode")
+    assert "Show-InstallDone" in finish and "Show-InstallFailed" in finish
     # Try again keeps a window that was on its way out for the app
     retry = UI[UI.index("(Find-El 'RetryInstallBtn').Add_Click({"):]
     assert retry.index("$leaveTimer.Stop()\n    $script:leaving = $false") < retry.index("(Find-El 'SetupPanel').Visibility = 'Visible'")
@@ -218,7 +223,7 @@ def test_the_foreground_is_given_not_taken_and_a_game_keeps_it():
     for line in INSTALL_PS1.splitlines():
         if re.search(r"\b(Open-AppInFront|Start-VoiceStudio) \$", line):
             assert re.search(r"\[void\]\((Open-AppInFront|Start-VoiceStudio) \$\w+\)", line), line.strip()
-    # The window compiles the calls as it starts, in the folder just made for it: none of its handlers compiles later
+    # Bind the Windows calls after protecting the installer environment and before starting any window handlers.
     assert "    Protect-InstallerEnvironment   # before anything here compiles or starts a program\n" in UI
     first = UI.index("[void](Initialize-FrontCalls)")
     assert UI.index("    Protect-InstallerEnvironment ") < first < UI.index("Add-Type -AssemblyName PresentationFramework, PresentationCore")
@@ -242,4 +247,3 @@ def test_get_kafka_is_as_it_was_and_starts_the_window_as_before():
     get = text("get-kafka.ps1")
     assert "$uiArgs = @('-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', \"`\"$uiScript`\"\")" in get
     assert "NoReopen" not in get and "Open-AppInFront" not in get
-

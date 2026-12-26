@@ -357,7 +357,13 @@ pub enum ScriptEnd {
 /// not in a console's code page.
 pub fn script_end(log_end: &str, file: Option<&KitProgress>) -> ScriptEnd {
     let plain = without_escapes(log_end);
-    if plain.contains(SCRIPT_DONE) {
+    // Step prints one marker before its heading. The OEM code page can turn that marker into a question mark.
+    // A stop that quotes the heading (or a folder named like it) is still a stop.
+    if plain.lines().any(|line| {
+        line.trim()
+            .strip_suffix(SCRIPT_DONE)
+            .is_some_and(|mark| mark.trim().chars().count() <= 1)
+    }) {
         return ScriptEnd::Installed;
     }
     let said = || console_says(log_end).unwrap_or_else(|| SCRIPT_SILENT.into());
@@ -387,12 +393,31 @@ pub fn script_end(log_end: &str, file: Option<&KitProgress>) -> ScriptEnd {
 /// Whether `command_line` is the download window of the get-kafka.ps1 that runs as process `owner`: the PowerShell
 /// that script starts with `download-ui.ps1 ... -OwnerPid <its own id>`.
 pub fn is_download_window(command_line: &str, owner: u32) -> bool {
-    let line = command_line.to_ascii_lowercase();
-    let words: Vec<&str> = line.split_whitespace().collect();
-    line.contains("download-ui.ps1")
-        && words
-            .windows(2)
-            .any(|pair| pair[0] == "-ownerpid" && pair[1].trim_matches('"') == owner.to_string())
+    let words = crate::server::cli::split_command_line(command_line);
+    // Only the script and its arguments count. A command mentioning the file or a folder named like it is not the
+    // window, and ending such a command is not a request to stop the download.
+    let mut args = words.iter().skip(1);
+    loop {
+        let Some(arg) = args.next() else { return false };
+        match arg.to_ascii_lowercase().as_str() {
+            "-file" => break,
+            "-sta" | "-noprofile" => {}
+            "-executionpolicy" | "-windowstyle" => {
+                args.next();
+            }
+            _ => return false,
+        }
+    }
+    let Some(path) = args.next() else { return false };
+    if !path
+        .rsplit(['\\', '/'])
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case("download-ui.ps1"))
+    {
+        return false;
+    }
+    args.any(|arg| arg.eq_ignore_ascii_case("-OwnerPid"))
+        && args.next().is_some_and(|pid| pid.parse::<u32>() == Ok(owner))
 }
 
 /// The tray's balloon when an update stops while the window is out of sight: the banner says why.
@@ -766,6 +791,8 @@ mod tests {
         );
         assert_eq!(script_end(&done, None), Installed);
         assert_eq!(script_end(&done, Some(&file(true, false, Some("earlier")))), Installed);
+        assert_eq!(script_end("  \u{25b8} KOAXIA TTS // DONE\r\n", None), Installed);
+        assert!(matches!(script_end("STOPPED: no KOAXIA TTS // DONE", None), Stopped(_)));
         // Closed at the installer's first screen: its one sentence, and not what was said before it
         let cancelled = format!(
             "  unpacked fast update to D:\\kit\r\n{}  The Koaxia TTS installer opens its own window.\r\n  Installation was \
@@ -805,6 +832,17 @@ mod tests {
             &line.replace("download-ui.ps1", "installer-ui.ps1"),
             4242
         ));
+        assert!(is_download_window(&line.replace(r"C:\kit", r"D:\夏 & co [1]"), 4242));
+        for other in [
+            line.replace("download-ui.ps1", "other-download-ui.ps1"),
+            line.replace("download-ui.ps1", r"download-ui.ps1\other.ps1"),
+            line.replace("-File", "-Command"),
+            line.replace("-File", "-c echo -File"),
+            line.replace("-OwnerPid 4242", r#""-OwnerPid 4242""#),
+            "powershell.exe -File".into(),
+        ] {
+            assert!(!is_download_window(&other, 4242), "{other}");
+        }
         assert!(!is_download_window("", 0));
     }
 
