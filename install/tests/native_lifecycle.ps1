@@ -567,6 +567,8 @@ try {
     Require (-not (Test-Path -LiteralPath $install)) 'preflight installed files'
     Invoke-Program 'clean install from Install.cmd' $cmd ('/d /s /c ""{0}\Install.cmd" --yes"' -f $kit)
     $first = Test-Installed $false
+    # Before any repair or update, after the primary counters and the SAPI memory check agreed.
+    & "$PSScriptRoot\native_measures.ps1" -Install $install
     [IO.File]::Delete("$install\tutorial.html")
     Invoke-Program 'full repair from the kit' $kitApp ('--install --kit "{0}" --yes' -f $kit)
     $next = Test-Installed $false
