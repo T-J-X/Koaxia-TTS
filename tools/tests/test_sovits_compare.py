@@ -25,10 +25,10 @@ def run(folder, signals, seed=1234, rate=32000, sibling=False):
         with wave.open(str(folder / f"line{i}.wav"), "wb") as f:
             f.setparams((1, 2, rate, 0, "NONE", "not compressed"))
             f.writeframes(np.rint(signal * 32768).astype("<i2").tobytes())
-        lines.append({"text": f"Private prompt {i}", "fragments": [{"ids": [1, 2], "tokens": [995, 994]}],
+        lines.append({"text": f"Private prompt {i}", "fragments": [{"ids": [1, 2], "tokens": [995, 994], "cut": False}],
                       "levels": {"seconds": len(signal) / rate, "pauses": []}, "joins_s": []})
     report = folder.with_suffix(".json") if sibling else folder / "report.json"
-    report.write_text(json.dumps({"seed": seed, "lines": lines, "device": "CPU"}))
+    report.write_text(json.dumps({"seed": seed, "lines": lines, "device": "CPU", "int8": False, "fp16": False}))
     return folder
 
 
@@ -242,6 +242,29 @@ def test_speaker_scores_stay_in_input_order_when_listening_sides_swap(tmp_path):
 def test_speaker_encoder_requires_pinned_weights(tmp_path):
     with pytest.raises(tool.InvalidPair, match="speaker weights"):
         tool.speaker_score(tmp_path, tmp_path / "clip.wav")
+
+
+@pytest.mark.parametrize("flag", ["int8", "fp16"])
+def test_check_padding_requires_full_precision_even_when_the_profiles_match(tmp_path, flag):
+    a, b = (run(tmp_path / name, [tone()]) for name in ("a", "b"))
+    for folder in (a, b):
+        change(folder, lambda r: r.update(decoder_format=3, early=False, padded_decoder=folder == b, **{flag: True}))
+    with pytest.raises(tool.InvalidPair, match="full-precision"):
+        tool.build([(a, b)], tmp_path / "failed", 1234, check_padding=True)
+
+
+def test_cut_take_can_be_heard_but_cannot_pass_a_padding_check(tmp_path):
+    a, b = (run(tmp_path / name, [tone()]) for name in ("a", "b"))
+    for folder in (a, b):
+        change(folder, lambda r: r.update(decoder_format=3, early=False, padded_decoder=folder == b))
+    change(b, lambda r: r["lines"][0]["fragments"][0].update(cut=True))
+    result = tool.build([(a, b)], tmp_path / "listen", 1234)
+    assert result["baseline_cut_fragments"] == 0 and result["candidate_cut_fragments"] == 1
+    with pytest.raises(tool.InvalidPair, match="complete fragments"):
+        tool.build([(a, b)], tmp_path / "failed", 1234, check_padding=True)
+    change(b, lambda r: r["lines"][0]["fragments"][0].pop("cut"))
+    result = tool.build([(a, b)], tmp_path / "older", 1234)
+    assert result["candidate_cut_fragments"] is None
 
 
 def test_check_padding_needs_two_effective_profiles_and_preserved_samples(tmp_path):

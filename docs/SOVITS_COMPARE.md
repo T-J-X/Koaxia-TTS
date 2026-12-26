@@ -38,9 +38,16 @@ foreach ($seed in 1234, 4321, 5678) {
 python tools/sovits_compare.py @compare --out (Join-Path $Work 'comparison')
 ```
 
+In a paired starter pack run, each numbered idle folder holds the WAVs and their private
+`report.json`. Pass one complete pair of folders directly to `--pair`. Both repeats use seed
+1234, so compare the second pair separately. Only `report.txt` is intended for sharing.
+
 For a full-precision decoder regression test add `--check-padding`. Supply the default format 3
 run first and the same run with only `--pad-decoder` second. The test requires identical phonemes,
 tokens, sample rate and sample count, and a maximum absolute sample difference below 0.005.
+It rejects half precision, int8 and any fragment that reached the generation limit. A normal
+listening comparison reports the number of cut fragments on each side. A null means the
+older report lacks that information.
 The comparison of different performances with `--early` has no such equivalence claim.
 
 For existing takes, a single pair works too.
