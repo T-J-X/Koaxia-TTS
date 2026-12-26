@@ -1,0 +1,101 @@
+name: phoneme helper
+
+on:
+  pull_request:
+    paths:
+      - "phonemes/**"
+      - "server/kafkatts/phonemize_stdio.py"
+      - "rustfmt.toml"
+      - ".github/workflows/phonemes.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phonemes:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: phonemes
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup component add clippy rustfmt
+      - run: cargo fmt --all -- --check
+      - run: cmake -S native -B target/native -DCMAKE_BUILD_TYPE=Release
+      - name: Build the pinned espeak-ng and its English data
+        run: cmake --build target/native --config Release
+      - run: cargo clippy --release --all-targets --locked -- -D warnings
+      - run: cargo build --release --locked
+      - name: Ask the executable every Piper test line and check both pipes
+        run: cargo test --release --locked
+
+      # Only the independent reference check below needs Python.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: "python -m pip install --only-binary=:all: -r tools/requirements.txt"
+      - name: Check every answer of the platform's Piper 1.9.0 wheel
+        run: python -I tools/make_pairs.py
+
+      # Windows and Linux Piper differ for one input. Independently
+      # require the portable build to match all signed Linux answers.
+      - name: Check both Windows executables against their own references
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC not found' }
+          & (Join-Path $vs 'Common7\Tools\Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $archive = @(Get-ChildItem -LiteralPath target/native -File -Filter 'espeak-ng-*.tar.gz')
+          if ($archive.Count -ne 1) { throw 'Expected the pinned source archive' }
+          cmake -S native -B target/native-portable -G Ninja '-DCMAKE_C_COMPILER=cl' '-DCMAKE_BUILD_TYPE=Release' `
+            '-DKOAXIA_MSVC_CLAUSES=OFF' '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON' "-DESPEAK_ARCHIVE=$($archive[0].FullName)"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not configure the portable build' }
+          $commands = Get-Content -Raw target/native-portable/compile_commands.json | ConvertFrom-Json
+          if (!$commands.Count -or ($commands.command -match '(?:^|\s)[/-]RTC1(?:\s|$)')) {
+            throw 'The portable build must use the original Release options'
+          }
+          cmake --build target/native-portable --target espeak-ng
+          if ($LASTEXITCODE -ne 0) { throw 'Could not build the portable library' }
+          cmake -E copy_directory target/native/share/espeak-ng-data target/native-portable/share/espeak-ng-data
+          if ($LASTEXITCODE -ne 0) { throw 'Could not copy the verified English data' }
+          $env:KOAXIA_PHONEMES_NATIVE = (Resolve-Path -LiteralPath target/native-portable).Path
+          cargo build --release --locked --target-dir target/portable
+          if ($LASTEXITCODE -ne 0) { throw 'Could not link the portable helper' }
+          $normal = 'target/release/koaxia-phonemes.exe'
+          $alternate = 'target/portable/release/koaxia-phonemes.exe'
+          # Cargo tests use a temporary install. The two binaries below
+          # run directly and each reads only the data beside its own exe.
+          $pins = @(Get-Content -LiteralPath native/data.sha256 -Encoding ascii)
+          foreach ($exe in $normal, $alternate) {
+            $data = Join-Path (Split-Path -Parent $exe) 'espeak-ng-data'
+            if (Test-Path -LiteralPath $data) { throw "Expected a clean data destination for $exe" }
+            Copy-Item -LiteralPath target/native/share/espeak-ng-data -Destination $data -Recurse -ErrorAction Stop
+            if (@(Get-ChildItem -LiteralPath $data -Force).Count -ne $pins.Count) { throw "Wrong data count for $exe" }
+            foreach ($pin in $pins) {
+              $hash, $file = $pin -split '  ', 2
+              if ((Get-FileHash -LiteralPath (Join-Path $data $file) -Algorithm SHA256).Hash -ne $hash) {
+                throw "Incorrect dictionary file for $exe ($file)"
+              }
+            }
+            $imports = & dumpbin.exe /nologo /dependents $exe
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect $exe" }
+            $imports
+            if ($imports -match '\b(?:ucrtbased|(?:vcruntime|msvcp|msvcr)\d+(?:_\d+)?d)\.dll\b') {
+              throw "Debug CRT import in $exe"
+            }
+          }
+          python -I tools/make_pairs.py --wheel-helper $normal --signed-helper $alternate
