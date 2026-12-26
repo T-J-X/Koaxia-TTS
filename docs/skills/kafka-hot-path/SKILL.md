@@ -83,8 +83,9 @@ python tools/sovits_table.py "before 1=<out>/a-1.json" "after 1=<out>/b-1.json" 
   that may not take a changing parameter are listed there and in `kafka-onnx-voice` ("Devices").
 - Shapes known when a session is made move work from the first call to the load (ONNX Runtime's DirectML page).
   `session_with` sets the step graph's `room` that way, so that time is in `load_ms`: report it too. The start
-  graph's phonemes are padded to a multiple of `PADDED` (128). The decoder is not padded: `vocode` gives it the
-  sentence's own lengths, so a new length may be a build (`docs/R6_SOVITS_ONNX.md`, "Still built again").
+  graph's phonemes are padded to a multiple of `PADDED` (128). Check `decoder_format`, `padded_decoder` and
+  `early` separately. Format 2 always decodes whole sentences. Format 3 has opt-in padding and early playback.
+  Check `joins_s` to see which sentences actually sent pieces.
 - A build that happens once is not speed, and it is a player's wait. Keep it out of the time for a second of
   speech, and report `first_line_after_load_s`, `warm_up` and each line's `warm_up_first_audio_s` beside the middle.
   A build that comes back with every new length is paid by every line: it counts in both.
@@ -154,6 +155,7 @@ name, file or folder of a private voice, no path of a PC. End with what was not 
 
 - Every number on a card, with the game running, or on an AMD or Intel card. The tree has none of its own.
 - What a build costs on DirectML, and whether an earlier shape's program is kept. The check above is not yet run.
-- Whether a padded decoder is faster for the short sentences players write. None is in this tree. Nor is chunked
-  streaming, or a token loop without the allocations above: all three are as reported from the owner's PC.
+- Whether a padded decoder is faster for the short sentences players write on DirectML. Compare it
+  separately from early playback. Use `--check-padding` on the full-precision CPU takes first.
+  See `docs/SOVITS_COMPARE.md` for the trials and checks.
 - What the allocations of a token cost. Nobody has timed the loop here with and without them.

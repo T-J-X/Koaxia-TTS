@@ -18,6 +18,9 @@ pub struct Probe {
 pub struct Info {
     /// "0.14.0": the kit's version, for the badge.
     pub version: String,
+    /// A Beta kit with its voice included and no graphics card requirement.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub native: bool,
     /// The Setup screen comes first. Not in an update from the app, which is under way.
     pub asks: bool,
     /// Koaxia TTS is on this PC already.
@@ -29,6 +32,14 @@ pub struct Info {
     pub drives: Vec<Drive>,
     pub name: String,
     pub start_with_windows: bool,
+}
+
+/// The app chooses a device when it loads the voice. Setup does not probe graphics drivers.
+pub fn native_voice() -> Probe {
+    Probe {
+        ok: true,
+        text: "Tested on NVIDIA RTX. Kafka tries AMD or Intel before the processor.".into(),
+    }
 }
 
 /// `cards`: the graphics cards as Windows lists them.

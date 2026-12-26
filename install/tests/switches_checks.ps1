@@ -511,6 +511,7 @@ try {
     Write-Host $_.ScriptStackTrace
     $failed++
 } finally {
+    Remove-WindowProbe
     if ($failed) { foreach ($f in 'app.log', 'server.log', 'bridge.log') { Show-Log (Join-Path $logs $f) } }
     foreach ($p in $mock, $line) { if ($p) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { } } }
     foreach ($n in 'KAFKA_KIT_TEST', 'KAFKA_KIT_API', 'KAFKA_KIT_DIR', 'KAFKA_KIT_NONINTERACTIVE') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }

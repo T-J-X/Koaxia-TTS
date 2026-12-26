@@ -9,8 +9,8 @@
 #                                $env:KAFKA_KIT_DIR = 'D:\KafkaKit'   where the kit goes (default: %LOCALAPPDATA%\KafkaKit)
 #                                $env:KAFKA_UPDATE_CHANNEL = 'stable'   stable versions only: 1.0.0 and later, no pre-release
 #                                $env:KAFKA_KIT_PAUSE = '1'   wait for Enter after a stop (the update buttons set it)
-# The installer that runs the kit: InstallerEngine in HKCU, then HKLM, SOFTWARE\KafkaTTS (the first one set) = 'rust'
-# runs the app's own installer (app\Koaxia TTS.exe --install); anything else, or nothing, the PowerShell one.
+# A native kit always runs its own installer. In earlier kits InstallerEngine in HKCU, then HKLM, SOFTWARE\KafkaTTS
+# (the first one set) = 'rust' runs the app's installer. Other values keep the PowerShell installer.
 # Keep this file plain ASCII with no byte-order mark: irm hands iex the text with the mark still at the front,
 # where it turns the first line into an unknown command (a red error at the top of every run).
 # Needs Windows 10 or 11 and Windows PowerShell 5.1 (built in); no git, no GitHub account.
@@ -34,7 +34,7 @@ $Again = if ($FromApp) { 'Then click Try again (or Download update) in Koaxia TT
 $RustInstallerExe = 'app\Koaxia TTS.exe'
 $RustInstallerCancelled = 3
 $RustInstallerWindow = 'install\setup-window.txt'   # in kits whose app has a window for that installer (--setup)
-$RustInstallerNeedsFullKit = 5   # the small update cannot keep this PC's Python environment; nothing was changed
+$RustInstallerNeedsFullKit = 5   # this PC needs the full kit; nothing was changed
 # Windows PowerShell 5.1, 64-bit, by its own path: this may run in PowerShell 7, whose folder has no powershell.exe
 $WindowsPowerShell = Join-Path $env:SystemRoot "$(if ([Environment]::Is64BitProcess) { 'System32' } else { 'Sysnative' })\WindowsPowerShell\v1.0\powershell.exe"
 
@@ -101,6 +101,18 @@ function Get-InstallerEngine {
     }
     if ($said -ieq 'rust') { return 'rust' }
     return 'ps'
+}
+# Decide from the unpacked files. An Alpha also has the exe and setup window, and may have the same saved settings.
+function Test-NativeKit([string]$Folder, [bool]$Required) {
+    $mark = Join-Path $Folder 'native-files.sha256'
+    if (-not $Required -and -not (Test-Path -LiteralPath $mark)) { return $false }
+    if (-not (Test-Path -LiteralPath $mark -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $Folder $RustInstallerExe) -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $Folder $RustInstallerWindow) -PathType Leaf) -or
+        (Test-Path -LiteralPath (Join-Path $Folder 'server\kafka_server.py'))) {
+        Fail 'The native kit is incomplete or mixed with another version.' "extract the full kit into an empty folder and run Install.cmd."
+    }
+    return $true
 }
 function Get-InstalledKitTag([string]$InstallDir, [string]$NoteFile) {
     # (no Join-Path on a folder that may be gone: it stops at a drive that is not there)
@@ -233,7 +245,7 @@ function Show-BootstrapBanner {
     $tc = (Get-Date).ToString('HH:mm:ss')
     $l1 = ('  KOAXIA TTS  //  SPOKEN PLAYERS SAPI-5  //  ONE-LINE INSTALLER').PadRight($w)
     $l2 = ('  KOAXIA TTS  //  BY TJX').PadRight($w)
-    $l3 = ('  Qwen3-TTS 1.7B GPU + Piper CPU Backup + Signed Rust SAPI-5 Bridge').PadRight($w)
+    $l3 = ('  Local voice + Piper CPU backup + Signed Rust SAPI-5 bridge').PadRight($w)
     $l4 = ('  https://github.com/T-J-X/Koaxia-TTS').PadRight($w)
     Write-Host ''
     Write-Host "  $cCyn$tl$bar$tr$rst"
@@ -288,13 +300,16 @@ try {
         Fail "Could not reach GitHub: $($_.Exception.Message)" "check the internet connection. $Again"
     }
     if (-not $release -and $Channel -eq 'stable') {
-        Fail 'There is no stable version of Koaxia TTS yet: every version so far is an Alpha.' ("paste this line, which gets the newest Alpha:`n" +
+        Fail 'There is no stable version of Koaxia TTS yet.' ("paste this line to get the newest pre-release:`n" +
             "    `$env:KAFKA_UPDATE_CHANNEL = 'alpha'; irm https://raw.githubusercontent.com/$Repo/main/get-kafka.ps1 | iex`n" +
             "  In the app: click the download arrow at the top right, then 'Stable channel' on the card. That goes back to Alpha.")
     }
     if (-not $release) { Fail "No Kafka kit was found on GitHub ($Repo)." 'ask whoever sent you this line: the kit may not be published yet.' }
     $tag = "$($release.tag_name)"
     $kitName = Get-KitName $tag
+    # For the download description, full download and room estimate. The files choose the installer after extraction.
+    $isBeta = $kitName -like 'Beta *'
+    $includes = if ($isBeta) { 'SoVITS, Piper and the Rust SAPI 5 voice' } else { 'Qwen3-TTS 1.7B, Piper (CPU) and the Rust SAPI 5 voice' }
     $kitLabel = if ($kitName -ne $tag) { "$kitName ($tag)" } else { $tag }
     $assets = @($release.assets)
     $parts = @($assets | Where-Object { $_.name -match '\.zip\.\d{3}$' } | Sort-Object name)
@@ -320,7 +335,7 @@ try {
     }
     if (-not $zipSha) { Fail "The kit $tag has no SHA-256 to check it against." 'ask whoever sent you this line to publish the kit again.' }
     Say "  $($kitLabel): $($parts.Count) parts, $(GB $zipSize) GB in all"
-    Set-DownloadHud @{ stage = 1; pct = 5; version = $kitName; title = "Found $kitName ($($parts.Count) parts)"; sub = "$(GB $zipSize) GB in all: Qwen3-TTS 1.7B, Piper (CPU) and the Rust SAPI 5 voice"; detail = 'Checking the free space and getting ready' }
+    Set-DownloadHud @{ stage = 1; pct = 5; version = $kitName; title = "Found $kitName ($($parts.Count) parts)"; sub = "$(GB $zipSize) GB in all: $includes"; detail = 'Checking the free space and getting ready' }
 
     # ---- 2. Already there? -----------------------------------------------------------------------
     New-Item -ItemType Directory -Force -Path $Root | Out-Null
@@ -337,7 +352,7 @@ try {
     if ($gone -and (Test-Path -LiteralPath $gone)) { $gone = '' }
     if ($gone) {
         Say "  Koaxia TTS is installed in $existingInstallDir, and drive $gone is not there now." 'Yellow'
-        Say "  Connect it and start this again: that is a small update. Without it, the whole kit ($(GB $zipSize) GB) is downloaded and installed in Program Files."
+        Say "  Connect it and start this again to update that copy. Without it, the whole kit ($(GB $zipSize) GB) is downloaded and installed in Program Files."
         Set-DownloadHud @{ stage = 1; pct = 5; version = $kitName; title = "Drive $gone, with Koaxia TTS on it, is not there"; sub = 'Connect it and start this again. To go on without it, type y in the PowerShell window and press Enter' }
         $answer = if ($Unattended) { 'y' } else { Read-Host '  Go on without that drive? (y/n)' }
         if ($answer -notmatch '^[yY]') {
@@ -395,8 +410,13 @@ try {
     # Fast update mode: when a healthy existing install already has the Qwen 1.7B model, Piper ONNX,
     # and verified Python/PyTorch venv, download only the tiny ~10 MB code/UI/bridge update archive
     # instead of re-downloading the 7.3 GB offline kit. Set $env:KAFKA_FULL_KIT = '1' to force full kit.
+    $updateAsset = $assets | Where-Object { $_.name -eq 'KafkaTTS_update.zip' } | Select-Object -First 1
+    $updateShaAsset = $assets | Where-Object { $_.name -eq 'KafkaTTS_update.zip.sha256' } | Select-Object -First 1
+    # Only the release's own archive with its SHA-256 beside it. A full-only kit needs no Python probe.
+    $fastZipUrl = if ($updateAsset -and $updateShaAsset) { "$($updateAsset.browser_download_url)" } else { '' }
     $canFastUpdate = $false
-    if ($existingInstallDir -and ($env:KAFKA_FULL_KIT -ne '1') -and (Test-Path -LiteralPath $existingInstallDir)) {
+    if ($fastZipUrl -and -not $isBeta -and -not $haveKit -and $existingInstallDir -and ($env:KAFKA_FULL_KIT -ne '1') -and
+        (Test-Path -LiteralPath $existingInstallDir) -and -not (Test-Path -LiteralPath (Join-Path $existingInstallDir 'native-files.sha256'))) {
         # A move to another drive that was cut off left some of it in the earlier folder (MovedFrom): the installer goes on with that,
         # so it counts too.
         $places = @(@($existingInstallDir) + @((Get-Item -LiteralPath $SettingsKey).GetValue('MovedFrom')) | Where-Object { "$_" -match '^[A-Za-z]:\\.' -and (Test-Path -LiteralPath "$_") })
@@ -438,11 +458,6 @@ try {
         $hasPiperOk = @($places | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'piper\en_US-kafka-medium.onnx') }).Count -gt 0
         $canFastUpdate = $hasVenvOk -and $hasModelOk -and $hasPiperOk
     }
-    $updateAsset = $assets | Where-Object { $_.name -eq 'KafkaTTS_update.zip' } | Select-Object -First 1
-    $updateShaAsset = $assets | Where-Object { $_.name -eq 'KafkaTTS_update.zip.sha256' } | Select-Object -First 1
-    # The fast update only from the release's own archive with its SHA-256 beside it: without both, the full
-    # kit (checked against kit.json) instead. Never the source zipball, which nothing checks.
-    $fastZipUrl = if ($updateAsset -and $updateShaAsset) { "$($updateAsset.browser_download_url)" } else { '' }
     $fastUpdateMode = $canFastUpdate -and (-not $haveKit) -and [bool]$fastZipUrl
 
     if ($fastUpdateMode) {
@@ -518,7 +533,13 @@ try {
         $drive = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Root))
         $need = [Math]::Max([int64]0, $zipSize - $have) + $unpacked + 1GB
         $installDrive = [IO.Path]::GetPathRoot($env:ProgramFiles)
-        if ($drive -ieq $installDrive -and (-not $hasVoice -or $gone)) { $need += 13GB }   # the install itself, Program Files
+        if ($isBeta -and -not $gone -and "$existingInstallDir" -match '^[A-Za-z]:\\') {
+            $installDrive = [IO.Path]::GetPathRoot($existingInstallDir)
+        }
+        if ($drive -ieq $installDrive -and ($isBeta -or -not $hasVoice -or $gone)) {
+            # Native files are copied before the Alpha's files can be removed. A fresh Alpha builds Python too.
+            if ($isBeta) { $need += $unpacked } else { $need += 13GB }
+        }
         $free = (New-Object IO.DriveInfo $drive).AvailableFreeSpace
         Say "  disk $drive : $(GB $free) GB free, about $(GB $need) GB needed"
         if ($free -lt $need) {
@@ -530,7 +551,7 @@ try {
             Write-Host '  |  :: READY TO DOWNLOAD KOAXIA TTS BY TJX                              |' -ForegroundColor Cyan
             Write-Host '  +----------------------------------------------------------------------+' -ForegroundColor DarkMagenta
             Write-Host ("  |  Release : $tag ($($parts.Count) parts, $(GB $zipSize) GB total)".PadRight(72) + '|') -ForegroundColor Gray
-            Write-Host ('  |  Includes: Qwen3-TTS 1.7B, Piper ONNX, Python 3.12, PyTorch, Rust    |' ) -ForegroundColor Gray
+            Write-Host ("  |  Includes: $includes".PadRight(72) + '|') -ForegroundColor Gray
             Write-Host ("  |  GitHub  : https://github.com/T-J-X/Koaxia-TTS".PadRight(72) + '|') -ForegroundColor Gray
             Write-Host '  +======================================================================+' -ForegroundColor Magenta
             $go = Read-Host '  Press Enter to start downloading (or type Q to cancel)'
@@ -690,10 +711,10 @@ try {
     $instErrFile = Join-Path $instLogRoot 'installer-error.log'
     $instStatusFile = Join-Path $instLogRoot 'installer-status.txt'
     $liveLog = Join-Path $instLogRoot 'install-live.log'
-    Remove-Item -LiteralPath $instErrFile, $instStatusFile, $installedFile -Force -ErrorAction SilentlyContinue   # (the last is written again at the end)
     $rustExe = Join-Path $kitFolder $RustInstallerExe
-    $useRust = $false
-    if ((Get-InstallerEngine) -eq 'rust') {
+    $useRust = Test-NativeKit $kitFolder $isBeta
+    Remove-Item -LiteralPath $instErrFile, $instStatusFile, $installedFile -Force -ErrorAction SilentlyContinue   # (the last is written again at the end)
+    if (-not $useRust -and (Get-InstallerEngine) -eq 'rust') {
         if (Test-Path -LiteralPath $rustExe -PathType Leaf) { $useRust = $true }
         else { Say "  InstallerEngine is rust, but this kit has no $($RustInstallerExe): the PowerShell installer installs it." 'Yellow' }
     }
@@ -722,7 +743,7 @@ try {
             return
         }
         if ($run.ExitCode -eq $RustInstallerNeedsFullKit -and $fastUpdateMode) {
-            Say '  This PC needs the full kit for this update (its Python cannot be kept): getting it now.' 'Yellow'
+            Say '  This PC needs the full kit for this update. Getting it now.' 'Yellow'
             $env:KAFKA_FULL_KIT = '1'
             try { & $MyInvocation.MyCommand.ScriptBlock } finally { $env:KAFKA_FULL_KIT = $null }   # this script again
             return

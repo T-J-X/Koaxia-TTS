@@ -82,6 +82,29 @@ pub fn create_key(hive: HKEY, path: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// WoW hides Windows voices while this subkey exists. Preserve all
+/// values, children and permissions together, under a fresh sibling name
+/// in the same user's hive. RegRenameKey refuses an existing name.
+pub fn set_aside_wine(sid: &str) -> io::Result<String> {
+    use windows::Win32::System::Registry::HKEY_USERS;
+    let when = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    let backup = format!("Wine-Koaxia-backup-{when}");
+    keep_wine_key(HKEY_USERS, &format!(r"{sid}\Software"), &backup)?;
+    Ok(backup)
+}
+
+fn keep_wine_key(hive: HKEY, parent: &str, backup: &str) -> io::Result<()> {
+    use windows::Win32::System::Registry::{KEY_WRITE, RegRenameKey};
+    let key = open(hive, parent, KEY_WRITE)?;
+    let original = HSTRING::from("Wine");
+    let new = HSTRING::from(backup);
+    // SAFETY: both subkey names and the open parent live through this call.
+    ok(unsafe { RegRenameKey(key.0, &original, &new) })
+}
+
 /// Removes a key and everything under it. A key that is not there is fine.
 pub fn delete_tree(hive: HKEY, path: &str) -> io::Result<()> {
     let (parent, leaf) = path.rsplit_once('\\').unwrap_or(("", path));
@@ -1483,6 +1506,22 @@ pub fn in_code_page(text: &str, page: u32) -> Vec<u8> {
     }
 }
 
+/// Bytes in one of them as text (what a console program wrote into a file). What is in no code page reads as U+FFFD.
+pub fn from_code_page(bytes: &[u8], page: u32) -> String {
+    use windows::Win32::Globalization::{MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
+    if bytes.is_empty() {
+        return String::new();
+    }
+    // SAFETY: the output buffer is sized by the first call, and the second writes at most that many.
+    unsafe {
+        let n = MultiByteToWideChar(page, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, None);
+        let mut wide = vec![0u16; n.max(0) as usize];
+        let n = MultiByteToWideChar(page, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, Some(&mut wide));
+        wide.truncate(n.max(0) as usize);
+        String::from_utf16_lossy(&wide)
+    }
+}
+
 /// Whether a path is on another computer (a share, or a drive letter that stands for one).
 pub fn is_remote(path: &str) -> bool {
     use windows::Win32::Storage::FileSystem::GetDriveTypeW;
@@ -1553,6 +1592,36 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         long_path(&d)
+    }
+
+    #[test]
+    fn keeping_a_registry_tree_together_never_overwrites_a_previous_backup() {
+        use crate::win::settings::{read_string, write_string};
+        use windows::Win32::System::Registry::HKEY_CURRENT_USER as USER;
+        let root = format!(r"Software\Koaxia-Trial-{}", std::process::id());
+        assert!(!key_exists(USER, &root));
+        let leaf = |name: &str| format!(r"{root}\{name}\child");
+        write_string(USER, &leaf("Wine"), "one", "current").unwrap();
+        write_string(USER, &leaf("kept"), "one", "earlier").unwrap();
+        assert!(keep_wine_key(USER, &root, "kept").is_err());
+        let read = |name: &str| read_string(USER, &leaf(name), "one");
+        assert_eq!(read("Wine").as_deref(), Some("current"));
+        keep_wine_key(USER, &root, "second").unwrap();
+        assert_eq!(read("kept").as_deref(), Some("earlier"));
+        assert_eq!(read("second").as_deref(), Some("current"));
+        assert!(!key_exists(USER, &format!(r"{root}\Wine")));
+        delete_tree(USER, &root).unwrap();
+    }
+
+    #[test]
+    fn a_consoles_bytes_read_as_the_text_they_were() {
+        assert_eq!(from_code_page(b"", OEM), "");
+        assert_eq!(from_code_page(b"plain words: 12", OEM), "plain words: 12");
+        // Whatever this PC's console page is, what it can write comes back as written
+        let said = "Could not reach GitHub: 'api.github.com'";
+        assert_eq!(from_code_page(&in_code_page(said, OEM), OEM), said);
+        // Code page 850 (western Europe's console): the letter UTF-8 would have lost
+        assert_eq!(from_code_page(b"aufgel\x94st", 850), "aufgel\u{f6}st");
     }
 
     /// Wine (a quick local run of these tests) has no junctions; every real Windows does.

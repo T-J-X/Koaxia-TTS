@@ -15,10 +15,8 @@ $voicesFolder = Join-Path $env:USERPROFILE 'Koaxia voices'
 $choicesFile = Join-Path $voicesFolder 'choices.json'
 $listen = Join-Path $voicesFolder 'Listen'
 # What an export writes, in this order: how far it is.
-$steps = 'voice.json', 't2s.onnx', 't2s_start.onnx', 't2s_step.onnx', 'vits.onnx', 't2s_start_fp16.onnx', 't2s_step_fp16.onnx', 'vits_fp16.onnx', 't2s_int8.onnx'
-$stepNames = 'reading your files', 'the model, 1 of 8', 'the model, 2 of 8', 'the model, 3 of 8', 'the model, 4 of 8', 'the model, 5 of 8', 'the model, 6 of 8', 'the model, 7 of 8', 'the model, 8 of 8', 'checking it against the original'
-# How much of the whole time has gone when each step begins: from there comes how long is left.
-$stepShare = 0, 0.12, 0.14, 0.16, 0.19, 0.21, 0.23, 0.26, 0.47, 0.51
+$steps = 'voice.json', 't2s.onnx', 't2s_start.onnx', 't2s_step.onnx', 'vits_latent.onnx', 'vits_sound.onnx', 't2s_start_fp16.onnx', 't2s_step_fp16.onnx', 'vits_latent_fp16.onnx', 'vits_sound_fp16.onnx', 't2s_int8.onnx'
+$stepNames = 'reading your files', 'the GPT', 'the first token', 'the next tokens', 'the speech frames', 'the sound', 'the first token on a card', 'the next tokens on a card', 'the speech frames on a card', 'the sound on a card', 'the smaller GPT', 'checking it against the original'
 $answers = New-Object System.Collections.Queue
 if (-not $attended) { foreach ($a in (Get-Content -LiteralPath $env:KOAXIA_ANSWERS -Raw -Encoding UTF8 | ConvertFrom-Json)) { $answers.Enqueue($a) } }
 
@@ -135,6 +133,7 @@ function Ask-Weights([string]$Known) {
 }
 
 function Ask-Voice {
+    Say '  Use the original recordings. A 24 kHz clip is fine. Raising its sample rate cannot restore detail.'
     Say '  Your main clip: 3 to 10 seconds of her, clean, the one you use as the reference in GPT-SoVITS.' 'Cyan'
     $clip = @(Ask-Files 'The main clip, 3 to 10 seconds' $sound)[0]
     if (-not $clip) { return $null }
@@ -241,15 +240,14 @@ function Export-Voice($Choice) {
             '--verify', '--verify-with', (Join-Path $here 'voice\voice.json'), '--until-closed')
         foreach ($file in $Choice.extra) { $arguments += '--aux-wav', $file }
         $arguments += @($small, $half | Where-Object { $_ })
-        $guess = @{ Step = 0; Total = 0 }
+        # Count only the graphs requested on this attempt. A retry can leave out either smaller version.
+        $pending = @($steps | Where-Object { ($half -or $_ -notlike '*_fp16.onnx') -and ($small -or $_ -ne 't2s_int8.onnx') })
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
         [void](New-Item -ItemType Directory -Path $temp)
         $result = Start-Quiet (Join-Path $here 'python\python.exe') $arguments {
-            $done = @($steps | Where-Object { Test-Path -LiteralPath (Join-Path $out $_) }).Count
-            $gone = $clock.Elapsed.TotalSeconds
-            if ($done -ne $guess.Step) { $guess.Step = $done; $guess.Total = $gone / $stepShare[$done] }
-            $left = if ($guess.Total) { ', about {0} min left' -f [Math]::Max(1, [Math]::Ceiling(($guess.Total - $gone) / 60)) } else { '' }
-            "Step $($done + 1) of $($steps.Count + 1): $($stepNames[$done])$left"
+            $remaining = @($pending | Where-Object { -not (Test-Path -LiteralPath (Join-Path $out $_)) })
+            $next = if ($remaining.Count) { [array]::IndexOf($steps, $remaining[0]) } else { $steps.Count }
+            "Step $($pending.Count - $remaining.Count + 1) of $($pending.Count + 1): $($stepNames[$next])"
         } $temp
         Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
         # Kept with the voice, on this PC, for when something is asked later.
@@ -386,6 +384,7 @@ Set-Quiet
 try { $Host.UI.RawUI.WindowTitle = 'Koaxia starter pack' } catch { }
 Say ''
 Say 'Koaxia starter pack: Kafka''s new voice' 'White'
+Say 'New voices need a format 3 app or this pack. Keep your older voice for Alpha 0.13.8.' 'Yellow'
 Say 'Your weights, your clips, what she says and every name and folder stay on this PC. Nothing is sent anywhere.'
 Say 'Your GPT-SoVITS folder is only read. The voices go to the folder "Koaxia voices" in your user folder.'
 Say 'New in this pack: her sound comes from your extra clips alone, as in GPT-SoVITS''s own window, and she says the long line in one piece too.' 'Cyan'

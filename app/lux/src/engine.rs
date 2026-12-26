@@ -93,9 +93,12 @@ pub struct EngineOptions {
     pub runtime: Option<PathBuf>,
     /// GPT-SoVITS only: the `*_fp16.onnx` graphs (half precision), for graphics cards. It goes before `int8`.
     pub fp16: bool,
-    /// GPT-SoVITS only: the GPT's graphs with caches of a fixed length (`true`) or the one that grows (`false`). `None`:
-    /// what suits the device. `fp16` has only the first, `int8` only the second.
+    /// GPT-SoVITS only: the GPT's graphs with caches of a fixed length (`true`) or the one that grows (`false`).
+    /// `None`: what suits the device. The GPT of `fp16` has only the first, that of `int8` only the second.
     pub fixed_cache: Option<bool>,
+    /// GPT-SoVITS only, format 3: mask and pad the decoder's inputs to fixed lengths and make sound in windows.
+    /// Independent of the GPT's caches. Off unless requested.
+    pub padded_decoder: bool,
     /// Clause streaming in [`LuxEngine::say_streaming`] (`LuxStream`, as the Python worker): on by default.
     pub stream: bool,
 }
@@ -110,6 +113,7 @@ impl Default for EngineOptions {
             runtime: None,
             fp16: false,
             fixed_cache: None,
+            padded_decoder: false,
             stream: true,
         }
     }
@@ -348,6 +352,29 @@ pub fn session_with(
     threads: usize,
     sizes: &[(&str, i64)],
 ) -> Result<Session> {
+    open_graph(builder(env, path, device, threads, sizes)?, path)
+}
+
+/// The backup always runs on two CPU threads. Only the test app can ask them
+/// to sleep between operations in the paired Windows measurement.
+pub(crate) fn backup_session(env: &Environment, path: &Path) -> Result<Session> {
+    let b = builder(env, path, Device::Cpu, 2, &[])?;
+    #[cfg(feature = "test-hooks")]
+    let b = match std::env::var_os("KAFKA_TTS_TEST_BACKUP_SPIN") {
+        None => b,
+        Some(mode) if mode == "off" => b.with_intra_op_spinning(false).map_err(rt)?,
+        Some(_) => return Err(Error::Format("invalid backup scheduling test".into())),
+    };
+    open_graph(b, path)
+}
+
+fn builder(
+    env: &Environment,
+    path: &Path,
+    device: Device,
+    threads: usize,
+    sizes: &[(&str, i64)],
+) -> Result<SessionBuilder> {
     if !path.is_file() {
         return Err(Error::Format(format!("missing {}", crate::file_name(path))));
     }
@@ -360,7 +387,7 @@ pub fn session_with(
     for &(name, size) in sizes {
         b = b.with_dimension_override(name, size).map_err(rt)?;
     }
-    b = match device {
+    Ok(match device {
         Device::Cpu => b,
         Device::Cuda => b.with_execution_providers([cuda()]).map_err(rt)?,
         // DirectML needs the memory pattern off and sequential execution (the default).
@@ -370,7 +397,10 @@ pub fn session_with(
             .with_execution_providers([directml()])
             .map_err(rt)?,
         Device::DirectMlSoftware => on_software(b.with_memory_pattern(false).map_err(rt)?)?,
-    };
+    })
+}
+
+fn open_graph(mut b: SessionBuilder, path: &Path) -> Result<Session> {
     b.commit_from_file(path)
         .map_err(|e| crate::load_failure(path, &e.to_string()))
 }

@@ -28,11 +28,11 @@ and behind `#[cfg(windows)]`.
 ## Inside the game
 
 - `DllMain` only calls `log::start()`: the loader lock is held there.
-- `SetObjectToken` only reads settings (the token's values and the two switches), and nothing touches the network
-  until `Speak`: WoW makes an engine for every line.
+- `SetObjectToken` only reads the token's values. WoW makes an engine for every line. Leave the switches, the
+  layout check and reaching the server to `Speak`.
 - The DLL is never unloaded.
-- The server is started only through the token's `StartCommand`, run hidden at most once every 30 s (with the Rust
-  server only after `HAND_OVER`, 3 s without any server). The installers make it run `start-server.cmd`, which
+- The server is started only through the token's `StartCommand`, run hidden at most once every 30 s (on Alpha with
+  the Rust server only after `HAND_OVER`, 3 s without any server). The installers make it run `start-server.cmd`, which
   starts the server's scheduled task, or the server itself when the task cannot run.
 - `ProxySite` in `fallback.rs` stays written by hand and checks every out-pointer.
 
@@ -42,14 +42,16 @@ and behind `#[cfg(windows)]`.
   `ServerHost` (default `127.0.0.1`), `ServerPort` (DWORD, default 41729), `FirstAudioMs` (DWORD, default 6000,
   below 500 ignored: no audio by then and the line goes to the fallback voice), `StartCommand`, `FallbackToken` (the
   full registry id of the voice that speaks when the server cannot; one with this engine's CLSID is refused).
-- `Transport` and `ServerEngine` under `SOFTWARE\KafkaTTS`, HKCU then HKLM; `pipe` counts only with `ServerEngine`
-  `rust`. The defaults (`DEFAULT_TRANSPORT`: http, `DEFAULT_ENGINE_IS_RUST`: false, in `client.rs`) change only
+- `route.rs` checks the local HKLM install folder. With the app and no `server\kafka_server.py`, the bridge
+  always uses Rust, skips `ServerEngine` and skips the three-second wait. A leftover venv makes no difference.
+- `Transport` and, on Alpha, `ServerEngine` under `SOFTWARE\KafkaTTS`, HKCU then HKLM. The pipe works only
+  with Rust. The defaults (`DEFAULT_TRANSPORT` pipe and `DEFAULT_ENGINE_IS_RUST` true in `client.rs`) change only
   together with those in `app/core/src/launch.rs` and `server/kafka_server.py`: the tests of all three read
   `server/tests/switch_vectors.txt`.
 
 ## Whose server a line goes to
 
-- With `Transport` http (the default), in a process that never met the server's pipe, no pipe is even looked for
+- With `Transport` http, in a process that never met the server's pipe, no pipe is even looked for
   and a run goes over the port as before, with no check of whose server it is.
 - Otherwise a line goes only to this user's server: the pipe is opened at the identification level and
   `owner::pipe_is_mine` must pass before a byte is sent; without the pipe the port has the run only when

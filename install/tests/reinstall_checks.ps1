@@ -43,6 +43,7 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
 . (Join-Path $install 'common.ps1')
 
 if ($Engine -eq 'rust') { . (Join-Path $PSScriptRoot 'rust_steps.ps1') }
+. (Join-Path (Split-Path (Split-Path $PSScriptRoot)) 'app\shell\tests\windows.ps1')   # [KafkaWindows]
 
 $root = if (Test-Path 'D:\') { 'D:\kafka_reinstall' } else { Join-Path ([IO.Path]::GetTempPath()) 'kafka_reinstall' }
 $dir = Join-Path $root 'KafkaTTS'
@@ -305,6 +306,31 @@ try {
     Check 'exactly one app process, the installed exe' ($apps.Count -eq 1 -and "$($apps[0].ExecutablePath)" -eq $appExe) `
         (@($apps | ForEach-Object { "$($_.ProcessId) $($_.ExecutablePath) $($_.CommandLine)" }) -join '; ')
     Check 'a second start ends at once' ($second.HasExited)
+    if ($Engine -eq 'ps') {
+        # What the installer's own window asks at the end (common.ps1, "One window in front at the end")
+        Check 'the calls about the window in front load in Windows PowerShell' (Initialize-FrontCalls)
+        $frontId = [KafkaWindows]::FrontPid()
+        $front = Get-FrontProcess
+        Write-Host "note: in front here: $frontId $(if ($front) { $front.ProcessName })"
+        Check 'Get-FrontProcess is the process whose window is in front' ($(if ($frontId) { $front -and $front.Id -eq $frontId } else { -not $front })) "$frontId against $(if ($front) { $front.Id })"
+        Check 'no game is in front here' (-not (Test-GameInFront))
+        if ($front) {
+            $games = $WowProcessNames
+            $WowProcessNames = @($front.ProcessName)
+            Check 'a game whose window is in front is seen, by its program''s name' (Test-GameInFront)
+            $WowProcessNames = $games
+            Check 'the app counts as in front only when its window is' ((Test-AppInFront) -eq ($apps.Count -eq 1 -and $apps[0].ProcessId -eq $frontId)) "$frontId"
+        } else { Write-Host 'note: no window is in front on this runner: the game in front is checked by the Rust test only' }
+        # (Explorer opens it as the player: where there is no desktop to hand it to, nothing happens, and nothing is harmed)
+        # (a second start lives until it has told the first to show its window: it is given a moment to begin, then
+        # waited for, not counted while it is still there)
+        [void](Open-AppInFront @($dir))
+        Start-Sleep -Seconds 2
+        [void](Wait-Until { @(Get-AppProcesses).Count -eq 1 } 30)
+        $apps = @(Get-AppProcesses)
+        Check 'Open-AppInFront, with the app open, leaves the one app there is' ($apps.Count -eq 1 -and "$($apps[0].ExecutablePath)" -eq $appExe) (@($apps | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }) -join '; ')
+        Write-Host "note: in front after it: $([KafkaWindows]::FrontPid()) (the app is $(@($apps | ForEach-Object { $_.ProcessId }) -join ', '))"
+    }
 
     $tasks = @(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue)
     Check 'exactly two tasks' ($tasks.Count -eq 2) (@($tasks | ForEach-Object { $_.TaskName }) -join ', ')
@@ -742,6 +768,7 @@ try {
     Check 'uninstall -KeepFiles: the models stay' (Test-Path (Join-Path $dir 'models\Another-Engine--voice\weights.bin'))
     Check 'uninstall -KeepFiles: the voice engines added by hand stay' ((Get-TreeText (Join-Path $dir 'server\engines')) -eq $enginesBefore)
 } finally {
+    Remove-WindowProbe
     Set-StrictMode -Off
     Stop-Ours
     Remove-Tasks

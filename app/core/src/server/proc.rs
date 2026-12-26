@@ -7,6 +7,24 @@ use std::process::{Child, Command, ExitStatus};
 
 use crate::launch::PYVENV_LAUNCHER;
 
+// Simulate one failed spawn on the test's thread without exhausting the machine.
+// Even a build with test-hooks has no switch for this.
+#[cfg(test)]
+thread_local! {
+    pub(super) static REFUSE_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn start_thread(name: &str, run: impl FnOnce() + Send + 'static) -> io::Result<std::thread::JoinHandle<()>> {
+    #[cfg(test)]
+    if REFUSE_THREAD.replace(false) {
+        return Err(io::Error::other(format!("{name} thread unavailable")));
+    }
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(run)
+        .map_err(|e| io::Error::new(e.kind(), format!("could not start {name}: {e}")))
+}
+
 /// Starts processes; on Windows each goes into one kill-on-close job.
 pub struct Spawner {
     #[cfg(windows)]

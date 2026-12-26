@@ -588,8 +588,9 @@ fn check_server_is_mine(pipe: &OwnedHandle) -> Result<(), String> {
     }
 }
 
-/// Whether the owner of the pipe `handle` is an end of is this process's user.
-fn owner_is_mine(handle: &OwnedHandle) -> Result<(), String> {
+/// The owner check for an open kernel object. The comparison test uses
+/// the same check for its mapping and events as the bridge uses for a pipe.
+pub(super) fn owner_is_mine(handle: &OwnedHandle) -> Result<(), String> {
     let mut owner: PSID = null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: `owner` points into `descriptor`, a LocalAlloc'd block freed below.
