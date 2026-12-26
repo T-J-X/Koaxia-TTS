@@ -24,6 +24,19 @@ try {
     foreach ($mode in 'padding', 'chunks', 'both') {
         foreach ($path in $null, $ownFolder) {
             . $test -CompareDecoder $mode -Own $path
+            $idle = Get-MeasurementFiles $ways[0] $voices[0] 'idle'
+            $game = Get-MeasurementFiles $ways[0] $voices[0] 'limited'
+            if (-not $idle.Keep -or $idle.Json -ne (Join-Path $idle.TakesIn 'report.json') -or
+                $game.Keep -or $game.TakesIn -or $game.Json -ne (Join-Path $here 'work.json')) {
+                throw 'Paired listening data should stay with the idle WAVs alone'
+            }
+            [void](New-Item -ItemType Directory -Path $idle.TakesIn -Force)
+            try {
+                Get-MeasurementFiles $ways[0] $voices[0] 'idle'
+                throw 'Should have kept an earlier comparison safe'
+            } catch {
+                if ($_ -notlike '*comparison folder already exists*') { throw }
+            }
             $optionsPicked = New-Object System.Collections.ArrayList
             function Measure-Way($Way, $Voice, $State, $Time, $Left) {
                 $option = Get-Options $Way $Voice

@@ -111,6 +111,24 @@ function Get-Options($Way, $Voice) {
     return $Way.Options
 }
 
+# The paired idle takes keep their private comparison data beside the sound.
+# Only the separate report.txt may be shared.
+function Get-MeasurementFiles($Way, $Voice, [string]$State) {
+    $takesIn = $null
+    $json = Join-Path $here 'work.json'
+    $keep = $paired -and $State -eq 'idle'
+    if ($State -eq 'idle') {
+        $takeName = "$($Voice.Name), $($Way.Id)"
+        if ($keep) { $takeName = "$($runs.Count + 1) $takeName" }
+        $takesIn = Join-Path $measured $takeName
+        if ($keep) {
+            if (Test-Path -LiteralPath $takesIn) { throw 'That comparison folder already exists. Start a new run.' }
+            $json = Join-Path $takesIn 'report.json'
+        }
+    }
+    return @{ TakesIn=$takesIn; Json=$json; Keep=$keep }
+}
+
 # Runs one way for at most $Seconds and returns what goes into the report.
 function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfter) {
     $options = Get-Options $Way $Voice
@@ -122,18 +140,15 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
         if ($null -eq $before.cost -or $before.cost -gt $tooSlow) { $out.error = 'not tried: too slow with nothing else running'; return $out }
     }
     $out.card_busy_before = Get-CardBusy
-    $json = Join-Path $here 'work.json'
-    if (Test-Path -LiteralPath $json) { Remove-Item -LiteralPath $json }
+    $files = Get-MeasurementFiles $Way $Voice $State
+    $json = $files.Json
+    if (-not $files.Keep -and (Test-Path -LiteralPath $json)) { Remove-Item -LiteralPath $json }
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = Join-Path $here 'sovits-say.exe'
     $info.Arguments = '--model "{0}" --runtime "{1}" {2} --seed 1234 --bench {3} --for {4} --json "{5}" --lines "{6}" --until-closed' -f `
         $Voice.Folder, (Join-Path $here "$($Way.Runtime)\onnxruntime.dll"), $options, $takes, $Seconds, $json,
         (Join-Path $here 'lines.txt')
-    if ($State -eq 'idle') {
-        $takeName = "$($Voice.Name), $($Way.Id)"
-        if ($paired) { $takeName = "$($runs.Count + 1) $takeName" }
-        $info.Arguments += ' --out "{0}"' -f (Join-Path $measured $takeName)
-    }
+    if ($files.TakesIn) { $info.Arguments += ' --out "{0}"' -f $files.TakesIn }
     $info.WorkingDirectory = $here
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
@@ -174,7 +189,7 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
     $report = $null
     if (Test-Path -LiteralPath $json) {
         try { $report = Get-Content -LiteralPath $json -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $report = $null }
-        Remove-Item -LiteralPath $json
+        if (-not $files.Keep) { Remove-Item -LiteralPath $json }
     }
     if ($null -eq $report) {
         if (-not $out.error) {

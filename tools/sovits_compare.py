@@ -98,10 +98,13 @@ def paired_runs(pairs, transcripts, check_padding=False):
             prompts = texts
         current = {k: [run.get(k) for run in runs] for k in FLAGS}
         if check_padding:
-            require(all(r.get("decoder_format") == 3 and r.get("early") is False for r in runs)
+            require(all(r.get("decoder_format") == 3 and r.get("early") is False
+                        and r.get("int8") is False and r.get("fp16") is False for r in runs)
                     and runs[0].get("padded_decoder") is False and runs[1].get("padded_decoder") is True
                     and all(a == b for name, (a, b) in current.items() if name != "padded_decoder"),
-                    "padding check needs matching format 3 runs, whole first, then padding alone")
+                    "padding check needs matching full-precision format 3 runs, whole first, then padding alone")
+            require(all(f.get("cut") is False for r in runs for line in r["lines"] for f in line["fragments"]),
+                    "padding check needs complete fragments with cut=false on both sides")
         require(flags is None or flags == current, "settings changed between seeds")
         flags = current
         for i, (a, b) in enumerate(zip(runs[0]["lines"], runs[1]["lines"])):
@@ -172,6 +175,8 @@ def describe(rate, pcm, line):
     rms = np.sqrt(np.mean(wav ** 2))
     require(rms > 0 and np.ptp(wav) > 0, "silent take")
     metrics = {"rate": rate, "samples": len(pcm), "seconds": len(pcm) / rate,
+               "cut_fragments": sum(f["cut"] for f in line["fragments"])
+               if all(type(f.get("cut")) is bool for f in line["fragments"]) else None,
                "near_full_scale": int(np.count_nonzero(np.abs(pcm) >= 0.999)),
                "rms_dbfs": db(rms), "peak_dbfs": db(np.max(np.abs(wav))),
                "pauses": len(line["levels"]["pauses"]), "pitch": pitch(wav),
@@ -279,6 +284,9 @@ def summarize(rows, changed, transcripts):
     summary = {"pairs": len(rows), "changed_fields": changed}
     for key in ("same_phones", "same_tokens", "same_pcm"):
         summary[key] = sum(row[key] for row in rows)
+    for side in ("baseline", "candidate"):
+        cuts = [row[side]["cut_fragments"] for row in rows]
+        summary[f"{side}_cut_fragments"] = sum(cuts) if None not in cuts else None
     for key in ("mcd_db", "log_mel_l1_db", "dtw_mcd_db"):
         if key in rows[0]["distance_24k"]:
             values = [row["distance_24k"][key] for row in rows]
