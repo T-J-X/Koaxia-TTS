@@ -56,6 +56,15 @@ def phrases(words, count):
                                            b=choose(adj), n=choose(nouns), x=choose(nouns), p=choose(places))
 
 
+def training_inputs(unigrams, count):
+    data = unigrams.read_bytes()
+    if hashlib.sha256(data).hexdigest() != WORDS_SHA:
+        raise ValueError("Unrecognized unigram table")
+    words = [row.split("\t")[0] for row in data.decode().splitlines()]
+    words = [word for word in words if re.fullmatch("[a-z]{1,32}", word)]
+    return words, list(phrases(words, count))
+
+
 def text_key(text):
     """Normalize sentence case, whitespace and punctuation for the overlap check."""
     return tuple(re.findall("[a-z0-9]+", text.lower()))
@@ -198,14 +207,9 @@ def main():
     args = parser.parse_args()
     if not 12 <= args.count <= 2000 or not 1 <= args.epochs <= 100:
         parser.error("use 12–2000 utterances and 1–100 epochs")
-    data = args.unigrams.read_bytes()
-    if hashlib.sha256(data).hexdigest() != WORDS_SHA:
-        raise ValueError("Unrecognized unigram table")
-    words = [row.split("\t")[0] for row in data.decode().splitlines()]
-    words = [word for word in words if re.fullmatch("[a-z]{1,32}", word)]
+    words, prompts = training_inputs(args.unigrams, args.count)
     dest = fresh(args.out)
     teacher = Teacher()
-    prompts = list(phrases(words, args.count))
     held_out = LINES.read_text(encoding="utf-8").splitlines()
     normalized = set(map(text_key, prompts))
     text_overlap = normalized.intersection(map(text_key, held_out))

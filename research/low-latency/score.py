@@ -148,23 +148,39 @@ class Speaker:
 
 
 def score(model, normalizer, line, path, *, transcript=False, speaker=None):
+    def recognize(audio):
+        segments, _ = model.transcribe(audio, language="en", beam_size=5, temperature=0,
+                                       condition_on_previous_text=False, vad_filter=False)
+        return " ".join(s.text for s in segments)
+
+    return measure(recognize, normalizer, line, path, transcript=transcript, speaker=speaker)
+
+
+def errors(normalize, line, raw, transcript=False):
+    ref, hyp = normalize(line).strip(), normalize(raw).strip()
+    a, b = ref.replace(" ", ""), hyp.replace(" ", "")
+    out = dict(words=len(ref.split()), word_errors=edits(ref.split(), hyp.split()),
+               chars=len(a), char_errors=edits(a, b))
+    if transcript:
+        out.update(reference=ref, hypothesis=hyp)
+    return out
+
+
+def measure(recognize, normalizer, line, path, *, transcript=False, speaker=None, min_samples=1):
+    """Give each recognizer and the signal checks the same 16 kHz input."""
     x, rate = sf.read(path, dtype="float32")
     if x.ndim != 1 or rate < 8000 or x.size == 0 or not np.isfinite(x).all():
         raise ValueError("expected finite, nonempty mono speech")
     audio = resample_poly(x, 16000, rate)
-    segments, _ = model.transcribe(audio, language="en", beam_size=5, temperature=0,
-                                   condition_on_previous_text=False, vad_filter=False)
-    ref, hyp = normalizer(line).strip(), normalizer(" ".join(s.text for s in segments)).strip()
-    a, b = ref.replace(" ", ""), hyp.replace(" ", "")
-    out = dict(words=len(ref.split()), word_errors=edits(ref.split(), hyp.split()),
-               chars=len(a), char_errors=edits(a, b), seconds=len(x)/rate,
+    if len(audio) < min_samples:
+        raise ValueError("audio is shorter than the recognizer's minimum input")
+    out = errors(normalizer, line, recognize(audio), transcript)
+    out.update(seconds=len(x)/rate,
                pitch_span_st=pitch_span(audio), end_movement_st=end_movement(audio), peak=float(np.max(np.abs(x))),
                near_clip=int(np.count_nonzero(np.abs(x) >= 0.999)),
                rms_db=round(float(20*np.log10(max(np.mean(x**2)**0.5, 1e-8))), 3))
     if speaker is not None:
         out["ref_cosine"] = float(speaker.embed(audio) @ speaker.ref)
-    if transcript:
-        out.update(reference=ref, hypothesis=hyp)
     return out
 
 
@@ -197,6 +213,51 @@ def load(folder, threads):
             EnglishTextNormalizer({}))
 
 
+def checked_paths(folder, suite, pattern, start):
+    """Match saved waveforms to one complete pass of the requested text."""
+    script = SUITES[suite]
+    lines = script.read_text(encoding="utf-8").splitlines()
+    paths = [folder / pattern.format(i+start) for i in range(len(lines))]
+    if len(set(paths)) != len(lines):
+        raise ValueError("expected distinct takes")
+    report = folder / "report.json"
+    expected = None
+    if report.is_file():
+        meta = json.loads(report.read_bytes())
+        lines_sha = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+        if meta.get("complete") is False:
+            raise ValueError("incomplete model run")
+        if meta.get("lines_sha256") != lines_sha or meta.get("suite") != suite:
+            raise ValueError("text and takes do not match")
+        expected = meta.get("wav_sha256")
+        if expected is None:
+            r = 0 if pattern == "cold-line{}.wav" else 1
+            expected = [t["wav_sha256"] for t in meta["takes"] if t["round"] == r]
+            if [t["line"] for t in meta["takes"] if t["round"] == r] != list(range(len(lines))):
+                raise ValueError("incomplete or out-of-order measured pass")
+    elif suite != "parity":
+        raise ValueError("extra suites require measured takes")
+    elif (folder / "timings.json").is_file():
+        data = json.loads((folder / "timings.json").read_bytes())
+        rows = [r for r in data["runs"] if r["cycle"] == 0]
+        if [t["line"] for t in rows] != list(range(len(lines))):
+            raise ValueError("incomplete or out-of-order replay")
+        expected = [r["wav_sha256"] for r in rows]
+    elif (folder / "audio.json").is_file():
+        data = json.loads((folder / "audio.json").read_bytes())
+        if data["lines_sha256"] != hashlib.sha256(script.read_bytes()).hexdigest():
+            raise ValueError("student text and takes do not match")
+        expected = data["wav_sha256"]
+    if expected is not None:
+        if len(expected) != len(paths):
+            raise ValueError("missing take hashes")
+        for path, digest in zip(paths, expected, strict=True):
+            with path.open("rb") as f:
+                if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+                    raise ValueError("take does not match the renderer report")
+    return paths
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("model", type=Path)
@@ -214,18 +275,10 @@ def main():
     model, normalizer = load(a.model, a.threads)
     speaker = Speaker(a.speaker) if a.speaker is not None else None
     lines = SUITES[a.suite].read_text(encoding="utf-8").splitlines()
-    lines_sha = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
     for takes in a.takes:
-        report = takes / "report.json"
-        if report.is_file():
-            meta = json.loads(report.read_bytes())
-            if ("lines_sha256" in meta and meta["lines_sha256"] != lines_sha) or (
-                    a.suite != "parity" and meta.get("suite") != a.suite):
-                raise ValueError("text and takes do not match")
-        elif a.suite != "parity":
-            raise ValueError("extra suites require measured takes")
-        rows = [score(model, normalizer, line, takes / a.pattern.format(i+a.start), transcript=a.transcript, speaker=speaker)
-                for i, line in enumerate(lines)]
+        paths = checked_paths(takes, a.suite, a.pattern, a.start)
+        rows = [score(model, normalizer, line, path, transcript=a.transcript, speaker=speaker)
+                for line, path in zip(lines, paths, strict=True)]
         if a.joins:
             check_joins(takes, rows)
         result = summary(rows)

@@ -15,7 +15,7 @@ from blind import build, match, settings
 from measure import LINES, SUITES, parity, playout, rank, row, summarize, text_sha
 from piper_bench import pcm_metrics
 from prepare import outside_checkout
-from score import contrasts, edits, end_movement, joins, pitch_span
+from score import checked_paths, contrasts, edits, end_movement, joins, pitch_span
 
 
 def test_nearest_rank_and_edit_distance():
@@ -34,6 +34,51 @@ def test_held_out_texts_have_an_independent_fingerprint():
     assert not set(LINES) & set(SUITES["challenge"])
     assert text_sha(LINES) != text_sha(SUITES["challenge"])
     assert text_sha(LINES) != text_sha(list(reversed(LINES)))
+
+
+@pytest.mark.parametrize("kind", ["student", "extra", "replay", "warm", "cold"])
+def test_checked_take_hashes_and_text(tmp_path, kind):
+    suite = "challenge" if kind == "extra" else "parity"
+    pattern = "cold-line{}.wav" if kind == "cold" else "line{}.wav"
+    start = int(kind == "student")
+    args = (tmp_path, suite, pattern, start)
+    lines = SUITES[suite]
+    paths = [tmp_path / pattern.format(i+start) for i in range(len(lines))]
+    for i, path in enumerate(paths):
+        path.write_bytes(bytes([i]))
+    digests = [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]
+    takes = [dict(line=i, round=int(kind != "cold"), cycle=0, wav_sha256=d)
+             for i, d in enumerate(digests)]
+    report = tmp_path / "report.json"
+    meta = dict(suite=suite, lines_sha256=text_sha(lines))
+    if kind == "student":
+        from score import LINES as script
+        report = tmp_path / "audio.json"
+        meta.update(lines_sha256=hashlib.sha256(script.read_bytes()).hexdigest(), wav_sha256=digests)
+    elif kind == "replay":
+        report = tmp_path / "timings.json"
+        meta.update(runs=takes)
+    elif kind == "extra":
+        with pytest.raises(ValueError, match="extra suites"):
+            checked_paths(*args)
+        meta.update(wav_sha256=digests)
+    else:
+        meta.update(takes=takes)
+    report.write_text(json.dumps(meta), encoding="utf-8")
+    assert checked_paths(*args) == paths
+    paths[-1].write_bytes(b"changed")
+    with pytest.raises(ValueError, match="renderer"):
+        checked_paths(*args)
+    if kind in ("warm", "cold", "replay"):
+        takes.reverse()
+        report.write_text(json.dumps(meta), encoding="utf-8")
+        with pytest.raises(ValueError, match="out-of-order"):
+            checked_paths(*args)
+    else:
+        meta["lines_sha256"] = "x"
+        report.write_text(json.dumps(meta), encoding="utf-8")
+        with pytest.raises(ValueError, match="text"):
+            checked_paths(*args)
 
 
 def test_prosody_pairs_preserve_words_and_handle_missing_pitch():

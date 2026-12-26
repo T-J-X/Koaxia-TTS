@@ -322,3 +322,11 @@ dividing. `--speaker` accepts the pinned
 Cosine to the reference and pitch range are descriptive proxies. CAM++ is
 also part of CosyVoice2's conditioning. None of these metrics proves
 naturalness, identity or human intelligibility.
+
+Use the [independent greedy CTC check](CTC.md) on exactly the same WAVs.
+Both scorers verify the recorded file digest and complete line order for
+the current Rust measurements, the V5 replays and the student exports.
+For earlier folders with no manifest they can score the six parity lines
+without authenticating the inputs. Report results from each recognizer
+separately. A ranking that changes with the recognizer calls for listening,
+especially on names, numbers and repeated words.

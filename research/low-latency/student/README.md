@@ -371,6 +371,122 @@ count and reduced the edit count by one. No sample reached 0.999 of full scale [
 The pitch increase shows that the control works. A listener still needs to judge whether that
 change fits the text. Keep both rendering controls experimental.
 
+### Unseen commands and punctuation
+
+`holdout.py` verifies the frozen corrected model against its training report, recreates
+the training text from the pinned vocabulary and rejects any whole normalized text match.
+The two extra suites were evaluated after fitting. They were checked for text overlap only.
+The six original lines also have the training-time phone check. The extra render includes
+the pitch control alone, so it can be compared independently of target centering.
+
+```sh
+python holdout.py "$CARGO_TARGET_DIR/release/speech-student" \
+  "$OUT/fixed/student.bin" "$WORDS" "$OUT/extra"
+for suite in challenge prosody
+do
+  python ../score.py "$ASR" --suite "$suite" --threads 1 \
+    "$OUT/extra/$suite"/{teacher,word_ids,pitch,centered,contrast}
+done
+```
+
+[Measured] Two renders of the same 120 takes agreed byte for byte. The scorer checks the
+stored WAV digests. `challenge` covers 12 commands, repetitions, numbers and longer phrases.
+`prosody` has three statements paired with questions and three paired with exclamations.
+Each pair uses identical words. The recognizer returned zero edits on all five sets of
+punctuation pairs, each with 52 words and 196 non-space characters. This does not check
+whether a listener can tell the utterance types apart.
+
+| Reading | Command word edits / 113 | Command character edits / 407 | Pitch span, commands / pairs (st) | Change in end movement, ? / ! (st) |
+|---|---:|---:|---:|---:|
+| Native teacher | 4 | 6 | 2.68 / 3.71 | −0.09 / 0.00 |
+| Word IDs | 1 | 2 | 3.00 / 2.77 | +4.16 / +3.29 |
+| Pitch only | 1 | 2 | 3.35 / 3.37 | +4.28 / +3.44 |
+| Centered | 1 | 2 | 3.05 / 2.91 | +4.35 / +3.27 |
+| Both controls | 5 | 16 | 3.16 / 3.42 | +4.47 / +3.44 |
+
+Pitch spans are medians. End movement compares median pitch in the final fifth of voiced
+frames to the middle fifth. The last column reports the median change from the corresponding
+statement. The student's punctuation curve raised that relative ending on all six pairs
+without changing their duration [measured]. Listen for excessive similarity between questions
+and exclamations. The teacher and student have different text front ends. The student spells
+out digits, so normalized recognition alone can miss an unintended reading of a number.
+
+### Does twice the synthetic training help?
+
+The second corrected fit kept the same initialization, input features, 59,853-parameter
+network, pronunciation table, optimizer and 60 epochs. It doubled the generated prompts
+and therefore roughly doubled the number of weight updates. Neither model was refit on
+recognition errors. Use a new scratch directory for the larger fit.
+
+```sh
+python train.py "$WORDS" "$OUT/more" --count 1440 --epochs 60
+STUDENT_EXPORT="$OUT/more" cargo test --locked --release -p speech-student -- --include-ignored
+python benchmark_student.py "$CARGO_TARGET_DIR/release/speech-student" \
+  "$OUT/more/student.bin" "$OUT/more-takes" --repeats 1
+python holdout.py "$CARGO_TARGET_DIR/release/speech-student" \
+  "$OUT/more/student.bin" "$WORDS" "$OUT/more-extra"
+python ../score.py "$ASR" --start 1 --threads 1 "$OUT/more-takes"
+for suite in challenge prosody
+do
+  python ../score.py "$ASR" --suite "$suite" --threads 1 "$OUT/more-extra/$suite"/{word_ids,pitch}
+done
+python listen_student.py "$OUT/prosody/word_ids" "$OUT/more-takes" "$OUT/scale-pair"
+```
+
+[Measured] This was a quality check. The larger fit used 1,390 distinct texts,
+52,319 phones and 4,911.86 seconds of generated audio. It passed all 12 Rust tests,
+including the 64-context export comparison. The network still occupies 239,412 bytes.
+The new model file including the pronunciation table is 2,558,457 bytes with SHA-256
+`cad8c5ef283913fdbe7a35d906648dd2e1995d4a1204b30bde3e74d0d0530bb1`.
+
+| Original rendering with corrected labels | 720 prompts | 1,440 prompts |
+|---|---:|---:|
+| Duration MAE (ms) | 21.08 | 20.87 |
+| Voiced pitch MAE (semitones) | 0.811 | 0.877 |
+| Voicing accuracy | 96.59% | 96.91% |
+| Spectral RMSE (dB) | 4.59 | 4.43 |
+| Six lines, word / character edits | 6 / 6 | 12 / 15 |
+| Extra commands, word / character edits | 1 / 2 | 3 / 6 |
+| Punctuation pairs, word / character edits | 0 / 0 | 0 / 0 |
+
+Three acoustic measures improved on the six-line test while the recognizer made more
+errors. All 12 word edits in that run fell on lines 4 and 6. The 720-prompt fit remains
+the control. [Measured] Both fits passed the original six-line overlap checks, and both
+produced the same teacher controls for the extra suites. **Not heard.** The extra private
+listening pack compares these two fits with the same renderer and pronunciation table.
+
+### Sensitivity to the recognizer
+
+The [second recognizer](../CTC.md) greedily decodes English letters without a language
+model. These are **separate** edit counts on the same audio [measured]. The first column
+has 87 reference words and 368 non-space characters. The second has 113 words and 407
+characters. A dash means that setting was outside the corresponding comparison.
+
+| Reading | Six lines, word / character edits | Commands, word / character edits |
+|---|---:|---:|
+| Native teacher | 20 / 23 | 21 / 33 |
+| Legacy | 38 / 59 | — |
+| Word IDs | 33 / 59 | 36 / 91 |
+| Pitch only | — | 36 / 88 |
+| Centered | 28 / 37 | 42 / 90 |
+| Both controls | 35 / 50 | 41 / 84 |
+| Word IDs, 1,440 prompts | 33 / 51 | 38 / 68 |
+| Pitch only, 1,440 prompts | — | 34 / 72 |
+
+The native teacher had the fewest CTC errors on both suites. The earlier apparent
+advantage of the student on commands did not survive the change of recognizer.
+Centering reduced the CTC word count on the six lines and increased it on commands.
+Keep the student as a latency and delivery experiment. There is no evidence here
+that the current source-filter output can replace the public V2 Pro voice.
+
+```sh
+python ../ctc_score.py "$CTC" --start 1 --pattern 'teacher{}.wav' "$OUT/fixed"
+python ../ctc_score.py "$CTC" --start 1 "$OUT/prosody"/{legacy,word_ids,centered,contrast} "$OUT/more-takes"
+python ../ctc_score.py "$CTC" --suite challenge \
+  "$OUT/extra/challenge"/{teacher,word_ids,pitch,centered,contrast} \
+  "$OUT/more-extra/challenge"/{word_ids,pitch}
+```
+
 ## Listening check
 
 **Not heard.** Compare the native synthetic teacher and the student on the same six prompts. The

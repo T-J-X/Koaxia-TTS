@@ -1,15 +1,38 @@
 """Check the build-side labels. Set STUDENT_TEST_FLITE=1 for the pinned teacher."""
 
+import json
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
 from teacher import Segment, Teacher
 from train import examples, missed_edges, text_key
+from holdout import check_fit, digest, text_sha
 
 
 class TrainingTests(unittest.TestCase):
+    def test_extra_lines_must_be_unseen_in_the_verified_training_text(self):
+        prompts = ["Open this door!"] * 12
+        with TemporaryDirectory() as d, patch("holdout.training_inputs", return_value=([], prompts)):
+            model = Path(d) / "student.bin"
+            model.write_bytes(b"test model")
+            fit = dict(sha256=digest(model), sentences=12, legacy_word_names=False,
+                       prompts_sha256=text_sha(prompts))
+            model.with_name("fit.json").write_text(json.dumps(fit), encoding="utf-8")
+            check_fit(model, None, ["A new line."])
+            with self.assertRaisesRegex(ValueError, "overlap"):
+                check_fit(model, None, ["OPEN, this door?"])
+            with self.assertRaisesRegex(ValueError, "prompts differ"):
+                prompts[0] = "A different prompt."
+                check_fit(model, None, ["A new line."])
+            model.write_bytes(b"modified")
+            with self.assertRaisesRegex(ValueError, "corrected"):
+                check_fit(model, None, ["A new line."])
+
     def test_repeat_changes_only_two_edge_flags(self):
         labels = [Segment("pau", 0.05, 0, False, b"0")]
         for word_id in (1, 2):
