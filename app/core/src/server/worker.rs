@@ -1,4 +1,4 @@
-//! The model worker (`kafka_server.py --worker`, the Python process that holds the model on the GPU): started,
+//! The model worker (`--voice-worker`, or `kafka_server.py --worker` for an Alpha model): started,
 //! watched, started again when it stops, parked to free all its memory, swapped on a model pick. A port of
 //! `Worker` in supervisor.py.
 //!
@@ -20,6 +20,19 @@ use super::proc::{self, Spawner};
 use super::pyjson::Json;
 use super::timings::Timings;
 use crate::launch::VOICE_WORKER_ARG;
+
+/// Only the Alpha interpreter can be a venv launcher. A stray pyvenv.cfg
+/// above an installed exe must never be allowed to redirect that exe.
+fn worker_program(
+    argv: Vec<String>,
+    interpreter: impl FnOnce(Vec<String>) -> (Vec<String>, Option<String>),
+) -> (Vec<String>, Option<String>) {
+    if argv.get(1).is_some_and(|arg| arg == VOICE_WORKER_ARG) {
+        (argv, None)
+    } else {
+        interpreter(argv)
+    }
+}
 
 /// A key nobody can guess: 128 random bits, as hex.
 pub fn fresh_key() -> std::io::Result<String> {
@@ -348,8 +361,7 @@ impl Worker {
             "--parent-pid".into(),
             std::process::id().to_string(),
         ]);
-        // On Windows, past the venv's launcher: one worker process in Task Manager, not two.
-        let (argv, venv) = proc::direct_python(argv);
+        let (argv, venv) = worker_program(argv, proc::direct_python);
         st.tries_before = self.restarts_file.as_ref().and_then(|f| std::fs::read(f).ok());
         let mut cmd = proc::command(&argv, venv.as_deref());
         if let Some(dir) = &self.cwd {
@@ -766,6 +778,15 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_voice_worker_cannot_be_redirected_by_a_venv() {
+        let native = vec![r"D:\Kit\Koaxia TTS.exe".to_string(), VOICE_WORKER_ARG.to_string()];
+        let script = vec!["pythonw.exe".into(), "kafka_server.py".into(), "--worker".into()];
+        let interpreter = |_: Vec<String>| (vec!["base.exe".to_string()], Some("pythonw.exe".to_string()));
+        assert_eq!(worker_program(native.clone(), interpreter), (native, None));
+        assert_eq!(worker_program(script, interpreter), interpreter(Vec::new()));
+    }
 
     fn python() -> String {
         std::env::var("PYTHON").unwrap_or_else(|_| {

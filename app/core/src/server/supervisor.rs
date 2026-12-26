@@ -1156,7 +1156,7 @@ mod tests {
         let (consistency, seed) = (settings::DEFAULT_CONSISTENCY, settings::DEFAULT_SEED);
         Arc::new(Supervisor::new(
             Arc::new(worker),
-            cli::Programs {
+            cli::Programs::Alpha {
                 python: String::new(),
                 script: String::new(),
                 own: String::new(),
