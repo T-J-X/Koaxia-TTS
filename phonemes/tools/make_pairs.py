@@ -2,7 +2,7 @@
 
     python phonemes/tools/make_pairs.py            # check: every answer in the file is what piper-tts gives
     python phonemes/tools/make_pairs.py --write    # after a text was added or changed: fill in the answers
-    python phonemes/tools/make_pairs.py --diagnostic-helper <exe>  # also compare the alternate build
+    python phonemes/tools/make_pairs.py --wheel-helper <exe>  # also compare the platform build
 
 `phonemes/tests/data/pairs.jsonl` holds one JSON object a line: a made-up `text`, its `kind`, and what piper-tts
 1.9.0 answers for it. `phonemes` comes from `server/kafkatts/phonemize_stdio.py`, started as the kit starts it
@@ -110,7 +110,7 @@ def run_helper(helper: Path, rows: list[dict]) -> list[bytes]:
 
 
 def diagnostic(helper: Path, rows: list[dict], wheel: list[dict] | None = None) -> None:
-    """Compare the normal build to signed pairs or the alternate to this run's wheel."""
+    """Compare a portable build to signed pairs or the platform build to this run's wheel."""
     lines = run_helper(helper, rows)
     expected_rows = rows if wheel is None else wheel
     for i, (line, actual) in enumerate(zip(lines, expected_rows, strict=True), 1):
@@ -189,16 +189,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--write", action="store_true", help="write the answers into the file")
     parser.add_argument("--pairs", type=Path, default=PAIRS, help="the file (default: %(default)s)")
-    parser.add_argument("--diagnostic-helper", type=Path, help="compare an alternate executable to the wheel")
-    parser.add_argument("--baseline-helper", type=Path, help="time and recheck the normal executable as well")
+    parser.add_argument("--wheel-helper", type=Path, help="compare the platform executable to the wheel")
+    parser.add_argument("--signed-helper", type=Path, help="also check a portable build against the signed pairs")
     args = parser.parse_args()
     windows = sys.platform == "win32" and args.pairs.resolve() == PAIRS.resolve()
     if args.write and windows:
         parser.error("The signed pairs are generated on Linux. Use --pairs for a separate Windows capture.")
-    if args.write and args.diagnostic_helper:
-        parser.error("Check the diagnostic helper without --write")
-    if args.baseline_helper and not args.diagnostic_helper:
-        parser.error("--baseline-helper needs --diagnostic-helper")
+    if args.write and args.wheel_helper:
+        parser.error("Check the helper without --write")
+    if args.signed_helper and not args.wheel_helper:
+        parser.error("--signed-helper needs --wheel-helper")
 
     installed = metadata.version("piper-tts")
     if installed != PIPER_TTS:
@@ -232,11 +232,11 @@ def main() -> int:
     print(f"{len(made)} pairs are what piper-tts {PIPER_TTS} answers here ({summary}; it refuses {refused})")
     if windows:
         print(f"Windows Piper has one different pronunciation from the signed Linux pairs at row {WINDOWS_ROW}. "
-              "Parity with the standard helper is still open.")
-    if args.baseline_helper:
-        diagnostic(args.baseline_helper, rows)
-    if args.diagnostic_helper:
-        diagnostic(args.diagnostic_helper, rows, made)
+              "The MSVC build must match the Windows wheel.")
+    if args.signed_helper:
+        diagnostic(args.signed_helper, rows)
+    if args.wheel_helper:
+        diagnostic(args.wheel_helper, rows, made)
     return 0
 
 

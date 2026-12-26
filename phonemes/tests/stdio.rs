@@ -142,9 +142,25 @@ fn every_piper_1_9_0_pair_in_one_process() {
     let mut helper = install.start();
     let pairs = include_str!("data/pairs.jsonl");
     assert!(pairs.lines().count() >= 1295);
+    // Only the test oracle varies. The Windows wheel is checked independently
+    // in CI. Each platform gets exactly one answer per input, never a choice.
+    let mut variants: Vec<Value> = if cfg!(all(windows, target_env = "msvc")) {
+        include_str!("data/piper-windows.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    } else {
+        Vec::new()
+    };
     for (i, row) in pairs.lines().enumerate() {
-        let row: Value = serde_json::from_str(row).unwrap();
+        let mut row: Value = serde_json::from_str(row).unwrap();
         let id = i + 1;
+        if let Some(index) = variants.iter().position(|v| v["text"] == row["text"]) {
+            let variant = variants.swap_remove(index);
+            assert_eq!(variant["kind"], row["kind"]);
+            assert_ne!(variant["phonemes"], row["phonemes"]);
+            row = variant;
+        }
         let request = json!({"id": id, "text": row["text"]});
         let reply = helper.ask(&serde_json::to_vec(&request).unwrap());
         if row.get("error").is_some() {
@@ -154,6 +170,7 @@ fn every_piper_1_9_0_pair_in_one_process() {
             assert_eq!(reply, expected, "pairs.jsonl:{id} ({})", row["kind"]);
         }
     }
+    assert!(variants.is_empty(), "Windows fixture has an unknown or repeated line");
     helper.close();
 }
 

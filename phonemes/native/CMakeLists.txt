@@ -68,7 +68,7 @@ add_subdirectory("${source}/src/libespeak-ng" espeak)
 # Piper's Windows wheel builds TranslateClause with MSVC stack checks.
 # Keep that stack layout in just this file. All other sources keep the
 # release optimizations. Do not edit the upstream C or its dictionaries.
-option(KOAXIA_MSVC_CLAUSES "Compare MSVC clause handling with Windows Piper" OFF)
+option(KOAXIA_MSVC_CLAUSES "Use Windows Piper clause handling" "${MSVC}")
 if(KOAXIA_MSVC_CLAUSES)
     if(NOT MSVC)
         message(FATAL_ERROR "The Windows Piper comparison needs MSVC")

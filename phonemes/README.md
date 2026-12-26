@@ -4,9 +4,9 @@ This program turns a line of text into the IPA phonemes that Koaxia's backup voi
 software under the GNU General Public License, version 3 or later (`COPYING`). Only this executable links
 espeak-ng. It has its own Cargo project, outside `app/`.
 
-This is the standalone helper for B3.1. Nothing in an installed kit starts it yet. The parent process, its
-half-second timeout, restart and kill-on-close job belong to B3.3. Packaging and offering the corresponding
-source with the kit belong to B5 and B6.
+This is the standalone helper for B3.1. Its parent process, half-second timeout, restart and
+kill-on-close job belong to B3.3. Packaging and offering the corresponding source with the kit
+belong to B5 and B6.
 
 ## Build and test
 
@@ -26,7 +26,8 @@ If `CARGO_TARGET_DIR` is set, use its `native` subfolder in both CMake commands.
 build folder, set `KOAXIA_PHONEMES_NATIVE` to its absolute path at build time. Neither setting is read by
 the helper. The tests copy the executable and its data to a temporary folder and run it over pipes. Neither
 the Rust tests nor the helper require Python. CI checks the Piper 1.9.0 wheel independently on each
-platform. Both standard native builds must match every signed pair, including row 767.
+platform. The MSVC build must match the Windows wheel. The Linux build and a second Windows
+build with the original compiler options must match every signed pair, including row 767.
 
 To run by hand, put the whole `target/native/share/espeak-ng-data` directory beside
 `target/release/koaxia-phonemes.exe` (on Linux, `koaxia-phonemes`). One way to do that is
@@ -90,15 +91,16 @@ They were made on Linux with Python 3.13 and the `piper-tts` 1.9.0 wheel from Py
 `python phonemes/tools/make_pairs.py` without `--write` checks every answer against the installed
 piper-tts 1.9.0 wheel. To add a line, append `{"kind": "...", "text": "..."}` and run with `--write` on Linux.
 
-## One open difference on Windows
+## Matching the Windows and Linux releases of Piper
 
 The Windows x64 Piper 1.9.0 wheel spells the letter `a` in `tank需要治疗` as `ˈeɪ`. The Linux wheel and
-both standard helper builds give `ɐ`. This was the only difference in 1,295 inputs in the Windows run
-of the phoneme helper workflow (job 160398981696). Exact Windows Piper parity remains open.
+the original helper builds give `ɐ`. This was the only difference in 1,295 inputs in the Windows run
+of the phoneme helper workflow (job 160398981696).
 
 The Windows wheel check requires the complete answer in `tests/data/piper-windows.jsonl` for row 767
 and `tests/data/pairs.jsonl` for every other row. A change in either direction fails the check. The Linux
-wheel check and both native tests always use the original file alone.
+wheel and portable helper checks use the original file alone. Nothing in the helper reads test
+pairs. There is no input-specific exception in the program.
 
 The English dictionary gives `a` a different pronunciation at the end of a clause. In the pinned
 espeak-ng, `translate.c` stores the clause in `sbuf` and replays individual letters from `number_buf`.
@@ -116,7 +118,15 @@ matched every Windows answer three times. The standard helper matched every sign
 time per 1,295 lines including startup was 0.594 s with checks on all eSpeak objects, 0.452 s without.
 The two executables were 1,119,232 and 960,512 bytes. Neither imported a debug runtime.
 
-CI also checks whether limiting these options to `translate.c` in a Release build keeps the exact
-Windows answers. It checks both executables for debug CRT imports, verifies the same 20 data files
-again beside each and compares three complete runs. Any difference from the relevant reference
-fails. This comparison is separate from kit builds.
+A [second comparison](https://github.com/T-J-X/Koaxia-TTS/actions/runs/51889950664/job/160428800100)
+limited the change to `translate.c`. The Windows build matched every wheel answer in all three runs.
+It took 0.554 s in the median against 0.548 s in the portable build on that runner. The change added
+15,872 bytes. These runs do not establish a speed difference.
+
+MSVC now applies the stack checks to that one file by default in CMake. Every other file keeps
+the normal Release options. With Ninja the compiler may report D9025 when the per-file options
+override optimization. After changing compilers, start with a clean build directory. The separate
+CI comparison sets `-DKOAXIA_MSVC_CLAUSES=OFF` for a portable executable only. Do not use that
+option for the Windows kit. CI checks both executables for debug runtime imports, verifies all 20
+data files beside each and compares three complete runs. Any difference from the relevant
+reference fails.
