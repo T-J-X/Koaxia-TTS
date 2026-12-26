@@ -130,6 +130,8 @@ struct Take {
     /// From asking until the voice was reached, and until the first sound was in the server's hands.
     reached: Duration,
     first: Duration,
+    /// Time waiting for the rest of a split first sample, if the first body read was short.
+    split: Option<Duration>,
     /// From the voice handing a piece over until the server held all of it.
     pieces: Vec<Duration>,
     whole: Duration,
@@ -143,6 +145,7 @@ impl Take {
             reused: false,
             reached: made[0].duration_since(asked),
             first: first.duration_since(asked),
+            split: None,
             pieces: got.iter().zip(made).map(|(g, m)| g.duration_since(*m)).collect(),
             whole: asked.elapsed(),
         }
@@ -172,19 +175,21 @@ fn today(port: u16, text: &str, shape: &Shape, script: &Script, socket: &mut Opt
     let mut take = Take::new(asked, first.expect("sound"), &lock(&script.made), &got);
     take.steps = line.steps.map(|step| step.duration_since(asked));
     take.reused = line.reused;
+    take.split = line.first_fragment.map(|at| first.expect("sound").duration_since(at));
     *socket = line.keep();
     assert!(socket.is_some(), "a clean line must leave a reusable socket");
     if take.first > SLOW {
         let [connected, known, written] = take.steps;
         println!(
             "  a slow line: connected after {} ms, the port's program known after {}, asked after {}, the voice \
-             reached after {}, first sound after {} (socket reused: {})",
+             reached after {}, first sound after {} (socket reused: {}), wait after a short read: {}",
             ms(connected),
             ms(known),
             ms(written),
             ms(take.reached),
             ms(take.first),
             take.reused,
+            take.split.map_or("none".into(), |d| format!("{} ms", ms(d))),
         );
     }
     take
@@ -326,6 +331,7 @@ struct Sum {
     reused: usize,
     reached: Vec<Duration>,
     first: Vec<Duration>,
+    split: Vec<Duration>,
     pieces: Vec<Duration>,
     whole: Vec<Duration>,
     work: Option<Duration>,
@@ -337,9 +343,13 @@ impl Sum {
         let before = work_so_far();
         for _ in 0..shape.takes {
             let take = takes();
-            for (all, step) in self.steps.iter_mut().zip(take.steps) {
-                all.push(step);
+            let [connected, known, asked] = &mut self.steps;
+            if !take.reused {
+                connected.push(take.steps[0]);
+                known.push(take.steps[1]);
             }
+            asked.push(take.steps[2]);
+            self.split.extend(take.split);
             self.reused += usize::from(take.reused);
             self.reached.push(take.reached);
             self.first.push(take.first);
@@ -359,6 +369,7 @@ impl Sum {
         self.reused += other.reused;
         self.reached.extend(other.reached);
         self.first.extend(other.first);
+        self.split.extend(other.split);
         self.pieces.extend(other.pieces);
         self.whole.extend(other.whole);
         self.speech += other.speech;
@@ -413,6 +424,42 @@ fn line(n: usize) -> String {
 
 /// One way for a line to go: its name, and what says a line of a shape that way.
 type Way<'a> = (&'static str, Box<dyn FnMut(&Shape, &str) -> Take + 'a>);
+
+/// Separate from the gate. A run over one kept socket rarely measures the Windows peer check at all.
+#[test]
+#[ignore]
+fn fresh_worker_connection_phases() {
+    let shape = Shape::of(1, 0, false, 100);
+    let script = Arc::new(Script::default());
+    *lock(&script.shape) = Some(shape.clone());
+    let voice = script.clone();
+    let samples = vec![0.25; SAMPLE_RATE as usize];
+    let worker = ready(scripted(move |_, _, out| {
+        voice.say(&samples, out);
+        Ok(())
+    }));
+    let mut fresh = Sum::default();
+    let mut n = 0;
+    fresh.add(&shape, || {
+        n += 1;
+        today(worker.port, &line(n), &shape, &script, &mut None)
+    });
+    assert_eq!(fresh.reused, 0);
+    println!("{}", row("fresh", &fresh));
+    #[cfg(not(windows))]
+    println!("  Only Windows checks the peer. On this system the next interval measures clock overhead.");
+    let [connected, known, _] = &fresh.steps;
+    let check: Vec<_> = known.iter().zip(connected).map(|(k, c)| *k - *c).collect();
+    println!(
+        "  new sockets, middle / 95 of 100 / longest: connect {} / {} / {} ms, peer check {} / {} / {} ms",
+        ms(at(connected, 50)),
+        ms(at(connected, 95)),
+        ms(at(connected, 100)),
+        ms(at(&check, 50)),
+        ms(at(&check, 95)),
+        ms(at(&check, 100))
+    );
+}
 
 #[test]
 #[ignore]
@@ -563,10 +610,22 @@ fn link_overhead() {
         lines.first.len()
     );
     let [connected, known, asked] = &lines.steps;
+    if !connected.is_empty() {
+        println!(
+            "  {} new sockets, middle: connected after {} ms, the port's program known after {}",
+            connected.len(),
+            ms(at(connected, 50)),
+            ms(at(known, 50)),
+        );
+    }
+    println!(
+        "  {} short first body reads, longest wait for a complete sample {} ms",
+        lines.split.len(),
+        ms(lines.split.iter().copied().max().unwrap_or_default()),
+    );
     println!(
         "today, all {} lines: first sound {} / {} / {} / {} ms (middle / 95 of 100 / 99 of 100 / longest); {} of \
-         them took more than {} ms. The middle line: connected after {} ms, the port's program known after {}, \
-         asked after {}, the voice reached after {}",
+         them took more than {} ms. The middle line: asked after {} ms, the voice reached after {}",
         lines.first.len(),
         ms(at(&lines.first, 50)),
         ms(at(&lines.first, 95)),
@@ -574,8 +633,6 @@ fn link_overhead() {
         ms(at(&lines.first, 100)),
         lines.first.iter().filter(|first| **first > SLOW).count(),
         ms(SLOW),
-        ms(at(connected, 50)),
-        ms(at(known, 50)),
         ms(at(asked, 50)),
         ms(at(&lines.reached, 50)),
     );

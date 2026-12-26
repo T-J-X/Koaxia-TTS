@@ -80,6 +80,8 @@ pub(super) struct Line {
     pub steps: [Instant; 3],
     #[cfg(test)]
     pub reused: bool,
+    #[cfg(test)]
+    pub first_fragment: Option<Instant>,
 }
 
 pub(super) struct Chunk {
@@ -146,6 +148,8 @@ impl Line {
             steps: [connected, known, Instant::now()],
             #[cfg(test)]
             reused,
+            #[cfg(test)]
+            first_fragment: None,
         })
     }
 
@@ -196,6 +200,8 @@ impl Line {
                 bytes = first;
             }
             if !self.done() && used < size_of::<u32>() + size_of::<i16>() {
+                #[cfg(test)]
+                self.first_fragment.get_or_insert_with(Instant::now);
                 self.first = Some(bytes);
                 return Ok(None);
             }
@@ -248,6 +254,7 @@ mod tests {
             reusable: true,
             steps: [now; 3],
             reused: false,
+            first_fragment: None,
         }
     }
 
@@ -260,7 +267,9 @@ mod tests {
             b"\x00\x00\x00",
         ]);
         assert!(line.next(Duration::ZERO).unwrap().is_none());
+        assert!(line.first_fragment.is_none());
         assert!(line.next(Duration::ZERO).unwrap().is_none());
+        assert!(line.first_fragment.is_some());
         for n in [7, 3] {
             assert!(!line.done());
             assert_eq!(line.next(Duration::ZERO).unwrap().unwrap().used, n);
