@@ -1,11 +1,11 @@
 # Koaxia TTS: what is left (Alpha)
 
-As of 2026-12-24, with everything for Alpha 0.13.8 in the phase branch. The owner's dated decisions in
+Alpha 0.13.8 shipped from `main` at 0e51302 on 24 December 2026. The owner's dated decisions in
 `PHASE2_DECISIONS.md` win over this file.
 
 ## Start here
 
-- **Where things are.** `main` is the last release. Work for the next one goes into the phase branch by PR. The
+- **Where things are.** Open a PR against `main`. The owner signs the squash on their PC (see `TASKS.md`). The
   one-line installer reads `get-kafka.ps1`, its download screen and its art straight from `main`, so a push there
   reaches players at once. Everything else reaches them with a kit.
 - **Rules, layout and commands** are in `AGENTS.md`, reviews in `SKILLS.md`, versions and releasing in
@@ -59,17 +59,14 @@ green on the exact commit released. What Alpha 0.13.7 brought is in this file's 
 
 ## 2. Next: the full Rust build
 
-Three settings under `SOFTWARE\KafkaTTS` choose what runs. An audit of 0.13.4 found none of the three ready to change.
-Each one needs its findings fixed, green Windows CI with all three on, the owner's live check and the owner's OK.
+Settings under `SOFTWARE\KafkaTTS` are read from HKCU first, then HKLM. Alpha 0.13.8 changed the
+first two defaults (9fe0069). Saved choices still apply. See `server/tests/switch_vectors.txt`.
 
-| Setting | Default | The Rust value | What is in the way |
+| Setting | Default | Other choice | What to check |
 | :-- | :-- | :-- | :-- |
-| `ServerEngine` | `python` | `rust` | Never tried on a real PC with WoW: the owner's check in section 10, on 0.13.8. The audit's findings are fixed since 0.13.6 |
-| `Transport` | `http` | `pipe` | The same. Only from 0.13.6 on: the bridge up to 0.13.4 has no pipe, and with 0.13.5 a Rust server that cannot run leaves only the backup voice |
-| `InstallerEngine` | `ps` | `rust` | Since 0.13.7 it keeps what is not the kit's, as `ps` does. Since 0.13.8 it has a window of its own (`R3_INSTALLER.md`). Never tried on a real PC: the same check |
-
-When all three run well on the owner's PC with WoW, they go on for everyone in the Alpha after it, `get-kafka.ps1` on
-`main` with them.
+| `ServerEngine` | `rust` | `python` | Try the Rust server with WoW and follow up on player reports (B2.12) |
+| `Transport` | `pipe` | `http` | The pipe needs the Rust server. Python always uses HTTP |
+| `InstallerEngine` | `ps` | `rust` | Test the installer window and both update paths before the owner approves any change to this default |
 
 **SoVITS is Beta 0.1.0** (owner, 23 December): GPT-SoVITS v2 Pro inside the app, with no Python and no second server.
 `BETA_PLAN.md` and `BETA_TASKS.md` say what is built, in which order, and what the owner is asked. The Python server still
@@ -108,7 +105,7 @@ rest is in this file's history before 2026-12-22.
 
 ## 10. Checks for a release
 
-### Automated: green on the phase branch first
+### Automated: green on the exact release commit
 
 - `app`: the Rust tests and lints on Linux and Windows, every screen without an error, the exe starting, speaking and
   quitting cleanly, a clean reinstall and the move from the old folder with both installers, and the server tests
@@ -117,7 +114,7 @@ rest is in this file's history before 2026-12-22.
 - `ui screens`: the PowerShell screens. `kit tools`: the kit builder, the joiner, the one-liner.
 - `sovits`: the voice in the exe held to PyTorch; the small update over the published kit by the pasted line with all three
   switches on, the voice worker and a voice of the player's own from that install; a PC without Microsoft's C++ runtime.
-  It starts only for its own paths: where they did not start it on the commit released, run it by hand there.
+  Run `sovits` and `lux` manually on that commit. Check the bridge on the PR before the signed squash.
 - `hygiene`, on every PR: who made each commit, no trailers, no personal paths.
 
 ### The owner's live checks
@@ -177,11 +174,14 @@ what they find goes into the next one.
 **The Rust build, on Alpha 0.13.8: about fifteen minutes.** Do this first. The starter pack (`R6_SOVITS_ONNX.md`) has made
 your own voice before that, or comes later: then leave out step 5.
 
-- [ ] 1. Close WoW. Click Start, type PowerShell, press Enter, and paste this. It switches the three settings on and gets
-  the update:
+- [ ] 1. Close WoW. Check the three settings above in both registry locations. If you previously selected
+  Python or HTTP, record those overrides and temporarily select Rust and the pipe for this check. With defaults,
+  only the installer needs changing. Record the previous HKCU installer value, including whether it was absent.
+  In Windows PowerShell 5.1, run each line separately and stop on an error.
 
   ```powershell
-  'ServerEngine=rust','Transport=pipe','InstallerEngine=rust' | ForEach-Object { $n, $v = $_ -split '='; reg add HKCU\SOFTWARE\KafkaTTS /v $n /d $v /f }; irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
+  reg add HKCU\SOFTWARE\KafkaTTS /v InstallerEngine /t REG_SZ /d rust /f
+  irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
   ```
 
 - [ ] 2. The installer opens in its own new window. Click **Update**, and **Yes** when Windows asks about Koaxia TTS. It
@@ -190,11 +190,13 @@ your own voice before that, or comes later: then leave out step 5.
 - [ ] 4. Start WoW and let her read some lines.
 - [ ] 5. Models tab: your own voice is a card. Click **Use model**, wait until it says Active, and let WoW read some lines
   again. The Health tab says whether she runs on the graphics card.
-- [ ] 6. If something is wrong, open the Health tab and send what **Kafka Doctor** writes. To go back, paste this, then
-  quit Koaxia TTS from its icon and open it again:
+- [ ] 6. If something is wrong, save the **Kafka Doctor** report from Health. After the check, restore only
+  the settings you changed and quit from the tray and reopen the app. If `InstallerEngine` was
+  absent under HKCU before the check, remove just that temporary override to inherit the machine setting
+  or default again.
 
   ```powershell
-  'ServerEngine=python','Transport=http','InstallerEngine=ps' | ForEach-Object { $n, $v = $_ -split '='; reg add HKCU\SOFTWARE\KafkaTTS /v $n /d $v /f }
+  reg delete HKCU\SOFTWARE\KafkaTTS /v InstallerEngine /f
   ```
 
 **Once, when it suits**
