@@ -258,7 +258,7 @@ fn spread(v: Vec<f64>) -> Value {
 /// The most of the card's memory this process held, looked at ten times a second on a thread of its own.
 struct CardWatch {
     done: Arc<AtomicBool>,
-    peak: std::thread::JoinHandle<Option<f64>>,
+    peak: Option<std::thread::JoinHandle<Option<f64>>>,
 }
 
 impl CardWatch {
@@ -278,12 +278,19 @@ impl CardWatch {
                 std::thread::sleep(Duration::from_millis(100));
             }
         });
-        CardWatch { done, peak }
+        CardWatch { done, peak: Some(peak) }
     }
 
-    fn finish(self) -> Option<f64> {
+    fn finish(mut self) -> Option<f64> {
         self.done.store(true, Ordering::Relaxed);
-        self.peak.join().ok()?
+        self.peak.take()?.join().ok()?
+    }
+}
+
+impl Drop for CardWatch {
+    fn drop(&mut self) {
+        // A failed write can end the measurement before finish.
+        self.done.store(true, Ordering::Relaxed);
     }
 }
 
@@ -295,6 +302,7 @@ struct Delivery {
     first: Option<Duration>,
     samples: usize,
     buffer: f64,
+    handoffs: usize,
 }
 
 impl Delivery {
@@ -323,6 +331,8 @@ struct Take {
     /// For each token but the first of a fragment.
     token_ms: Vec<f64>,
     tokens: usize,
+    handoffs: usize,
+    early_pieces: usize,
 }
 
 impl Take {
@@ -338,6 +348,8 @@ impl Take {
             decoder_ms: s.fragments.iter().map(|f| ms(f.vits_time)).collect(),
             token_ms: s.fragments.iter().flat_map(|f| &f.step_times).map(|&d| ms(d)).collect(),
             tokens: s.tokens(),
+            handoffs: delivery.handoffs,
+            early_pieces: s.fragments.iter().map(|f| f.blends.len()).sum(),
         }
     }
 
@@ -351,6 +363,15 @@ impl Take {
 fn line_report(text: &str, first: &Synthesis, joins: &[usize], takes: &[Take]) -> Value {
     let each = |f: &dyn Fn(&Take) -> f64| takes.iter().map(f).collect::<Vec<_>>();
     let mid = |f: &dyn Fn(&Take) -> f64| at_part(each(f), 0.5);
+    let seconds = |sample: usize| sample as f64 / f64::from(first.sample_rate);
+    let mut blends = Vec::new();
+    let mut start = 0;
+    for sentence in &first.fragments {
+        for part in &sentence.blends {
+            blends.push([seconds(start + part.start), seconds(start + part.end)]);
+        }
+        start += sentence.audio.len();
+    }
     json!({
         "text": text,
         "fragments": first.fragments.iter().map(|f| json!({
@@ -358,7 +379,10 @@ fn line_report(text: &str, first: &Synthesis, joins: &[usize], takes: &[Take]) -
             "audio_s": f.audio.len() as f64 / f64::from(first.sample_rate), "cut": f.cut,
         })).collect::<Vec<_>>(),
         // With --early or --pad-decoder: handoffs within each sentence of the kept take.
-        "joins_s": joins.iter().map(|&at| at as f64 / f64::from(first.sample_rate)).collect::<Vec<_>>(),
+        "joins_s": joins.iter().copied().map(seconds).collect::<Vec<_>>(),
+        "blends_s": blends,
+        "handoffs_per_run": takes.iter().map(|t| t.handoffs).collect::<Vec<_>>(),
+        "early_pieces_per_run": takes.iter().map(|t| t.early_pieces).collect::<Vec<_>>(),
         "runs": takes.len(),
         "warm_up_first_audio_s": first.first_audio.as_secs_f64(),
         "first_audio_s": mid(&|t| t.first_audio),
@@ -501,6 +525,7 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
     report["driver"] = json!(card.as_ref().and_then(|c| c.driver.as_ref()));
     report["card_memory_mb"] = json!(card.as_ref().map(|c| c.memory_mb));
     report["peak_rss_mb_after_load"] = json!(peak_memory_mb());
+    report["peak_card_mb_scope"] = json!("after load, sampled every 100 ms");
     eprintln!(
         "loaded on {}{} in {} ms (voice of {} clips, {} tokens; {} phonemes in its transcript)",
         device.name(),
@@ -530,7 +555,10 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
             let take = engine.say_streaming(line, &stop, &mut |piece| {
                 delivery.add(began.elapsed(), piece.audio.len(), rate);
                 if piece.more {
-                    ends.push(delivery.samples);
+                    delivery.handoffs += 1;
+                    if round == 0 {
+                        ends.push(delivery.samples);
+                    }
                 }
             });
             match take {
@@ -593,7 +621,7 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
         );
     }
     eprintln!(
-        "peak memory {} MB, of the card {} MB",
+        "peak memory {} MB, card samples after load {} MB",
         number(&report["peak_rss_mb"]),
         number(&report["peak_card_mb"])
     );
@@ -742,6 +770,31 @@ mod tests {
             assert!(read(option).is_err(), "{option}");
         }
         assert!(read("--interval 0 --top-p 1 --temperature 0.8 --for 30").is_ok());
+    }
+
+    #[test]
+    fn measured_handoffs_and_blends_are_independent_of_the_saved_take() {
+        let sentence = |frames, blend: std::ops::Range<usize>| kafka_sovits::Fragment {
+            audio: vec![0.0; frames],
+            blends: vec![blend],
+            ..Default::default()
+        };
+        let kept = Synthesis {
+            sample_rate: 32000,
+            audio: vec![0.0; 96000],
+            fragments: vec![sentence(64000, 26880..32000), sentence(32000, 8000..13120)],
+            ..Default::default()
+        };
+        let delivery = Delivery {
+            handoffs: 1,
+            ..Default::default()
+        };
+        let take = Take::of(&kept, &delivery);
+        let line = line_report("example", &kept, &[], &[take]);
+        assert_eq!(line["joins_s"], json!([]));
+        assert_eq!(line["blends_s"], json!([[0.84, 1.0], [2.25, 2.41]]));
+        assert_eq!(line["handoffs_per_run"], json!([1]));
+        assert_eq!(line["early_pieces_per_run"], json!([2]));
     }
 
     #[test]

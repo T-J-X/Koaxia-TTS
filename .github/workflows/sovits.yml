@@ -286,12 +286,16 @@ jobs:
             $provider, $cache = $way
             $more = @($way | Select-Object -Skip 2)
             $json = "$env:RUNNER_TEMP/dml.json"
-            & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider $provider --cache $cache @more --top-k 1 --for 600 --json $json 'Keep your voice down.' | Out-Host
+            # More than 32 phonemes so the chunk path really runs, even when slow software
+            # rendering must hold every piece until the end.
+            & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider $provider --cache $cache @more --top-k 1 --for 600 --json $json 'Meet me at the inn in Stormwind after the raid tonight.' | Out-Host
             if ($LASTEXITCODE -ne 0) { throw "sovits-say on $provider ended with $LASTEXITCODE" }
             $report = Get-Content $json -Raw | ConvertFrom-Json
             "$($report.device), caches: $cache $more, $($report.card), driver $($report.driver), ONNX Runtime $($report.runtime_version): $($report.warm_up.token_ms.median) ms a token, card memory $($report.peak_card_mb) MB" | Out-Host
             if ($report.decoder_format -ne 3 -or $report.padded_decoder -ne ($more -contains '--pad-decoder') -or $report.early -ne ($more -contains '--stream-chunks')) { throw "The requested decoder was not used" }
             if ($report.lines.Count -ne 1) { throw "$provider said nothing in its time" }
+            if ($report.lines[0].fragments.Count -ne 1 -or $report.lines[0].fragments[0].cut) { throw "Incomplete test sentence on $provider" }
+            if ($report.early -and ($report.lines[0].blends_s.Count -lt 1 -or $report.lines[0].early_pieces_per_run[0] -lt 1)) { throw "No early piece was computed" }
             $report.lines[0].fragments[0].tokens -join ' '
           }
           # Stopped inside its first line, it still says how slow it was: on a slow card that is the whole answer.

@@ -169,6 +169,26 @@ def jumps(wav, rate, joins):
             "control_p95": round(float(np.percentile(controls, 95)), 3) if controls else None}
 
 
+def blend_steps(wav, rate, blends):
+    """The largest step anywhere in each latent blend, including its edges. These are
+    listening cues. A natural consonant can have a large step too."""
+    require(isinstance(blends, list), "invalid blend intervals")
+    previous = 0
+    result = []
+    for interval in blends:
+        require(isinstance(interval, list) and len(interval) == 2
+                and all(type(t) in (int, float) and 0 <= t <= len(wav) / rate for t in interval),
+                "invalid blend interval")
+        start, stop = (round(t * rate) for t in interval)
+        require(previous <= start < stop, "out of order or empty blend interval")
+        left = max(0, start - 1)
+        steps = np.abs(np.diff(wav[left:stop + 1]))
+        at = int(np.argmax(steps))
+        result.append({"range_s": interval, "max_step": float(steps[at]), "at_s": (left + at + 1) / rate})
+        previous = stop
+    return result
+
+
 def describe(rate, pcm, line):
     # Distances and pitch use the same band for every system. Count saturation and joins before filtering.
     wav = resample_poly(pcm, SR, rate) if rate != SR else pcm
@@ -180,7 +200,8 @@ def describe(rate, pcm, line):
                "near_full_scale": int(np.count_nonzero(np.abs(pcm) >= 0.999)),
                "rms_dbfs": db(rms), "peak_dbfs": db(np.max(np.abs(wav))),
                "pauses": len(line["levels"]["pauses"]), "pitch": pitch(wav),
-               "joins": jumps(pcm, rate, line.get("joins_s", []))}
+               "joins": jumps(pcm, rate, line.get("joins_s", [])),
+               "blends": blend_steps(pcm, rate, line.get("blends_s", []))}
     if "heard" in line:
         reference = words(line["text"])
         require(reference, "no English words to score in prompt")

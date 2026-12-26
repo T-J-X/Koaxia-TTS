@@ -64,6 +64,9 @@ pub struct Fragment {
     /// More of this sentence's sound follows. This piece has only `audio` filled in. The last piece, which
     /// has the pause, says whether the sentence was `cut`.
     pub more: bool,
+    /// Overlaps where the decoder blended successive predictions, in sample offsets
+    /// from the start of this sentence. A handoff to the player can be elsewhere.
+    pub blends: Vec<std::ops::Range<usize>>,
     pub phones: Phones,
     pub tokens: Vec<i64>,
     /// The voice did not end it: it stops at the most tokens it may take.
@@ -331,8 +334,9 @@ impl SovitsEngine {
                 });
                 sending += t.elapsed();
             };
+            let mut blends = Vec::new();
             let (made, mut last, vits_time) = if partial {
-                self.say_in_pieces(&phones.ids, seed, playback, stop, &mut emit)?
+                self.say_in_pieces(&phones.ids, seed, playback, stop, &mut blends, &mut emit)?
             } else {
                 let made = self.generate(&phones.ids, seed, stop)?;
                 stop.check()?;
@@ -346,6 +350,7 @@ impl SovitsEngine {
             let mut fragment = Fragment {
                 audio: last,
                 more: false,
+                blends,
                 phones,
                 tokens: made.tokens,
                 cut: made.cut,
@@ -382,6 +387,7 @@ impl SovitsEngine {
         seed: u64,
         playback: f64,
         stop: &Stop,
+        blends: &mut Vec<std::ops::Range<usize>>,
         early: &mut dyn FnMut(Vec<f32>),
     ) -> Result<(Generated, Vec<f32>, Duration)> {
         let phones = [&self.transcript_ids[..], line_ids].concat();
@@ -412,6 +418,7 @@ impl SovitsEngine {
                 };
                 let took = t.elapsed();
                 decoding += took;
+                blends.push(pieces.pending_blend());
                 held.extend(piece);
                 let a_token = (began.elapsed() - decoding) / tokens.len() as u32;
                 let next = (a_token * NEXT as u32 + took).as_secs_f64();

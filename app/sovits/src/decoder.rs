@@ -453,6 +453,14 @@ impl<'a> Early<'a> {
         self.tokens > 0
     }
 
+    /// The part of this piece that the *next* pass will blend, in samples from the
+    /// beginning of the sentence. The generator holds back its neighbours as well.
+    pub(crate) fn pending_blend(&self) -> std::ops::Range<usize> {
+        let end = self.frames.count();
+        let hop = self.said.cfg.hop_length;
+        end.saturating_sub(BLEND) * hop..end * hop
+    }
+
     /// The next piece, once `made`, the sentence's tokens so far, are enough for it.
     pub(crate) fn next(&mut self, decoder: &mut impl Halves, made: &[i64], stop: &Stop) -> Result<Option<Vec<f32>>> {
         let upto = if self.begun() { self.tokens + NEXT } else { FIRST };
@@ -753,6 +761,7 @@ mod tests {
         let first = early.next(&mut decoder, &made[..32], &Stop::new()).unwrap().unwrap();
         // 24 tokens are 48 frames: the last 8 may still change, and the 11 before those are read with them.
         assert!(early.begun() && first == vec![1.0; 48 - BLEND - LEAD]);
+        assert_eq!(early.pending_blend(), 40 * cfg.hop_length..48 * cfg.hop_length);
         let rest = early.rest(&mut decoder, &made, &Stop::new()).unwrap();
         assert_eq!(rest.len(), 120 - first.len());
         assert!(rest[..LEAD].iter().all(|&v| v == 1.0) && rest[LEAD + BLEND..].iter().all(|&v| v == 2.0));
