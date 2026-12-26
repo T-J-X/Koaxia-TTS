@@ -185,12 +185,11 @@ impl Supervisor {
     }
 
     /// Starts Piper's load and the worker's watch, each on a thread of its own.
-    pub fn start(self: &Arc<Self>) {
+    pub fn start(self: &Arc<Self>) -> io::Result<()> {
         self.piper.load_in_background();
         let w = self.worker.clone();
-        let _ = std::thread::Builder::new()
-            .name("kafkatts-worker".into())
-            .spawn(move || w.run());
+        super::proc::start_thread("kafkatts-worker", move || w.run())?;
+        Ok(())
     }
 
     pub fn voice(&self) -> &'static str {
@@ -1125,6 +1124,15 @@ mod tests {
             log,
             t,
         ))
+    }
+
+    #[test]
+    fn a_missing_worker_watch_is_a_startup_error() {
+        let sup = supervisor("watch-failed");
+        super::super::proc::REFUSE_THREAD.set(true);
+        let why = sup.start().unwrap_err();
+        assert!(why.to_string().contains("kafkatts-worker"));
+        assert_eq!(sup.worker.starts(), 0);
     }
 
     /// A TCP connection that says it is the pipe, which itself is Windows only.

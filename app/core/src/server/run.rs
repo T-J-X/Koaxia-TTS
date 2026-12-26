@@ -364,7 +364,7 @@ fn run(args: &Args, check: VoiceCheck) -> i32 {
     let handler = sup.clone();
     let handle: super::http::Handler = Arc::new(move |conn: &mut super::http::Conn| handler.handle(conn));
     #[cfg(windows)]
-    let pipe_thread = pipe.and_then(|pipe| {
+    let pipe_thread = if let Some(pipe) = pipe {
         // R2: every route over the pipe, only GET /health over TCP (the Setup Guide's)
         sup.set_pipe_only(true);
         log.info(&format!(
@@ -376,13 +376,24 @@ fn run(args: &Args, check: VoiceCheck) -> i32 {
             }
         ));
         let h = handle.clone();
-        std::thread::Builder::new()
-            .name("kafkatts-pipe".into())
-            .spawn(move || crate::win::pipe::serve(pipe, h))
-            .ok()
-    });
-    sup.start();
-    watch(sup.clone(), flag);
+        match super::proc::start_thread("kafkatts-pipe", move || crate::win::pipe::serve(pipe, h)) {
+            Ok(thread) => Some(thread),
+            Err(e) => {
+                log.error(&format!("cannot serve the voice pipe: {e}"));
+                return 2;
+            }
+        }
+    } else {
+        None
+    };
+    // The pipe, primary worker and Quit watch cannot recover by polling. A
+    // partial startup would leave a process answering health but unable to serve.
+    if let Err(e) = sup.start().and_then(|()| watch(sup.clone(), flag)) {
+        log.error(&format!("cannot start the voice server: {e}"));
+        sup.worker.stop();
+        sup.piper.stop();
+        return 2;
+    }
     if let Some(listener) = listener {
         super::http::serve(listener, handle, Arc::new(AtomicBool::new(false)));
     }
@@ -416,24 +427,23 @@ fn without_port(e: &std::io::Error, held: bool, mine: bool, transport: Transport
 /// server's processes; should this one be missed, it sees the marker and ends itself (its worker and Piper with it).
 /// And a Piper that ended, or did not load, is started again when it is due: with the app closed nobody asks
 /// `/health`, and the first line to need Piper would find it down.
-fn watch(sup: Arc<Supervisor>, flag: PathBuf) {
-    let _ = std::thread::Builder::new()
-        .name("kafkatts-watch".into())
-        .spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_secs(1));
-                sup.restart_piper_if_needed();
-                if flag.is_file() {
-                    sup.log.info(&format!(
-                        "{PRODUCT_NAME} was quit ({}): the server stops",
-                        flag.display()
-                    ));
-                    sup.worker.stop();
-                    sup.piper.stop();
-                    std::process::exit(0);
-                }
+fn watch(sup: Arc<Supervisor>, flag: PathBuf) -> std::io::Result<()> {
+    super::proc::start_thread("kafkatts-watch", move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            sup.restart_piper_if_needed();
+            if flag.is_file() {
+                sup.log.info(&format!(
+                    "{PRODUCT_NAME} was quit ({}): the server stops",
+                    flag.display()
+                ));
+                sup.worker.stop();
+                sup.piper.stop();
+                std::process::exit(0);
             }
-        });
+        }
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]

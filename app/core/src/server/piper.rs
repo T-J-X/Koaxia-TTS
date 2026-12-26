@@ -46,15 +46,6 @@ impl Running {
     }
 }
 
-fn start_thread(name: &str, run: impl FnOnce() + Send + 'static) -> io::Result<()> {
-    #[cfg(all(test, unix))]
-    if tests::REFUSE_THREAD.replace(false) {
-        return Err(io::Error::other("thread unavailable"));
-    }
-    std::thread::Builder::new().name(name.into()).spawn(run)?;
-    Ok(())
-}
-
 /// Ends the Piper process if what is asked of it takes longer than `limit` (a process that hangs, or a stream
 /// out of step, would otherwise hold the voice for ever). Dropping the guard in time keeps it.
 struct Deadline(Option<mpsc::Sender<()>>);
@@ -63,7 +54,7 @@ impl Deadline {
     fn new(child: &Arc<Mutex<Child>>, limit: Duration) -> io::Result<Deadline> {
         let (tx, rx) = mpsc::channel::<()>();
         let child = child.clone();
-        start_thread("kafkatts-piper-deadline", move || {
+        proc::start_thread("kafkatts-piper-deadline", move || {
             if let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(limit) {
                 let _ = child.lock().unwrap_or_else(|e| e.into_inner()).kill();
             }
@@ -324,7 +315,7 @@ impl Piper {
             return;
         }
         let piper = self.clone();
-        if let Err(e) = start_thread("kafkatts-piper", move || piper.load()) {
+        if let Err(e) = proc::start_thread("kafkatts-piper", move || piper.load()) {
             self.load_failed(format!("could not start the Piper loading thread: {e}"));
         }
     }
@@ -526,11 +517,6 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    // Refuse a single start on the test's own thread without exhausting the machine.
-    thread_local! {
-        pub(super) static REFUSE_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-
     /// A Piper whose interpreter is a shell script (it gets `-m kafkatts.piper_proc --piper <model>`), in a folder of
     /// its own. A failed load is tried again after 50 ms, then 100 ms.
     fn piper(tag: &str, script: &str) -> (Arc<Piper>, PathBuf) {
@@ -685,7 +671,7 @@ done"#,
     fn a_failed_loading_thread_releases_the_retry_reservation() {
         let (piper, dir) = piper_waiting("thread", READY, 60_000);
         for failures in 1..=2 {
-            REFUSE_THREAD.set(true);
+            proc::REFUSE_THREAD.set(true);
             piper.load_in_background();
             assert_eq!(piper.state(), "error");
             assert_eq!(piper.lock_state().failures, failures);
@@ -712,7 +698,7 @@ while IFS= read -r line; do
 done"#,
             60_000,
         );
-        REFUSE_THREAD.set(true);
+        proc::REFUSE_THREAD.set(true);
         piper.load();
         assert_eq!(piper.state(), "error");
         assert!(piper.error().unwrap().contains("thread unavailable"));
@@ -720,7 +706,7 @@ done"#,
         assert!(piper.needs_restart());
         piper.load();
         assert_eq!(piper.state(), "ready");
-        REFUSE_THREAD.set(true);
+        proc::REFUSE_THREAD.set(true);
         let said = piper.say("Hello.", 1.0, false, &mut |_| Ok(()), &|| true);
         assert!(matches!(said, Said::Failed(why) if why.contains("thread unavailable")));
         assert!(!dir.join("requests").exists());
