@@ -3,6 +3,7 @@
 //! the model worker cannot, and runs the Python model worker (`kafka_server.py --worker`) in a child process
 //! that it starts again when it stops. The HTTP API is the Python supervisor's, byte for byte where it can be.
 
+pub mod backup;
 pub mod cli;
 pub mod engines;
 pub mod frames;
