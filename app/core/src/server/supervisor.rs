@@ -998,15 +998,22 @@ impl Supervisor {
             }
             let wait = by.saturating_duration_since(Instant::now()).min(self.t.look);
             let reply = line.next(wait);
+            // The reader can have audio queued even after the old worker was taken down.
+            if !self.worker.line_current(line.starts()) {
+                break if writer.is_some() {
+                    "broken"
+                } else {
+                    "the worker was replaced"
+                }
+                .into();
+            }
             let now = Instant::now();
             if gone.load(Ordering::SeqCst) {
                 break "stopped".into();
             }
             if writer.is_none() && now >= by {
-                self.worker.first_sound_after(self.t.first_audio);
-                if came.is_none() {
-                    self.worker.line_was_slow(true);
-                }
+                self.worker
+                    .record_first_sound(line.starts(), self.t.first_audio, came.is_none().then_some(true));
                 break format!("no audio within {:.0} s", self.t.first_audio.as_secs_f64());
             }
             if now >= by {
@@ -1028,6 +1035,12 @@ impl Supervisor {
             };
             by = now + self.t.stall;
             if writer.is_none() {
+                if !self
+                    .worker
+                    .record_first_sound(line.starts(), started.elapsed(), Some(false))
+                {
+                    break "the worker was replaced".into();
+                }
                 if Self::audio_headers(conn, "qwen").is_err() {
                     break "stopped".into();
                 }
@@ -1035,8 +1048,6 @@ impl Supervisor {
                     Ok(w) => writer = Some(w),
                     Err(_) => break "stopped".into(),
                 }
-                self.worker.first_sound_after(started.elapsed());
-                self.worker.line_was_slow(false);
             }
             // Nothing after the end frame goes on over the pipe: there it would read as the start of the next
             // answer. TCP passes the worker's bytes on as they come, as before.

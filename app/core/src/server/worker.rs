@@ -158,6 +158,24 @@ struct State {
     picks: u64,
 }
 
+impl State {
+    /// Between taking the old child out and starting the new one the start count is still the old one.
+    fn current(&self, starts: u64) -> bool {
+        self.proc.is_some() && self.starts == starts
+    }
+
+    /// A line answered at once was not made for this line (it was said before, or has no words).
+    fn first_sound_after(&mut self, took: Duration) {
+        if took < Duration::from_millis(50) {
+            return;
+        }
+        if self.first_sounds.len() == 8 {
+            self.first_sounds.pop_front();
+        }
+        self.first_sounds.push_back(took);
+    }
+}
+
 pub struct Worker {
     st: Mutex<State>,
     wake: (Mutex<bool>, Condvar),
@@ -257,9 +275,13 @@ impl Worker {
     /// The old process can finish speaking while a model switch or a restart is in progress.
     pub(super) fn keep_socket(&self, socket: Socket) {
         let mut st = self.lock();
-        if st.proc.is_some() && st.starts == socket.starts && st.socket.is_none() {
+        if st.current(socket.starts) && st.socket.is_none() {
             st.socket = Some(socket);
         }
+    }
+
+    pub(super) fn line_current(&self, starts: u64) -> bool {
+        self.lock().current(starts)
     }
 
     /// One call to the running worker, with its key.
@@ -335,21 +357,30 @@ impl Worker {
         self.lock().woken = None;
     }
 
-    /// A line had its first sound after `took`, or none until then. One that comes at once was not made for this line
-    /// (it was said before, or has no words), so it tells nothing.
+    /// A line had its first sound after `took`, or none until then.
     pub fn first_sound_after(&self, took: Duration) {
-        if took < Duration::from_millis(50) {
-            return;
-        }
-        let mut st = self.lock();
-        if st.first_sounds.len() == 8 {
-            st.first_sounds.pop_front();
-        }
-        st.first_sounds.push_back(took);
+        self.lock().first_sound_after(took);
     }
 
     pub fn line_was_slow(&self, slow: bool) {
+        self.line_was_slow_locked(&mut self.lock(), slow);
+    }
+
+    /// Check the worker and update both records together, so a timeout cannot end a replacement.
+    /// A line that timed out while waiting for a load counts for timing but not towards a restart.
+    pub(super) fn record_first_sound(&self, starts: u64, took: Duration, slow: Option<bool>) -> bool {
         let mut st = self.lock();
+        if !st.current(starts) {
+            return false;
+        }
+        st.first_sound_after(took);
+        if let Some(slow) = slow {
+            self.line_was_slow_locked(&mut st, slow);
+        }
+        true
+    }
+
+    fn line_was_slow_locked(&self, st: &mut State, slow: bool) {
         st.slow_lines = if slow { st.slow_lines + 1 } else { 0 };
         if st.slow_lines >= self.t.slow_lines_to_restart {
             self.log.error(&format!(
@@ -1076,6 +1107,36 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])
         w.line_came(); // a line just came
         assert_eq!(w.park("idle", Some(new_pid)), None);
         assert!(!w.parked());
+        w.stop();
+    }
+
+    #[test]
+    fn a_late_line_cannot_change_the_replacement_workers_timing_or_end_it() {
+        let w = worker(vec!["unused".into()], None, Timings::default());
+        w.peek(|s| {
+            s.proc = Some(sleeper());
+            s.starts = 1;
+        });
+        let old = w.starts();
+        assert!(w.line_current(old));
+        w.replace_argv(w.argv(), true);
+        let took = Duration::from_secs(1);
+        assert!(!w.line_current(old));
+        assert!(!w.record_first_sound(old, took, Some(false)));
+        w.peek(|s| {
+            s.starts += 1;
+            s.proc = Some(sleeper());
+            s.slow_lines = 2;
+        });
+        assert!(!w.line_current(old));
+        assert!(!w.record_first_sound(old, took, Some(true)));
+        assert!(!w.record_first_sound(old, took, Some(false)));
+        assert!(w.peek(|s| s.first_sounds.is_empty() && s.slow_lines == 2 && s.proc.as_mut().is_some_and(running)));
+        let current = w.starts();
+        assert!(w.record_first_sound(current, took, None));
+        assert!(w.peek(|s| s.first_sounds.len() == 1 && s.slow_lines == 2));
+        assert!(w.record_first_sound(current, took, Some(false)));
+        assert!(w.peek(|s| s.first_sounds.len() == 2 && s.slow_lines == 0));
         w.stop();
     }
 
