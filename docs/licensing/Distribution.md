@@ -1,16 +1,15 @@
 # Which files may go into a build?
 
-The source proposal in [LICENSE.md](../../LICENSE.md) is a separate owner decision (D5).
+The source licence in [LICENSE.md](../../LICENSE.md) records owner decision D5, adopted 26 December 2026.
 It offers people using the original code a choice. One licence suffices. MIT requires retention of its
 notice. Apache-2.0 includes a patent grant and conditions for changes, attribution and notices.
 See the [SPDX expression rules](https://spdx.github.io/spdx-spec/v2.3.1/SPDX-license-expressions/),
 [MIT text](https://spdx.org/licenses/MIT.html) and [Apache text](https://www.apache.org/licenses/LICENSE-2.0.txt).
-The two texts here are for review. A draft is no evidence that the project has a licence.
+Both texts are reproduced here. These terms cover only the portions for which TJX can grant those rights.
 
-Before adopting the proposal, check ownership of the contributions and any code carried over from
-elsewhere. If this is the choice, remove the draft warning, rename “Proposed terms” to “Terms”, replace
-this paragraph and the provisional wording above, and record D5 in the decisions log. Include the scope
-and both texts in the kit. A change to which voice ships is a separate decision (D1).
+Check ownership of contributions and any code carried over from elsewhere before applying these terms.
+Include the scope and both texts in the kit. The source licence does not approve any particular kit.
+A change to which voice ships is a separate decision (D1).
 
 ## Distribution review
 
