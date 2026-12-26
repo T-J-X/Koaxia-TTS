@@ -13,7 +13,7 @@ use windows::Win32::UI::Shell::{
 
 use super::console::{self, Tone};
 use super::sys::InUse;
-use super::{com, procs, python, sys};
+use super::{com, procs, python, setup, sys};
 use crate::install::folder::{self, FolderFacts};
 use crate::install::names::*;
 use crate::install::ours::{self, Kit, Theirs};
@@ -1304,7 +1304,7 @@ fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
     let args: Vec<&str> = [src.as_str(), dst.as_str()].into_iter().chain(how.split(' ')).collect();
     let mut code = 0;
     for _ in 0..2 {
-        code = python::capture(&sys::system32("robocopy.exe"), &args).0;
+        code = setup::capture(&sys::system32("robocopy.exe"), &args).0;
         if !(0..8).contains(&code) {
             return Err(io::Error::other(format!(
                 "robocopy stopped (exit code {code}): is the disk full?"

@@ -12,7 +12,7 @@ use windows::core::HSTRING;
 
 use super::console::{self, Tone};
 use super::steps::{self, note};
-use super::{com, fetch, procs, python, sign, sys, watched};
+use super::{com, fetch, procs, python, setup, sign, sys, watched};
 use crate::install::folder;
 use crate::install::names::*;
 use crate::install::options::{
@@ -142,7 +142,7 @@ pub fn install(o: &InstallOptions) -> i32 {
             if result.is_err() {
                 put_back(o, &mut course);
             }
-            python::clear_temp();
+            setup::clear_temp();
             result
         }
         Err(_) if o.window.is_some() => return EXIT_BUSY,
@@ -411,7 +411,7 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
             ),
         });
     }
-    e(python::temp_dir().map(drop))?;
+    e(setup::temp_dir().map(drop))?;
     if !skip_gpu_check() {
         check_gpu()?;
     }
@@ -746,7 +746,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     }
     // Signing writes in the file itself: the app and the scripts are signed in a folder of the installer's own, and put in
     // their places whole
-    let signing = e(python::setup_dir())?;
+    let signing = e(setup::setup_dir())?;
     let app = app_exe.as_deref().map(|_| APP_EXE);
     let beside: Vec<&str> = (SIGNED_SCRIPTS.into_iter().chain(app))
         .filter(|name| dir.join(name).is_file())
@@ -822,7 +822,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
                 "PYTHON & PYTORCH CUDA 12.8 RUNTIME (~3 GB DOWNLOAD FIRST TIME)"
             },
         );
-        restart_needed = python::install_vc_runtime(kit);
+        restart_needed = setup::install_vc_runtime(kit);
         // The kit's Python is whole before it has its name, and the one that is there stays until then. (The next install may
         // have an earlier folder's environment go on with what is here by that name)
         let (private, coming) = (dir.join("python"), dir.join(format!("python{}", ours::COPYING)));
@@ -895,7 +895,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         let pip = |args: &[&str], what: &str| -> R<()> {
             let mut a = vec!["-I", "-m", "pip"];
             a.extend_from_slice(args);
-            e(python::run_shown(&venv_python, &a, what))
+            e(setup::run_shown(&venv_python, &a, what))
         };
         let mut a = vec!["install", "--upgrade", "pip", "--quiet", "--disable-pip-version-check"];
         a.extend(&from);
@@ -906,7 +906,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             console::line(
                 "installing PyTorch and the voice's packages from the kit (5 to 10 minutes; the window may look still)",
             );
-            let _ = python::capture(&venv_python, &["-I", "-m", "pip", "uninstall", "-y", "qwen-tts"]);
+            let _ = setup::capture(&venv_python, &["-I", "-m", "pip", "uninstall", "-y", "qwen-tts"]);
             let mut a = vec!["install"];
             a.extend(&from);
             a.extend(["--no-cache-dir", "--disable-pip-version-check", "-r", &lock_s]);
@@ -934,13 +934,13 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             let fast = dir.join(r"server\requirements-fast.txt").display().to_string();
             let standard = dir.join(r"server\requirements.txt").display().to_string();
             if !o.standard {
-                let _ = python::capture(&venv_python, &["-I", "-m", "pip", "uninstall", "-y", "qwen-tts"]);
+                let _ = setup::capture(&venv_python, &["-I", "-m", "pip", "uninstall", "-y", "qwen-tts"]);
                 let mut a = vec!["install"];
                 a.extend(&from);
                 a.extend(["-r", &fast]);
                 pip(&a, "installing faster-qwen3-tts")?;
             } else {
-                let _ = python::capture(
+                let _ = setup::capture(
                     &venv_python,
                     &["-I", "-m", "pip", "uninstall", "-y", "faster-qwen3-tts", "qwen-tts-hf"],
                 );
@@ -957,7 +957,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         e(sys::write_file(&marker, text.as_bytes()))?;
     }
     if !skip_torch_probe() {
-        let probe = python::ran(&venv_python, &["-I", "-c", rules::TORCH_PROBE]);
+        let probe = setup::ran(&venv_python, &["-I", "-c", rules::TORCH_PROBE]);
         if probe.code != 0 {
             // Why is in what Python says on its error stream
             let said = format!("{}\n{}", probe.out, probe.err);
@@ -1022,7 +1022,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         } else {
             console::line(&format!("Downloading {checkpoint} (about 4.5 GB the first time)"));
             let md = model_dir.display().to_string();
-            e(python::run_shown(
+            e(setup::run_shown(
                 &venv_python,
                 &[
                     "-I",
@@ -1472,7 +1472,7 @@ fn check_gpu() -> R<()> {
     .into_iter()
     .find(|p| p.is_file());
     let said = smi.map(|smi| {
-        python::capture(
+        setup::capture(
             &smi,
             &[
                 "--query-gpu=name,driver_version,memory.total",
@@ -1593,12 +1593,12 @@ fn webview2_installed() -> bool {
 /// (signed by Microsoft, Valid), held against writes while it runs silently.
 fn install_webview2() -> R<()> {
     console::line("Installing the Microsoft Edge WebView2 Runtime (the app window needs it)");
-    let setup = e(python::download_signed(
+    let setup = e(setup::download_signed(
         WEBVIEW2_BOOTSTRAPPER,
         "MicrosoftEdgeWebview2Setup.exe",
         "Microsoft Corporation",
     ))?;
-    let code = e(python::run_held(&setup, &["/silent", "/install"]))?;
+    let code = e(setup::run_held(&setup, &["/silent", "/install"]))?;
     if let Some(d) = setup.parent() {
         let _ = sys::remove_tree(d);
     }
@@ -1622,7 +1622,7 @@ fn backup_and_remove_wine_key(path_under_users: &str) {
     if sys::admin_data_folder(&dir) {
         let _ = std::fs::remove_file(&backup);
         if !backup.exists() && sys::no_link_on_way(&backup) {
-            let (code, _) = python::capture(
+            let (code, _) = setup::capture(
                 &sys::system32("reg.exe"),
                 &[
                     "export",
@@ -1994,7 +1994,7 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
         })
         .collect();
     fetch::remove_all();
-    python::clear_temp();
+    setup::clear_temp();
     let _ = sys::delete_tree(sys::HKLM, SETTINGS_KEY); // (last: closed before this, it can run again)
     // (the one-line installer's note of what is installed)
     if let Some(profile) = steps::profile_dir(&user) {
@@ -2144,7 +2144,7 @@ pub fn set_aside(exe: &Path) -> bool {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     let name = format!("{}{}-{stamp}.exe", ours::REMOVED, std::process::id());
-    let ours = Some(python::kit_data())
+    let ours = Some(setup::kit_data())
         .filter(|d| sys::admin_data_folder(d))
         .map(|d| d.join(&name));
     let folder = exe.parent();
