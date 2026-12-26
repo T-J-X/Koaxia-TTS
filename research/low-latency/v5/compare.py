@@ -33,6 +33,18 @@ def check_pro(pcm, sr, reference):
     return {"max_abs_native": error, "at_24k": result}
 
 
+def playback(rows, rate):
+    """Earliest possible starts with and without a stall, given the replayed arrivals."""
+    first = np.array([r["first_s"] for r in rows])
+    continuous = first + np.array([r["playout_deficit_s"] for r in rows])
+    gaps = [max(0.0, t - r["first_s"] - n / rate) for r in rows for t, n in r["arrivals"][1:2]]
+    return {"first_within_4_8": int((first <= 4.8).sum()),
+            "continuous_within_4_8": int((continuous <= 4.8).sum()),
+            "continuous_start_median_s": float(np.median(continuous)),
+            "continuous_start_p95_s": float(np.percentile(continuous, 95)),
+            "first_gaps_s": gaps}
+
+
 def vectors(folder, speaker, ref, rust):
     report = json.loads((folder / "timings.json").read_text(encoding="utf-8"))
     runs = {r["line"]: r for r in report["runs"] if r["cycle"] == 0}
@@ -65,7 +77,7 @@ def vectors(folder, speaker, ref, rust):
         controls.extend(ratio(pos) for pos in np.linspace(radius, len(pcm) - radius, 100, dtype=int)
                         if all(abs(pos - edge) > radius for edge in boundaries))
     print(json.dumps({"variant": report["variant"], "line_ids": sorted(runs), "speaker_cosines": scores,
-                      "pro_parity": pro_errors,
+                      "pro_parity": pro_errors, "playback": playback(list(runs.values()), report["sample_rate"]),
                       "median_cosine": float(np.median(scores)), "boundary_jump_ratios": joins,
                       "control_p95": float(np.percentile(controls, 95))}, allow_nan=False))
     inputs = report["seed"], report["inputs_sha256"]
