@@ -2,6 +2,45 @@ use std::io::Cursor;
 
 use super::*;
 
+#[test]
+fn the_private_model_argument_cannot_choose_another_voice() {
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("Koaxia backup 音 {}", std::process::id()));
+    let exe = root.join(crate::install::names::APP_EXE);
+    let folder = root.join("piper");
+    let model = folder.join(crate::install::names::PIPER_VOICE);
+    let config = model.with_extension("onnx.json");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&folder).unwrap();
+    fs::write(&model, []).unwrap();
+    assert!(installed_model(&exe, &model).is_err(), "missing settings");
+    fs::write(&config, "{}").unwrap();
+    assert_eq!(installed_model(&exe, &model).unwrap(), model);
+    assert!(installed_model(&exe, model.strip_prefix(&root).unwrap()).is_err());
+    assert!(installed_model(&exe, &root.join("other").join(crate::install::names::PIPER_VOICE)).is_err());
+    assert!(installed_model(&exe, &folder.join("../piper").join(crate::install::names::PIPER_VOICE)).is_err());
+    assert!(installed_model(Path::new("relative.exe"), &model).is_err());
+    #[cfg(unix)]
+    {
+        fs::remove_file(&config).unwrap();
+        std::os::unix::fs::symlink(&model, &config).unwrap();
+        assert!(installed_model(&exe, &model).is_err(), "linked settings");
+        fs::remove_file(&config).unwrap();
+        fs::write(&config, "{}").unwrap();
+        fs::remove_file(&model).unwrap();
+        std::os::unix::fs::symlink(&config, &model).unwrap();
+        assert!(installed_model(&exe, &model).is_err(), "linked model");
+        fs::remove_file(&model).unwrap();
+        fs::write(&model, []).unwrap();
+        let moved = root.join("elsewhere");
+        fs::rename(&folder, &moved).unwrap();
+        std::os::unix::fs::symlink(moved, &folder).unwrap();
+        assert!(installed_model(&exe, &model).is_err(), "linked model folder");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
 struct TestVoice {
     ready: bool,
     fail_warmup: bool,

@@ -364,6 +364,11 @@ impl Piper {
         alive: &dyn Fn() -> bool,
     ) -> Said {
         let mut slot = self.proc.lock().unwrap_or_else(|e| e.into_inner());
+        // Another line may have held the voice until after this caller left.
+        // Recheck here, before asking the child to render its first sentence.
+        if !alive() {
+            return Said::Cancelled;
+        }
         let Some(running) = slot.as_mut() else {
             return Said::Failed("the Piper voice is not running".into());
         };
@@ -511,6 +516,40 @@ mod tests {
 
     /// The process's hello, and then it waits for lines that do not come.
     const READY: &str = r#"printf '\022\000\000\000{"state": "ready"}'; cat > /dev/null"#;
+
+    #[test]
+    fn a_caller_lost_while_queued_never_starts_a_sentence() {
+        let (piper, dir) = piper(
+            "queued",
+            r#"
+printf '\022\000\000\000{"state": "ready"}'
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> requests
+    printf '\002\000\000\000\001\000\000\000\000\000\013\000\000\000{"ok":true}'
+done"#,
+        );
+        piper.load();
+        assert_eq!(piper.state(), "ready");
+        let gone = || {
+            assert!(piper.proc.try_lock().is_err(), "check after taking the turn");
+            false
+        };
+        assert_eq!(
+            piper.say("gone", 1.0, true, &mut |_| panic!("unexpected sound"), &gone),
+            Said::Cancelled
+        );
+        let requests = dir.join("requests");
+        assert!(!requests.exists());
+        assert_eq!(
+            piper.say("next", 1.0, false, &mut |_| Ok(()), &|| true),
+            Said::Samples(1)
+        );
+        let line = Json::parse(&std::fs::read_to_string(requests).unwrap()).unwrap();
+        assert_eq!(line.get("id").and_then(Json::py_int), Some(1));
+        assert_eq!(line.get("text").and_then(Json::as_str), Some("next"));
+        piper.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_load_that_fails_is_tried_again_and_again() {

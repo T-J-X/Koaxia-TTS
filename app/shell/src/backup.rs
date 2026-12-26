@@ -47,8 +47,9 @@ fn load(args: &[OsString]) -> Result<Backup, String> {
         return Err("expected --piper and the backup model".into());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let model = backup::installed_model(&exe, Path::new(model))?;
     let runtime = super::sovits::runtime(Some(&exe))?;
-    let voice = BackupVoice::load(Path::new(model), &runtime).map_err(|e| e.to_string())?;
+    let voice = BackupVoice::load(&model, &runtime).map_err(|e| e.to_string())?;
     let helper = PhonemeClient::start(&helper(&exe)?).map_err(|e| format!("starting the phoneme helper: {e}"))?;
     Ok(Backup { voice, helper })
 }

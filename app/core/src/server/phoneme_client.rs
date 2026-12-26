@@ -102,6 +102,18 @@ struct Process {
 
 impl Process {
     fn start(command: &mut Command) -> io::Result<Self> {
+        // Check again on a restart. A link at either entry would run a
+        // program outside the kit even though the command is absolute.
+        let helper = Path::new(command.get_program());
+        let folder = helper
+            .parent()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Missing helper folder"))?;
+        if !folder.symlink_metadata()?.is_dir() || !helper.symlink_metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Expected an ordinary helper folder and executable",
+            ));
+        }
         #[cfg(windows)]
         {
             let job = crate::win::job::Job::kill_on_close()?;
@@ -348,6 +360,39 @@ mod tests {
         let result = PhonemeClient::start(Path::new("koaxia-phonemes.exe"));
         assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::InvalidInput));
         assert!(PhonemeClient::start(&std::env::current_exe().unwrap().join("absent.exe")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_cannot_redirect_the_helper_even_on_restart() {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("koaxia-helper-links-{}", std::process::id()));
+        let folder = root.join("phonemes");
+        let exe = folder.join("koaxia-phonemes");
+        let other = root.join("other");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&folder).unwrap();
+        fs::create_dir(&other).unwrap();
+        let file = other.join("koaxia-phonemes");
+        fs::write(&file, []).unwrap();
+        symlink(&file, &exe).unwrap();
+        let result = PhonemeClient::start(&exe);
+        assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::InvalidInput));
+        fs::remove_file(&exe).unwrap();
+        fs::remove_dir(&folder).unwrap();
+        symlink(&other, &folder).unwrap();
+
+        let mut client = client();
+        let child = &mut client.running.as_mut().unwrap().process.child;
+        child.kill().unwrap();
+        child.wait().unwrap();
+        client.command = Command::new(&exe);
+        let error = client.sentences("next").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(client.running.is_none());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
