@@ -21,6 +21,7 @@
  * (DIR/<state>-wow-copied.png).
  * The Models tab also gets DIR/<state>-models-search.png (the search as it is once the host allows Hugging Face,
  * all rows), and its buttons are pressed: DIR/ready-models-actions.png, DIR/piper-models-refused.png.
+ * With SoVITS selected, DIR/ready-models-tuning.png shows a changed speed and pause before reset.
  * The frame's own scenes run on the Voice tab: DIR/<state>-frame-voices.png (the voice picker, with a rail hint)
  * and DIR/<state>-frame-settings.png; the update card gets a picture ready, starting, downloading and declined. In every
  * picture the shell's corners must not look like the magenta desktop tools/app_window_check.ps1 tests with.
@@ -306,10 +307,14 @@ async function main() {
             on: Boolean(document.querySelector('[data-kind="stability"][aria-pressed="true"]')), free: document.getElementById('btn-free-vram').textContent }));
           const want = picked ? { off: true, on: false, free: 'Unload now' } : { off: false, on: true, free: 'Free VRAM now' };
           if (JSON.stringify(row) !== JSON.stringify(want)) problems.push(`[${label}] Voice stability and Unload: ${JSON.stringify(row)}`);
+          if (await page.isVisible('.tuning-line') !== picked) problems.push(`[${label}] speed and pause must follow the selected model`);
+          if (own === 'card' || own === 'offline') await tuningScenes(page, label, own === 'card');
         }
         if (own === 'offered') {
           await page.locator('.model-card').last().getByRole('button', { name: 'Use model' }).click();
           await page.waitForFunction(() => document.querySelector('.model-card:last-child').dataset.state === 'active', null, { timeout: 5000 });
+          await page.waitForFunction(() => document.getElementById('tuning-speed').textContent === '0.95×', null, { timeout: 5000 });
+          if (!await page.isVisible('.tuning-line')) problems.push(`[${label}] speed and pause missing after switching to SoVITS`);
         }
         return;
       }
@@ -1150,6 +1155,58 @@ async function main() {
     check(cards.filter((c) => c.active).length === 1, 'not exactly one voice says Active');
     const failed = await page.$$eval('.check[data-level="problem"]', (els) => els.map((el) => el.tabIndex));
     check(failed.every((t) => t === 0), 'the reason a check failed cannot be reached by keyboard');
+  }
+
+  // SoVITS keeps speed and pause in a separate local file. Test the two together, through the keyboard too.
+  async function tuningScenes(page, label, card) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const button = (change) => page.locator(`[data-tune="${change}"]`);
+    const disabled = async (change) => (await button(change).getAttribute('aria-disabled')) === 'true';
+    const values = (speed, pause) => page.waitForFunction(([s, p]) =>
+      document.getElementById('tuning-speed').textContent === s && document.getElementById('tuning-pause').textContent === p,
+    [speed, pause], { timeout: 5000 });
+    await values('0.95×', '0.3 s');
+    check(await disabled('recipe'), 'reset is on before any change');
+    await button('faster').press('Enter');
+    await values('1.00×', '0.3 s');
+    await button('longer').click();
+    await values('1.00×', '0.4 s');
+    check(!await disabled('recipe'), 'reset stayed off after a change');
+    const fit = await fitOf(page, 'models');
+    check(fit.over <= 0 && !fit.cut.length, `a change does not fit: ${JSON.stringify(fit)}`);
+    if (card) {
+      const shot = path.join(opts.out, 'ready-models-tuning.png');
+      await page.mouse.move(700, 660);
+      await page.screenshot({ path: shot, animations: 'disabled', omitBackground: true });
+      saved.push(shot);
+      await page.evaluate(() => { window.__kafkaMock.tuningError = 'Could not save speed and pause.'; });
+      await button('shorter').click();
+      await page.waitForFunction(() => /Could not save/.test(document.getElementById('settings-status').textContent), null, { timeout: 5000 });
+      await values('1.00×', '0.4 s');
+      await page.evaluate(() => { window.__kafkaMock.tuningError = 'Could not read speed and pause.'; });
+      await page.keyboard.press('F5');
+      await page.waitForFunction(() => /Could not read/.test(document.getElementById('settings-status').textContent), null, { timeout: 5000 });
+      await page.evaluate(() => { delete window.__kafkaMock.tuningError; });
+      await page.keyboard.press('F5');
+      await page.waitForFunction(() => document.getElementById('settings-status').hidden, null, { timeout: 5000 });
+      await values('1.00×', '0.4 s');
+      // Fast presses must all count. The final press reaches a limit without dropping the keyboard.
+      await button('shorter').focus();
+      await page.evaluate(() => {
+        for (const key of ['slower', 'slower', 'shorter', 'shorter', 'shorter', 'shorter']) {
+          document.querySelector(`[data-tune="${key}"]`).click();
+        }
+      });
+      await values('0.90×', '0.0 s');
+      check(await disabled('shorter') && await button('shorter').evaluate((b) => b === document.activeElement),
+        'the zero pause is not a keyboard-safe limit');
+    }
+    await button('recipe').press('Space');
+    await values('0.95×', '0.3 s');
+    check(await disabled('recipe'), 'reset stayed on at the recipe');
+    const forbidden = await page.evaluate(() => window.__kafkaMock.calls.filter((c) =>
+      ['restart_server', 'set_stability', 'set_idle_unload', 'free_vram'].includes(c)));
+    check(!forbidden.length, `tuning changed other settings: ${forbidden}`);
   }
 
   // The Models tab: with the kit's models it fits the window (no scrolling, nothing cut short), and Find more

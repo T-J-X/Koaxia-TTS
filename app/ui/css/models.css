@@ -22,6 +22,9 @@
 #panel-models > .hf-locked { grid-row: 9; }
 #panel-models > .hf-card { grid-row: 10; }
 #panel-models.is-four .model-card { padding-top: 5px; padding-bottom: 5px; }
+/* One more line of controls for SoVITS. Keep all four models, controls and the footer in view. */
+#panel-models.is-four.has-tuning .model-card { padding-block: 4px; }
+#panel-models.is-four.has-tuning :is(.meters, .live-line, .settings-line, .set-line + .set-line) { margin-top: 6px; }
 #panel-models.is-long { grid-template-rows: auto 22px auto 14px auto 16px auto 9px auto auto; }
 
 /* A word in a colour the kit has no tone class for (ThemeInkHi). */
@@ -153,6 +156,11 @@
 .set-line + .set-line { margin-top: 8px; }
 .set-key { flex: none; width: 122px; color: var(--muted); font: 500 14px/1.3 var(--sans); }
 .set-line > .btn { flex: none; margin-left: auto; margin-right: -13px; }
+.tuning-line .set-key:not(:first-child) { width: auto; margin-left: 10px; }
+.tuning-line .tuning-control { height: 32px; }
+.tuning-control .icon-btn { width: 30px; height: 28px; font: 500 18px/1 var(--sans); }
+.tuning-control .icon-btn[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.tuning-value { min-width: 50px; text-align: center; font: 500 13px/1 var(--mono); color: var(--white); }
 .settings-line {
   margin-top: 8px; line-height: 18px; border-radius: 4px; overflow: hidden; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
@@ -238,6 +246,7 @@
 
 /* High contrast: the bars keep a fill, and the option in use reads as selected. */
 @media (forced-colors: active) {
+  .tuning-control { outline: 1px solid CanvasText; }
   .meter-fill, .progress-fill { forced-color-adjust: none; background: Highlight; }
   .meter-bar, .progress-track { border: 1px solid CanvasText; }
   .seg-track .btn-chip[aria-pressed="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; box-shadow: none; }
