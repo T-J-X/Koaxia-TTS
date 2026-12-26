@@ -52,7 +52,7 @@ const LINE_TIME: Duration = Duration::from_secs(20);
 const TOO_SLOW: f64 = 1.0;
 /// From here the processor may be as fast, so it is measured too, and the faster of the two speaks.
 const MAYBE_SLOWER: f64 = 0.4;
-/// The line that is timed: of an ordinary length, and another one than the warm-up's. In a folder of format 2 the
+/// The line that is timed: of an ordinary length, and another one than the warm-up's. Without padding the
 /// decoder's shapes follow the length, and DirectML may build it again for each, as it will in play.
 const TIMED: &str = "The guards at the northern gate change their watch when the second bell rings.";
 /// A louder sample than this is in every spoken line.
@@ -194,6 +194,7 @@ pub fn pick(folder: &Path, voice: &Voice, opts: &EngineOptions) -> Result<Picked
             int8: way.int8,
             fp16: way.fp16,
             fixed_cache: None,
+            padded_decoder: opts.padded_decoder && matches!(way.device, Device::DirectMl | Device::DirectMlSoftware),
             ..opts.clone()
         };
         let mut engine = SovitsEngine::load_with_voice(folder, voice.clone(), &opts)?;
@@ -264,6 +265,17 @@ mod tests {
             ["DirectML, half precision", "DirectML", "CPU, int8", "CPU"]
         );
         assert_eq!(names(Provider::Cpu), ["CPU, int8", "CPU"]);
+        // The format decides the graph set even if an older export left extra files behind.
+        let config = crate::config::tests::V2PRO;
+        let save = |text: &str| std::fs::write(dir.join("sovits-onnx.json"), text).unwrap();
+        save(&config.replace("\"format\":3", "\"format\":2"));
+        assert_eq!(names(Provider::DirectMl), ["DirectML", "CPU, int8", "CPU"]);
+        put("vits_fp16.onnx");
+        assert_eq!(names(Provider::DirectMl)[0], "DirectML, half precision");
+        save(config);
+        std::fs::remove_file(dir.join("vits_sound_fp16.onnx")).unwrap();
+        assert_eq!(names(Provider::DirectMl), ["DirectML", "CPU, int8", "CPU"]);
+        put("vits_sound_fp16.onnx");
 
         let (on, way, refused) = first_good(ways(&dir, Provider::DirectMl), |way| match way {
             Way {

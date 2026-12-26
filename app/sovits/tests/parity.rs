@@ -75,6 +75,7 @@ fn rust_matches_pytorch() {
 
     let opts = EngineOptions {
         provider: Provider::Cpu,
+        threads: 2,
         ..EngineOptions::default()
     };
     let encodes = model.join("hubert.onnx").is_file();
@@ -106,6 +107,7 @@ fn rust_matches_pytorch() {
         let fixed = *fixed;
         let opts = EngineOptions {
             fixed_cache: Some(fixed),
+            padded_decoder: fixed,
             ..opts.clone()
         };
         let mut engine = SovitsEngine::load_with_voice(&model, voice.clone(), &opts).unwrap();
@@ -224,10 +226,11 @@ fn a_card_says_the_same_line_and_a_long_sentence_comes_early() {
     // The second sentence is long as well, but the first leaves the time to make it whole.
     let line = "Imagine getting accepted like that, and strolling into work in a dress. Meet me at the inn in Stormwind \
                 after the raid. Of course.";
-    let engine = |fixed| {
+    let engine = |padded_decoder| {
         let opts = EngineOptions {
             provider: Provider::Cpu,
-            fixed_cache: Some(fixed),
+            padded_decoder,
+            threads: 2,
             ..EngineOptions::default()
         };
         SovitsEngine::load(&model, &opts).unwrap()
@@ -244,10 +247,28 @@ fn a_card_says_the_same_line_and_a_long_sentence_comes_early() {
         assert!(all == said.audio, "the pieces are not the line");
         assert_eq!(handed.iter().filter(|f| !f.more).count(), 3);
         assert!(!handed.last().unwrap().more && said.audio.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+        if !early {
+            assert_eq!(handed.iter().any(|f| f.more), engine.padded_decoder());
+            if engine.padded_decoder() {
+                // Collect the very same windows, this time without any handoffs. The last piece adds the pause.
+                let first = &said.fragments[0];
+                let collected = engine.vocode(&first.tokens, &first.phones.ids, 1234).unwrap();
+                assert_eq!(
+                    first.audio.len(),
+                    collected.len() + (engine.settings.fragment_interval * said.sample_rate as f32) as usize
+                );
+                assert_eq!(
+                    apart("delivered windows", &first.audio[..collected.len()], &collected),
+                    0.0
+                );
+            }
+        }
         said
     };
     let (mut plain, mut card) = (engine(false), engine(true));
-    card.warm_decoder().unwrap();
+    let split = card.config().decoder().len() == 2;
+    assert_eq!(card.padded_decoder(), split);
+    assert!(!plain.padded_decoder() && !plain.early_enabled());
     let (whole, on_a_card) = (say(&mut plain, false), say(&mut card, false));
     let (early, early_on_a_card) = (say(&mut plain, true), say(&mut card, true));
     for (i, whole) in whole.fragments.iter().enumerate() {
@@ -271,7 +292,7 @@ fn a_card_says_the_same_line_and_a_long_sentence_comes_early() {
         );
         // Made in pieces it is another take, of the same length. The others are made whole, and nothing changes.
         assert!(
-            if i == 0 {
+            if split && i == 0 {
                 other > 5e-3 && alike > 0.9
             } else {
                 other < 5e-3

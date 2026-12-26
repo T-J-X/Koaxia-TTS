@@ -204,6 +204,72 @@ def test_the_graphs_match_pytorch(nets, exported):
     assert tool.verify(nets, GRAPHS, None, voice(), SYMBOLS, exported).failed == []
 
 
+def test_decoder_checks_the_rooms_the_engine_uses():
+    assert tool.decoder_room(1, 1, 0.95) == (128, 128, 321)
+    assert tool.decoder_room(128, 128, 2.0) == (128, 128, 321)
+    assert tool.decoder_room(129, 20, 0.8) == (256, 128, 641)
+    assert tool.decoder_room(20, 129, 0.95) == (512, 256, 1281)
+    assert tool.decoder_room(128, 1, 0.79) == (128, 128, 513)
+    assert tool.decoder_room(1, 257, 1.0) == (1, 257, 2)
+    assert tool.decoder_room(513, 42, 1.0) == (513, 42, 1026)
+    assert tool.decoder_shapes("vits_sound_fp16") == [{"F": 128}]
+    assert [s["L"] for s in tool.decoder_shapes("vits_latent")] == [321, 513, 641, 1025, 1281, 2049]
+
+
+@pytest.mark.parametrize("precision", ["", "_fp16"])
+def test_decoder_masks_ignore_every_padded_input(exported, precision):
+    """Change only the spare places. Real frames and samples must stay the same, and the spare outputs zero."""
+    import onnxruntime as ort
+
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 1
+    latent, sound = (ort.InferenceSession(str(exported / f"{g}{precision}.onnx"), opts, providers=["CPUExecutionProvider"])
+                     for g in tool.DECODER)
+    mask = lambda n: np.array([[[1.0] * n + [0.0] * 7]], np.float32)
+    codes, phones, frames = 14, 11, 28
+    rng = np.random.default_rng(9)
+    floats = lambda *shape: rng.standard_normal(shape).astype(np.float32)
+    feed = {"codes": rng.integers(0, 1024, (1, codes + 7), dtype=np.int64),
+            "phones": rng.integers(0, len(SYMBOLS), (1, phones + 7), dtype=np.int64),
+            "ge": floats(1, 12, 1), "noise": floats(1, 8, frames + 7), "noise_scale": np.array(0.5, np.float32),
+            "codes_real": mask(codes), "phones_real": mask(phones), "frames_real": mask(frames),
+            "left": np.arange(frames + 7, dtype=np.int64), "right": np.arange(frames + 7, dtype=np.int64),
+            "part": np.zeros((1, 1, frames + 7), np.float32)}
+    expected = latent.run(None, feed)[0]
+    for key in ("codes", "phones", "noise", "left", "right", "part"):
+        feed[key][..., -7:] = 1
+    actual = latent.run(None, feed)[0]
+    assert not np.any(actual[..., frames:])
+    np.testing.assert_array_equal(actual, expected)
+    to_sound = {"latent": actual, "ge": feed["ge"], "frames_real": mask(frames)}
+    expected = sound.run(None, to_sound)[0]
+    to_sound["latent"][..., frames:] = floats(1, 8, 7)
+    actual = sound.run(None, to_sound)[0]
+    assert not np.any(actual[..., frames * 640:])
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_decoder_windows_agree_with_a_whole_sentence_at_the_inner_edges(nets, exported):
+    import onnxruntime as ort
+
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 1
+    graphs = [ort.InferenceSession(str(exported / f"{g}.onnx"), opts, providers=["CPUExecutionProvider"])
+              for g in tool.DECODER]
+    # A window exactly full, then a window short by one frame, then several windows at a slower speed.
+    for count, speed in [(64, 1.0), (64, 0.999), (129, 0.75)]:
+        codes = torch.arange(count).unsqueeze(0)
+        phones = torch.arange(13).unsqueeze(0)
+        noise = tool.noise_for(count, speed, 8)
+        ge = torch.randn(1, 12, 1)
+        args = (codes, phones, ge, noise, torch.tensor(0.5))
+        line = dict(zip(("codes", "phones", "ge", "noise", "noise_scale"), (a.numpy() for a in args)))
+        target = nets.sovits.decode(*args).numpy()
+        got = tool.decoded(*graphs, line, speed, True)
+        assert got.shape == (1, 1, 640 * noise.shape[-1])
+        np.testing.assert_allclose(got, target, atol=1e-5)
+
+
 def test_graphs_of_other_weights_fail(nets, exported):
     torch.manual_seed(8)
     other = tool.Networks(arch.Gpt(GPT).eval(), arch.Sovits(SOVITS, len(SYMBOLS)).eval())

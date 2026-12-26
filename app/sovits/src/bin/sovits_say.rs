@@ -4,7 +4,7 @@
 //! sovits-say --model <onnx folder> [--voice <voice.json>] [--provider auto|cpu|cuda|directml] [--pick]
 //!            [--threads N] [--int8|--fp16] [--cache fixed|growing] [--runtime <onnxruntime library>] [--seed N]
 //!            [--top-k N] [--top-p F] [--temperature F] [--speed F] [--split cut0|cut3|cut4] [--interval S]
-//!            [--early] [--bench N] [--for SECONDS] [--json <file>] [--out <folder>] [--until-closed]
+//!            [--pad-decoder] [--early] [--bench N] [--for SECONDS] [--json <file>] [--out <folder>] [--until-closed]
 //!            [--lines <file>] "<text>" ["<text>" ...]
 //! sovits-say --model <onnx folder> --ref <clip> --ref-text <file> [--aux <clip>]... [--timbre extra|all]
 //!            [--save-voice <file>] ...
@@ -13,9 +13,10 @@
 //!
 //! `--pick` takes the first of the provider's devices, or the processor, that says a test line right and in time.
 //!
-//! `--early` hands a long sentence over in pieces while it is still being made (`SovitsEngine::early`), on any device: it
-//! is another take of the sentence. The report says so (`early`). `--cache fixed` gives the graphs the few lengths that a
-//! card gets, which changes nothing that can be heard.
+//! `--early` (also `--stream-chunks`) hands a long sentence over in pieces while it is still being made
+//! (`SovitsEngine::early`). This is another take. `--pad-decoder` tests masked padding independently of the GPT's
+//! `--cache`. Padding hands over each finished window after all tokens are known. Both options are off by
+//! default and require a format 3 export. The report says which were active.
 //!
 //! `--until-closed` ends it when its standard input ends: with the program that started it.
 //!
@@ -71,7 +72,7 @@ struct Args {
 const USAGE: &str = "usage: sovits-say --model <folder> [--voice file | --ref clip --ref-text file [--aux clip]... \
                      [--timbre extra|all] [--save-voice file]] [--provider auto|cpu|cuda|directml] [--pick] [--threads N] [--int8|--fp16] [--cache fixed|growing] \
                      [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--speed F] \
-                     [--split cut0|cut3|cut4] [--interval S] [--early] [--bench N] [--for seconds] [--json file] \
+                     [--split cut0|cut3|cut4] [--interval S] [--pad-decoder] [--early|--stream-chunks] [--bench N] [--for seconds] [--json file] \
                      [--out folder] [--until-closed] [--phones] [--lines file] \"text\" [\"text\" ...]";
 
 /// The checkout of this repository that `path` is in, or would be made in: this one, another clone or a worktree.
@@ -109,10 +110,9 @@ fn number<T: std::str::FromStr>(name: &str, value: String) -> Result<T, String> 
         .map_err(|_| format!("{name} takes a number, not {value:?}"))
 }
 
-fn parse() -> Result<Args, String> {
+fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = Args::default();
     let mut aux = Vec::new();
-    let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let name = arg.as_str();
         let mut value = || it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -145,7 +145,8 @@ fn parse() -> Result<Args, String> {
             "--speed" => a.settings.speed = number(name, value()?)?,
             "--split" => a.settings.split = value()?.parse()?,
             "--interval" => a.settings.fragment_interval = number(name, value()?)?,
-            "--early" => a.early = true,
+            "--pad-decoder" => a.opts.padded_decoder = true,
+            "--early" | "--stream-chunks" => a.early = true,
             "--bench" => a.bench = number(name, value()?)?,
             "--for" => a.limit = Some(Duration::from_secs(number(name, value()?)?)),
             "--lines" => {
@@ -170,6 +171,12 @@ fn parse() -> Result<Args, String> {
     }
     if a.model.as_os_str().is_empty() || a.lines.is_empty() {
         return Err(USAGE.into());
+    }
+    if a.opts.int8 && a.opts.fp16 {
+        return Err("pick one precision: --int8 or --fp16".into());
+    }
+    if !(0.5..=2.0).contains(&a.settings.speed) {
+        return Err("--speed must be between 0.5 and 2".into());
     }
     if a.clips.is_empty() && (!aux.is_empty() || a.ref_text.is_some()) {
         return Err("--aux and --ref-text go with --ref".into());
@@ -300,9 +307,9 @@ fn line_report(text: &str, first: &Synthesis, joins: &[usize], takes: &[Take]) -
         "text": text,
         "fragments": first.fragments.iter().map(|f| json!({
             "norm": f.phones.norm, "symbols": f.phones.symbols, "ids": f.phones.ids, "tokens": f.tokens,
-            "audio_s": f.audio.len() as f64 / f64::from(first.sample_rate),
+            "audio_s": f.audio.len() as f64 / f64::from(first.sample_rate), "cut": f.cut,
         })).collect::<Vec<_>>(),
-        // With --early: where one piece that was handed over ends and the next begins in the kept take.
+        // With --early or --pad-decoder: handoffs within each sentence of the kept take.
         "joins_s": joins.iter().map(|&at| at as f64 / f64::from(first.sample_rate)).collect::<Vec<_>>(),
         "runs": takes.len(),
         "warm_up_first_audio_s": first.first_audio.as_secs_f64(),
@@ -324,6 +331,7 @@ fn line_report(text: &str, first: &Synthesis, joins: &[usize], takes: &[Take]) -
 fn totals(takes: &[Take]) -> Value {
     let all = |f: &dyn Fn(&Take) -> &Vec<f64>| takes.iter().flat_map(f).copied().collect::<Vec<_>>();
     let audio: f64 = takes.iter().map(|t| t.seconds).sum();
+    let duration = (audio > 0.0).then_some(audio);
     let spent: f64 = takes.iter().map(|t| t.total).sum();
     let decoder: f64 = all(&|t| &t.decoder_ms).iter().sum();
     json!({
@@ -331,11 +339,11 @@ fn totals(takes: &[Take]) -> Value {
         "audio_s": audio,
         "first_audio_s": spread(takes.iter().map(|t| t.first_audio).collect()),
         "cost_per_second": spread(takes.iter().map(Take::cost).collect()),
-        "cost_per_second_overall": (audio > 0.0).then(|| spent / audio),
+        "cost_per_second_overall": duration.map(|s| spent / s),
         "token_ms": spread(all(&|t| &t.token_ms)),
         "start_of_line_ms": spread(all(&|t| &t.start_ms)),
         "decoder_ms": spread(all(&|t| &t.decoder_ms)),
-        "decoder_per_second": (audio > 0.0).then(|| decoder / 1000.0 / audio),
+        "decoder_per_second": duration.map(|s| decoder / 1000.0 / s),
     })
 }
 
@@ -378,12 +386,14 @@ fn run(a: Args) -> Result<(), String> {
     }
     let started = Instant::now();
     let mut picked = json!(null);
+    let (mut int8, mut fp16) = (a.opts.int8, a.opts.fp16);
     let engine = match voice {
         _ if a.pick => {
             let voice = voice.map_or_else(|| Voice::read(&a.model.join("voice.json")), Ok);
             voice
                 .and_then(|voice| kafka_sovits::pick(&a.model, &voice, &a.opts))
                 .map(|p| {
+                    (int8, fp16) = (p.way.int8, p.way.fp16);
                     let refused = p.refused.iter().map(|r| json!({ "way": r.way.name(), "why": r.why }));
                     picked = json!({ "way": p.way.name(), "cost": p.cost, "refused": refused.collect::<Vec<_>>() });
                     eprintln!("picked: {picked}");
@@ -397,15 +407,16 @@ fn run(a: Args) -> Result<(), String> {
     let mut report = json!({
         "asked_for": format!("{:?}", a.opts.provider),
         "runtime_version": runtime_version(),
-        "int8": a.opts.int8,
-        "fp16": a.opts.fp16,
+        "int8": int8,
+        "fp16": fp16,
         "threads": a.opts.threads,
         "picked": picked,
         "seed": a.opts.seed,
         "voice_encode_ms": encode.as_millis() as u64,
         "load_ms": load.as_millis() as u64,
         "settings": format!("{:?}", a.settings),
-        "early": a.early,
+        "early_requested": a.early,
+        "padded_decoder_requested": a.opts.padded_decoder,
     });
     let result = engine.map_err(e).and_then(|engine| measure(&a, engine, &mut report));
     if let Err(why) = &result {
@@ -425,6 +436,15 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
     let card = device.card();
     report["device"] = json!(device.name());
     report["fixed_cache"] = json!(engine.fixed_cache());
+    report["decoder_format"] = json!(engine.config().format);
+    report["padded_decoder"] = json!(engine.padded_decoder());
+    report["early"] = json!(engine.early_enabled());
+    if a.early && !engine.early_enabled() {
+        eprintln!("Early playback needs a format 3 export. Speaking whole sentences.");
+    }
+    if a.opts.padded_decoder && !engine.padded_decoder() {
+        eprintln!("Decoder padding is off. It needs a format 3 export and, with --pick, DirectML.");
+    }
     report["card"] = json!(card.as_ref().map(|c| &c.name));
     report["driver"] = json!(card.as_ref().and_then(|c| c.driver.as_ref()));
     report["card_memory_mb"] = json!(card.as_ref().map(|c| c.memory_mb));
@@ -526,7 +546,7 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
 }
 
 fn main() -> ExitCode {
-    match parse().and_then(run) {
+    match parse(std::env::args().skip(1)).and_then(run) {
         Ok(()) => ExitCode::SUCCESS,
         Err(m) => {
             eprintln!("{m}");
@@ -538,6 +558,33 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoder_trials_are_separate_from_the_gpt_cache() {
+        let read = |options: &str| {
+            parse(
+                ["--model", "model", "line"]
+                    .into_iter()
+                    .chain(options.split_whitespace())
+                    .map(String::from),
+            )
+        };
+        for options in ["", "--cache fixed", "--fp16", "--int8", "--pick"] {
+            let a = read(options).unwrap();
+            assert!(!a.opts.padded_decoder && !a.early);
+        }
+        let a = read("--cache growing --pad-decoder").unwrap();
+        assert_eq!(a.opts.fixed_cache, Some(false));
+        assert!(a.opts.padded_decoder && !a.early);
+        for options in ["--early", "--stream-chunks"] {
+            let a = read(options).unwrap();
+            assert!(a.early && !a.opts.padded_decoder);
+        }
+        let a = read("--pad-decoder --early").unwrap();
+        assert!(a.early && a.opts.padded_decoder);
+        assert!(read("--int8 --fp16").is_err());
+        assert!(read("--speed NaN").is_err());
+    }
 
     #[test]
     fn pauses_are_the_silences_inside() {

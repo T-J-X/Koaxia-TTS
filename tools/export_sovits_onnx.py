@@ -100,7 +100,7 @@ STOPS = "，。？！,.?!~:：—…"
 VOICE_GRAPHS = ("hubert", "vq_encode", "sv", "ref_ge")
 TWO_GRAPHS = ("t2s_start", "t2s_step")
 DECODER = ("vits_latent", "vits_sound")
-HALF_GRAPHS = ("t2s_start_fp16", "t2s_step_fp16", "vits_latent_fp16", "vits_sound_fp16")
+HALF_GRAPHS = tuple(f"{g}_fp16" for g in (*TWO_GRAPHS, *DECODER))
 # What earlier versions of this tool wrote: the decoder in one graph.
 OLD_GRAPHS = ("vits", "vits_fp16")
 CONFIG = "sovits-onnx.json"
@@ -119,10 +119,10 @@ LONGEST = 250
 # Of a clip for the timbre, as in the Rust engine: the speaker model wants 13 GB for five minutes. In seconds.
 LONGEST_CLIP = 60
 # The phonemes are padded to a multiple of this in the two graphs' check.
-PADDED = 64
+PADDED = 128
 # On a graphics card, as in `app/sovits/src/decoder.rs`: the lengths a line's codes and phonemes are padded to, the frames
 # of a window of its sound, and how many of them at each inner edge are only there for the ones beside them.
-CODE_ROOMS, PHONE_ROOMS = (64, 128, 192, 256, 384, 512), (128, 256)
+DECODER_ROOMS = ((128, 128), (256, 128), (512, 256))
 WINDOW, LEAD = 128, 10
 # The lines of `tools/sovits_reference.py` as ARPAbet, the first of them (`LINE_TEXT`) the one most checks say, and the
 # kit's clip's transcript: "Before I joined the Stellaron Hunters, the nature of my work."
@@ -463,8 +463,9 @@ def write_text_data(text: Path, symbols: list[str], out: Path) -> None:
 LICENSES = """The files in this folder, and where they come from. This is a list, not the licences: whoever passes the
 folder on has to add their full texts and copyright lines.
 
-- t2s.onnx, vits.onnx, vq_encode.onnx, ref_ge.onnx, voice.json: converted from GPT-SoVITS v2 Pro weights
-  (RVC-Boss/GPT-SoVITS; lj1995/GPT-SoVITS on Hugging Face), MIT, or from weights trained with it.
+- t2s.onnx, t2s_start.onnx, t2s_step.onnx, vits_latent.onnx, vits_sound.onnx, their int8 or fp16 variants,
+  vq_encode.onnx, ref_ge.onnx and voice.json come from GPT-SoVITS v2 Pro or v2 Pro Plus weights
+  (RVC-Boss/GPT-SoVITS and lj1995/GPT-SoVITS on Hugging Face), MIT, or from weights trained with it.
 - hubert.onnx (only with --voice-graphs): chinese-hubert-base (TencentGameMate), MIT.
 - sv.onnx (only with --voice-graphs): ERes2NetV2 (3D-Speaker), Apache-2.0.
   Changed in all of them: converted to ONNX; the decoder's noise and speed made inputs; the GPT's cache made an input.
@@ -614,13 +615,25 @@ PARAMETERS = {"ConstantOfShape": 0, "Range": 0, "CumSum": 1, "Expand": 1, "OneHo
               **{f"Reduce{kind}": 1 for kind in ("L1", "L2", "LogSum", "LogSumExp", "Max", "Mean", "Min", "Prod", "SumSquare")}}
 
 
+def verification_options():
+    """Verification holds several sessions open together. No idle graph should spin while the next runs."""
+    import onnxruntime as ort
+
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 1
+    opts.inter_op_num_threads = 1
+    opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    opts.add_session_config_entry("session.inter_op.allow_spinning", "0")
+    return opts
+
+
 def settled(path: Path, lengths: dict[str, int]):
     """The graph at `path` with the lengths its inputs have, and what follows from those alone worked out: a shape made of
     them is then a constant, as it is the same constant at every call with inputs of these lengths."""
     import onnx
     import onnxruntime as ort
 
-    opts = ort.SessionOptions()
+    opts = verification_options()
     opts.log_severity_level = 3
     opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
     for name, length in lengths.items():
@@ -678,13 +691,27 @@ def noise_for(tokens: int, speed: float, channels: int, seed: int = 1234) -> tor
     return torch.randn(1, channels, frames_for(tokens, speed))
 
 
+def decoder_room(codes: int, phones: int, speed: float) -> tuple[int, int, int]:
+    """Rust's room_for in app/sovits/src/decoder.rs. Larger sentences keep their own lengths."""
+    for t, n in DECODER_ROOMS:
+        if codes <= t and phones <= n:
+            return t, n, frames_for(t, 0.8 if speed >= 0.8 else 0.5)
+    return codes, phones, frames_for(codes, speed)
+
+
+def decoder_shapes(name: str) -> list[dict[str, int]]:
+    """Every padded shape in the Rust engine, including the slower speed range."""
+    if name.startswith("vits_sound"):
+        return [{"F": WINDOW}]
+    return [dict(zip(("T", "N", "L"), decoder_room(t, n, speed)))
+            for t, n in DECODER_ROOMS for speed in (0.8, 0.5)]
+
+
 def decoded(latent, sound, line: dict, speed: float, on_card: bool) -> np.ndarray:
     """A line through the decoder's two graphs: with its own lengths and in one go, or as a graphics card gets it, padded to
     lengths that come again and its sound in windows. `line`: codes, phones, ge, noise and noise_scale."""
     codes, phones, frames = line["codes"].shape[1], line["phones"].shape[1], line["noise"].shape[2]
-    wide = [next((room for room in rooms if on_card and room >= real), real)
-            for rooms, real in ((CODE_ROOMS, codes), (PHONE_ROOMS, phones))]
-    wide.append(frames_for(wide[0], speed))
+    wide = decoder_room(codes, phones, speed) if on_card else (codes, phones, frames)
 
     def fill(x, room):
         return np.pad(x, [(0, 0)] * (x.ndim - 1) + [(0, room - x.shape[-1])])
@@ -723,7 +750,7 @@ def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, sym
     import onnxruntime as ort
 
     def session(name):
-        return ort.InferenceSession(str(out / f"{name}.onnx"), providers=["CPUExecutionProvider"])
+        return ort.InferenceSession(str(out / f"{name}.onnx"), verification_options(), providers=["CPUExecutionProvider"])
 
     report = Report(f"{', '.join(names)} against PyTorch, the largest errors:")
     if "hubert" in names:
@@ -770,11 +797,11 @@ def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, sym
         report.check("int8: the share of those tokens it would not pick", share, 0.2)
         report.check("int8: its logits' distance, as a share of their size", drift, INT8_DRIFT)
 
-    lengths = {"T": CODE_ROOMS[0], "N": PHONE_ROOMS[0], "L": frames_for(CODE_ROOMS[0], 0.95), "F": WINDOW}
     for name in (n for n in names if n.startswith(DECODER)):
-        found = rebuilds(settled(out / f"{name}.onnx", lengths), lengths)
-        print("".join(f"    {what}\n" for what in found[:5]), end="")
-        report.check(f"{name}: what DirectML would build again for", len(found), 0)
+        for lengths in decoder_shapes(name):
+            found = rebuilds(settled(out / f"{name}.onnx", lengths), lengths)
+            print("".join(f"    {what}\n" for what in found[:5]), end="")
+            report.check(f"{name} {lengths}: what DirectML would build again for", len(found), 0)
     ge, channels = torch.tensor(voice["ge"]).view(1, -1, 1), nets.sovits.model["inter_channels"]
     full = [session(name) for name in DECODER]
     half = [session(f"{name}_fp16") for name in DECODER if f"{name}_fp16" in names]
@@ -787,11 +814,11 @@ def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, sym
         for on_card, how in ((False, ""), (True, ", padded and in windows")):
             report.check(f"audio at speed {speed:g}{how}, as a share of its RMS ({rms:.3f})",
                          apart(decoded(*full, said, speed, on_card), audio) / max(rms, 1e-9), 0.01)
-        if half:
-            made = decoded(*half, said, speed, True)
-            far = float(np.sqrt(((made - audio) ** 2).mean())) if made.shape == audio.shape else math.inf
-            report.check(f"half precision: audio at speed {speed:g}, its error's RMS as a share of the audio's",
-                         far / max(rms, 1e-9), FP16_AUDIO)
+            if half:
+                made = decoded(*half, said, speed, on_card)
+                far = float(np.sqrt(((made - audio) ** 2).mean())) if made.shape == audio.shape else math.inf
+                report.check(f"half precision: audio at speed {speed:g}{how}, its error's RMS as a share of the audio's",
+                             far / max(rms, 1e-9), FP16_AUDIO)
     report.check("silent lines", float(rms < 1e-3), 0)
     return report
 
