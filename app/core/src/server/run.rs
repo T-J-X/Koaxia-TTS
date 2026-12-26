@@ -83,13 +83,35 @@ fn default_python() -> String {
     }
 }
 
-/// Runs the supervisor until it is stopped. Returns the process's exit code: 0, or 2 for a bad option or a
-/// port that cannot be had (as the Python server). `check` says whether a voice of the player's own can be spoken with.
-pub fn main(argv: Vec<String>, check: VoiceCheck) -> i32 {
+#[cfg(any(windows, all(debug_assertions, feature = "test-hooks")))]
+fn native_options(argv: &[String]) -> Option<Result<Args, String>> {
+    // The stand-in supervisor exercises the installed layout without reading or
+    // writing this PC's registry. Even a release build with test hooks excludes it.
+    #[cfg(all(debug_assertions, feature = "test-hooks"))]
+    if let Some(root) = super::hooks::test_env("KAFKA_TTS_TEST_INSTALL") {
+        let Ok(exe) = std::env::current_exe() else {
+            return Some(Err("cannot locate the test server".into()));
+        };
+        if !crate::launch::native_install(&exe, Path::new(&root)) {
+            return Some(Err("expected the test server in a native install".into()));
+        }
+        let saved = super::hooks::test_env(crate::launch::TEST_ARGS_ENV);
+        return Some(cli::native(exe, argv, saved.as_deref(), None));
+    }
     #[cfg(windows)]
     if let Some(exe) = crate::win::settings::native_server_exe() {
         use crate::win::settings::{installed_port, server_args};
-        return match cli::native(exe, &argv, server_args().as_deref(), installed_port()) {
+        return Some(cli::native(exe, argv, server_args().as_deref(), installed_port()));
+    }
+    None
+}
+
+/// Runs the supervisor until it is stopped. Returns the process's exit code: 0, or 2 for a bad option or a
+/// port that cannot be had (as the Python server). `check` says whether a voice of the player's own can be spoken with.
+pub fn main(argv: Vec<String>, check: VoiceCheck) -> i32 {
+    #[cfg(any(windows, all(debug_assertions, feature = "test-hooks")))]
+    if let Some(options) = native_options(&argv) {
+        return match options {
             Ok(args) => run(&args, check),
             Err(reason) => {
                 let text = format!("{PRODUCT_NAME} --server: {reason}");
