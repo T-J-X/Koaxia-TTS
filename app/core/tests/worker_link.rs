@@ -12,7 +12,7 @@ use kafka_app_core::server::{
     frames::FrameEnd,
     http,
     log::Log,
-    piper::Piper,
+    piper::{Piper, Program},
     proc::Spawner,
     supervisor::Supervisor,
     textnorm::LexiconFile,
@@ -95,12 +95,16 @@ fn server(speed: &str, t: Timings) -> (Arc<Supervisor>, std::path::PathBuf) {
         spawner.clone(),
     );
     let worker = Arc::new(worker.with_key(Some(fresh_key().unwrap())));
-    let programs = Programs {
-        own: exe.into(),
-        python: String::new(),
-        script: String::new(),
-    };
-    let piper = Piper::new(None, String::new(), dir.clone(), None, log.clone(), spawner, &t);
+    let programs = Programs::Native(exe.into());
+    let piper = Piper::new(
+        None,
+        Program::Native(exe.into()),
+        dir.clone(),
+        None,
+        log.clone(),
+        spawner,
+        &t,
+    );
     let server = Arc::new(Supervisor::new(
         worker.clone(),
         programs,
