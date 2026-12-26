@@ -54,6 +54,8 @@ jobs:
           cargo build --locked --manifest-path alpha-source\app\Cargo.toml -p kafka_app_core --features test-hooks --bin native_alpha_updater --target-dir "$tools\build"
           if ($LASTEXITCODE) { throw 'Could not build the pinned Alpha updater.' }
           Copy-Item -LiteralPath "$tools\build\debug\native_alpha_updater.exe" -Destination "$tools\alpha.exe"
+          # Only the copy is used below. Keep this drive free for the old updater's own space check.
+          Remove-Item -LiteralPath "$tools\build" -Recurse -Force
       - name: Extract the four Alpha launchers as data for the upgrade trial
         run: |
           # Alpha 0.13.6 through 0.13.8 use the same tools/kit.py archive.
@@ -81,6 +83,11 @@ jobs:
         with:
           name: KafkaTTS_${{ inputs.version }}-dry-run
           path: ${{ runner.temp }}/lifecycle-release
+      - name: Get the checked small archive separately from the same run
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: KafkaTTS_${{ inputs.version }}-check-small
+          path: ${{ runner.temp }}/lifecycle-small
       - name: Install, speak, repair, update both ways and uninstall without Python
         timeout-minutes: 50
         run: ./install/tests/native_lifecycle.ps1

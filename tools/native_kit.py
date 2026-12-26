@@ -49,7 +49,7 @@ COPY = {
     "bridge/dist/kafka_sapi.dll": "bridge/dist/kafka_sapi.dll",
     "bridge/dist/kafka_sapi.dll.sha256": "bridge/dist/kafka_sapi.dll.sha256",
     "phonemes/COPYING": "phonemes/COPYING",
-    "piper/README.md": "piper/README.md",
+    "piper/README.md": "install/native/PIPER.md",
 }
 
 

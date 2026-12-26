@@ -728,12 +728,19 @@ def cmd_verify(args) -> int:
 
 # ---- split ----------------------------------------------------------------------------------------
 
-def joiner_cmd(zip_name: str, parts: list[tuple[str, int]], zip_sha256: str, zip_size: int) -> str:
+def joiner_cmd(zip_name: str, parts: list[tuple[str, int]], zip_sha256: str, zip_size: int,
+               *, native_unpacked: int | None = None) -> str:
     """Join-Kafka-kit.cmd: checks every part's size, joins them with copy /b, checks the SHA-256
     with certutil, and says what to do next. Sizes are compared as text: cmd's numbers stop at 2 GB."""
     join_gb = zip_size // 1024 ** 3 + 1
-    # Joining needs room for the zip; extracting it needs as much again, installing about 13 GB more.
-    total_gb = 2 * join_gb + 13
+    if native_unpacked is None:
+        # Alpha installs its own Python environment and models.
+        total_gb = 2 * join_gb + 13
+    else:
+        # Allow one extracted tree and one fresh copy in Program Files,
+        # plus the installer's extra GiB for staging and runtime setup.
+        tree_gb = (native_unpacked + (1 << 30) - 1) >> 30
+        total_gb = join_gb + 2 * tree_gb + 1
     n = len(parts)
     lines = [
         "@echo off",
@@ -902,7 +909,8 @@ The Beta runs without Python. Qwen3-TTS, LuxTTS and Python voice engines are ava
 4. Choose **Extract All** on that zip. Close World of Warcraft before running the installer in the extracted folder.
 
 The filenames use `{version}` so older updaters recognise a newer kit. Apps up to 0.13.7 may show
-`Alpha {version.removeprefix("kit-").removeprefix("v")}` in the update card.
+`Alpha {version.removeprefix("kit-").removeprefix("v")}` in the update card. The optional Rust updater
+in 0.13.6 and 0.13.7 expects the old repository address. For this trial, use the full kit above.
 
 ## Files
 
@@ -980,7 +988,7 @@ SHA-256 of `{zip_name}` ({zip_size} bytes):
 
 
 def cmd_split(args) -> int:
-    from kit_release import check_beta_zip
+    from kit_release import check_beta_zip, is_beta
 
     src = Path(args.zip).resolve()
     try:
@@ -1024,18 +1032,19 @@ def cmd_split(args) -> int:
     if zip_size != src.stat().st_size:
         print("the parts do not add up to the zip", file=sys.stderr)
         return 1
-    joiner = joiner_cmd(src.name, parts, zip_sha256, zip_size)
-    (out / JOINER).write_bytes(joiner.encode("ascii"))
-    sums.insert(0, (zip_sha256, src.name))
-    sums.append((hashlib.sha256(joiner.encode("ascii")).hexdigest(), JOINER))
-    (out / "SHA256SUMS.txt").write_text("".join(f"{d}  {n}\n" for d, n in sums))
-    (out / "release-notes.md").write_text(release_notes(src.name, parts, zip_sha256, zip_size, args.version))
     # For get-kafka.ps1: the zip's and every part's size and SHA-256, and the room the kit takes unpacked.
     try:
         with zipfile.ZipFile(src) as z:
             unpacked = sum(i.file_size for i in z.infolist())
     except zipfile.BadZipFile:  # the tests split plain bytes
         unpacked = zip_size
+    joiner = joiner_cmd(src.name, parts, zip_sha256, zip_size,
+                        native_unpacked=unpacked if is_beta(args.version) else None)
+    (out / JOINER).write_bytes(joiner.encode("ascii"))
+    sums.insert(0, (zip_sha256, src.name))
+    sums.append((hashlib.sha256(joiner.encode("ascii")).hexdigest(), JOINER))
+    (out / "SHA256SUMS.txt").write_text("".join(f"{d}  {n}\n" for d, n in sums))
+    (out / "release-notes.md").write_text(release_notes(src.name, parts, zip_sha256, zip_size, args.version))
     kit_json = {"version": args.version, "zip": src.name, "size": zip_size, "sha256": zip_sha256, "unpacked": unpacked,
                 "parts": [{"name": n, "size": s, "sha256": d} for (n, s), (d, _) in zip(parts, sums[1:])]}
     (out / "kit.json").write_text(json.dumps(kit_json, indent=1) + "\n")

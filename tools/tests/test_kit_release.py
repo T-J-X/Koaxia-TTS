@@ -143,6 +143,7 @@ def test_checked_full_only_beta_files_and_the_release_notes(tmp_path):
     out = tmp_path / "release"
     assert {p.name for p in out.iterdir()} == {src.name + ".001", kit.JOINER, "kit.json", "SHA256SUMS.txt", "release-notes.md"}
     assert (out / (src.name + ".001")).read_bytes() == data
+    assert 'set "TOTAL_GB=4"' in (out / kit.JOINER).read_text()  # joined, unpacked, installed, staging
     manifest = json.loads((out / "kit.json").read_text())
     assert (manifest["version"], manifest["zip"]) == ("v0.100.0", src.name)
     notes = (out / "release-notes.md").read_text()
@@ -213,3 +214,19 @@ def test_native_lifecycle_consumes_only_the_matching_dry_run():
     assert "workflow_call:" in trial and "workflow_dispatch:" not in trial
     assert "KafkaTTS_${{ inputs.version }}-dry-run" in trial
     assert "install/tests/native_lifecycle.ps1" in trial.replace(chr(92), "/")
+
+    check = step("Keep the native small archive")
+    assert "inputs.dry_run && needs.plan.outputs.beta == 'true'" in check and "/release/" not in check
+    assert "KafkaTTS_${{ needs.plan.outputs.version }}-check-small" in check
+    assert "KafkaTTS_${{ inputs.version }}-check-small" in trial
+    assert "sha256sum small.zip > small.zip.sha256" in step("Check both layouts")
+    for filename in ("small.zip", "small.zip.sha256", "inputs/koaxia-phonemes-source.zip"):
+        assert "${{ env.WORK }}/" + filename in check
+
+
+def test_joiner_counts_native_files_instead_of_the_alpha_runtime():
+    gb = 1 << 30
+    args = ("trial.zip", [("trial.zip.001", gb + 1)], "0" * 64, gb + 1)
+    assert 'set "TOTAL_GB=17"' in kit.joiner_cmd(*args)
+    assert 'set "TOTAL_GB=7"' in kit.joiner_cmd(*args, native_unpacked=2 * gb)
+    assert 'set "TOTAL_GB=9"' in kit.joiner_cmd(*args, native_unpacked=2 * gb + 1)

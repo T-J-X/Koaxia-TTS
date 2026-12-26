@@ -223,6 +223,7 @@ jobs:
           unzip -q "$WORK/small.zip" -d "$WORK/trial"
           cargo run --locked --release --manifest-path app/Cargo.toml -p kafka_app_core --example kit_preflight -- \
             "$WORK/trial/KafkaTTS_${VERSION}" "$WORK/trial/KafkaTTS_update"
+          (cd "$WORK" && sha256sum small.zip > small.zip.sha256)
       - name: Cut it into parts
         run: |
           python tools/kit.py split "$WORK/KafkaTTS_${VERSION}.zip" --out "$WORK/release" --version "$VERSION" --remove-zip
@@ -305,6 +306,18 @@ jobs:
         with:
           name: KafkaTTS_${{ needs.plan.outputs.version }}-dry-run
           path: ${{ env.WORK }}/release/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Keep the native small archive apart from the full release for the Windows check
+        if: inputs.dry_run && needs.plan.outputs.beta == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: KafkaTTS_${{ needs.plan.outputs.version }}-check-small
+          path: |
+            ${{ env.WORK }}/small.zip
+            ${{ env.WORK }}/small.zip.sha256
+            ${{ env.WORK }}/inputs/koaxia-phonemes-source.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 3

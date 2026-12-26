@@ -243,3 +243,9 @@ def test_guide_assets_are_local_pinned_and_have_no_other_voices():
         assert Path(name).suffix in {".jpg", ".png", ".ico", ".svg", ".woff2", ".txt"}
         native.File.read(native.ROOT / "install/assets" / name, pin)
     assert native.COPY["install/tutorial.html"] == "install/native/tutorial.html"
+
+
+def test_native_backup_readme_matches_the_installed_programs():
+    notes = (native.ROOT / native.COPY["piper/README.md"]).read_text(encoding="utf-8")
+    assert "8daf16e" in notes and "koaxia-phonemes.exe" in notes and "GPT-SoVITS" in notes
+    assert "piper-tts" not in notes and "supervisor.py" not in notes

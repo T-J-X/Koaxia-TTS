@@ -17,6 +17,7 @@ $version = $env:BETA_VERSION
 if ($version -cnotmatch '^v0\.[1-9][0-9]{0,3}00\.(0|[1-9][0-9]{0,5})$') { throw 'Expected a Beta kit number.' }
 $repo = Split-Path (Split-Path $PSScriptRoot)
 $release = Join-Path $env:RUNNER_TEMP 'lifecycle-release'
+$updates = Join-Path $env:RUNNER_TEMP 'lifecycle-small'
 $tools = Join-Path $env:RUNNER_TEMP 'lifecycle-tools'
 $work = Join-Path $env:RUNNER_TEMP 'native trial'
 $kit = Join-Path $work "KafkaTTS_$version"
@@ -153,7 +154,9 @@ function Expand-Release {
     $meta = Get-Content -LiteralPath "$release\kit.json" -Raw | ConvertFrom-Json
     Require ($meta.version -ceq $version -and $meta.zip -ceq "KafkaTTS_$version.zip") 'the wrong release was downloaded'
     Require (@(Get-ChildItem -LiteralPath $release -Filter 'KafkaTTS_update.zip*').Count -eq 0) 'this trial must be full only'
-    $parts = @(Get-ChildItem -LiteralPath $release -File -Filter '*.zip.*')
+    # Win32 can match a trailing .* even without another extension. The
+    # corresponding source is a plain .zip and is never a numbered part.
+    $parts = @(Get-ChildItem -LiteralPath $release -File | Where-Object { $_.Name -cmatch '\.zip\.[0-9]{3}$' })
     Require ($parts.Count -gt 0 -and $parts.Count -eq $meta.parts.Count) 'missing or extra kit parts'
     $archive = Join-Path $work $meta.zip
     $joined = [IO.File]::Open($archive, 'CreateNew', 'Write')
@@ -187,6 +190,13 @@ function Expand-Release {
             Assert-File (Join-Path $base $name) $hash $size
         }
     }
+    $sourceHash = [IO.File]::ReadAllText((Join-Path $kit 'notices\Source.sha256')).TrimEnd()
+    Require ($sourceHash -cmatch '^([a-f0-9]{64})  koaxia-phonemes-source\.zip$') 'unexpected source inventory'
+    $expectedSource = $Matches[1]
+    foreach ($folder in $release, (Join-Path $updates 'inputs')) {
+        $source = Join-Path $folder 'koaxia-phonemes-source.zip'
+        Require ((Get-FileHash -LiteralPath $source).Hash -eq $expectedSource) 'the corresponding source does not match'
+    }
     # The app and bridge are signed on this PC. Everything else is copied byte for byte.
     foreach ($line in (Get-Content -LiteralPath "$kit\$manifest")) {
         Require ($line -cmatch '^([a-fA-F0-9]{64}) ([1-9][0-9]*) ([A-Za-z0-9+_. /-]+)$') 'malformed native inventory'
@@ -210,21 +220,32 @@ function Expand-Release {
     return $meta
 }
 
-# The first Beta release is full only. Exercise the next update's genuine
-# layout in this temporary folder without offering it to any Alpha players.
-function New-SmallUpdate {
-    [void][IO.Directory]::CreateDirectory($small)
-    foreach ($entry in (Get-ChildItem -LiteralPath $kit -Force)) {
-        if ($entry.Name -notin 'piper', 'voices', 'kit-manifest.txt') {
-            Copy-Item -LiteralPath $entry.FullName -Destination $small -Recurse
-        }
-    }
-    $sizes = @([IO.File]::ReadAllLines("$kit\kit-manifest.txt") | Where-Object {
+# Only the full release goes to either Alpha updater. Check the actual
+# bytes of the separately packaged small archive before using it.
+function Expand-SmallUpdate {
+    $archive = Join-Path $updates 'small.zip'
+    $line = [IO.File]::ReadAllText((Join-Path $updates 'small.zip.sha256')).TrimEnd()
+    Require ($line -cmatch '^([a-f0-9]{64})  small\.zip$') 'unexpected small archive inventory'
+    Require ((Get-FileHash -LiteralPath $archive).Hash -eq $Matches[1]) 'wrong small archive hash'
+    Require (-not (Test-Path -LiteralPath $small)) 'expected a fresh small update folder'
+    & "$system\tar.exe" -xf $archive -C $work
+    Require ($LASTEXITCODE -eq 0) 'could not unpack the small archive'
+    Require ((Test-Path -LiteralPath $smallApp) -and -not (Test-Path -LiteralPath "$small\voices") -and
+        -not (Test-Path -LiteralPath "$small\piper")) 'small update includes voice files or has no app'
+    $sizes = @([IO.File]::ReadAllLines((Join-Path $kit 'kit-manifest.txt')) | Where-Object {
         $_ -cnotmatch '^[1-9][0-9]* (piper/|voices/sovits-v2pro/)'
     })
-    [IO.File]::WriteAllText("$small\kit-manifest.txt", ($sizes -join "`n") + "`n", [Text.Encoding]::ASCII)
-    Require ((Test-Path -LiteralPath $smallApp) -and -not (Test-Path -LiteralPath "$small\voices") -and
-        -not (Test-Path -LiteralPath "$small\piper")) 'small update includes voice files'
+    Require ([IO.File]::ReadAllText((Join-Path $small 'kit-manifest.txt')) -ceq (($sizes -join "`n") + "`n")) 'small update file list differs'
+    Require ((Get-FileHash -LiteralPath (Join-Path $small $manifest)).Hash -eq $installedHashes[$manifest].Hash) 'small update hashes differ'
+    $files = @(Get-ChildItem -LiteralPath $small -Force -File -Recurse)
+    Require ($files.Count -eq ($sizes.Count + 1)) 'extra or missing files in the small archive'
+    foreach ($entry in $files) {
+        $rel = $entry.FullName.Substring($small.Length + 1)
+        if ($rel -ceq 'kit-manifest.txt') { continue }
+        $original = Get-Item -LiteralPath (Join-Path $kit $rel)
+        Assert-File $entry.FullName (Get-FileHash -LiteralPath $original.FullName).Hash $original.Length
+    }
+    Write-Host "Checked $($files.Count) small update files against the full kit."
 }
 
 function Test-SmallUpdate([int]$Previous) {
@@ -458,9 +479,23 @@ function Remove-Installed([bool]$FromAlpha) {
     Write-Host 'Uninstall removed the kit and registration and kept every player file.'
 }
 
-function Invoke-AlphaUpdate([string]$Mode, $Meta) {
-    Write-Host "Upgrading a fresh Alpha 0.13.6 stand-in with $Mode."
-    New-Alpha
+function Invoke-Download([string]$Mode, $Meta) {
+    $fromAlpha = $Mode -ne 'Clean'
+    if ($fromAlpha) {
+        Write-Host "Upgrading a fresh Alpha 0.13.6 stand-in with $Mode."
+        New-Alpha
+    } else {
+        Write-Host 'Trying a fresh install with the one-line installer.'
+        Assert-NoRegistration
+        Require (-not (Test-Path -LiteralPath $install)) 'expected no existing installation'
+    }
+    # The original updater checks space on the ProgramData volume even if
+    # downloads live on another disk. Leave its own requirements unchanged.
+    $volumes = @($work, $install, $env:ProgramData | ForEach-Object { [IO.Path]::GetPathRoot($_) } | Sort-Object -Unique)
+    foreach ($volume in $volumes) {
+        $free = [IO.DriveInfo]::new($volume).AvailableFreeSpace
+        Write-Host "$volume free before $Mode download (GiB): $([Math]::Round($free / 1GB, 2))"
+    }
     $state = Join-Path $work $Mode
     [void][IO.Directory]::CreateDirectory($state)
     $arguments = '"{0}" {1} "{2}"' -f $release, $version, $state
@@ -472,7 +507,7 @@ function Invoke-AlphaUpdate([string]$Mode, $Meta) {
         } 15
         $base = [IO.File]::ReadAllText((Join-Path $state 'ready.txt'))
         Require ($base -cmatch '^http://127\.0\.0\.1:[0-9]+$') 'expected a loopback fixture'
-        if ($Mode -eq 'PowerShell') {
+        if ($Mode -ne 'Rust') {
             $api = '/repos/T-J-X/Koaxia-TTS/releases'
             $download = Join-Path $state 'download'
             $vars = @{
@@ -500,8 +535,11 @@ function Invoke-AlphaUpdate([string]$Mode, $Meta) {
         if (-not $server.HasExited) { $server.Kill(); [void]$server.WaitForExit(5000) }
         $server.Dispose()
     }
-    [void](Test-Installed $true)
-    Remove-Installed $true
+    [void](Test-Installed $fromAlpha)
+    Remove-Installed $fromAlpha
+    # Only the disposable PowerShell test's private cache. Leave the
+    # release and request log available for the next route.
+    if ($Mode -ne 'Rust') { Remove-Item -LiteralPath $download -Recurse -Force }
 }
 
 # No machine or user state from outside this job is an input to this test.
@@ -517,7 +555,7 @@ Register-WmiEvent -Class Win32_ProcessStartTrace -SourceIdentifier $trace | Out-
 try {
     Confirm-Trace
     $metadata = Expand-Release
-    New-SmallUpdate
+    Expand-SmallUpdate
     Write-Fixture $personal 'player voice'
     Invoke-Program 'full kit preflight' $kitApp ('--install --kit "{0}" --no-questions --check' -f $kit)
     Require (-not (Test-Path -LiteralPath $install)) 'preflight installed files'
@@ -530,7 +568,10 @@ try {
     Test-SmallUpdate $next
     Test-NativeRollback
     Remove-Installed $false
-    foreach ($mode in 'PowerShell', 'Rust') { Invoke-AlphaUpdate $mode $metadata }
+    # The Alpha preflight still needs the small archive's files. Only
+    # discard the full tree, leaving the checked parts for the updaters.
+    Remove-Item -LiteralPath $kit -Recurse -Force
+    foreach ($mode in 'Clean', 'PowerShell', 'Rust') { Invoke-Download $mode $metadata }
     [IO.File]::Delete($personal)
     [IO.Directory]::Delete((Split-Path $personal))
     Confirm-Trace
@@ -540,4 +581,4 @@ try {
         Remove-Event -SourceIdentifier $trace -ErrorAction SilentlyContinue
     }
 }
-Write-Host 'Native install, speech, repair, small update, both full Alpha updates and uninstall passed without Python.'
+Write-Host 'Both clean installs, speech, repair, small update, both full Alpha updates and uninstall passed without Python.'

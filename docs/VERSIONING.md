@@ -101,6 +101,12 @@ empty folder before running `Join-Kafka-kit.cmd`. The notes and checksums are in
 `model_revision` (default `main`) selects the Qwen3-TTS download for the Alpha only. A Beta trial requires
 the Windows phoneme helper and the native kit checks. It stops if either is missing.
 
+The Beta job gives the Windows test a second artifact, `KafkaTTS_v0.X.Y-check-small`. It contains
+the small update, its checksum and the corresponding helper source. Only the full trial goes to
+the two Alpha updaters. The small archive exercises an update over an existing native installation.
+It must never be offered to an Alpha installation. The Windows test runs unattended as administrator.
+A person still needs to check the setup window, elevation prompt and audible playback.
+
 To check a candidate offline, put one published tag per line in `published.txt` and run
 `python tools/kit_release.py --published-tags published.txt --version 0.100.0 --dry-run true`.
 This checks the number, label and choice of files without downloading or building anything.
