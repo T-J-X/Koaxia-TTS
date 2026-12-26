@@ -90,7 +90,7 @@ function Assert-NoRegistration {
     $tasks = @(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue)
     Require ($tasks.Count -eq 0) 'a Koaxia task is present'
     $certs = @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher |
-        Where-Object { $_.Subject -eq 'CN=Kafka TTS voice (signed on this PC only)' })
+        Where-Object { $_.Subject.Replace('"', '') -eq 'CN=Kafka TTS voice (signed on this PC only)' })
     Require ($certs.Count -eq 0) 'a Koaxia machine certificate is present'
     Require (@(Get-Pipes).Count -eq 0 -and -not (Get-Health)) 'the voice service is still available'
 }
@@ -248,6 +248,63 @@ function Test-SmallUpdate([int]$Previous) {
     Require ([IO.File]::GetLastWriteTimeUtc($voice) -eq $times[0] -and
         [IO.File]::GetLastWriteTimeUtc($backup) -eq $times[1]) 'small update rewrote a reused voice'
     Confirm-Trace
+}
+
+# Deny a rename of the last generated file. At this point the new bridge
+# and app have been signed and placed, but no version has been committed.
+function Test-NativeRollback {
+    $start = Join-Path $install 'start-server.cmd'
+    $inventory = Join-Path $install $manifest
+    $before = @{}
+    foreach ($part in $app, "$install\kafka_sapi.dll", $stamp, $start, $inventory, "$install\server\lexicon.txt") {
+        $before[$part] = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash
+    }
+    $thumb = Get-Registration $settings 'Certificate'
+    $lock = [IO.File]::Open($start, 'Open', 'Read', 'Read')
+    try {
+        Invoke-Program 'late replacement failure during a small update' $smallApp ('--install --kit "{0}" --yes --fast-update' -f $small) -Expected 1
+    } finally { $lock.Dispose() }
+    $report = [IO.File]::ReadAllText((Join-Path $env:ProgramData 'KafkaTTS\install-live.log'))
+    Require ($report.Contains('Could not replace start-server.cmd') -and
+        -not $report.Contains('could not be completely restored')) 'the intended late failure did not roll back cleanly'
+    Assert-NoRecoveryKey
+    Require (-not (Test-Path -Path "$install\.koaxia-setup-*")) 'setup left a transaction folder after rollback'
+    foreach ($part in $before.Keys) {
+        Require ((Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash -ceq $before[$part]) "rollback changed $part"
+    }
+    Require ((Get-Registration $settings 'Certificate') -eq $thumb) 'rollback changed the registered certificate'
+    foreach ($store in 'Root', 'TrustedPublisher') {
+        $certs = @(Get-ChildItem -Path "Cert:\LocalMachine\$store" |
+            Where-Object { $_.Subject.Replace('"', '') -eq 'CN=Kafka TTS voice (signed on this PC only)' })
+        Require ($certs.Count -eq 1 -and $certs[0].Thumbprint -eq $thumb) "rollback did not restore $store"
+    }
+    foreach ($part in $app, "$install\kafka_sapi.dll") {
+        $sig = Get-AuthenticodeSignature -LiteralPath $part
+        Require ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Thumbprint -eq $thumb) "invalid signature after rollback for $part"
+    }
+    $task = Get-ScheduledTask -TaskName 'KafkaTTS Server'
+    Require ($task.Actions[0].Execute -eq $app -and $task.Actions[0].Arguments -eq '--server --port 41729') 'the old task did not come back'
+    if (-not (Get-Health)) { Start-ScheduledTask -TaskName 'KafkaTTS Server' }
+    $previous = Test-Speech
+    Test-PlayerFiles $false
+    Confirm-Trace
+
+    # Both missing and invalid inventories must stop an uninstall while the
+    # working server and its registration are still intact.
+    $bytes = [IO.File]::ReadAllBytes($inventory)
+    try {
+        foreach ($fault in 'missing', 'malformed') {
+            if ($fault -eq 'missing') { [IO.File]::Delete($inventory) }
+            else { [IO.File]::WriteAllText($inventory, 'invalid') }
+            Invoke-Program "refuse uninstall with $fault inventory" $app '--uninstall --yes' -Expected 1 -Seconds 90
+            Require ((Get-Health).supervisor.pid -eq $previous) 'a refused uninstall stopped speech'
+            Require ((Get-Registration $settings 'Certificate') -eq $thumb -and
+                (Test-Path -LiteralPath "$install\Uninstall.cmd")) 'a refused uninstall changed registration or files'
+        }
+    } finally { [IO.File]::WriteAllBytes($inventory, $bytes) }
+    [void](Test-Speech)
+    Confirm-Trace
+    Write-Host 'A failed replacement restored the working voice. Both invalid inventories were refused before uninstall.'
 }
 
 function Test-PlayerFiles([bool]$FromAlpha) {
@@ -461,6 +518,7 @@ try {
     $next = Test-Installed $false
     Require ($first -ne $next) 'repair left the old server running'
     Test-SmallUpdate $next
+    Test-NativeRollback
     Remove-Installed $false
     foreach ($mode in 'PowerShell', 'Rust') { Invoke-AlphaUpdate $mode $metadata }
     [IO.File]::Delete($personal)
