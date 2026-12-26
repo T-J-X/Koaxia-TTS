@@ -6,35 +6,17 @@ The tasks that came out of the handover from the owner's PC (`docs/CONTEXT.md`, 
 A task is done when its "Done when" is true on the exact commit. Each task is one thread, with its own branch and
 pull request. Tick it in the pull request that finishes it.
 
-## The owner's two pastes
+## The owner's paste
 
-Both are for Windows PowerShell 5.1, in the repository's folder on the PC. Paste one line at a time. If a line prints
-an error, stop and send what it printed.
+**T0. Bring the work from the PC to GitHub.**
 
-**T0. Bring the work from the PC to GitHub.** Two branches: what was tested, and what was not.
-
-- [ ] Done
-
-```powershell
-git fetch origin
-git status --short
-git switch -c wip/sovits-speed
-git add app/sovits/src/gpt.rs app/sovits/src/engine.rs app/sovits/src/bin/sovits_say.rs app/shell/src/sovits.rs
-git commit -m "WIP: SoVITS speed work as tested on the RTX card"
-git push -u origin wip/sovits-speed
-git switch -c wip/kafka-shm
-git add app/core app/Cargo.toml app/Cargo.lock
-git commit -m "WIP: KafkaShm shared-memory ring, unfinished, never compiled"
-git push -u origin wip/kafka-shm
-git status --short
-git switch main
-```
-
-The last `git status --short` shows what is still only on the PC. Voice files, clips and takes must be in that list
-and stay there: they are never added. Nothing here touches `main`.
+- [x] Done, 24 December. It came as one branch, `wip/speed-pipelines` (68d2837, one commit on `main` 0e51302): the
+  SoVITS speed work in four files of `app/sovits` and `app/shell`, and the ring in `app/core/src/server/shm.rs`. The
+  branch is not merged as it is. T1 and T3 take from it what holds.
 
 **The merge paste.** When a thread says its pull request is green, this puts it into `main` as one commit, signed with
-your key. Put the branch and the title in.
+your key. It is for Windows PowerShell 5.1, in the repository's folder on the PC. Paste one line at a time, with the
+branch and the title put in. If a line prints an error, stop and send what it printed.
 
 ```powershell
 git fetch origin
@@ -51,9 +33,13 @@ the commit's id.
 ## T1. Land the speed work
 
 - [ ] Done
-- **After:** T0. **Feeds:** B1.10 and gate A (`docs/BETA_TASKS.md`).
-- **What:** the decoder's inputs padded to fixed lengths with a warm-up for each, sound in chunks with crossfades,
-  the GPT's loop without allocation. As it comes from `wip/sovits-speed`, reviewed, with tests that hold it.
+- **Progress:** #177 (2608bd5) put padding and chunks behind `SpeedTrial`, off by default. The original
+  `wip/speed-pipelines` changes cannot be applied wholesale. The handover at 764459f reports that padding
+  changed the sound and joins dipped in level. Compare the masked decoder and split export on
+  `voice/real-lengths` (1982405, b8a0fe6) against the unpadded baseline before adopting either.
+- **Feeds:** B1.10 and gate A (`docs/BETA_TASKS.md`).
+- **What:** keep fixed shapes without changing real frames, stream without audible joins and check allocations
+  in the GPT loop. Measure each change independently.
 - **Files:** `app/sovits/src/{gpt,engine}.rs`, `app/sovits/src/bin/sovits_say.rs`, `app/shell/src/sovits.rs`,
   `app/sovits/tests/parity.rs`, `docs/R6_SOVITS_ONNX.md`.
 - **Skills:** `kafka-onnx-voice`, `kafka-hot-path`, `kafka-voice-listen`, `kafka-rust-review`, `kafka-windows-ci`.
@@ -72,7 +58,7 @@ the commit's id.
 ## T2. The robotic voice
 
 - [ ] Done
-- **After:** nothing for the clips. T0 for the three suspects that are only on the PC.
+- **After:** nothing. Keep clips and takes private. Test the T1 changes separately.
 - **What the owner hears:** the trained voice, made with seven clips, sounds robotic in English. The owner raised
   the sample rate of the original lines "for SoVITS" and suspects that.
 - **Skill:** `kafka-voice-listen` has the order of suspects and the checks that need no ear. In short:
@@ -100,18 +86,18 @@ the commit's id.
 ## T3. `KafkaShm`: decide by a number, then finish or drop
 
 - [ ] Done
-- **After:** T0, T1.
-- **First:** `docs/RUST_PLAN.md` section 3 says not to build a shared-memory ring: the sound is 48 KB a second, and
-  the whole path cost 3 to 6 ms a line when it was measured. T1's chunks may have changed that: many small pieces
-  are the one case the plan names. So measure the path with chunks on, piece by piece, on the owner's PC. If the
-  transport is not where the time goes, the ring is not merged, and that is a good result.
-- **The open question:** which link it replaces (the voice worker to the server, or the server to the bridge). The
-  HTTP API and the guard do not change, and the frame format of `app/core/src/server/frames.rs` is the contract.
-- **Files, if it goes on:** `shm.rs` from `wip/kafka-shm`, `app/core/src/win/`, `app/core/src/server/{worker,
-  voice_worker,supervisor}.rs`.
+- **Progress:** #171 defines the gate in `docs/RUST_PLAN.md` section 3. #176 (d8cb4c5) brought in the
+  benchmark from #172 and a scratch ring for comparison. Only the benchmark uses it. Compare #172 against
+  the current tree before proceeding to avoid losing the comparison.
+- **First:** investigate the Windows `link_overhead` failure. Separate the cost of checking the port from
+  moving audio. Measure on the owner's PC with T1 chunks on, using the thresholds already agreed.
+- **Scope:** the native voice worker to the server. Keep the HTTP API, guard and
+  `app/core/src/server/frames.rs` contract. Leave the production path alone unless measurements justify a change.
+- **Files:** `app/core/src/server/shm.rs`, `app/core/src/server/voice_worker/tests/link.rs`,
+  `app/core/src/win/` and `app/core/src/server/{worker,voice_worker,supervisor}.rs`.
 - **Skills:** `kafka-shm-ring`, `kafka-voice-worker`, `kafka-rust-review`, `kafka-windows-ci`, `kafka-hot-path`.
-- **Done when:** either a note in `docs/RUST_PLAN.md` with the measured numbers and the branch left as it is; or
-  the ring in, with its logic tested on Linux, two real processes on Windows CI, hostile header values refused, a
+- **Done when:** either a note in `docs/RUST_PLAN.md` with the measured numbers and the ring out of production, or
+  the ring in production, with its logic tested on Linux, two real processes on Windows CI, hostile header values refused, a
   dead peer survived, and the same numbers taken again showing what it won.
 - **Who can finish it:** a cloud session for the code and its tests. The numbers: the owner's PC.
 
@@ -119,6 +105,7 @@ the commit's id.
 
 - [ ] Done
 - **After:** nothing.
+- **Progress:** draft #174. Verify both installer paths once the T3 timing check passes on Windows.
 - **What the owner saw:** a PowerShell window during an update; and at the end of an install the app opened behind
   the setup window.
 - **Where:** `InstallerEngine` is `ps` by default, so the app's Download update starts PowerShell
@@ -153,10 +140,17 @@ the commit's id.
 
 ## T6. Documents that are behind the code
 
-- [ ] Done
-- **After:** nothing. Small.
-- `docs/ALPHA_TODO.md` ("Start here" and section 2) and the status table of `docs/PHASE2_DECISIONS.md` say that work
-  goes into the phase branch, and that `ServerEngine` and `Transport` default to `python` and `http`. Since 0.13.8
-  there is no phase branch, and the defaults are `rust` and `pipe` (commit 9fe0069).
+- [x] Updated `docs/ALPHA_TODO.md` and the status table in `docs/PHASE2_DECISIONS.md` for the defaults
+  shipped in 0.13.8 (9fe0069) and the move to pull requests against `main`.
 - **Done when:** both say what the code does, and section 10's steps for the Rust build no longer ask the owner to
   switch on what is on already.
+
+## T7. Compare GPT-SoVITS V5 and v2 Pro
+
+- [ ] The processor comparison is in `docs/R6_SOVITS_ONNX.md` (#178 and 24daaa2 for #179).
+  Record the owner's listening verdict on the paired takes. V2 Pro remains the Beta voice.
+
+## T8. The Setup Guide and README
+
+- [ ] The Stage README (#173) and Setup Guide (#175) landed. Check the screenshots and text tests against
+  the release candidate, including narrow screens, reduced motion and the guide without scripts.
