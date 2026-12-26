@@ -46,5 +46,34 @@ jobs:
         with:
           python-version: "3.13"
       - run: "python -m pip install --only-binary=:all: -r tools/requirements.txt"
-      - name: Compare the same pairs with the platform's Piper 1.9.0 wheel
+      - name: Check every answer of the platform's Piper 1.9.0 wheel
         run: python -I tools/make_pairs.py
+
+      # Piper uses a single-config Ninja sub-build without a build type or
+      # optimization flags for eSpeak. Change only that part of the experiment.
+      # Keep the normal executable, its data and its tests above untouched.
+      - name: Build eSpeak with Piper's default MSVC optimization
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC not found' }
+          & (Join-Path $vs 'Common7\Tools\Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $archive = @(Get-ChildItem -LiteralPath target/native -File -Filter 'espeak-ng-*.tar.gz')
+          if ($archive.Count -ne 1) { throw 'Expected the pinned source archive' }
+          cmake -S native -B target/native-piper -G Ninja '-DCMAKE_C_COMPILER=cl' '-DCMAKE_BUILD_TYPE:STRING=' `
+            '-DCMAKE_C_FLAGS:STRING=' "-DESPEAK_ARCHIVE=$($archive[0].FullName)"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not configure the diagnostic build' }
+          cmake --build target/native-piper --target espeak-ng
+          if ($LASTEXITCODE -ne 0) { throw 'Could not build the diagnostic library' }
+          cmake -E copy_directory target/native/share/espeak-ng-data target/native-piper/share/espeak-ng-data
+      - name: Compare the alternate helper with the Windows wheel over all the same inputs
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:KOAXIA_PHONEMES_NATIVE = (Resolve-Path -LiteralPath target/native-piper).Path
+          cargo build --release --locked --target-dir target/piper
+          if ($LASTEXITCODE -ne 0) { throw 'Could not link the diagnostic helper' }
+          Copy-Item -LiteralPath target/native-piper/share/espeak-ng-data -Destination target/piper/release -Recurse
+          python -I tools/make_pairs.py --diagnostic-helper target/piper/release/koaxia-phonemes.exe
