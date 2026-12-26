@@ -265,6 +265,18 @@ Including warm-up, all 9,722,626 samples matched bit for bit in both float and 1
   `kit.json` or `SHA256SUMS.txt` on the release; in the kit `app\Koaxia TTS.exe`, `install\install.ps1`,
   `kit-version.txt`, `kit-manifest.txt` with the right sizes and `bridge\dist\kafka_sapi.dll`. It starts the new exe
   with `--install --kit <folder> --no-questions`, plus `--check` or `--fast-update`. Those keep their meaning.
+- **Upgrading from Alpha 0.13.6 or 0.13.7.** Both default to PowerShell. On 26 December 2026 the old and current
+  raw URLs served identical copies of `main/get-kafka.ps1`. Check both again at release. Players who selected
+  `InstallerEngine=rust` can see the Beta offer but their installed updater accepts download links only under
+  `True-Kafka-TTS`. It rejects links under `Koaxia-TTS` before fetching the files, so a redirect cannot fix it.
+  Alpha 0.13.8 and the current Rust updater accept the new name. Once the Beta is published, anyone stuck on an
+  older updater can run the current [README](../README.md) command in Windows PowerShell. If the player chose
+  Stable, enter `$env:KAFKA_UPDATE_CHANNEL = 'alpha'` first in that window. The other option is to extract the
+  full Beta kit and run `Install.cmd`. Keep the existing installation in place for either route.
+- **Checking the routes.** Run `bash tools/tests/native_upgrade_routes.sh` on Linux with all three release tags.
+  It tests each pinned core and the current commit against a local release listing, including both repository
+  names, the channel choice and the production URL checks. The Windows lifecycle test uses a loopback override
+  in the old updater to check the archive and install handoff. It cannot establish which GitHub links work.
 - **The installer:** no Python step, no stop without an NVIDIA card, the disk space the new kit needs, and `Install.cmd`
   starts the exe. It ends by speaking a line. `python.rs` also holds helpers that other steps use, so move those out
   first.
