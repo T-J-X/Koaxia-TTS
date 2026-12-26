@@ -190,8 +190,19 @@ try {
             Push-Location -LiteralPath $folder
             try {
                 & (Join-Path $env:SystemRoot 'System32\cmd.exe') /d /c Install.cmd
-                Expect ($LASTEXITCODE -eq 3 -and ([IO.File]::ReadAllLines($seen) -join '|') -eq
-                    "--setup|--kit|$kitFolder") 'double-click uses the kit root and returns the setup exit code'
+                $code = $LASTEXITCODE
+                $from = if ($folder -eq $kitFolder) { 'kit root' } else { 'install subfolder' }
+                $received = @(if ([IO.File]::Exists($seen)) { [IO.File]::ReadAllLines($seen) })
+                $line = $received -join '|'
+                $expected = "--setup|--kit|$kitFolder"
+                if ($code -ne 3 -or $line -ne $expected) {
+                    # Show the test fixture, including any stray quotes, without printing the runner's profile path.
+                    $temp = [IO.Path]::GetTempPath()
+                    Write-Host "Install.cmd from $from, exit $code (expected 3), $($received.Count) arguments"
+                    Write-Host "  received [$($line.Replace($temp, '<temp>\'))]"
+                    Write-Host "  expected [$($expected.Replace($temp, '<temp>\'))]"
+                }
+                Expect ($code -eq 3 -and $line -eq $expected) "double-click from $from uses the kit root and returns the setup exit code"
                 [IO.File]::Delete($seen)
             } finally { Pop-Location }
         }
