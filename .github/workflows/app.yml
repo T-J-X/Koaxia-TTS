@@ -302,10 +302,26 @@ jobs:
         run: ./bridge/tests/sapi_pipe.ps1 -Dll bridge/dist/kafka_sapi.dll -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python
       # The reset-only primary reuses the server test dependencies installed above.
       - name: Native backup rescue beside a fresh model load (100 lines)
+        id: backup_rescue
         shell: powershell
         run: |
           ./tools/tests/native_backup.ps1 -Latency -App "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" `
             -Phonemes "$env:RUNNER_TEMP\phonemes" -Runtime "$env:RUNNER_TEMP\runtime"
+      # Keep the measurement available on a missed rescue target. The failed gate still fails the job.
+      - name: Compare backup CPU scheduling and seeded PCM in the test build
+        if: ${{ !cancelled() && (steps.backup_rescue.outcome == 'success' || steps.backup_rescue.outcome == 'failure') }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $venv = Join-Path $env:RUNNER_TEMP 'backup-scheduling'
+          python -I -m venv $venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = Join-Path $venv 'Scripts\python.exe'
+          & $python -I -m pip install --only-binary=:all: --no-compile --disable-pip-version-check --timeout 15 --retries 1 onnx==1.24.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $python -I -B tools/tests/native_backup.py --scheduling --app 'app\target\release\true_kafka_tts.exe' `
+            --phonemes "$env:RUNNER_TEMP\phonemes" --runtime "$env:RUNNER_TEMP\runtime"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         with:
           name: true-kafka-tts-exe

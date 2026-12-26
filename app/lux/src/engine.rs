@@ -352,6 +352,29 @@ pub fn session_with(
     threads: usize,
     sizes: &[(&str, i64)],
 ) -> Result<Session> {
+    open_graph(builder(env, path, device, threads, sizes)?, path)
+}
+
+/// The backup always runs on two CPU threads. Only the test app can ask them
+/// to sleep between operations in the paired Windows measurement.
+pub(crate) fn backup_session(env: &Environment, path: &Path) -> Result<Session> {
+    let b = builder(env, path, Device::Cpu, 2, &[])?;
+    #[cfg(feature = "test-hooks")]
+    let b = match std::env::var_os("KAFKA_TTS_TEST_BACKUP_SPIN") {
+        None => b,
+        Some(mode) if mode == "off" => b.with_intra_op_spinning(false).map_err(rt)?,
+        Some(_) => return Err(Error::Format("invalid backup scheduling test".into())),
+    };
+    open_graph(b, path)
+}
+
+fn builder(
+    env: &Environment,
+    path: &Path,
+    device: Device,
+    threads: usize,
+    sizes: &[(&str, i64)],
+) -> Result<SessionBuilder> {
     if !path.is_file() {
         return Err(Error::Format(format!("missing {}", crate::file_name(path))));
     }
@@ -364,7 +387,7 @@ pub fn session_with(
     for &(name, size) in sizes {
         b = b.with_dimension_override(name, size).map_err(rt)?;
     }
-    b = match device {
+    Ok(match device {
         Device::Cpu => b,
         Device::Cuda => b.with_execution_providers([cuda()]).map_err(rt)?,
         // DirectML needs the memory pattern off and sequential execution (the default).
@@ -374,7 +397,10 @@ pub fn session_with(
             .with_execution_providers([directml()])
             .map_err(rt)?,
         Device::DirectMlSoftware => on_software(b.with_memory_pattern(false).map_err(rt)?)?,
-    };
+    })
+}
+
+fn open_graph(mut b: SessionBuilder, path: &Path) -> Result<Session> {
     b.commit_from_file(path)
         .map_err(|e| crate::load_failure(path, &e.to_string()))
 }

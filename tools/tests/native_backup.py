@@ -1,4 +1,4 @@
-"""Check --backup-voice and its helper, or time the supervisor rescuing real lines."""
+"""Check --backup-voice, time supervisor rescues or compare test app scheduling."""
 
 import argparse
 import datetime
@@ -13,7 +13,10 @@ import subprocess
 import sys
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from time import perf_counter_ns
 
 
 MODEL = Path("piper/en_US-kafka-medium.onnx")
@@ -49,44 +52,50 @@ def frame(pipe):
     return data
 
 
-def line(worker, number, text, hurry=False):
-    request = {"id": number, "text": text, "speed": 1.0, "hurry": hurry}
-    worker.stdin.write(json.dumps(request).encode() + b"\n")
-    worker.stdin.flush()
+def line(worker, number, text, hurry=False, timed=False):
+    request = json.dumps({"id": number, "text": text, "speed": 1.0, "hurry": hurry}).encode() + b"\n"
+    pcm = bytearray()
     samples = 0
-    nonzero = False
+    sound = None
+    sent = perf_counter_ns()
+    worker.stdin.write(request)
+    worker.stdin.flush()
     while data := frame(worker.stdout):
         if len(data) % 2:
             raise AssertionError("incomplete 16-bit sample")
+        if sound is None and any(data):
+            sound = perf_counter_ns()
         samples += len(data) // 2
-        nonzero |= any(data)
+        if timed:
+            pcm.extend(data)
     status = json.loads(frame(worker.stdout))
+    end = perf_counter_ns()
     if "\0" in text:
         if samples or status.get("ok") is not False or "null" not in status.get("error", "").lower():
             raise AssertionError(f"bad line produced {samples} samples and {status}")
-    elif not nonzero or samples < 2400 or status != {"ok": True, "samples": samples}:
+    elif sound is None or samples < 2400 or status != {"ok": True, "samples": samples}:
         raise AssertionError(f"expected sound, received {samples} samples and {status}")
+    elif timed:
+        return {"sent": sent, "sound": sound - sent, "end": end - sent}, pcm
     else:
         print(f"Line {number} returned {samples} samples of nonzero PCM")
 
 
-def check(exe, model, success):
-    # Read ready before sending a line. Keep diagnostics off the protocol pipe.
+@contextmanager
+def backup_child(exe, model, success=True, mode=None):
     argv = [exe, "--backup-voice", "--piper", model]
     env = dict(os.environ, PATH="", ORT_DYLIB_PATH="unused", ESPEAK_DATA_PATH="unused")
+    if mode:
+        key = "KAFKA_TTS_TEST_BACKUP_SPIN"
+        env.pop(key, None)
+        if mode != "default":
+            env[key] = mode
+    start = perf_counter_ns()
     with subprocess.Popen(argv, cwd=exe.parent, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
-        timer = threading.Timer(180, worker.kill)
+        timer = threading.Timer(240 if mode else 180, worker.kill)
         timer.start()
         try:
-            hello = json.loads(frame(worker.stdout))
-            if success:
-                if hello != {"state": "ready"}:
-                    raise AssertionError(f"unexpected greeting {hello}")
-                line(worker, 1, "Welcome back.")
-                line(worker, 2, "bad\0line")
-                line(worker, 3, "The gate is open and the road ahead of us is clear. Follow me!", hurry=True)
-            elif hello.get("state") != "error" or not hello.get("error"):
-                raise AssertionError(f"worker accepted a model outside its install: {hello}")
+            yield worker, start
             worker.stdin.close()
             code = worker.wait(timeout=15)
             if code != (0 if success else 1) or worker.stdout.read(1):
@@ -95,6 +104,26 @@ def check(exe, model, success):
             timer.cancel()
             if worker.poll() is None:
                 worker.kill()
+
+
+def ready(worker):
+    hello = json.loads(frame(worker.stdout))
+    if hello != {"state": "ready"}:
+        raise AssertionError(f"unexpected greeting {hello}")
+    return perf_counter_ns()
+
+
+def check(exe, model, success):
+    with backup_child(exe, model, success) as (worker, _):
+        if success:
+            ready(worker)
+            line(worker, 1, "Welcome back.")
+            line(worker, 2, "bad\0line")
+            line(worker, 3, "The gate is open and the road ahead of us is clear. Follow me!", hurry=True)
+        else:
+            hello = json.loads(frame(worker.stdout))
+            if hello.get("state") != "error" or not hello.get("error"):
+                raise AssertionError(f"worker accepted a model outside its install: {hello}")
 
 
 def release_test():
@@ -202,11 +231,118 @@ def latency(root, sovits):
            root / ("onnxruntime.dll" if os.name == "nt" else "libonnxruntime.so"))
 
 
+def seed_test_copy(model):
+    # An unseeded Piper graph draws different noise in every process.
+    import onnx
+
+    if model.samefile(CHECKOUT / MODEL):
+        raise AssertionError("expected an independent copy of the backup model")
+    graph = onnx.load(model, load_external_data=False)
+    noise = [node for node in graph.graph.node if node.op_type == "RandomNormalLike"]
+    if len(noise) != 2 or any(a.name == "seed" for node in noise for a in node.attribute):
+        raise AssertionError("expected two unseeded noise sources")
+    for seed, node in enumerate(noise, 1234):
+        node.attribute.append(onnx.helper.make_attribute("seed", float(seed)))
+    onnx.save_model(graph, model)
+
+
+def schedule_trial(exe, mode, voice, number, text, pool):
+    # Read readiness concurrently. Reading after the line would assume overlap.
+    with backup_child(exe, exe.parent / MODEL, mode=mode) as (loader, start):
+        greeting = pool.submit(ready, loader)
+        row, pcm = line(voice, number, text, hurry=True, timed=True)
+        loaded = greeting.result(timeout=30)
+        row["load"] = loaded - start
+        row["overlap"] = max(0, min(loaded - row["sent"], row["sound"]))
+        return row, pcm
+
+
+def scheduling(exe):
+    model = exe.parent / MODEL
+    # Reject an ordinary build instead of comparing two identical defaults.
+    with backup_child(exe, model, success=False, mode="invalid") as (probe, _):
+        if json.loads(frame(probe.stdout)) != {"state": "error", "error": "invalid backup scheduling test"}:
+            raise AssertionError("--scheduling needs the test-hooks executable")
+    seed_test_copy(model)
+    texts = (CHECKOUT / "app/sovits/tests/data/lines.txt").read_text(encoding="utf-8").splitlines()
+    if len(texts) != 6:
+        raise AssertionError("expected the six rescue lines")
+    cold = {"default": [], "off": []}
+    idle, busy = [], []
+    # Swap process startup and speaking order for each text on the second pass.
+    for modes in (("default", "off"), ("off", "default")):
+        scheduling_pass(exe, modes, texts, cold, idle, busy)
+    scheduling_report(cold, idle, busy)
+
+
+def scheduling_pass(exe, modes, texts, cold, idle, busy):
+    voices = {}
+    with ExitStack() as stack, ThreadPoolExecutor(max_workers=1) as pool:
+        for mode in modes:
+            voice, start = stack.enter_context(backup_child(exe, exe.parent / MODEL, mode=mode))
+            cold[mode].append((ready(voice) - start) / 1e6)
+            voices[mode] = voice
+        # The children get the same warm-up, text, noise streams and request order.
+        for cycle, rows in enumerate((idle, busy)):
+            for i, text in enumerate(texts):
+                number = cycle * len(texts) + i + 1
+                pair, audio = {}, {}
+                for mode in (modes if i % 2 == 0 else reversed(modes)):
+                    if cycle:
+                        pair[mode], audio[mode] = schedule_trial(exe, mode, voices[mode], number, text, pool)
+                    else:
+                        pair[mode], audio[mode] = line(voices[mode], number, text, hurry=True, timed=True)
+                if audio["default"] != audio["off"]:
+                    raise AssertionError(f"PCM differed on request {number}, line {i + 1}, order {modes}")
+                rows.append(pair)
+
+
+def scheduling_report(cold, idle, busy):
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    lines = [
+        "### Backup CPU scheduling diagnostic (test app)",
+        "",
+        f"{platform.system()}, {cores} logical CPUs, two inference threads per process. "
+        f"All {len(idle) + len(busy)} pairs matched byte for byte with noise seeds 1234 and 1235 in the test copy. "
+        "Two passes reversed the startup and speaking order for each line. "
+        "Each competing Piper load used the same setting as the speaking child.",
+        f"Startup through warm-up to ready took {cold['default'][0]:.1f} and {cold['default'][1]:.1f} ms by default "
+        f"and {cold['off'][0]:.1f} and {cold['off'][1]:.1f} ms with intra-op spinning off.",
+        "",
+        "Median / p95 in ms from the request on the worker pipe to the first complete nonzero PCM frame "
+        "and final status. Timing is descriptive. The release supervisor check runs separately.",
+        "",
+        "| Condition | Spinning | Lines | First sound | Full RTT | Load to ready | Overlap to sound |",
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
+    for label, pairs in (("Idle", idle), ("Fresh Piper load", busy)):
+        for mode in ("default", "off"):
+            rows = [pair[mode] for pair in pairs]
+            load = spread(rows, "load") if pairs is busy else "-"
+            overlap = spread(rows, "overlap") if pairs is busy else "-"
+            lines.append(f"| {label} | {mode} | {len(rows)} | {spread(rows, 'sound')} | "
+                         f"{spread(rows, 'end')} | {load} | {overlap} |")
+    both = sum(all(row["overlap"] > 0 for row in pair.values()) for pair in busy)
+    full = sum(all(row["overlap"] == row["sound"] for row in pair.values()) for pair in busy)
+    lines.extend(["", f"Both loads overlapped the wait for sound in {both}/{len(busy)} pairs. "
+                  f"Both lasted through first sound in {full}/{len(busy)} pairs."])
+    for label, pairs in (("Idle", idle), ("Loaded", busy)):
+        diff = [pair["default"]["sound"] - pair["off"]["sound"] for pair in pairs]
+        lines.append(f"{label} paired median first sound (default minus off) was {statistics.median(diff)/1e6:+.1f} ms.")
+    text = "\n".join(lines) + "\n"
+    print(text, flush=True)
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(path, "a", encoding="utf-8") as summary:
+            summary.write(text)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("app", "phonemes", "runtime"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--latency", action="store_true", help="run the supervisor rescue benchmark")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--latency", action="store_true", help="run the supervisor rescue benchmark")
+    mode.add_argument("--scheduling", action="store_true", help="compare paired backup CPU settings in the test app")
     parser.add_argument("--sovits", type=Path, help="also try one load of the public kit's SoVITS folder")
     args = parser.parse_args()
     if args.sovits and not args.latency:
@@ -216,6 +352,9 @@ def main():
         exe = stage(root, args.app, args.phonemes, args.runtime)
         if args.latency:
             latency(root, args.sovits)
+            return
+        if args.scheduling:
+            scheduling(exe)
             return
         check(exe, root / MODEL, success=True)
         check(exe, CHECKOUT / MODEL, success=False)

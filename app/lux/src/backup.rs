@@ -10,7 +10,7 @@ use ort::session::Session;
 use ort::value::TensorRef;
 use serde::Deserialize;
 
-use crate::{Device, Error, Result, dsp, engine, file_name};
+use crate::{Error, Result, dsp, engine, file_name};
 
 /// One session for the lifetime of the backup process, including its warm-up sentence.
 pub struct BackupVoice {
@@ -27,7 +27,7 @@ impl BackupVoice {
         }
         let config = Config::load(model)?;
         let env = engine::runtime(Some(runtime))?;
-        let session = engine::session(&env, model, Device::Cpu, 2)?;
+        let session = engine::backup_session(&env, model)?;
         Ok(Self { config, session })
     }
 
