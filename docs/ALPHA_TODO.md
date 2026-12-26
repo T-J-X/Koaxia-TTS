@@ -53,6 +53,11 @@ new for Beta 0.1.0 lies unused.
 - **The update bar** says how far a download is from its first moment on (#142).
 - **A Beta reads as one** (#151): this app will offer `kit-v0.100.0` as "Beta 0.1.0" (`VERSIONING.md`).
 
+For the kit after it:
+
+- **An update from the app shows no console window, and ends with one window in front: the app's** (#174), with either
+  installer. A download that stops says why in the app's banner. `get-kafka.ps1` did not change (`R3_INSTALLER.md`).
+
 The owner left the decision to publish it to the Manager on 24 December ("all I want is rust build"). It needs every check
 green on the exact commit released. What Alpha 0.13.7 brought is in this file's history (e6047cc) and in the pull requests
 #115 and #117 to #123.
@@ -122,6 +127,42 @@ rest is in this file's history before 2026-12-22.
 Only the owner can run these: they need a Windows PC with an RTX card and WoW. They run on the published Alpha, and
 what they find goes into the next one.
 
+**The kit after Alpha 0.13.8: no console window, and one window in front (#174).** Only a real desktop shows this. Each
+needs an update to be on offer: with the newest version installed, do them when the next kit is out, or switch the channel
+button to the other channel if that offers one. First with the normal settings, then again after the line of "The Rust
+build" below has switched `InstallerEngine` to `rust`.
+
+- [ ] A. Open Koaxia TTS and click **Download update**. No black or blue PowerShell window opens at any time. With the
+  normal settings you see the small download window, then Windows asks, then the installer's window. With the Rust
+  installer Windows asks at once, the app's banner shows the download, then the installer's window opens.
+- [ ] B. Note where the Windows question ("Do you want to allow this app to make changes?") comes up: in front, or
+  flashing orange in the taskbar. With the normal settings it now comes from a program without a window, so say which.
+- [ ] C. Leave it alone until it is done. The installer's window closes by itself and Koaxia TTS is in front, alone: no
+  second window behind it or over it, and nothing left in the taskbar but the app. You can type in the app at once
+  (click nothing first: press Tab, and a button in the app gets the outline).
+- [ ] C2. With two monitors: put Koaxia TTS on the second one before you start. Say where the installer's window opened,
+  and where the app came back.
+- [ ] D. Once more with something to read: if the end shows a note (amber), or the install stops, the installer's window
+  stays in front alone and no window of the app is open behind it. Click **Close**, or **Open Koaxia TTS**: the app opens
+  in front and the installer's window is gone.
+- [ ] E. Once more with WoW: start the update with WoW closed. As soon as the installer's window shows its steps, start
+  WoW and stay in it for two minutes. Nothing opens over the game and it keeps the keyboard: Koaxia TTS is by the clock.
+  (With the normal settings the installer's window is still there behind the game: close it, and the app opens.)
+- [ ] F. The pasted line (the install line from the Guide, in PowerShell, `y` when it asks to install again), with the
+  app open: its own PowerShell window stays, as you opened it. At the end the installer's window goes and the app is in
+  front; the PowerShell window is behind it.
+- [ ] G. A stop in the download: pull the network cable (or switch Wi-Fi off) right after **Download update**. The app's
+  banner says why it stopped, with **Try again**. No console window was shown. With the app in the tray, a balloon by the
+  clock says "Update stopped".
+- [ ] H. Stopping it yourself (normal settings): click **Download update**, and while the small download window shows the
+  download, close that window. Within a few seconds the app's banner says "The download window was closed. What it has
+  is kept for the next try." and Task Manager shows no `powershell.exe` or `curl.exe` left from it. **Try again** carries
+  on where it stopped. Once more, and this time choose **Quit** from the K by the clock during the download: nothing of
+  it is left running, and Windows asks nothing later.
+- [ ] I. Closing the installer instead of installing (normal settings): let the download finish, click Yes when Windows
+  asks, and close the installer's window on its first screen. The app's banner says "Update not installed" with
+  "Installation was cancelled before starting." and offers it again.
+
 **On Alpha 0.13.8, with the normal settings or the Rust ones**
 
 - [ ] 1. First of all: WoW speaks a chat line with Spoken Players Kafka (`/sp` shows the voice). The bridge came with
@@ -185,7 +226,8 @@ your own voice before that, or comes later: then leave out step 5.
   ```
 
 - [ ] 2. The installer opens in its own new window. Click **Update**, and **Yes** when Windows asks about Koaxia TTS. It
-  says that the publisher is unknown: that is right, the app is not signed. At the end the app opens.
+  says that the publisher is unknown: that is right, the app is not signed. At the end the installer's window goes and the app is in front. (If the app was
+  not open when you began, the window stays: click **Open Koaxia TTS**.)
 - [ ] 3. The app's icon by the clock has no dot after a minute or two: her voice is ready.
 - [ ] 4. Start WoW and let her read some lines.
 - [ ] 5. Models tab: your own voice is a card. Click **Use model**, wait until it says Active, and let WoW read some lines

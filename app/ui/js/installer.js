@@ -276,7 +276,11 @@ function wire() {
   $('show-log').addEventListener('click', () => openLog($('log-box').hidden));
   $('open-log').addEventListener('click', () => open('log'));
   $('open-app').addEventListener('click', async () => {
+    // The host opens the app in front and then ends this window; a second press while it waits for that starts nothing
+    const button = $('open-app');
+    button.disabled = true;
     await open('app');
+    button.disabled = false;
     if (!$('more').textContent) close();
   });
   $('finish').addEventListener('click', close);

@@ -79,7 +79,8 @@ param(
     [switch]$Standard,
     [switch]$NoTask,             # the app does not start with Windows
     [switch]$StartWithWindows,   # it does; with neither, as it was before
-    [switch]$Yes
+    [switch]$Yes,
+    [switch]$NoReopen            # the installer's window opens the app again when this is over (installer-ui.ps1)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -318,6 +319,16 @@ if ($dll -like '*\bridge\dist\kafka_sapi.dll' -and (Test-Path -LiteralPath $dllS
 # event), and opened again at the end; the old tray goes too (their speak lines hold the bridge DLL).
 $studioWasOpen = $false
 try { $studioWasOpen = Stop-VoiceStudio } catch { }
+$openAppAgain = {
+    param([string[]]$Dirs)
+    # The app this install closed opens again, and ends up in front. With -NoReopen the installer's window does that when
+    # this is over (it finds this line): it has the foreground to give, and what is to be read stays in front alone until
+    # the player closes it. A game in front keeps its place.
+    if ($NoReopen) { Write-Host '  Open again: Koaxia TTS was open, and the installer''s window opens it.'; return }
+    if (Test-GameInFront) { Write-Host '  Koaxia TTS was open. World of Warcraft is in front: open the app from the Koaxia K by the clock, or the Start menu.'; return }
+    Write-Host '  Opening Koaxia TTS again (it was open when the update started).'
+    [void](Open-AppInFront $Dirs)   # (whether it started is not asked here, and must not be printed into the log)
+}
 Stop-KafkaTray
 # The bridge DLL still in use (WoW or another program speaking with the voice) would stop the copy below (or the
 # move of an earlier install folder) after the clean reinstall had begun: checked now, while nothing has been removed.
@@ -326,7 +337,7 @@ foreach ($dllFolder in @($InstallDir) + $moveFrom) {
     if (-not (Test-Path -LiteralPath $dllInUse)) { continue }
     try { [IO.File]::Open($dllInUse, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None).Dispose() } catch {
         # Nothing was removed: the app it closed opens again (from where it is installed now)
-        if ($studioWasOpen) { try { Start-VoiceStudio (@($InstallDir) + $moveFrom) } catch { } }
+        if ($studioWasOpen) { try { & $openAppAgain (@($InstallDir) + $moveFrom) } catch { } }
         throw "kafka_sapi.dll is in use (WoW, or another program speaking with the voice, is still running?): close it and run Install Kafka again. Nothing was removed."
     }
 }
@@ -827,8 +838,7 @@ if ($leftNote) { Write-Host "  Earlier folder: $leftNote" -ForegroundColor Yello
 $asideNote = Get-MovedAsideNote $InstallDir
 if ($asideNote) { Write-Host "  Set aside: $asideNote" -ForegroundColor Yellow }
 if ($studioWasOpen) {
-    Write-Host '  Opening Koaxia TTS again (it was open when the update started).'
-    try { Start-VoiceStudio $InstallDir } catch { Write-Warning "could not open Koaxia TTS again ($($_.Exception.Message)): it is in the Start menu" }
+    try { & $openAppAgain $InstallDir } catch { Write-Warning "could not open Koaxia TTS again ($($_.Exception.Message)): it is in the Start menu" }
 }
 $finished = $true
 
@@ -847,7 +857,7 @@ if ($interactiveInstall) {
             $guide = Join-Path $InstallDir 'tutorial.html'
             Open-AsUser $guide   # as the signed-in user, not in an administrator's browser
         } elseif ($next -eq '2') {
-            Start-VoiceStudio $InstallDir
+            [void](Start-VoiceStudio $InstallDir)
         } elseif ($next -eq '3') {
             [void](Start-KitWindow $User $InstallDir 'test-voice.ps1' $VoiceName '-Interactive')   # in a window of the player's
         } elseif ($next -eq '4') {
