@@ -119,6 +119,10 @@ can still cost a DirectML rebuild. Measure that trade on the card.
 Keep a single time grid, draw noise in frame order and blend the overlapping latent frames. The generator
 reads those settled frames before handing off audio. No two independent waveform phases are crossfaded.
 Short sentences can stay whole. The worker's rate conversion continues across pieces of a sentence.
+The worker tells the decoder how fast WoW will play the sound. Before handing off the first piece,
+the decoder tries to hold enough for 1.5 times the estimated cost of the next one at that playback
+speed. At 2.5 times normal speed a second of sound lasts only 400 ms. This estimate cannot guarantee
+smooth playback when the device slows down. Check continuous playback as well as the first sample.
 This path can change the sound, so it stays opt-in until heard.
 
 **Why compare both.** The [DirectML documentation](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)
@@ -142,6 +146,10 @@ or needs more than a second of work for a second of speech. One that is lost or 
 precision. When a card needs more than 0.4 s for a second of speech, the processor says the line too, and the faster one
 speaks. The processor comes last and is only refused when it fails. Every refusal keeps its reason (`sovits-say --pick`
 prints them). A driver that never answers cannot be left from inside: whoever calls `pick` ends the process then.
+
+If a DirectML padding trial fails on a model or shape, the picker records the error and tries the
+ordinary decoder on the same card at the same precision. A timeout or a lost card still ends the
+test of that device. Format 2 folders skip the trial.
 
 For whoever drives the engine: `Error::NothingToSay`, `Error::Stopped` and `Error::CardLost` are told apart. A `Stop` ends a
 line within one token, and the engine is ready for the next at once. After `CardLost` nothing loaded on the card works

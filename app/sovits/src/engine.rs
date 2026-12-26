@@ -178,6 +178,12 @@ fn in_pieces(phones: usize, before: f64) -> bool {
     phones > LONG && phones <= most && before < COVER * phones as f64
 }
 
+/// At WoW's fastest rate, one second's audio lasts only 400 ms. Keep at least the
+/// ordinary margin even at slower rates, where the stretcher can wait for a window.
+fn covers_next(samples: usize, rate: u32, playback: f64, next: f64) -> bool {
+    samples as f64 / f64::from(rate) > MARGIN * next * playback.max(1.0)
+}
+
 impl SovitsEngine {
     /// Loads an exported folder with the voice in its `voice.json`.
     pub fn load(model_dir: &Path, opts: &EngineOptions) -> Result<Self> {
@@ -277,6 +283,19 @@ impl SovitsEngine {
     /// [`SovitsEngine::early`] a long sentence may start playing even before its last tokens are known.
     /// In either case [`Fragment::more`] marks a piece that is followed by more of this sentence.
     pub fn say_streaming(&mut self, text: &str, stop: &Stop, each: &mut dyn FnMut(&Fragment)) -> Result<Synthesis> {
+        self.say_streaming_at(text, 1.0, stop, each)
+    }
+
+    /// Like [`Self::say_streaming`], with a consumer that will play the audio at `playback`
+    /// times its ordinary pace. It affects when the first piece is handed over. Which sentences
+    /// get made in pieces, the tokens and the audio are independent of the playback clock.
+    pub fn say_streaming_at(
+        &mut self,
+        text: &str,
+        playback: f64,
+        stop: &Stop,
+        each: &mut dyn FnMut(&Fragment),
+    ) -> Result<Synthesis> {
         let t0 = Instant::now();
         let seed = self.line_seed();
         let rate = self.cfg.sample_rate;
@@ -313,7 +332,7 @@ impl SovitsEngine {
                 sending += t.elapsed();
             };
             let (made, mut last, vits_time) = if partial {
-                self.say_in_pieces(&phones.ids, seed, stop, &mut emit)?
+                self.say_in_pieces(&phones.ids, seed, playback, stop, &mut emit)?
             } else {
                 let made = self.generate(&phones.ids, seed, stop)?;
                 stop.check()?;
@@ -361,6 +380,7 @@ impl SovitsEngine {
         &mut self,
         line_ids: &[i64],
         seed: u64,
+        playback: f64,
         stop: &Stop,
         early: &mut dyn FnMut(Vec<f32>),
     ) -> Result<(Generated, Vec<f32>, Duration)> {
@@ -395,7 +415,7 @@ impl SovitsEngine {
                 held.extend(piece);
                 let a_token = (began.elapsed() - decoding) / tokens.len() as u32;
                 let next = (a_token * NEXT as u32 + took).as_secs_f64();
-                playing = playing || held.len() as f64 / f64::from(self.cfg.sample_rate) > MARGIN * next;
+                playing = playing || covers_next(held.len(), self.cfg.sample_rate, playback, next);
                 if playing {
                     early(std::mem::take(&mut held));
                 }
@@ -517,6 +537,14 @@ mod tests {
             (1.35, 0.95, 0.3)
         );
         assert_eq!(s.split, Split::Periods);
+    }
+
+    #[test]
+    fn the_first_piece_has_time_to_cover_the_next_at_the_listeners_speed() {
+        assert!(covers_next(32000, 32000, 1.0, 0.5));
+        assert!(!covers_next(32000, 32000, 2.5, 0.5));
+        assert!(covers_next(64000, 32000, 2.5, 0.5));
+        assert!(!covers_next(16000, 32000, 0.4, 0.5));
     }
 
     #[test]

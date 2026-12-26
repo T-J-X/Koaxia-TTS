@@ -119,7 +119,8 @@ fn too_slow(why: String) -> No {
 /// The first way that `attempt` takes, and the ones before it.
 fn first_good<T>(
     ways: Vec<Way>,
-    mut attempt: impl FnMut(Way) -> std::result::Result<T, No>,
+    try_padding: bool,
+    mut attempt: impl FnMut(Way, bool) -> std::result::Result<T, No>,
 ) -> Result<(T, Way, Vec<Refused>)> {
     let mut refused = Vec::new();
     let mut useless = None;
@@ -128,7 +129,21 @@ fn first_good<T>(
         if useless == Some(way.device) {
             continue;
         }
-        match attempt(way) {
+        // An optional trial can fail on shapes the usual decoder never asks for. Give
+        // that decoder a chance on the same card at the same precision. A lost card
+        // or an expired time allowance still rules out the whole device at once.
+        let padded = try_padding && matches!(way.device, Device::DirectMl | Device::DirectMlSoftware);
+        let result = match attempt(way, padded) {
+            Err(No::ThisWay(e)) if padded => {
+                refused.push(Refused {
+                    way,
+                    why: format!("with decoder padding: {e}"),
+                });
+                attempt(way, false)
+            }
+            result => result,
+        };
+        match result {
             Ok(good) => return Ok((good, way, refused)),
             Err(no) => {
                 let e = match no {
@@ -183,7 +198,7 @@ fn say_on_card(engine: &mut SovitsEngine, line: Option<&str>) -> std::result::Re
 /// The time a device may take is looked at between two calls into its driver. A driver that never comes back hangs this
 /// as well, so whoever calls it needs a time limit on the whole process.
 pub fn pick(folder: &Path, voice: &Voice, opts: &EngineOptions) -> Result<Picked> {
-    let attempt = |way: Way| {
+    let attempt = |way: Way, padded_decoder: bool| {
         let opts = EngineOptions {
             provider: match way.device {
                 Device::Cpu => Provider::Cpu,
@@ -194,7 +209,7 @@ pub fn pick(folder: &Path, voice: &Voice, opts: &EngineOptions) -> Result<Picked
             int8: way.int8,
             fp16: way.fp16,
             fixed_cache: None,
-            padded_decoder: opts.padded_decoder && matches!(way.device, Device::DirectMl | Device::DirectMlSoftware),
+            padded_decoder,
             ..opts.clone()
         };
         let mut engine = SovitsEngine::load_with_voice(folder, voice.clone(), &opts)?;
@@ -210,7 +225,8 @@ pub fn pick(folder: &Path, voice: &Voice, opts: &EngineOptions) -> Result<Picked
         }
         Ok((engine, cost))
     };
-    let ((engine, cost), way, mut refused) = first_good(ways(folder, opts.provider), attempt)?;
+    let padding = opts.padded_decoder && crate::SovitsConfig::load(folder)?.format >= 3;
+    let ((engine, cost), way, mut refused) = first_good(ways(folder, opts.provider), padding, attempt)?;
     let mut picked = Picked {
         engine,
         way,
@@ -219,7 +235,7 @@ pub fn pick(folder: &Path, voice: &Voice, opts: &EngineOptions) -> Result<Picked
     };
     if way.device != Device::Cpu && cost > MAYBE_SLOWER {
         // The same line on the processor. One that fails is no better.
-        let on_cpu = first_good(ways(folder, Provider::Cpu), attempt).and_then(|((mut engine, _), way, _)| {
+        let on_cpu = first_good(ways(folder, Provider::Cpu), false, attempt).and_then(|((mut engine, _), way, _)| {
             let cost = engine.say_streaming(TIMED, &Stop::new(), &mut |_| {})?.cost();
             Ok((engine, way, cost))
         });
@@ -247,7 +263,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let put = |f: &str| std::fs::write(dir.join(f), b"").unwrap();
         assert!(ways(&dir, Provider::Auto).is_empty());
-        assert!(matches!(first_good(vec![], |_| Ok(())), Err(Error::Format(_))));
+        assert!(matches!(
+            first_good(vec![], false, |_, _| Ok(())),
+            Err(Error::Format(_))
+        ));
         put("t2s.onnx");
         let names = |p| ways(&dir, p).into_iter().map(Way::name).collect::<Vec<_>>();
         assert_eq!(names(Provider::DirectMl), ["DirectML", "CPU"]);
@@ -277,7 +296,7 @@ mod tests {
         assert_eq!(names(Provider::DirectMl), ["DirectML", "CPU, int8", "CPU"]);
         put("vits_sound_fp16.onnx");
 
-        let (on, way, refused) = first_good(ways(&dir, Provider::DirectMl), |way| match way {
+        let (on, way, refused) = first_good(ways(&dir, Provider::DirectMl), false, |way, _| match way {
             Way {
                 device: Device::Cpu, ..
             } => Ok("spoke"),
@@ -292,7 +311,7 @@ mod tests {
         );
         // A lost or slow card is not tried again with another version of the model.
         for no in [|| Error::CardLost("887A0005".into()).into(), || too_slow("9 s".into())] {
-            let (_, way, refused) = first_good(ways(&dir, Provider::DirectMl), |way| match way.device {
+            let (_, way, refused) = first_good(ways(&dir, Provider::DirectMl), true, |way, _| match way.device {
                 Device::Cpu => Ok(()),
                 _ => Err(no()),
             })
@@ -300,6 +319,37 @@ mod tests {
             assert_eq!((way.name().as_str(), refused.len()), ("CPU, int8", 1));
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_failed_padding_trial_can_keep_the_same_card_and_precision() {
+        let card = Way {
+            device: Device::DirectMl,
+            fp16: true,
+            int8: false,
+        };
+        let cpu = Way {
+            device: Device::Cpu,
+            fp16: false,
+            int8: true,
+        };
+        let mut seen = Vec::new();
+        let (_, chosen, refused) = first_good(vec![card, cpu], true, |way, padded| {
+            seen.push((way, padded));
+            if padded {
+                return Err(No::ThisWay(Error::Runtime("shape".into())));
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(chosen, card);
+        assert_eq!(seen, [(card, true), (card, false)]);
+        assert_eq!(refused.len(), 1);
+        assert!(refused[0].why.contains("padding") && refused[0].why.contains("shape"));
+        for (way, trial) in [(card, false), (cpu, true)] {
+            let (padded, ..) = first_good(vec![way], trial, |_, padded| Ok(padded)).unwrap();
+            assert!(!padded);
+        }
     }
 
     #[test]
