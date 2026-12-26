@@ -457,12 +457,19 @@ pub fn kit_pins() -> &'static [(&'static str, &'static str)] {
 }
 
 /// What the kit in a folder says of itself (`kit-version.txt`, its version first), or what the folder lacks to be a whole kit: each
-/// says which one it is and has the server, and the one that brings Python, the full kit, lists its files.
+/// says which one it is. A native kit has both inventories instead of the Python server.
 pub fn kit_version_text(folder: &Path) -> Result<String, &'static str> {
     let text = std::fs::read(folder.join("kit-version.txt")).unwrap_or_default();
     let text = String::from_utf8_lossy(&text).into_owned();
     if kit_version_label(&text).is_empty() {
         return Err("kit-version.txt");
+    }
+    if folder.join(super::native::PARTS).try_exists().unwrap_or(true) {
+        return folder
+            .join(super::native::SIZES)
+            .is_file()
+            .then_some(text)
+            .ok_or(super::native::SIZES);
     }
     let lists = folder.join("python").exists().then_some("kit-manifest.txt");
     let lacks = [Some("server/kafka_server.py"), lists]

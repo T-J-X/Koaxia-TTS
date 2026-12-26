@@ -14,6 +14,7 @@
 pub mod fetch;
 pub mod folder;
 pub mod names;
+pub mod native;
 pub mod options;
 pub mod ours;
 pub mod rules;
