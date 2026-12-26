@@ -390,6 +390,15 @@ function New-Alpha {
     Test-PlayerFiles $true
 }
 
+# The HTTP health check deliberately conceals the last spoken text in
+# pipe mode. Count the primary line on the same two processes instead.
+function Test-PrimaryLine($Before, $After) {
+    return ($After -and $After.supervisor.pid -eq $Before.supervisor.pid -and
+        $After.worker.pid -eq $Before.worker.pid -and $After.model_id -eq 'sovits-v2pro' -and
+        $After.lines_by_voice.qwen -eq ($Before.lines_by_voice.qwen + 1) -and
+        $After.lines_by_voice.piper -eq $Before.lines_by_voice.piper -and $null -eq $After.last_line)
+}
+
 function Test-Speech {
     Wait-For 'the installed SoVITS voice to be ready' {
         $h = Get-Health
@@ -408,10 +417,7 @@ function Test-Speech {
     Require (((Get-Pipes) -join '|') -eq $pipe) 'unexpected voice pipe'
     Invoke-Program 'a new line through Windows SAPI' $shell ('-NoProfile -NonInteractive -File "{0}\native_speech.ps1"' -f $PSScriptRoot) -Seconds 90
     Wait-For 'exactly one new SoVITS line and no Piper line' {
-        $h = Get-Health
-        $h -and $h.supervisor.pid -eq $before.supervisor.pid -and $h.worker.pid -eq $before.worker.pid -and
-            $h.lines_by_voice.qwen -eq ($before.lines_by_voice.qwen + 1) -and $h.lines_by_voice.piper -eq $before.lines_by_voice.piper -and
-            $h.last_line.voice -eq 'qwen'
+        Test-PrimaryLine $before (Get-Health)
     } 10
     Write-Host "$($before.backend) served a new SAPI line. Piper's count did not change."
     return $before.supervisor.pid
