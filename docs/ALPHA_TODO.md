@@ -23,6 +23,29 @@ Alpha 0.13.8 shipped from `main` at 0e51302 on 24 December 2026. The owner's dat
     (administrator). Both take `-Engine ps` or `-Engine rust`.
   - `bridge\tests\sapi_smoke.ps1 -Dll <kafka_sapi.dll>`: Windows speaking through the voice (administrator).
 
+## Alpha 0.14.0 candidate
+
+Keep 0.13.8 available until the owner approves an upgrade. The next Alpha retains the Python
+engines, the existing switch defaults and the normal SoVITS decoder. The Models controls can
+change speed and sentence pause without a restart. Padded decoding and earlier playback remain
+trials. The worker keeps a verified connection while it is healthy. The shared memory comparison
+still runs only in tests.
+
+For a new candidate, run section 10 on the exact commit and check these details.
+
+- In WoW, try a new short line, a long line, a skipped line and another short line without
+  changing focus. Check the selected voice and device, cache hits, the first sound and any gap.
+- Use the same text, voice, seed and precision for each decoder comparison in
+  [SOVITS_COMPARE.md](SOVITS_COMPARE.md). Keep the takes private. Listen for missed endings,
+  syllable changes and seams. Check speed, pause and the recipe reset on the next line.
+- Repeat a real Alpha upgrade and a clean reinstall, including a stopped signing step and
+  foreground handoff. Check the released interpreter and wheel pins against current advisories
+  and record the disposition of each match before approving the kit.
+
+A green Windows app run proves the tested installer routes and worker protocol on that runner.
+Measure game playback, first sound and peak graphics memory separately. Gate B still needs
+the owner to hear the chosen voice in the game.
+
 ## 1. Alpha 0.13.8: what is in it
 
 It is the Rust build for the owner's PC. For everybody else the three settings below stay at their defaults, and what is

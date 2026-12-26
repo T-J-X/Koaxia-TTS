@@ -1,0 +1,15 @@
+/target/
+**/__pycache__/
+**/.pytest_cache/
+*.wav
+*.pcm
+*.raw
+*.npy
+*.npz
+*.safetensors
+*.pt
+*.bin
+*.onnx
+*.ckpt
+*.pth
+*.jsonl
