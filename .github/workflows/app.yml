@@ -288,6 +288,12 @@ jobs:
       - name: Pipe mode end to end (the DLL the kit ships and the exe players get, over the real pipe, by the real settings)
         shell: powershell
         run: ./bridge/tests/sapi_pipe.ps1 -Dll bridge/dist/kafka_sapi.dll -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python
+      # The reset-only primary reuses the server test dependencies installed above.
+      - name: Native backup rescue beside a fresh model load (100 lines)
+        shell: powershell
+        run: |
+          ./tools/tests/native_backup.ps1 -Latency -App "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" `
+            -Phonemes "$env:RUNNER_TEMP\phonemes" -Runtime "$env:RUNNER_TEMP\runtime"
       - uses: actions/upload-artifact@v7
         with:
           name: true-kafka-tts-exe
