@@ -78,9 +78,18 @@ fn read_checks() -> Result<Vec<Check>, String> {
 #[tauri::command(async)]
 fn run_tool(host: State<'_, HostState>, tool: String) -> Result<(), String> {
     let tool = Tool::parse(&tool).ok_or_else(|| format!("unknown tool {tool:.40}"))?;
+    launch_tool(&host.install_dir, tool)
+}
+
+/// The Health tab and the tray use the very same entry points.
+pub(crate) fn launch_tool(install_dir: &std::path::Path, tool: Tool) -> Result<(), String> {
+    #[cfg(windows)]
+    if let Some(launch) = kafka_app_core::win::diagnostics::installed_launch(tool) {
+        return start(&launch).map_err(|e| format!("{} did not start: {e}", tool.title()));
+    }
     let data_dir = paths::data_dir();
     let found = tool.file().and_then(|name| {
-        tools::kit_file_candidates(&host.install_dir, name)
+        tools::kit_file_candidates(install_dir, name)
             .into_iter()
             .find(|p| p.is_file())
     });

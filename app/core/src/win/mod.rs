@@ -7,6 +7,7 @@
 //! installer it starts and follows).
 
 pub mod checks;
+pub mod diagnostics;
 pub mod elevate;
 pub mod front;
 pub mod hardware;

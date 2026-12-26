@@ -1195,27 +1195,12 @@ fn close_leaving_server<R: Runtime>(app: &AppHandle<R>, why: &str) {
 
 // ---- The kit's own tools ----------------------------------------------------------------------------------
 
-/// Runs one of the kit's `.cmd` tools (`Test Kafka Voice.cmd`, `Kafka Doctor.cmd`) in its own console, from
-/// the install folder (or its `install` folder, in a kit unpacked as it is in git).
-pub fn run_kit_cmd(install_dir: &Path, name: &str) {
-    // One launcher with the Health tab's tools: the same folders, the same way of starting a .cmd.
-    use kafka_app_core::tools;
-    let found = tools::kit_file_candidates(install_dir, name)
-        .into_iter()
-        .find(|p| p.is_file());
-    let Some(cmd) = found else {
-        log(&format!("{name} is not in {}", install_dir.display()));
-        return;
-    };
-    let launch = tools::Launch {
-        dir: cmd.parent().map(Path::to_path_buf),
-        program: cmd,
-        args: Vec::new(),
-        console: true,
-        quote_args: false,
-    };
-    if let Err(e) = crate::commands::health::start(&launch) {
-        log(&format!("{name}: {e}"));
+/// Start a tray tool just as the Health tab does, even while the main window is closed.
+pub fn run_kit_tool(install_dir: &Path, tool: kafka_app_core::tools::Tool) {
+    if let Err(why) = crate::commands::health::launch_tool(install_dir, tool) {
+        log(&why);
+        #[cfg(windows)]
+        std::thread::spawn(move || kafka_app_core::win::notify::warn_box(tool.title(), &why));
     }
 }
 

@@ -32,6 +32,10 @@ fn main() {
             .skip(1)
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
+        // Native desktop tools run as the player, with or without the app already open.
+        if let Some(code) = kafka_app_core::win::diagnostics::main(&args) {
+            std::process::exit(code);
+        }
         if let Some(code) = kafka_app_core::win::install::main(&args) {
             std::process::exit(code);
         }
