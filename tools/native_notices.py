@@ -95,7 +95,9 @@ def run(cwd: Path, *args: str) -> str:
 
 def crates(folder: Path, target: str):
     """The normal dependency graph for this target, resolved from the build's Cargo.lock."""
-    tree = run(folder, "cargo", "tree", "--locked", "--target", target, "--edges", "normal",
+    # CI forces terminal colours. The repeat marker must remain plain " (*)" for the
+    # exact join with metadata, even when the calling workflow colours its build logs.
+    tree = run(folder, "cargo", "tree", "--locked", "--color", "never", "--target", target, "--edges", "normal",
                "--prefix", "none", "--format", "{p}")
     ids = {line.partition(" (")[0] for line in tree.splitlines() if line.strip()}
     metadata = json.loads(run(folder, "cargo", "metadata", "--locked", "--format-version", "1",

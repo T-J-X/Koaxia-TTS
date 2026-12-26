@@ -14,6 +14,25 @@ import native_kit as native  # noqa: E402
 import native_notices as notices  # noqa: E402
 
 
+def test_coloured_ci_keeps_repeated_crates_in_the_notice_inventory(tmp_path, monkeypatch):
+    package = {"name": "shared", "version": "1.0.0", "source": "registry+https://github.com/rust-lang/crates.io-index"}
+
+    def tool(cwd, *args):
+        assert cwd == tmp_path and "--locked" in args
+        if args[:2] == ("cargo", "tree"):
+            marker = "(*)" if ("--color", "never") in zip(args, args[1:]) else "\x1b[33m\x1b[2m(*)\x1b[39m\x1b[22m"
+            return f"shared v1.0.0\nshared v1.0.0 {marker}\n"
+        assert args[:2] == ("cargo", "metadata")
+        return json.dumps({"packages": [package]})
+
+    monkeypatch.setenv("CARGO_TERM_COLOR", "always")
+    monkeypatch.setattr(notices, "run", tool)
+    assert list(notices.crates(tmp_path, "x86_64-pc-windows-msvc")) == [package]
+    package["version"] = "2.0.0"
+    with pytest.raises(ValueError, match="No metadata"):
+        list(notices.crates(tmp_path, "x86_64-pc-windows-msvc"))
+
+
 @pytest.fixture
 def inputs(tmp_path, monkeypatch):
     # A small tree, a stand-in locked vendor directory and the real offline build instructions.
