@@ -1,17 +1,15 @@
 name: Build the full kit
 
-# Builds the full Kafka kit from public downloads (Python, every wheel, the voice model, the VC++
-# runtime) on a GitHub runner, checks it, cuts it into parts under 2 GB and attaches them to a
-# release. Started by hand: Actions > "Build the full kit" > Run workflow.
-# The first job, app, builds the Rust app (cargo's true_kafka_tts.exe) on Windows the way app.yml does, without
-# the test hooks; the kit job carries it as app\Koaxia TTS.exe, in the kit and in the update zip.
+# Started by hand. Check the release number before building the Windows app, check the full kit, then split it
+# into parts under 2 GB. A dry run keeps those files for the owner. Beta is dry-run only until gates B through D.
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "The new version as 0.MINOR.PATCH, e.g. 0.14.0 (it reads as Alpha 0.14.0; 0.100.0 as Beta 0.1.0, docs/VERSIONING.md): the release is kit-v0.14.0, the kit folder KafkaTTS_v0.14.0. A version that is already published is overwritten"
+        description: "Use a newer tag number, such as 0.14.0 for Alpha 0.14.0 or 0.100.0 for Beta 0.1.0."
         required: true
+        type: string
       channel:
         description: "Release channel (alpha publishes as a GitHub pre-release; stable publishes as Latest)"
         type: choice
@@ -20,23 +18,58 @@ on:
           - alpha
           - stable
       dry_run:
-        description: "Dry run: build and check everything, but do not publish a release"
+        description: "Build and check the kit, then keep it for three days without tagging or publishing."
         type: boolean
         default: false
+      small_update:
+        description: "Include the small update archive alongside the full kit. Beta always uses the full kit only."
+        type: boolean
+        default: true
       model_revision:
         description: "Hugging Face revision of Qwen/Qwen3-TTS-12Hz-1.7B-Base (its files must match kit v3's hashes)"
         default: "main"
         required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: kit-build
   cancel-in-progress: false
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      title: ${{ steps.plan.outputs.title }}
+      beta: ${{ steps.plan.outputs.beta }}
+      small_update: ${{ steps.plan.outputs.small_update }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check release order, channel and layout
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_INPUT: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SMALL_UPDATE: ${{ inputs.small_update }}
+        run: |
+          if [[ "$DRY_RUN" != true && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "Only main can publish. Select a dry run to try a branch." >&2
+            exit 1
+          fi
+          python tools/kit_release.py --version="$VERSION_INPUT" --channel "$CHANNEL" \
+            --dry-run "$DRY_RUN" --small-update "$SMALL_UPDATE" --output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
   app:
+    needs: plan
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -83,37 +116,41 @@ jobs:
           retention-days: 3
 
   kit:
-    needs: app
+    needs: [plan, app]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
       WORK: /mnt/kafka-kit
-      VERSION_INPUT: ${{ inputs.version }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      TITLE: ${{ needs.plan.outputs.title }}
+      SMALL_UPDATE: ${{ needs.plan.outputs.small_update }}
+      CHANNEL: ${{ inputs.channel }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Check the version (0.MINOR.PATCH; the release is kit-v0.MINOR.PATCH)
+      - name: Tag the approved main commit before the long build
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' && needs.plan.outputs.beta == 'false' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          v="${VERSION_INPUT#v}"; v="${v#kit-v}"
-          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must be MAJOR.MINOR.PATCH, like 0.12.0 (got '$VERSION_INPUT')"; exit 1; }
-          echo "VERSION=v$v" >> "$GITHUB_ENV"
-          echo "kit version v$v: release kit-v$v" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Tag the commit now, while its workflows still match main's
-        # GitHub refuses (403) a GITHUB_TOKEN that creates a ref whose .github/workflows differ from main's. Tagged
-        # at the end of a two-hour build, that broke a publish after main moved on; tagged now, it cannot, and the
-        # release step below only attaches to this tag (--verify-tag). A re-run moves the tag to the commit it built.
-        # It runs once the app job has built the exe: still early, long before the kit's two hours.
-        if: ${{ !inputs.dry_run }}
-        run: |
+          python tools/kit_release.py --version "$VERSION" --channel "$CHANNEL" --dry-run false --small-update "$SMALL_UPDATE"
           tag="kit-${VERSION}"
-          git fetch -q --depth=1 origin main
-          git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- .github/workflows || {
-            echo "main's workflows changed since $GITHUB_SHA: start the kit again from main's head"; exit 1; }
-          if [ "$(git ls-remote --tags origin "refs/tags/$tag" | cut -f1)" != "$GITHUB_SHA" ]; then
-            git tag -f "$tag" "$GITHUB_SHA"
-            git push -f origin "refs/tags/$tag"
+          if [[ "$(gh api 'repos/{owner}/{repo}/commits/main' --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "Main has moved since the build began. Check the new head before publishing." >&2
+            exit 1
+          fi
+          ref=$(gh api "repos/{owner}/{repo}/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")
+          if [[ -z "$ref" ]]; then
+            gh api --method POST 'repos/{owner}/{repo}/git/refs' -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
+          elif [[ "$ref" != "$GITHUB_SHA" ]]; then
+            echo "Tag $tag already points at another commit. It will stay there." >&2
+            exit 1
           fi
           echo "tag $tag at $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Room on /mnt (inputs ~8 GB, the zip ~8 GB, its parts ~8 GB)
@@ -131,11 +168,13 @@ jobs:
         with:
           name: true-kafka-tts-exe-kit
           path: ${{ runner.temp }}/app-exe
-      - name: Download and check the inputs
+      - name: Download and check the Alpha inputs
+        if: needs.plan.outputs.beta == 'false'
         env:
           MODEL_REVISION: ${{ inputs.model_revision }}
         run: python tools/kit.py fetch --out "$WORK/inputs" --model-revision "$MODEL_REVISION"
-      - name: Build the kit
+      - name: Build the Alpha kit
+        if: needs.plan.outputs.beta == 'false'
         run: |
           KIT_NAME="KafkaTTS_${VERSION}" KIT_VERSION="${VERSION} ($(git rev-parse --short HEAD))" \
             bash tools/make_kit.sh --with-model "$WORK/inputs/model" --offline "$WORK/inputs" \
@@ -144,11 +183,30 @@ jobs:
           mv "$WORK/inputs/runtime" "$WORK/runtime"
           rm -rf "$WORK/inputs"
           df -h /mnt
-      - name: Check the kit
+      - name: Check the Alpha kit
+        if: needs.plan.outputs.beta == 'false'
         run: python tools/kit.py verify "$WORK/KafkaTTS_${VERSION}.zip" --name "KafkaTTS_${VERSION}"
+      # The native build has its own inputs and verifier. A missing helper, voice or verifier stops the trial.
+      - name: Get the Windows phoneme helper and English data
+        if: needs.plan.outputs.beta == 'true'
+        uses: actions/download-artifact@v7
+        with:
+          name: koaxia-phonemes-windows
+          path: ${{ runner.temp }}/phonemes
+      - name: Build and check the native Beta kit
+        if: needs.plan.outputs.beta == 'true'
+        run: |
+          bash tools/prepare_native_kit.sh "$WORK/inputs" "$RUNNER_TEMP/phonemes"
+          python tools/native_kit.py build --version "$VERSION" --inputs "$WORK/inputs" \
+            --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" --out "$WORK/KafkaTTS_${VERSION}.zip"
+          python tools/native_kit.py verify "$WORK/KafkaTTS_${VERSION}.zip" --inputs "$WORK/inputs" \
+            --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe"
       - name: Cut it into parts
         run: |
           python tools/kit.py split "$WORK/KafkaTTS_${VERSION}.zip" --out "$WORK/release" --version "$VERSION" --remove-zip
+      - name: Make the optional small update
+        if: needs.plan.outputs.small_update == 'true' && needs.plan.outputs.beta == 'false'
+        run: |
           # Lightweight fast-update archive (about 35 MB: the code, the app, and ONNX Runtime with DirectML) for PCs that already have Python, PyTorch, Piper & Qwen3-TTS 1.7B installed.
           UPD="$WORK/upd/KafkaTTS_update"
           mkdir -p "$UPD/bridge/dist" "$UPD/app"
@@ -164,39 +222,38 @@ jobs:
           (cd "$WORK/upd" && zip -q -r "$WORK/release/KafkaTTS_update.zip" KafkaTTS_update)
           (cd "$WORK/release" && sha256sum KafkaTTS_update.zip > KafkaTTS_update.zip.sha256)
           rm -rf "$WORK/upd"
+      - name: Check the files for this run and show the sizes
+        run: |
+          cd "$WORK/release"
+          test "$(head -n 1 release-notes.md)" = "# $TITLE"
+          test -s "KafkaTTS_${VERSION}.zip.001"
+          test -s kit.json
+          for file in KafkaTTS_update.zip KafkaTTS_update.zip.sha256; do
+            if [[ "$SMALL_UPDATE" == true ]]; then test -s "$file"; else test ! -e "$file"; fi
+          done
           ls -lh "$WORK/release"
           cat "$WORK/release/SHA256SUMS.txt"
           cat "$WORK/release/SHA256SUMS.txt" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish the release
-        if: ${{ !inputs.dry_run }}
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' && needs.plan.outputs.beta == 'false' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          CHANNEL: ${{ inputs.channel }}
         run: |
+          # A newer release may have appeared while the kit built. Never edit a published release or move its tag.
+          python tools/kit_release.py --version "$VERSION" --channel "$CHANNEL" --dry-run false --small-update "$SMALL_UPDATE"
           tag="kit-${VERSION}"
+          test "$(gh api "repos/{owner}/{repo}/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          existing=$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' --jq ".[] | select(.tag_name == \"$tag\") | .id")
+          if [[ -n "$existing" ]]; then
+            echo "A draft or release for $tag already exists. Check it before retrying." >&2
+            exit 1
+          fi
           cd "$WORK/release"
-          if [ "$CHANNEL" = "alpha" ]; then
-            title="Koaxia TTS Alpha ${VERSION#v}"
-            pre_flag="--prerelease"
-          else
-            title="Koaxia TTS ${VERSION#v}"
-            pre_flag="--prerelease=false"
-          fi
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "$title" $pre_flag --notes-file release-notes.md
-          else
-            # Start as a draft while uploading the multi-GB parts so nobody can pick a half-uploaded release.
-            if [ "$CHANNEL" = "alpha" ]; then
-              gh release create "$tag" --verify-tag --title "$title" --draft --prerelease --notes-file release-notes.md
-            else
-              gh release create "$tag" --verify-tag --title "$title" --draft --notes-file release-notes.md
-            fi
-          fi
-          # Parts of an earlier run of this version that this one does not have would confuse the joiner's user.
-          for old in $(gh release view "$tag" --json assets --jq '.assets[].name'); do
-            [ -e "$old" ] || [ "$old" = "Join-Kafka-kit.cmd" ] || gh release delete-asset "$tag" "$old" --yes
-          done
+          pre_flag="--prerelease=false"
+          if [[ "$CHANNEL" == alpha ]]; then pre_flag="--prerelease"; fi
+          # A fresh draft has no stale parts or small update from an earlier attempt.
+          gh release create "$tag" --verify-tag --title "$TITLE" --draft "$pre_flag" --notes-file release-notes.md
           for part in "KafkaTTS_${VERSION}.zip".[0-9][0-9][0-9]; do
             for attempt in 1 2 3; do
               gh release upload "$tag" "$part" --clobber && break
@@ -204,12 +261,28 @@ jobs:
               sleep 30
             done
           done
-          gh release upload "$tag" "Join-Kafka-kit.cmd#Join Kafka kit.cmd" SHA256SUMS.txt KafkaTTS_update.zip KafkaTTS_update.zip.sha256 kit.json --clobber
-          gh release edit "$tag" --draft=false $pre_flag
+          files=("Join-Kafka-kit.cmd#Join Kafka kit.cmd" SHA256SUMS.txt)
+          if [[ "$SMALL_UPDATE" == true ]]; then files+=(KafkaTTS_update.zip KafkaTTS_update.zip.sha256); fi
+          gh release upload "$tag" "${files[@]}"
+          gh release upload "$tag" kit.json
+          gh release edit "$tag" --draft=false "$pre_flag"
           url=$(gh release view "$tag" --json url --jq .url)
           echo "Release: $url"
           echo "Release: $url" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the checked dry-run kit for three days
+        id: trial
+        if: inputs.dry_run
+        uses: actions/upload-artifact@v7
+        with:
+          name: KafkaTTS_${{ needs.plan.outputs.version }}-dry-run
+          path: ${{ env.WORK }}/release/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
       - name: Dry run summary
         if: ${{ inputs.dry_run }}
+        env:
+          TRIAL_URL: ${{ steps.trial.outputs.artifact-url }}
         run: |
-          echo "Dry run: the kit was built and checked; nothing was published." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Dry run of $TITLE. [Download the checked files]($TRIAL_URL) within three days." | tee -a "$GITHUB_STEP_SUMMARY"
+          cat "$WORK/release/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
