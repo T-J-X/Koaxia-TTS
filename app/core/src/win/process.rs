@@ -159,6 +159,11 @@ pub fn hold(pid: u32) -> Option<Held> {
 }
 
 impl Held {
+    /// The command line of the same process whose exit code is watched.
+    pub fn command_line(&self) -> Option<String> {
+        command_line_of(&self.0)
+    }
+
     /// The code it ended with. `None` while it runs.
     pub fn exit_code(&self) -> Option<u32> {
         let mut code = 0u32;
@@ -174,37 +179,47 @@ impl Held {
 /// by another only when it is also the younger of the two: Windows gives the id of a program that has ended to a new
 /// one, and what the earlier owner of an id started is nobody's to end.
 pub fn end_tree(pid: u32) {
-    let mut found = vec![pid];
+    let Some(root) = hold(pid) else { return };
+    let mut found = vec![(pid, root)];
     let mut at = 0;
     let all = list();
     while at < found.len() {
-        let parent = found[at];
-        let since = started(parent);
-        for p in &all {
-            let younger = || matches!((since, started(p.pid)), (Some(parent), Some(child)) if child >= parent);
-            if p.parent == parent && !found.contains(&p.pid) && younger() {
-                found.push(p.pid);
-            }
+        let parent = found[at].0;
+        let since = started(&found[at].1);
+        let children: Vec<_> = all
+            .iter()
+            .filter(|p| p.parent == parent && !found.iter().any(|(id, _)| *id == p.pid))
+            .filter_map(|p| Some((p.pid, hold(p.pid)?)))
+            .filter(|(_, child)| matches!((since, started(child)), (Some(parent), Some(child)) if child >= parent))
+            .collect();
+        // A child may have gone and its id been reused between the snapshot and opening its handle. Check the
+        // parent again with the handles held; the ids stay theirs until the calls to terminate below.
+        if !children.is_empty() {
+            let now = list();
+            found.extend(
+                children
+                    .into_iter()
+                    .filter(|(id, _)| now.iter().any(|p| p.pid == *id && p.parent == parent)),
+            );
         }
         at += 1;
     }
-    for p in found.into_iter().rev() {
+    for (p, _held) in found.into_iter().rev() {
         terminate(p);
     }
 }
 
 /// When a running process started (Windows' own count of time). `None`: there is none by that id, or this user may not
 /// ask about it, and then may not end it either.
-fn started(pid: u32) -> Option<u64> {
+fn started(process: &Held) -> Option<u64> {
     let zero = FILETIME {
         dwLowDateTime: 0,
         dwHighDateTime: 0,
     };
     let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
-    // SAFETY: opening a process by id; the handle is owned, and the four times go to locals.
+    // SAFETY: the handle is held for queries, and the four times go to locals.
     unsafe {
-        let process = OwnedHandle::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid))?;
-        (GetProcessTimes(process.raw(), &mut created, &mut exited, &mut kernel, &mut user) != 0)
+        (GetProcessTimes(process.0.raw(), &mut created, &mut exited, &mut kernel, &mut user) != 0)
             .then_some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
     }
 }
@@ -294,6 +309,7 @@ mod tests {
         let found = list().into_iter().find(|p| p.pid == pid).expect("the child is listed");
         assert!(found.name.eq_ignore_ascii_case("cmd.exe"), "{}", found.name);
         let cmd = command_line(pid).expect("its command line");
+        assert_eq!(hold(pid).and_then(|p| p.command_line()).as_deref(), Some(cmd.as_str()));
         assert!(
             cmd.contains("kafka_marker") && cmd.to_ascii_lowercase().contains("cmd"),
             "{cmd}"

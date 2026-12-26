@@ -24,6 +24,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($env:CI -ne 'true') { throw 'this test starts the installer: run it on a CI runner' }
+& (Join-Path $PSScriptRoot 'handoff_checks.ps1')
 $install = Split-Path $PSScriptRoot -Parent
 $repo = Split-Path $install -Parent
 $StepExe = (Resolve-Path -LiteralPath $StepExe).Path
@@ -70,28 +71,32 @@ function Invoke-Page([string]$Expression, [int]$Port = $PagePort, [string]$Page 
         [bool]$script:page
     } 60
     if (-not $found) { throw "the window's page did not open its port ($(@(Get-Ours | ForEach-Object { $_.CommandLine }) -join '; '))" }
-    $none = [Threading.CancellationToken]::None
+    # A click can close the window before the browser replies. Bound the whole exchange, including any events.
+    $deadline = New-Object Threading.CancellationTokenSource
+    $deadline.CancelAfter(45000)
     $socket = New-Object Net.WebSockets.ClientWebSocket
     try {
-        [void]$socket.ConnectAsync([Uri]$script:page.webSocketDebuggerUrl, $none).GetAwaiter().GetResult()
+        [void]$socket.ConnectAsync([Uri]$script:page.webSocketDebuggerUrl, $deadline.Token).GetAwaiter().GetResult()
         $ask = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $Expression; awaitPromise = $true; returnByValue = $true } } | ConvertTo-Json -Compress -Depth 6
         $bytes = New-Object 'ArraySegment[byte]' (, [Text.Encoding]::UTF8.GetBytes($ask))
-        [void]$socket.SendAsync($bytes, [Net.WebSockets.WebSocketMessageType]::Text, $true, $none).GetAwaiter().GetResult()
+        [void]$socket.SendAsync($bytes, [Net.WebSockets.WebSocketMessageType]::Text, $true, $deadline.Token).GetAwaiter().GetResult()
         $buffer = New-Object byte[] 1048576
         while ($true) {
-            $text = ''
+            $received = 0
             do {
-                $r = $socket.ReceiveAsync((New-Object 'ArraySegment[byte]' (, $buffer)), $none).GetAwaiter().GetResult()
+                if ($received -eq $buffer.Length) { throw 'a page reply exceeded 1 MB' }
+                $rest = [ArraySegment[byte]]::new($buffer, $received, $buffer.Length - $received)
+                $r = $socket.ReceiveAsync($rest, $deadline.Token).GetAwaiter().GetResult()
                 if ($r.MessageType -eq [Net.WebSockets.WebSocketMessageType]::Close) { return $null }
-                $text += [Text.Encoding]::UTF8.GetString($buffer, 0, $r.Count)
+                $received += $r.Count
             } while (-not $r.EndOfMessage)
-            $reply = $text | ConvertFrom-Json
+            $reply = [Text.Encoding]::UTF8.GetString($buffer, 0, $received) | ConvertFrom-Json
             if ("$($reply.id)" -eq '1') {
                 if ($reply.result.exceptionDetails) { throw "page error: $($reply.result.exceptionDetails.exception.description)" }
                 return $reply.result.result.value
             }
         }
-    } catch [Net.WebSockets.WebSocketException] { return $null } finally { $socket.Dispose() }
+    } catch [Net.WebSockets.WebSocketException] { return $null } finally { $socket.Dispose(); $deadline.Dispose() }
 }
 function Get-Screen {
     # (asked while the page still loads, it has only a part of its elements: not ready)
@@ -118,7 +123,7 @@ function Get-ConsoleWindows([int]$Id) {
 function Get-Front {
     $id = [KafkaWindows]::FrontPid()
     $p = if ($id) { Get-CimInstance Win32_Process -Filter "ProcessId = $id" -ErrorAction SilentlyContinue }
-    return "$id $($p.Name) [$($p.CommandLine)]"
+    return "$id $($p.Name)"
 }
 function Get-AppLogSince([int]$From) { return (@(Get-Content -LiteralPath $appLog -ErrorAction SilentlyContinue | Select-Object -Skip $From) -join "`n") }
 function Get-AppLogLength { return @(Get-Content -LiteralPath $appLog -ErrorAction SilentlyContinue).Count }
@@ -137,8 +142,11 @@ function Stop-InstalledApp {
 }
 # The Windows PowerShell processes that the apps with these ids started (Download update runs its script in one)
 function Get-AppShells([object[]]$Parents) { @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $Parents -contains $_.ParentProcessId }) }
-# The download screen get-kafka.ps1 opens: a PowerShell of its own that runs download-ui.ps1
-function Get-DownloadScreens { @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { "$($_.CommandLine)" -match 'download-ui\.ps1' }) }
+# Only the download screens of this test. Cleanup must not touch an unrelated PowerShell.
+function Get-DownloadScreens {
+    $pattern = '\s-File\s+"' + [regex]::Escape($root) + '\\[^"]+\\ui\\download-ui\.ps1"\s'
+    @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { "$($_.CommandLine)" -match $pattern })
+}
 # One of the app's own commands, as its page calls it: what it answered
 function Invoke-App([string]$Command, [string]$Arguments = '{}') {
     return Invoke-Page @"
@@ -289,6 +297,8 @@ try {
         Show-Log
         $why = Invoke-Page "document.getElementById('line').textContent + ' ' + document.getElementById('more').textContent"
         Check 'a voice engine in use stops it, after the app was closed' ($stopped -and "$why" -match 'in use' -and -not (Get-InstalledApp)) "$why; $($now | ConvertTo-Json -Compress); $(@(Get-InstalledApp | ForEach-Object { $_.CommandLine }) -join '; ')"
+        $blocked = Invoke-Page "window.__TAURI__.core.invoke('setup_open', { what: 'app' }).then(() => '', (e) => String(e))"
+        Check 'the hidden Open action cannot start the app from a stop' ("$blocked" -match 'Finish installing') "$blocked"
         Start-Sleep -Seconds 6
         Check 'the window stays to be read, alone: the app is not opened behind it or over it' ((Test-Shown $p) -and -not (Get-InstalledApp)) "shown $(Test-Shown $p); $(@(Get-InstalledApp | ForEach-Object { $_.CommandLine }) -join '; ')"
         # (the player reads it: it is the window in front, as it is on their PC)
@@ -335,6 +345,11 @@ try {
     Start-Sleep -Seconds 10
     $how = Get-AppLogSince $from
     Check 'and no window of it opens over the game' (-not (Test-AppOpen) -and $how -match 'World of Warcraft is in front: Koaxia TTS is by the clock' -and $how -notmatch 'Koaxia TTS is in front') $how
+    # The game can also take the foreground between starting an exe and the app in the tray hearing about it.
+    $from = Get-AppLogLength
+    Start-Process -FilePath $installed -WorkingDirectory $home1
+    Check 'the app checks again before it shows the window' (Wait-Until { (Get-AppLogSince $from) -match 'leaving the app in the tray' } 30)
+    Check 'that second start leaves the game in front too' (-not (Test-AppOpen)) (Get-Front)
     Remove-Item -LiteralPath $gameFront -Force
 
     # ---- Download update in the app, with the PowerShell installer (the default) -------------------------------------
@@ -353,6 +368,13 @@ try {
     if (-not (Wait-Until { [KafkaWindows]::Consoles() -le $consoles } 15)) { Write-Host "note: the console window of that PowerShell stays open ($([KafkaWindows]::Consoles()) now, $consoles before it)" }
     Stop-InstalledApp
     $env:KAFKA_KIT_DIR = Join-Path $root 'no kit yet'   # (where the app looks for the script's progress)
+    # This attempt never writes a progress file. Even one with a future timestamp from an earlier attempt
+    # (clock adjusted, or a quick retry on a drive with coarse file times) must not hide this script's stop.
+    $oldUi = Join-Path $env:KAFKA_KIT_DIR 'ui'
+    New-Item -ItemType Directory -Force -Path $oldUi | Out-Null
+    $oldProgress = Join-Path $oldUi 'progress.json'
+    [IO.File]::WriteAllText($oldProgress, '{"close":true,"current":true}')
+    [IO.File]::SetLastWriteTimeUtc($oldProgress, [DateTime]::UtcNow.AddMinutes(15))
     # A stand-in for get-kafka.ps1 that asks what it asks, stops as it stops, and waits for Enter as it does. It is at work
     # until the file named in KAFKA_CHECK_GO is there (2 minutes at most), not for a time a slow runner could outlast
     $env:KAFKA_CHECK_GO = Join-Path $root 'the script may go on'
@@ -371,7 +393,7 @@ try {
         $own = Get-ConsoleWindows $shell.ProcessId
         Check 'with no console window, and no other window of its own' ($consolesNow -le $consoles -and $own -eq 0) "console windows: $consoles before the button, $consolesNow now; $own window(s) of its own: $($shell.CommandLine)"
         $during = Invoke-App 'update_progress'
-        Check 'the banner hears that it is at work' ("$during" -match '"label":"Working"' -and "$during" -match '"failed":false') "$during"
+        Check 'the banner hears that it is at work even with an earlier result on disk' ("$during" -match '"label":"Working"' -and "$during" -match '"failed":false') "$during"
         $info = Invoke-App 'update_info'
         Check 'and a page made again would go on with it' ("$info" -match '"updating":\{"window":true') "$info"
         Check 'a second press starts no second one' ("$(Invoke-App 'download_update')" -eq "$said" -and @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'powershell.exe' -and $_.ParentProcessId -eq $shell.ParentProcessId }).Count -eq 1)
@@ -386,12 +408,32 @@ try {
     $wrote = "$(Get-Content -LiteralPath $consoleLog -Raw -ErrorAction SilentlyContinue)"
     Check 'what it wrote is kept, the empty answer too' ($wrote -match 'answer=\[\]' -and $wrote -match 'STOPPED: the test stop') $wrote
 
-    # Stopping it. The download window is all the player sees of the script: closing it ends the script and what it
-    # started. A stand-in that says it downloads (its progress file), starts a program as the script starts curl, and has a
-    # download window that closes the way a closed one does, after 15 seconds; left alone it would go on for 5 minutes
+    # A stand-in that starts a download and a window by the same arguments as get-kafka.ps1. Wait for the checks
+    # before closing it, even when the CI runner is slow. Give the script a finite lifetime if a check fails.
     Stop-InstalledApp
     $env:KAFKA_KIT_DIR = Join-Path $root 'closed kit'
-    $env:KAFKA_APP_TEST_UPDATE_COMMAND = "`$ui = Join-Path `$env:KAFKA_KIT_DIR 'ui'; `$null = New-Item -ItemType Directory -Force -Path `$ui; [IO.File]::WriteAllText((Join-Path `$ui 'progress.json'), (@{ stage = 2; pct = 20 } | ConvertTo-Json -Compress)); Start-Process -FilePath ping.exe -ArgumentList '-n', '300', '127.0.0.1' -WindowStyle Hidden; Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', ('Start-Sleep -Seconds 15; exit 0 # download-ui.ps1 -OwnerPid ' + `$PID); Start-Sleep -Seconds 300; Write-Host '  STOPPED: nobody ended it'"
+    $ui = Join-Path $env:KAFKA_KIT_DIR 'ui'
+    New-Item -ItemType Directory -Force -Path $ui | Out-Null
+    Remove-Item -LiteralPath $env:KAFKA_CHECK_GO -Force
+    [IO.File]::WriteAllText((Join-Path $ui 'download-ui.ps1'), @'
+param([string]$StateFile, [int]$OwnerPid)
+for ($i = 0; $i -lt 600; $i++) {
+    if (Test-Path -LiteralPath $env:KAFKA_CHECK_GO) { Start-Sleep -Seconds 3; exit 0 }
+    Start-Sleep -Milliseconds 200
+}
+exit 1
+'@
+    )
+    $env:KAFKA_APP_TEST_UPDATE_COMMAND = @'
+$ui = Join-Path $env:KAFKA_KIT_DIR 'ui'
+$file = Join-Path $ui 'progress.json'
+[IO.File]::WriteAllText($file, (@{ stage = 2; pct = 20 } | ConvertTo-Json -Compress))
+Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\ping.exe') -ArgumentList '-n', '300', '127.0.0.1' -WindowStyle Hidden
+$quote = [char]34
+Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ([string]$quote + (Join-Path $ui 'download-ui.ps1') + $quote), '-StateFile', ([string]$quote + $file + $quote), '-OwnerPid', ([string]$PID)
+Start-Sleep -Seconds 300
+Write-Host '  STOPPED: nobody ended it'
+'@
     Check 'the app opens for a download that is stopped' (Start-InstalledApp)
     $appIds = @(Get-InstalledApp | ForEach-Object { $_.ProcessId })
     $said = Invoke-App 'download_update'
@@ -403,6 +445,8 @@ try {
         $has = Wait-Until { $script:ping = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($shell.ProcessId)" -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'ping.exe' }) | Select-Object -First 1; [bool]$script:ping } 15
         $during = Invoke-App 'update_progress'
         Check 'it downloads, and has started a program of its own' ($has -and "$during" -match '"label":"Downloading"') "$during"
+        Check 'its download screen is a child of this script' (Wait-Until { @(Get-DownloadScreens | Where-Object { $_.ParentProcessId -eq $shell.ProcessId }).Count -eq 1 } 30)
+        [IO.File]::WriteAllText($env:KAFKA_CHECK_GO, '')
         $ended = Wait-Until { -not (Get-Process -Id $shell.ProcessId -ErrorAction SilentlyContinue) } 60
         Check 'its download window closes, and the script is ended' ($ended)
         if ($has) { Check 'with what it had started' (Wait-Until { -not (Get-Process -Id $ping.ProcessId -ErrorAction SilentlyContinue) } 15) }

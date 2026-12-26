@@ -57,6 +57,26 @@ pub struct Started {
     window: bool,
     /// When (milliseconds since 1970): what was written about an update before that is an earlier one's.
     since_ms: u64,
+    /// A quick retry can start inside the file timestamp's rounding interval. Its predecessor's last message
+    /// cannot tell this download to finish, nor keep Quit from stopping it.
+    #[serde(skip)]
+    previous_ms: Option<u64>,
+}
+
+impl Started {
+    fn begin(window: bool) -> Self {
+        let previous_ms = progress_from(window).map(|p| p.updated_ms);
+        Self {
+            window,
+            since_ms: now_ms(),
+            previous_ms,
+        }
+    }
+
+    fn progress(self) -> Option<kit_progress::KitProgress> {
+        progress_from(self.window)
+            .filter(|p| Some(p.updated_ms) != self.previous_ms && p.updated_ms >= self.since_ms.saturating_sub(2000))
+    }
 }
 
 /// The update this app started: the exe's own (`InstallerEngine` `rust`), or get-kafka.ps1 without a window.
@@ -191,10 +211,7 @@ fn download_update<R: Runtime>(app: AppHandle<R>) -> Result<Started, String> {
             "download update: the Rust installer on the {} channel",
             channel.as_str()
         ));
-        let started = Started {
-            window: false,
-            since_ms: now_ms(),
-        };
+        let started = Started::begin(false);
         updater.running = Some(started);
         updater.stopped = None;
         std::thread::spawn(move || {
@@ -218,16 +235,13 @@ fn download_update<R: Runtime>(app: AppHandle<R>) -> Result<Started, String> {
         "download update: get-kafka.ps1 on the {} channel",
         channel.as_str()
     ));
-    let started = Started {
-        window: true,
-        since_ms: now_ms(),
-    };
+    let started = Started::begin(true);
     let mut script = sys::run_update(channel).map_err(|e| format!("the update did not start: {e}"))?;
     updater.running = Some(started);
     updater.script = script.id();
     updater.stopped = None;
     std::thread::spawn(move || {
-        let progress = || script_progress(started.since_ms);
+        let progress = || started.progress();
         let (log_end, closed) = script.ended(progress);
         let end = if closed {
             ScriptEnd::Stopped(update::SCRIPT_CLOSED.into())
@@ -281,7 +295,7 @@ pub fn stop_for_quit() {
     let (Some(run), Some(pid)) = (updater.running, updater.script) else {
         return;
     };
-    if script_progress(run.since_ms).is_some_and(|p| p.done) {
+    if run.progress().is_some_and(|p| p.done) {
         return;
     }
     updater.running = None;
@@ -290,49 +304,40 @@ pub fn stop_for_quit() {
     sys::end_script(pid);
 }
 
-/// What get-kafka.ps1 wrote for its download window (`<kit dir>\ui\progress.json`), when that is about the update
-/// started at `since_ms` (a file's time may be a little coarser than the clock).
-fn script_progress(since_ms: u64) -> Option<kit_progress::KitProgress> {
-    let file = kit_progress::progress_file(
-        std::env::var_os("KAFKA_KIT_DIR").as_deref(),
-        std::env::var_os("LOCALAPPDATA").as_deref(),
-    )?;
-    kit_progress::read_progress(&file).filter(|p| p.updated_ms + 2000 >= since_ms)
+/// One updater's own progress file. A file left by the other updater has no say during this run.
+fn progress_from(window: bool) -> Option<kit_progress::KitProgress> {
+    let file = if window {
+        kit_progress::progress_file(
+            std::env::var_os("KAFKA_KIT_DIR").as_deref(),
+            std::env::var_os("LOCALAPPDATA").as_deref(),
+        )
+    } else {
+        sys::updater_progress_file()
+    }?;
+    kit_progress::read_progress(&file)
 }
 
 /// How far the update download is, for the banner's liquid bar: the progress file of what downloads, read-only
 /// (`kafka_app_core::kit_progress`): get-kafka.ps1's own for its download screen (`<kit dir>\ui\progress.json`) or
-/// the exe's updater's, whichever was written last. None until a download has written one; a get-kafka.ps1 that runs
+/// the exe's updater's. With no run in this app a new page picks up the newest file. A get-kafka.ps1 that runs
 /// without having written any (its download window did not open) is at work all the same. So is one whose file says an
 /// end already: the script is gone a moment later, and then the end comes from here with its reason (`ended`), once.
 /// The page asks only while an update runs and the window can be seen.
 #[tauri::command(async)]
 fn update_progress() -> Option<kit_progress::KitProgress> {
-    let script = kit_progress::progress_file(
-        std::env::var_os("KAFKA_KIT_DIR").as_deref(),
-        std::env::var_os("LOCALAPPDATA").as_deref(),
-    );
     let (stopped, running) = {
         let mut updater = lock(&UPDATER);
         updater.told |= updater.stopped.is_some();
         (updater.stopped.clone(), updater.running)
     };
-    let written = kit_progress::newest(
-        [script, sys::updater_progress_file()]
-            .into_iter()
-            .map(|file| kit_progress::read_progress(&file?))
-            .chain([stopped]),
-    );
-    match running {
-        Some(run)
-            if run.window
-                && written
-                    .as_ref()
-                    .is_none_or(|p| p.updated_ms + 2000 < run.since_ms || p.is_over()) =>
-        {
-            Some(kit_progress::KitProgress::at_work(now_ms()))
-        }
-        _ => written,
+    let Some(run) = running else {
+        return stopped.or_else(|| kit_progress::newest([progress_from(true), progress_from(false)]));
+    };
+    let written = run.progress();
+    if run.window && written.as_ref().is_none_or(|p| p.is_over()) {
+        Some(kit_progress::KitProgress::at_work(now_ms()))
+    } else {
+        written
     }
 }
 
@@ -391,11 +396,8 @@ mod sys {
     pub fn run_update(channel: Channel) -> std::io::Result<Script> {
         use std::os::windows::process::CommandExt;
         use std::process::{Command, Stdio};
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let windows = std::env::var_os("SystemRoot")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-        let powershell = windows.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let system = install_sys::system32("");
+        let powershell = system.join(r"WindowsPowerShell\v1.0\powershell.exe");
         let log = || -> std::io::Result<(std::fs::File, std::fs::File)> {
             let log = console_log();
             if let Some(dir) = log.parent() {
@@ -415,11 +417,12 @@ mod sys {
             }
         };
         Command::new(powershell)
+            .current_dir(system)
             .args(test_command().unwrap_or_else(|| update::update_args(channel).into()))
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(err)
-            .creation_flags(CREATE_NO_WINDOW)
+            .creation_flags(kafka_app_core::win::CREATE_NO_WINDOW)
             .spawn()
             .map(|child| Script { child, logged })
     }
@@ -510,9 +513,11 @@ mod sys {
     fn download_window(owner: u32) -> Option<process::Held> {
         process::list()
             .into_iter()
-            .filter(|p| p.name.eq_ignore_ascii_case("powershell.exe"))
-            .find(|p| process::command_line(p.pid).is_some_and(|line| update::is_download_window(&line, owner)))
-            .and_then(|p| process::hold(p.pid))
+            .filter(|p| p.parent == owner && p.name.eq_ignore_ascii_case("powershell.exe"))
+            .find_map(|p| {
+                let held = process::hold(p.pid)?;
+                update::is_download_window(&held.command_line()?, owner).then_some(held)
+            })
     }
 
     /// Ends the script and what it started.

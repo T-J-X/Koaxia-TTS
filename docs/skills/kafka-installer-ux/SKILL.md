@@ -84,7 +84,7 @@ that may can hand the right on with `AllowSetForegroundWindow(pid)`. The next in
   `--setup` window) and `Open-AppInFront` (`installer-ui.ps1`) call `AllowSetForegroundWindow` for any process, start
   the app, and the window goes once the app's is in front (12 s at most).
 - Unless Start with Windows is off, step 6 has started the tray task, so the app is in the tray. The reopen is then a
-  second start: `host::claim_instance` signals `SHOW_EVENT` and ends, and the first app runs `host::show_main`
+  second start: `host::claim_instance` signals `SHOW_EVENT` and ends, and the first app runs `host::show_window`
   (`show`, `set_focus`, `set_always_on_top` on and off).
 - `set_focus` is not polite. In the window library (tao 0.38.0, `force_window_active`) it sends a made-up Alt key when
   Windows refuses, and asks again. `show` in `setup.rs` calls it too. Both can take the foreground from anything.
@@ -101,15 +101,11 @@ The order at the end is one rule for both engines and both entries (`session::at
    live `--setup` process) writes `reopen` to the progress file; `install.ps1 -NoReopen` writes an `Open again:` line.
    A console install opens it as before, but not over a game.
 
-Before task T4 both windows were up together and nobody knew which was on top. A later change takes one of these
-ways, and says in the PR what it does for each engine:
-
-- **Setup makes way first.** The window hides or exits before the app is asked to open.
-- **The window opens the app when it is done.** `win::setup::open_app` starts the installed exe as the player, and
-  the page then closes (`open-app` in `app/ui/js/installer.js`). The installer then skips its own reopen: decide that
-  from `--window`, since the installed kit's updater starts the new installer and passes nothing new
-  (`options::installer_args`). A hidden window and a console install still need the installer's reopen.
-- **The app asks properly.** Whoever holds the right passes it (`AllowSetForegroundWindow`) to the app that shows.
+Keep the updater's `--watch <run>` working with earlier kits. When the window itself starts the installer,
+`rules::window_run` adds its process id to the run name before the random digits. This includes Try again in a
+window that still has its first `--watch`. Each attempt has a fresh name and exactly one window to reopen the app.
+In PowerShell, `Complete-Install` collects the last log lines and the exit code once, even when Close beats the timer.
+`install/tests/handoff_checks.ps1` drives the real PowerShell handlers with a simulated desktop.
 
 **Hard rule: never take the foreground from a running game.** WoW is known by `wow::is_wow_exe` (`PROCESS_NAMES`),
 asked by `win::process::wow_running` (`Test-WowRunning` in `common.ps1`). Installers wait for it only before they
@@ -117,8 +113,8 @@ change anything: `run.rs` (`watched::game`), `fetch::wait_for_the_game`, `instal
 The player may start WoW after that, so code that brings a window up for the installer asks first whether the window
 in front is the game's (`win::front::game_in_front`, `Test-GameInFront`), and leaves the app in the tray meanwhile:
 `front::open_app`, `run::open_again`, `show` in `setup.rs`, `$openAppAgain` in `install.ps1`, `installer-ui.ps1`.
-`show_main` does not ask: it answers the player's own click. A game that comes to the front in the second between
-that question and the app's window is not seen.
+`host::show_window` checks again just before showing a window on a start of the exe, including one already in
+the tray. The game may have come forward while WebView2 started. `show_main` answers a direct click in the tray.
 
 ## 4. When setup closes
 

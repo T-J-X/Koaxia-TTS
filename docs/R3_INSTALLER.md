@@ -64,11 +64,14 @@ the script's download window, then the installer's, and the app's banner. What t
   are read, and the log is read in the console's code page). The banner shows it with Try again. With the app's window out
   of sight the tray says "Update stopped" for a stop (nothing takes the foreground for it). While the script still runs,
   an end its file already names is held back (`update_progress`), so the page hears it once, with the reason.
+  A retry ignores the progress file it inherited until the active updater writes a new one. An earlier message
+  cannot make a retry look finished or keep Quit from stopping a download.
 - **The player can stop it.** The download window is all they see of the script, so closing it ends the script and what
   it started, and the banner says "The download window was closed. What it has is kept for the next try."
   (`Script::wait` in `commands/update.rs`: only while the script's progress file says it is at work, and only when the
-  window ended the way a closed one does). Quit ends it too (`stop_for_quit`), but not once the kit is ready: from there
-  the installer has it.
+  window ended the way a closed one does). The download screen must be a PowerShell child that runs
+  `-File ...\download-ui.ps1` with the script's `-OwnerPid`. Held handles keep process ids from being reused
+  during the checks. Quit ends the download too (`stop_for_quit`). Once the kit is ready the installer has it.
 - **It does not depend on its log.** When `update_console.log` cannot be made, the script runs without one.
 - **Before the script has said anything** the banner shows that it is at work (`KitProgress::at_work`), and a second press
   starts no second script.
@@ -159,15 +162,19 @@ says, tested on Linux) and `app/core/src/win/setup.rs`. It never runs as adminis
   Windows lets a program take the foreground only when the one that has it agrees: the window has it, says so
   (`AllowSetForegroundWindow`) and then starts the app, so neither takes anything by force. The installer knows that a window
   follows it from `--window <run>`, which every updater passes already, and from that window's process being there
-  (`rules::window_follows`); it then writes `reopen` to the progress file instead of starting the app. Without a window
-  it opens the app itself, as before.
+  (`rules::window_follows`). The updater's window watches `--watch <run>`. For an install the window starts itself,
+  including Try again, the run name contains its process id before the 16 random digits. A retry in the same
+  window still has the first `--watch` on its command line. For either match the installer writes `reopen` to the
+  progress file. Without a window it opens the app itself.
 - **A game in front keeps its place.** When the window in front is World of Warcraft's, nothing opens over it by itself:
   the app starts by the clock (`--minimized`) and the window goes; one with something to read stays where it is, and one
-  the player had closed comes back in the taskbar, which flashes. A button the player presses still opens the app.
+  the player had closed comes back in the taskbar, which flashes. The app checks again before showing its window,
+  including a second start of one in the tray. A click on the tray icon still shows the app.
 - **The PowerShell installer does the same** with its own window (`installer-ui.ps1`): it passes `-NoReopen` to
   `install.ps1`, which then writes an `Open again:` line instead of starting the app; the window opens the app
   (`common.ps1` `Open-AppInFront`) and closes once the app is in front, by the same rule. With a game in front it stays on
   its last screen until the player comes back to it (the app is by the clock already when it starts with Windows).
+  A close before the last timer tick still collects the exit code and remaining log before deciding what to open.
 - **No window** as an administrator, without the WebView2 Runtime, when Windows cannot make the window, or when its page has
   said nothing for 45 seconds: `--setup` starts the console installer. It ends with the
   installer's exit code (3: closed before anything began). As an administrator it loads DLLs from `System32` only.
@@ -178,6 +185,7 @@ says, tested on Linux) and `app/core/src/win/setup.rs`. It never runs as adminis
   it never says "nothing was changed", and never ends with 3.
 
 Tests: `cargo test -p kafka_app_core setup`; `node tools/shot_installer.js` (a picture of every screen, every button);
+`install/tests/handoff_checks.ps1` (PowerShell window handlers and a simulated desktop),
 `install/tests/setup_window_checks.ps1` (Windows CI: a real install through the window's own buttons, with the game running,
 a cancel, a stop half way, and the window closed), and the app's update in `switches_checks.ps1`.
 

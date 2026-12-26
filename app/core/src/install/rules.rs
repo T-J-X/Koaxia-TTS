@@ -658,18 +658,33 @@ pub fn role(command_line: &str) -> Role {
     }
 }
 
-/// Whether a process of the app's exe is the installer's window that follows the install called `run`, from its
-/// command line: the one that started that installer itself (`--setup`, which watches nothing else), or the one the
-/// updater had opened for it (`--setup ... --watch <run>`). Such a window opens the app again at the end.
-pub fn window_follows(command_line: &str, run: &str) -> bool {
-    use crate::setup::choices::{SETUP_ARG, WATCH_ARG};
-    if role(command_line) != Role::Installer {
+/// The setup process and its options, using the same argument rules as the window. A quoted kit folder can itself
+/// contain spaces and words such as --watch.
+pub fn setup_window(command_line: &str) -> Option<(String, crate::setup::choices::SetupOptions)> {
+    let args = crate::server::cli::split_command_line(command_line);
+    let (exe, args) = args.split_first()?;
+    Some((exe.clone(), crate::setup::choices::parse(args)?.ok()?))
+}
+
+fn setup_prefix(pid: u32) -> String {
+    format!("w{pid:08x}")
+}
+
+/// A window starting the installer itself includes its process id in the run name, before the 16 random digits.
+/// Even a retry from an updater's window has a new run, while its --watch argument still names the first one.
+pub fn window_run(pid: u32, nonce: &str) -> String {
+    format!("{}{nonce}", setup_prefix(pid))
+}
+
+/// Whether this setup window follows the install called `run` and will open the app again at the end.
+pub fn window_follows(command_line: &str, pid: u32, run: &str) -> bool {
+    let Some((_, setup)) = setup_window(command_line) else {
         return false;
-    }
-    let mut words = command_line.split_whitespace();
-    let watched = words.by_ref().skip_while(|word| *word != WATCH_ARG).nth(1);
-    let has = |arg: &str| command_line.split_whitespace().any(|word| word == arg);
-    has(SETUP_ARG) && watched.is_none_or(|other| other == run)
+    };
+    setup.watch.as_deref() == Some(run)
+        || run
+            .strip_prefix(&setup_prefix(pid))
+            .is_some_and(|nonce| nonce.len() == 16 && nonce.bytes().all(|c| c.is_ascii_hexdigit()))
 }
 
 /// The graphics cards when `nvidia-smi` named none (it is missing, or fails because the driver is broken or the card is
@@ -1320,24 +1335,33 @@ mod tests {
     fn a_window_follows_its_own_install_and_no_other() {
         let exe = r#""D:\Kafka Kit\kit\Koaxia TTS.exe""#;
         let run = "0011223344556677";
+        let pid = 42;
+        let own = window_run(pid, run);
+        assert!(crate::setup::progress::is_run(&own));
         // The window that started the installer itself (get-kafka.ps1 opened it)
-        assert!(window_follows(
-            &format!(r"{exe} --setup --kit D:\kit --fast-update"),
-            run
-        ));
+        let direct = format!(r#"{exe} --setup --kit "D:\雪 & co --watch kit" --fast-update"#);
+        assert!(window_follows(&direct, pid, &own));
+        assert!(!window_follows(&direct, pid + 1, &own));
+        assert!(!window_follows(&direct, pid, run));
+        assert!(!window_follows(&direct, pid, &window_run(pid, "abc")));
+        assert!(!window_follows(&direct, pid, &window_run(pid, "zzzzzzzzzzzzzzzz")));
         // The one the updater had opened, for this install and for no other
-        let watching = format!(r"{exe} --setup --kit D:\kit --watch {run}");
-        assert!(window_follows(&watching, run));
-        assert!(!window_follows(&watching, "8899aabbccddeeff"));
+        let watching = format!(r#"{exe} --setup --kit "D:\雪 & co --watch kit" --watch "{run}""#);
+        assert!(window_follows(&watching, pid, run));
+        assert!(!window_follows(&watching, pid, "8899aabbccddeeff"));
+        assert!(window_follows(&watching, pid, &own), "Try again in that same window");
+        assert!(!window_follows(&watching, pid + 1, &own));
         // Not the installer, the app, or a kit in a folder with a telling name
         for other in [
             format!(r"{exe} --install --kit D:\kit --window {run}"),
             exe.to_string(),
             format!("{exe} --minimized"),
             format!(r"{exe} --install --kit D:\--setup"),
+            format!(r#"{exe} --install --kit "D:\kit --setup other""#),
+            format!(r"{exe} --setup --kit D:\kit --watch"),
             String::new(),
         ] {
-            assert!(!window_follows(&other, run), "{other}");
+            assert!(!window_follows(&other, pid, &own), "{other}");
         }
     }
 

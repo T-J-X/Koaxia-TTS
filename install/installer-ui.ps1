@@ -3237,21 +3237,27 @@ function Process-InstallChunk([string]$rawChunk) {
     }
 }
 
-function Read-InstallLog {
+function Read-InstallLog([switch]$Finish) {
     if ($script:logFile -and (Test-Path -LiteralPath $script:logFile)) {
         $fs = $null
         try {
             $fs = New-Object IO.FileStream($script:logFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-            if ($fs.Length -gt $script:logOffset) {
+            # One tick reads at most 128 KB. On exit collect all bytes already there, including the last Open again line.
+            $end = $fs.Length
+            if ($end -gt $script:logOffset) {
                 [void]$fs.Seek($script:logOffset, [IO.SeekOrigin]::Begin)
-                $len = [int][Math]::Min(131072, $fs.Length - $script:logOffset)
+                $len = [int][Math]::Min(131072, $end - $script:logOffset)
                 $buf = New-Object byte[] $len
-                $got = $fs.Read($buf, 0, $len)
-                $script:logOffset += $got
-                if ($got -gt 0) {
-                    $text = [Text.Encoding]::UTF8.GetString($buf, 0, $got)
-                    Process-InstallChunk $text
-                }
+                $chars = New-Object char[] ($len + 2)
+                if (-not $script:logOffset) { $script:logDecoder = [Text.Encoding]::UTF8.GetDecoder() }
+                do {
+                    $got = $fs.Read($buf, 0, [int][Math]::Min($len, $end - $script:logOffset))
+                    if (-not $got) { break }
+                    $script:logOffset += $got
+                    # A name or folder may have a character split across reads.
+                    $count = $script:logDecoder.GetChars($buf, 0, $got, $chars, 0, ($Finish -and $script:logOffset -eq $end))
+                    Process-InstallChunk ([string]::new($chars, 0, $count))
+                } while ($Finish -and $script:logOffset -lt $end)
             }
         } catch { } finally {
             if ($fs) { $fs.Dispose() }
@@ -3379,24 +3385,30 @@ function Open-LiveLogFile {
 
 $pollTimer = New-Object Windows.Threading.DispatcherTimer
 $pollTimer.Interval = [TimeSpan]::FromMilliseconds(150)
-$pollTimer.Add_Tick({
-    Read-InstallLog
-    if ($script:proc -and $script:proc.HasExited) {
-        $pollTimer.Stop()
-        Read-InstallLog
-        if ($script:curInstallLine.Trim().Length -gt 0) {
-            Add-ConsoleLine $script:curInstallLine $false
-            $script:curInstallLine = ''
-            $script:logPendingCr = $false
-            Flush-ConsoleBox
-        }
-        $code = $script:proc.ExitCode
-        if ($code -eq 0) {
-            Show-InstallDone
-        } else {
-            Show-InstallFailed $code $script:currentStep
-        }
+# Process exit and the final timer tick are separate events. A close can arrive between them or while the stop
+# question is up. All three paths collect the same exit code and handoff, once, before deciding whether to close.
+function Complete-Install {
+    if (-not $script:proc -or -not $script:proc.HasExited -or -not $pollTimer.IsEnabled) { return }
+    $pollTimer.Stop()
+    Read-InstallLog -Finish
+    if ($script:curInstallLine.Trim().Length -gt 0) {
+        Add-ConsoleLine $script:curInstallLine $false
+        $script:curInstallLine = ''
+        $script:logPendingCr = $false
+        Flush-ConsoleBox
     }
+    $code = $script:proc.ExitCode
+    if ($code -eq 0) {
+        Show-InstallDone
+    } else {
+        Show-InstallFailed $code $script:currentStep
+    }
+}
+
+$pollTimer.Add_Tick({
+    if ($script:askingStop) { return }
+    Read-InstallLog
+    Complete-Install
 })
 
 (Find-El 'InstallBtn').Add_Click({
@@ -3516,7 +3528,7 @@ $window.Add_Closing({
             # The app an earlier try in this window closed is still closed. A try stopped in its first step changed
             # nothing: the app opens now, once, and the window goes without waiting for it. From step 2 on the app's
             # files may be half written, and it stays closed. (The log is read first: it has the step the try reached.)
-            try { Read-InstallLog } catch { }
+            try { Read-InstallLog -Finish } catch { }
             try {
                 if ($script:appWasOpen -and -not $script:leaving -and $script:currentStep -le 1 -and -not (Test-GameInFront)) {
                     [void](Open-AppInFront (Get-AppFolders))
@@ -3524,10 +3536,10 @@ $window.Add_Closing({
             } catch { }
             return
         }
-        # The install ended while the question was up: there is nothing to stop, and this is a close after the end.
-        # (The log is read first: the timer may not have seen yet that the install closed the app.)
-        try { Read-InstallLog; $script:appWasOpen = $script:appWasOpen -or (Test-AppWasOpen) } catch { }
+        # The install ended while the question was up. Nothing to stop.
     }
+    # Also covers a close before the last poll. When Done already opened the app, this closes without a second start.
+    Complete-Install
     # The app this install closed comes up in this window's place, first (Close-ForApp closes the window then). With
     # no app to start, the window closes at once.
     if ($script:appWasOpen -and -not $script:leaving -and -not $env:KAFKA_UI_SHOT -and -not (Test-GameInFront)) {

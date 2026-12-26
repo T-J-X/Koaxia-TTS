@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use kafka_app_core::install::options::{EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT};
+use kafka_app_core::install::options::{EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_OK};
 use kafka_app_core::paths;
 use kafka_app_core::setup::choices::{self, Answers, SetupOptions};
 use kafka_app_core::setup::session::{self, End, Session, View};
@@ -218,11 +218,15 @@ fn start<R: Runtime>(app: &AppHandle<R>, answers: Option<Answers>) -> Result<(),
     if setup.page.load(Ordering::SeqCst) == GAVE_UP {
         return Err("The installer runs in its own window.".into());
     }
-    let run = win::new_run().map_err(|e| e.to_string())?;
+    let nonce = win::new_run().map_err(|e| e.to_string())?;
+    let run = kafka_app_core::install::rules::window_run(std::process::id(), &nonce);
     let params = choices::install_params(&setup.options.kit, setup.options.fast, &run, answers.as_ref());
     {
         // One at a time: a second press while Windows asks starts nothing
         let mut session = lock(&setup.session);
+        if setup.leaving.load(Ordering::SeqCst) {
+            return Err("Setup is closing.".into());
+        }
         if session.as_ref().is_some_and(|s| !s.is_over()) {
             return Err("It is installing already.".into());
         }
@@ -272,7 +276,7 @@ pub fn close<R: Runtime>(app: &AppHandle<R>) {
         }
     };
     match end {
-        Some((code, open_app)) => leave(app, code, open_app.then_some(false)),
+        Some((code, open_app)) => leave(app, code, open_app),
         None => {
             hide(app);
             // It ended just then and has something to say, but was shown before this hid it
@@ -287,20 +291,23 @@ pub fn close<R: Runtime>(app: &AppHandle<R>) {
 /// and the window stays.
 pub fn open_app<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let setup = app.state::<Setup>();
-    let code = lock(&setup.session)
-        .as_ref()
-        .filter(|session| session.is_over())
-        .map(Session::exit_code);
-    let Some(code) = code else {
-        return Err("It is still installing.".into());
-    };
-    if setup.leaving.swap(true, Ordering::SeqCst) {
-        return Ok(());
+    {
+        // Only Done offers Open. Claim the handoff under the same lock as Try again.
+        let session = lock(&setup.session);
+        if !session
+            .as_ref()
+            .is_some_and(|s| s.is_over() && s.exit_code() == EXIT_OK)
+        {
+            return Err("Finish installing Koaxia TTS before opening it.".into());
+        }
+        if setup.leaving.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
     }
     match win::open_app(true) {
         Ok(how) => {
             host::log(how.says());
-            app.exit(code);
+            app.exit(EXIT_OK);
             Ok(())
         }
         Err(why) => {
@@ -310,18 +317,22 @@ pub fn open_app<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     }
 }
 
-/// The window goes, with the installer's code. `open_app`: the app comes up in its place first, in front (`Some(true)`:
-/// the player pressed for it; else a game in front keeps its place). Off the window's own thread: it waits for the app.
-fn leave<R: Runtime>(app: &AppHandle<R>, code: i32, open_app: Option<bool>) {
-    if app.state::<Setup>().leaving.swap(true, Ordering::SeqCst) {
-        return;
+/// The window goes with the installer's code. If it owes the app a reopen, wait off the window's own thread.
+fn leave<R: Runtime>(app: &AppHandle<R>, code: i32, open_app: bool) {
+    let setup = app.state::<Setup>();
+    {
+        // Try again may already have started a new install. A close for the last one never ends the new one.
+        let session = lock(&setup.session);
+        if session.as_ref().is_some_and(|s| !s.is_over()) || setup.leaving.swap(true, Ordering::SeqCst) {
+            return;
+        }
     }
-    let Some(asked) = open_app else {
+    if !open_app {
         app.exit(code);
         return;
-    };
+    }
     in_background(app, "setup-leave", move |app| {
-        match win::open_app(asked) {
+        match win::open_app(false) {
             Ok(how) => host::log(how.says()),
             Err(why) => host::log(&format!("Koaxia TTS could not be opened again: {why}")),
         }
@@ -401,7 +412,7 @@ fn over<R: Runtime>(app: &AppHandle<R>) {
             if !open_app && !closed && code != EXIT_FULL_KIT {
                 std::thread::sleep(DONE_FOR);
             }
-            leave(app, code, open_app.then_some(false));
+            leave(app, code, open_app);
         }
         End::ComeBack => show(app),
         End::Stay => {}
@@ -418,11 +429,11 @@ fn window<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
 /// game in front keeps its place, and the window waits in the taskbar, which flashes.
 fn show<R: Runtime>(app: &AppHandle<R>) {
     let Some(window) = window(app) else { return };
-    if win::game_in_front()
-        && let Ok(hwnd) = window.hwnd()
-    {
+    if win::game_in_front() {
         host::log("World of Warcraft is in front: the installer's window waits in the taskbar");
-        win::show_behind(hwnd.0 as isize);
+        if let Ok(hwnd) = window.hwnd() {
+            win::show_behind(hwnd.0 as isize);
+        }
         let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
         return; // (the page hears that it can be seen when the player opens it: `on_window_event`)
     }
