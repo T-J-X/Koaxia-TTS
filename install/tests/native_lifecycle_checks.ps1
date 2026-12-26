@@ -5,7 +5,7 @@ $source = Join-Path $PSScriptRoot 'native_lifecycle.ps1'
 $errors = $null
 $tree = [Management.Automation.Language.Parser]::ParseFile($source, [ref]$null, [ref]$errors)
 if ($errors) { throw "$errors" }
-foreach ($name in 'Require', 'Assert-File', 'Expand-SmallUpdate', 'Test-PrimaryLine') {
+foreach ($name in 'Require', 'Assert-File', 'Expand-SmallUpdate', 'Test-ReadyVoice', 'Test-PrimaryLine') {
     $fn = $tree.Find({ param($node)
         $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
     }, $false)
@@ -17,11 +17,30 @@ function Health([int]$Primary) {
     return @{
         supervisor = @{ pid = 30 }; worker = @{ pid = 71 }
         lines_by_voice = @{ qwen = $Primary; piper = 2 }
+        state = 'ready'; voice = 'qwen'; backend = 'sovits-v2pro (CPU)'
+        lines = $Primary; cache_hits = 1
         model_id = 'sovits-v2pro'; last_line = $null
     }
 }
 $before = Health 4
 Require (Test-PrimaryLine $before (Health 5)) 'one new primary line with the text hidden'
+Require (-not (Test-PrimaryLine $before (Health 5) -Repeat)) 'a fresh line counted as a repeat'
+$after = Health 5
+$after.lines = 4
+Require (-not (Test-PrimaryLine $before $after)) 'the worker has not reported the new line yet'
+Require (-not (Test-PrimaryLine $after (Health 6))) 'stale snapshot before the call'
+$after.lines = 5
+$after.cache_hits = 2L
+Require (-not (Test-PrimaryLine $before $after)) 'a cache hit counted as fresh synthesis'
+Require (Test-PrimaryLine $before $after -Repeat) 'one deliberate cache hit'
+foreach ($bad in $null, '1', 0, 3) {
+    $after.cache_hits = $bad
+    Require (-not (Test-PrimaryLine $before $after)) 'invalid hit count for a fresh line'
+    Require (-not (Test-PrimaryLine $before $after -Repeat)) 'invalid hit count for a repeat'
+}
+$after = Health 5
+$after.backend = 'sovits-v2pro (DirectML)'
+Require (-not (Test-PrimaryLine $before $after)) 'changed backend'
 Require (-not (Test-PrimaryLine $before $null)) 'no health'
 foreach ($count in 3, 4, 6) { Require (-not (Test-PrimaryLine $before (Health $count))) 'wrong line count' }
 foreach ($field in 'supervisor', 'worker') {

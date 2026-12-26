@@ -1,11 +1,11 @@
-# Only the three helpers. Never run the hosted test or create a real SAPI object.
+# Only the helpers. Never run the hosted test or create a real SAPI object.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 $source = Join-Path $PSScriptRoot 'native_speech.ps1'
 $errors = $null
 $tree = [Management.Automation.Language.Parser]::ParseFile($source, [ref]$null, [ref]$errors)
 if ($errors) { throw 'The SAPI trial did not parse.' }
-foreach ($name in 'Invoke-BridgeTrial', 'Get-BridgeFirstPcm', 'Test-MemoryLine') {
+foreach ($name in 'Invoke-BridgeTrial', 'Get-BridgeFirstPcm', 'Get-TrialLine', 'Test-MemoryLine') {
     $fn = $tree.Find({ param($node)
         $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
     }, $false)
@@ -21,7 +21,7 @@ function Check-Timing([string[]]$Rows, [string]$Expected, [datetime]$Modified = 
 }
 
 function Check-Rejected($Client) {
-    try { Test-MemoryLine $Client $Client $Client.Log } catch {
+    try { Test-MemoryLine $Client $Client $Client.Log 'Direct' } catch {
         if ($_.Exception.Message -ceq 'SAPI returned silence or less than 200 ms of speech.') { return }
         throw 'Unexpected memory stream failure.'
     }
@@ -84,7 +84,21 @@ Invoke-BridgeTrial {
     }
     $client | Add-Member ScriptMethod GetData { return ,$this.Pcm }
     $client.Pcm[0] = 65
-    $report = @(Test-MemoryLine $client $client $log 6>&1) -join ' '
+    $seen = @{}
+    foreach ($stage in 'Direct', 'Repair', 'Small', 'Rollback', 'Refusal', 'Clean', 'PowerShell', 'Rust') {
+        $report = @(Test-MemoryLine $client $client $log $stage 6>&1) -join ' '
+        # The bridge previews at most 60 characters. Keep distinct plain words.
+        $words = $client.Text.TrimEnd('.')
+        if ($client.Text.Length -gt 60 -or $client.Text -cnotmatch '^[A-Za-z ]+\.$' -or $seen.ContainsKey($words)) {
+            throw 'Expected a different short sentence for every fresh synthesis.'
+        }
+        $seen.Add($words, $stage)
+        if ($report.Contains($client.Text)) { throw 'Leaked trial text.' }
+    }
+    if ($seen[(Get-TrialLine 'Direct').TrimEnd('.')] -ne 'Direct') { throw 'The repeat must reuse the first line.' }
+    try { Get-TrialLine 'other'; throw 'Accepted an unknown stage.' } catch {
+        if ($_.Exception.Message -cne 'Unknown speech trial stage.') { throw }
+    }
     if ($report -notmatch 'Synchronous SAPI Speak returned in [0-9.,]+ ms' -or
         $report -notmatch 'Bridge first PCM 1 ns \(rounded\)' -or $report -notmatch 'excludes speaker playback' -or
         $report -notmatch 'before pipe request setup or TCP connect' -or $report -notmatch 'before the SAPI write' -or
@@ -99,7 +113,7 @@ Invoke-BridgeTrial {
     [IO.File]::Delete($log)
     $client.Pcm = [byte[]]::new(9600)
     $client.Pcm[1] = 128
-    $report = @(Test-MemoryLine $client $client $log 6>&1) -join ' '
+    $report = @(Test-MemoryLine $client $client $log 'Direct' 6>&1) -join ' '
     if ($report -notmatch 'Bridge first PCM unavailable' -or $report -notmatch 'Synchronous SAPI Speak returned') {
         throw 'A missing bridge timing must leave the independent Speak time intact.'
     }

@@ -85,6 +85,14 @@ backup graph with fixed noise seeds. It alternates the default and sleeping CPU 
 checks the paired PCM and reports first sound and load overlap. The release test still
 uses the original graph and the real supervisor. Its 100-line gate is unchanged.
 
+The lifecycle test uses a different sentence after each installation or recovery.
+Before and after each line it waits for the worker to report the same primary count
+as the supervisor. Fresh synthesis must leave the cache hit count unchanged. The
+first sentence repeats once after the idle sample and must add one hit. These
+checks establish which path served a line. The Alpha upgrade fixtures cannot
+provide an Alpha speed baseline. Use matching lines on two complete installations
+for the comparison.
+
 Record unavailable values as missing. Save counts and distributions with the machine
 description. The public health endpoint deliberately withholds the text over TCP in pipe
 mode. The test reads its own short-lived bridge log and prints only measurements.

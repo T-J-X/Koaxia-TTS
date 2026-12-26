@@ -1,4 +1,6 @@
 # A separate client, like a game. Exit before the next install so SAPI releases the bridge DLL.
+param([string]$Stage)
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
@@ -61,8 +63,24 @@ function Get-BridgeFirstPcm([string]$Log, [string]$Line, [datetime]$Began, [date
     } catch { return } # A failed read must not expose the log, the words or the path.
 }
 
-function Test-MemoryLine($Voice, $Stream, [string]$Log) {
-    $line = 'The bridge is ready for the next line.'
+# The disk cache survives repair, updates and uninstall. Give each stage its
+# own short sentence, with different words even after text normalisation.
+function Get-TrialLine([string]$Stage) {
+    switch -CaseSensitive ($Stage) {
+        'Direct'     { return 'The bridge is ready for the next line.' }
+        'Repair'     { return 'The gate is open for the next group.' }
+        'Small'      { return 'Wait for the party by the river.' }
+        'Rollback'   { return 'Follow the road back to the tower.' }
+        'Refusal'    { return 'The camp is safe for the night.' }
+        'Clean'      { return 'Take the path to the old mill.' }
+        'PowerShell' { return 'Cross the square and turn left.' }
+        'Rust'       { return 'Stay together on the stairs.' }
+        default      { throw 'Unknown speech trial stage.' }
+    }
+}
+
+function Test-MemoryLine($Voice, $Stream, [string]$Log, [string]$Stage) {
+    $line = Get-TrialLine $Stage
     $began = [datetime]::UtcNow
     $watch = [Diagnostics.Stopwatch]::StartNew()
     [void]$Voice.Speak($line, 16)   # synchronous plain text
@@ -108,7 +126,7 @@ try {
         $stream = New-Object -ComObject SAPI.SpMemoryStream
         $stream.Format = $format
         $voice.AudioOutputStream = $stream
-        Test-MemoryLine $voice $stream $Log
+        Test-MemoryLine $voice $stream $Log $Stage
     }
 } catch {
     Write-Host 'SAPI check failed. Check the installed token, temporary log access and minimum 200 ms of non-silent PCM.'

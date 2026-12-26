@@ -280,7 +280,7 @@ function Test-SmallUpdate([int]$Previous) {
     $times = @([IO.File]::GetLastWriteTimeUtc($voice), [IO.File]::GetLastWriteTimeUtc($backup))
     Invoke-Program 'small update preflight' $smallApp "$arguments --check"
     Invoke-Program 'small update over the native installation' $smallApp $arguments
-    $current = Test-Installed $false
+    $current = Test-Installed $false 'Small'
     Require ($current -ne $Previous) 'small update left the old server running'
     Require ([IO.File]::GetLastWriteTimeUtc($voice) -eq $times[0] -and
         [IO.File]::GetLastWriteTimeUtc($backup) -eq $times[1]) 'small update rewrote a reused voice'
@@ -314,7 +314,7 @@ function Test-NativeRollback {
     $task = Get-ScheduledTask -TaskName 'KafkaTTS Server'
     Require ($task.Actions[0].Execute -eq $app -and $task.Actions[0].Arguments -eq '--server --port 41729') 'the old task did not come back'
     if (-not (Get-Health)) { Start-ScheduledTask -TaskName 'KafkaTTS Server' }
-    $previous = Test-Speech
+    $previous = Test-Speech 'Rollback'
     Test-PlayerFiles $false
     Confirm-Trace
 
@@ -331,7 +331,7 @@ function Test-NativeRollback {
                 (Test-Path -LiteralPath "$install\Uninstall.cmd")) 'a refused uninstall changed registration or files'
         }
     } finally { [IO.File]::WriteAllBytes($inventory, $bytes) }
-    [void](Test-Speech)
+    [void](Test-Speech 'Refusal')
     Confirm-Trace
     Write-Host 'A failed replacement restored the working voice. Both invalid inventories were refused before uninstall.'
 }
@@ -405,22 +405,30 @@ function New-Alpha {
     Test-PlayerFiles $true
 }
 
-# The HTTP health check deliberately conceals the last spoken text in
-# pipe mode. Count the primary line on the same two processes instead.
-function Test-PrimaryLine($Before, $After) {
-    return ($After -and $After.supervisor.pid -eq $Before.supervisor.pid -and
-        $After.worker.pid -eq $Before.worker.pid -and $After.model_id -eq 'sovits-v2pro' -and
-        $After.lines_by_voice.qwen -eq ($Before.lines_by_voice.qwen + 1) -and
-        $After.lines_by_voice.piper -eq $Before.lines_by_voice.piper -and $null -eq $After.last_line)
+# In this isolated trial the worker receives only the supervisor's primary lines.
+# worker.rs polls its snapshot once a second. Wait for the worker's lines to
+# agree with the supervisor before trusting cache_hits, including after Setup.
+function Test-ReadyVoice($Health) {
+    return ($Health -and $Health.state -eq 'ready' -and $Health.voice -eq 'qwen' -and
+        $Health.model_id -eq 'sovits-v2pro' -and $Health.backend -match '^sovits-v2pro \((CPU|DirectML)\)$' -and
+        ($Health.cache_hits -is [int] -or $Health.cache_hits -is [long]) -and $Health.cache_hits -ge 0 -and
+        $Health.lines -eq $Health.lines_by_voice.qwen -and $null -eq $Health.last_line)
 }
 
-function Test-Speech {
-    Wait-For 'the installed SoVITS voice to be ready' {
-        $h = Get-Health
-        $h -and $h.state -eq 'ready' -and $h.voice -eq 'qwen' -and $h.model_id -eq 'sovits-v2pro' -and
-            $h.backend -match '^sovits-v2pro \((CPU|DirectML)\)$'
-    } 300
+# The HTTP health check deliberately conceals the last spoken text in pipe mode.
+# Memory and disk cache hits both count as primary lines. Check both counters.
+function Test-PrimaryLine($Before, $After, [switch]$Repeat) {
+    return ((Test-ReadyVoice $Before) -and (Test-ReadyVoice $After) -and
+        $After.supervisor.pid -eq $Before.supervisor.pid -and $After.worker.pid -eq $Before.worker.pid -and
+        $After.backend -eq $Before.backend -and $After.cache_hits -eq ($Before.cache_hits + [int]$Repeat.IsPresent) -and
+        $After.lines_by_voice.qwen -eq ($Before.lines_by_voice.qwen + 1) -and
+        $After.lines_by_voice.piper -eq $Before.lines_by_voice.piper)
+}
+
+function Test-Speech([string]$Stage, [switch]$Repeat) {
+    Wait-For 'the installed SoVITS voice and current worker counters' { Test-ReadyVoice (Get-Health) } 300
     $before = Get-Health
+    Require (Test-ReadyVoice $before) 'the voice changed before the SAPI test'
     $processes = @(Get-Programs | Where-Object { $_.ExecutablePath -eq $app })
     $servers = @($processes | Where-Object { $_.CommandLine -match ' --server\b' })
     $workers = @($processes | Where-Object { $_.CommandLine -match ' --voice-worker\b' })
@@ -430,11 +438,13 @@ function Test-Speech {
     Require ($runtime.Count -eq 1 -and $runtime[0].FileName -eq "$install\onnxruntime.dll") 'worker loaded a different ONNX Runtime'
     $pipe = "\\.\pipe\KafkaTTS-$($me.Identity.User.Value)"
     Require (((Get-Pipes) -join '|') -eq $pipe) 'unexpected voice pipe'
-    Invoke-Program 'a new line through Windows SAPI' $shell ('-NoProfile -NonInteractive -File "{0}\native_speech.ps1"' -f $PSScriptRoot) -Seconds 90
-    Wait-For 'exactly one new SoVITS line and no Piper line' {
-        Test-PrimaryLine $before (Get-Health)
+    $kind = if ($Repeat) { 'one cache hit' } else { 'fresh synthesis' }
+    $argsForSpeech = '-NoProfile -NonInteractive -File "{0}\native_speech.ps1" -Stage {1}' -f $PSScriptRoot, $Stage
+    Invoke-Program "$Stage SAPI test (expect $kind)" $shell $argsForSpeech -Seconds 90
+    Wait-For "one SoVITS line with $kind and no Piper line" {
+        Test-PrimaryLine $before (Get-Health) -Repeat:$Repeat
     } 10
-    Write-Host "$($before.backend) served a new SAPI line. Piper's count did not change."
+    Write-Host "$Stage SAPI test confirmed $kind on $($before.backend). Piper's count did not change."
     return $before.supervisor.pid
 }
 
@@ -462,7 +472,7 @@ function Assert-Shortcut($Reader, [string]$Path, [string]$Target, [string]$Argum
         $shortcut.WorkingDirectory -eq $install) "wrong shortcut $Path"
 }
 
-function Test-Installed([bool]$FromAlpha) {
+function Test-Installed([bool]$FromAlpha, [string]$Stage) {
     Assert-NoRecoveryKey
     $report = [IO.File]::ReadAllText((Join-Path $env:ProgramData 'KafkaTTS\install-live.log'))
     Require ($report.Contains('KOAXIA TTS // INSTALLATION COMPLETE') -and $report.Contains('SAPI memory stream')) 'setup did not confirm speech through Windows'
@@ -502,7 +512,7 @@ function Test-Installed([bool]$FromAlpha) {
     Assert-Shortcut $reader $links[2] $app '--doctor'
     Test-PlayerFiles $FromAlpha
     Write-Host "Checked $($installedHashes.Count) installed files, both signatures, four shortcuts, the server task and SAPI registration."
-    $server = Test-Speech
+    $server = Test-Speech $Stage
     Confirm-Trace
     return $server
 }
@@ -588,7 +598,7 @@ function Invoke-Download([string]$Mode, $Meta) {
         if (-not $server.HasExited) { $server.Kill(); [void]$server.WaitForExit(5000) }
         $server.Dispose()
     }
-    [void](Test-Installed $fromAlpha)
+    [void](Test-Installed $fromAlpha $Mode)
     Remove-Installed $fromAlpha
     # Only the disposable PowerShell test's private cache. Leave the
     # release and request log available for the next route.
@@ -613,12 +623,14 @@ try {
     Invoke-Program 'full kit preflight' $kitApp ('--install --kit "{0}" --no-questions --check' -f $kit)
     Require (-not (Test-Path -LiteralPath $install)) 'preflight installed files'
     Invoke-Program 'clean install from Install.cmd' $cmd ('/d /s /c ""{0}\Install.cmd" --yes"' -f $kit)
-    $first = Test-Installed $false
+    $first = Test-Installed $false 'Direct'
     # Before any repair or update, after the primary counters and the SAPI memory check agreed.
     & "$PSScriptRoot\native_measures.ps1" -Install $install
+    # A single positive control, after the idle sample and before changing the kit.
+    Require ((Test-Speech 'Direct' -Repeat) -eq $first) 'server changed before the cache repeat'
     [IO.File]::Delete("$install\tutorial.html")
     Invoke-Program 'full repair from the kit' $kitApp ('--install --kit "{0}" --yes' -f $kit)
-    $next = Test-Installed $false
+    $next = Test-Installed $false 'Repair'
     Require ($first -ne $next) 'repair left the old server running'
     Test-SmallUpdate $next
     Test-NativeRollback
