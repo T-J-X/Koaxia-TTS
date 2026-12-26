@@ -601,7 +601,7 @@
   .q-body ol { list-style: decimal; }
   .q-body li::marker { color: #7CC4FF; }
   .q-body li { padding-left: 4px; overflow-wrap: anywhere; }
-  .q-body .folder { display: block; width: fit-content; max-width: 100%; margin-top: 6px; padding: 6px 9px; }
+  .q-body .sample { display: block; width: fit-content; max-width: 100%; margin-top: 6px; padding: 6px 9px; }
 
   /* ---- LAYOUT BY WIDTH ---- */
   @media (min-width: 1024px) {
@@ -994,8 +994,15 @@
         <details class="q">
           <summary>Run a check from a terminal</summary>
           <div class="q-body"><ul>
-            <li>Open a terminal in the installed folder as your normal Windows user. Run <code>start &quot;&quot; /wait &quot;Koaxia TTS.exe&quot; --doctor --no-ui</code> from Command Prompt.</li>
-            <li>For a voice test use <code>--test-voice --text &quot;Pull in three.&quot; --no-ui</code>. For sample raid lines use <code>--simulate-wow --no-ui</code>. The tests still play audio.</li>
+            <li>Open Command Prompt in the installed folder as your normal Windows user. Run Kafka Doctor with the command below. These checks play audio.
+              <code class="sample">start &quot;&quot; /wait &quot;Koaxia TTS.exe&quot; --doctor --no-ui</code>
+            </li>
+            <li>Try a line of your own.
+              <code class="sample">start &quot;&quot; /wait &quot;Koaxia TTS.exe&quot; --test-voice --text &quot;Pull in three.&quot; --no-ui</code>
+            </li>
+            <li>Hear sample raid lines.
+              <code class="sample">start &quot;&quot; /wait &quot;Koaxia TTS.exe&quot; --simulate-wow --no-ui</code>
+            </li>
             <li>With <code>--no-ui</code>, look under <code>%LOCALAPPDATA%\KafkaTTS</code> for <code>KafkaDoctor.txt</code>, <code>last-test.json</code> or <code>simulate-wow.txt</code>.</li>
           </ul></div>
         </details>
@@ -1062,6 +1069,26 @@
             <li>The kit includes the English GPT-SoVITS v2 Pro voice and a Piper backup. Both run on this PC.</li>
           </ul></div>
         </details>
+        <details class="q">
+          <summary>What does Setup do?</summary>
+          <div class="q-body"><ol>
+            <li>Check the kit and free disk space.</li>
+            <li>Copy the app and voice files.</li>
+            <li>Set up the runtime and sign the speech bridge.</li>
+            <li>Schedule the local voice server.</li>
+            <li>Register Spoken Players Kafka with Windows.</li>
+            <li>Check that Windows can use the voice.</li>
+            <li>Ask Windows to say a test line.</li>
+          </ol></div>
+        </details>
+        <details class="q">
+          <summary>Setup finished quietly. How can I hear Kafka?</summary>
+          <div class="q-body"><ul>
+            <li>When no speakers are available, an unattended install can check speech in memory. That check makes no sound.</li>
+            <li>Connect headphones or speakers and select them in Windows Sound settings. Open <strong>Test Kafka Voice</strong> on the desktop.</li>
+            <li>If it’s still quiet, open <strong>Health</strong> and run <strong>Kafka Doctor</strong>.</li>
+          </ul></div>
+        </details>
         <details class="q" id="q-signed">
           <summary>Why does Windows ask for permission?</summary>
           <div class="q-body"><ul>
@@ -1073,7 +1100,7 @@
           <summary>Can I use my own voice?</summary>
           <div class="q-body"><ul>
             <li>Save a complete English GPT-SoVITS v2 Pro ONNX export in its own folder. Replace <code>&lt;name&gt;</code> with the name of your voice.
-              <code class="folder">%USERPROFILE%\Koaxia voices\&lt;name&gt;\</code>
+              <code class="sample">%USERPROFILE%\Koaxia voices\&lt;name&gt;\</code>
             </li>
             <li>The folder must include <code>sovits-onnx.json</code> and <code>voice.json</code>.</li>
             <li>Refresh Models with F5. Your folder appears as <strong>Your voice</strong>. Select <strong>Use model</strong> to switch.</li>

@@ -23,7 +23,8 @@ def test_guide_uses_installed_art_and_fonts_without_the_old_recordings_or_server
 def test_guide_describes_the_native_choices_and_desktop_tools():
     text = GUIDE.split("<body>", 1)[1].split("<script>", 1)[0]
     for word in ("GPT-SoVITS v2 Pro", "Spoken Players Kafka", "Piper", "NVIDIA RTX", "AMD", "Intel",
-                 "DirectML", "processor", "KafkaDoctor.txt", "--doctor", "--test-voice", "--simulate-wow"):
+                 "DirectML", "processor", "Test Kafka Voice", "unattended install",
+                 "KafkaDoctor.txt", "--doctor", "--test-voice", "--simulate-wow"):
         assert word in text
     for stale in ("Qwen", "LuxTTS", "Hugging Face", "Python", "Free VRAM", "voice stability", ".ps1"):
         assert stale.lower() not in text.lower()
