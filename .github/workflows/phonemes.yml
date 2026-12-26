@@ -49,10 +49,9 @@ jobs:
       - name: Check every answer of the platform's Piper 1.9.0 wheel
         run: python -I tools/make_pairs.py
 
-      # With no build type passed to Ninja, CMake's Windows-MSVC default
-      # is Debug. The wheel contains stack checks for TranslateClause.
-      # Keep our static CRT, release Rust and the normal build above.
-      - name: Try Piper's MSVC runtime checks in a separate eSpeak build
+      # Compare a Release build with the wheel's MSVC stack checks
+      # confined to the one file that chooses the clause boundary.
+      - name: Check the clause translator against Windows Piper
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -62,8 +61,8 @@ jobs:
           & (Join-Path $vs 'Common7\Tools\Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           $archive = @(Get-ChildItem -LiteralPath target/native -File -Filter 'espeak-ng-*.tar.gz')
           if ($archive.Count -ne 1) { throw 'Expected the pinned source archive' }
-          cmake -S native -B target/native-piper -G Ninja '-DCMAKE_C_COMPILER=cl' '-DCMAKE_BUILD_TYPE=Debug' `
-            '-DCMAKE_C_FLAGS:STRING=' '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON' "-DESPEAK_ARCHIVE=$($archive[0].FullName)"
+          cmake -S native -B target/native-piper -G Ninja '-DCMAKE_C_COMPILER=cl' '-DCMAKE_BUILD_TYPE=Release' `
+            '-DKOAXIA_MSVC_CLAUSES=ON' '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON' "-DESPEAK_ARCHIVE=$($archive[0].FullName)"
           if ($LASTEXITCODE -ne 0) { throw 'Could not configure the diagnostic build' }
           $commands = Get-Content -Raw target/native-piper/compile_commands.json | ConvertFrom-Json
           $translate = @($commands | Where-Object { [IO.Path]::GetFileName($_.file) -eq 'translate.c' })
@@ -71,6 +70,10 @@ jobs:
           $flags = $translate[0].command
           if ($flags -notmatch '(?:^|\s)[/-]RTC1(?:\s|$)' -or $flags -notmatch '(?:^|\s)[/-]MT(?:\s|$)') {
             throw 'Expected MSVC runtime checks and the static release CRT'
+          }
+          $others = @($commands | Where-Object { [IO.Path]::GetFileName($_.file) -ne 'translate.c' })
+          if (!$others.Count -or ($others.command -match '(?:^|\s)[/-]RTC1(?:\s|$)')) {
+            throw 'Only the clause translator should use stack checks'
           }
           cmake --build target/native-piper --target espeak-ng
           if ($LASTEXITCODE -ne 0) { throw 'Could not build the diagnostic library' }
