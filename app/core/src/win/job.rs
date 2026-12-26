@@ -68,14 +68,17 @@ impl Job {
     /// Starts `cmd` already in the job: suspended, put in the job, then resumed, so nothing it starts can
     /// escape the job. If it cannot be put in the job it still runs (the error is returned with it).
     pub fn spawn(&self, cmd: &mut Command, flags: u32) -> io::Result<(Child, Option<io::Error>)> {
-        let mut child = cmd.creation_flags(flags | CREATE_SUSPENDED).spawn()?;
-        let assigned = self.assign(&child).err();
-        if let Err(e) = resume(child.id()) {
-            // A process that cannot be resumed would hang suspended for ever.
-            let _ = child.kill();
-            return Err(e);
-        }
-        Ok((child, assigned))
+        let mut refused = None;
+        let child = spawn_suspended(cmd, flags, |child| {
+            refused = self.assign(child).err();
+            Ok(())
+        })?;
+        Ok((child, refused))
+    }
+
+    /// Like [`Job::spawn`], but a child that cannot join this job never runs.
+    pub(crate) fn spawn_required(&self, cmd: &mut Command, flags: u32) -> io::Result<Child> {
+        spawn_suspended(cmd, flags, |child| self.assign(child))
     }
 
     /// Ends every process in the job now.
@@ -112,6 +115,18 @@ impl Job {
             }
         }
     }
+}
+
+/// Keep the child suspended until the caller has accepted its job assignment.
+fn spawn_suspended(cmd: &mut Command, flags: u32, assign: impl FnOnce(&Child) -> io::Result<()>) -> io::Result<Child> {
+    let mut child = cmd.creation_flags(flags | CREATE_SUSPENDED).spawn()?;
+    if let Err(error) = assign(&child).and_then(|()| resume(child.id())) {
+        // Nothing can wait for a process left suspended here.
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error);
+    }
+    Ok(child)
 }
 
 /// Resumes the threads of a process started suspended (it has one, its first).
@@ -202,6 +217,24 @@ mod tests {
         assert!(child.try_wait().unwrap().is_none());
         drop(job);
         assert!(wait_gone(&mut child));
+    }
+
+    #[test]
+    fn a_required_job_runs_the_child_only_after_assignment() {
+        let job = Job::kill_on_close().unwrap();
+        let mut cmd = Command::new("cmd.exe");
+        cmd.args(["/d", "/c", "exit 7"]);
+        let mut child = job.spawn_required(&mut cmd, CREATE_NO_WINDOW).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(7));
+
+        let mut pid = None;
+        let result = spawn_suspended(&mut cmd, CREATE_NO_WINDOW, |child| {
+            pid = Some(child.id());
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        let pid = pid.expect("the child was started suspended");
+        assert!(!crate::win::process::list().iter().any(|p| p.pid == pid));
     }
 
     #[test]

@@ -15,6 +15,7 @@ pub mod http;
 pub mod load_tries;
 pub mod log;
 pub mod models;
+pub mod phoneme_client;
 pub mod phrase_cache;
 pub mod piper;
 pub mod proc;
