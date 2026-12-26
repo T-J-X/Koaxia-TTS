@@ -105,7 +105,14 @@ espeak-ng, `translate.c` stores the clause in `sbuf` and replays individual lett
 The end-of-clause rule in `dictionary.c` compares pointers that can refer to those separate arrays.
 Their order can depend on the compiler and its optimization settings.
 
-The Windows workflow also builds the static libraries with Ninja and no build type, as in Piper's
-eSpeak sub-build. It links a separate helper with the usual verified data and compares every answer
-to the Windows wheel directly. The diagnostic reports the exact signed answer at row 767 if it still
-differs and fails on any other variation. It leaves the normal release executable alone.
+The first Ninja diagnostic explicitly cleared the build type. That matched the signed answers, with
+the same difference from the Windows wheel (job 160405745766). Piper leaves this setting to CMake,
+which defaults to Debug for MSVC with Ninja. The Windows wheel has the MSVC stack checks enabled.
+In the recorded layout for `TranslateClause`, `number_buf` comes after all of `sbuf`.
+
+The Windows workflow now tries those checks (`/RTC1`) in a separate eSpeak build. It keeps the static
+release C runtime (`/MT`), the usual verified data and a release Rust executable. It checks both
+executables for debug CRT imports and reports their size and median time over three runs of the same
+corpus including startup. All three answers to each input must agree. The normal build must match
+every signed answer. The diagnostic compares directly to the Windows wheel and reports the exact
+signed answer at row 767 if it still differs. Any other variation fails. This build stays out of kits.

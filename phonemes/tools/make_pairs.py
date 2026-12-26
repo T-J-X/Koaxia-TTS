@@ -22,8 +22,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import statistics
 import subprocess
 import sys
+import time
 import unicodedata
 from importlib import metadata
 from pathlib import Path
@@ -84,16 +86,35 @@ def windows_rows(rows: list[dict]) -> list[dict]:
     return rows[:index] + [variant] + rows[index + 1:]
 
 
-def diagnostic(helper: Path, rows: list[dict], wheel: list[dict]) -> None:
-    """Compare another build to this run's wheel, independently of the normal native tests."""
-    requests = "".join(json.dumps({"id": i, "text": row["text"]}) + "\n" for i, row in enumerate(rows, 1))
-    result = subprocess.run([helper.resolve(strict=True)], input=requests.encode("ascii"),
-                            stdout=subprocess.PIPE, check=True, timeout=120)
-    lines = result.stdout.split(b"\n")
-    if len(lines) != len(rows) + 1 or lines[-1] or b"\r" in result.stdout:
+def run_helper(helper: Path, rows: list[dict]) -> list[bytes]:
+    """Measure the whole corpus, including process start, and detect changes between runs."""
+    exe = helper.resolve(strict=True)
+    requests = b"".join((json.dumps({"id": i, "text": row["text"]}) + "\n").encode("ascii")
+                        for i, row in enumerate(rows, 1))
+    output = None
+    elapsed = []
+    for _ in range(3):
+        start = time.perf_counter()
+        result = subprocess.run([exe], input=requests, stdout=subprocess.PIPE, check=True, timeout=120)
+        elapsed.append(time.perf_counter() - start)
+        if output is not None and output != result.stdout:
+            raise SystemExit(f"{helper} answers changed between runs")
+        output = result.stdout
+    assert output is not None
+    print(f"{helper} is {exe.stat().st_size} bytes. Median of three runs over {len(rows)} rows "
+          f"was {statistics.median(elapsed):.3f} seconds including startup.")
+    lines = output.split(b"\n")
+    if len(lines) != len(rows) + 1 or lines[-1] or b"\r" in output:
         raise SystemExit("Diagnostic helper did not give one LF-terminated answer per line")
+    return lines[:-1]
+
+
+def diagnostic(helper: Path, rows: list[dict], wheel: list[dict] | None = None) -> None:
+    """Compare the normal build to signed pairs or the alternate to this run's wheel."""
+    lines = run_helper(helper, rows)
+    expected_rows = rows if wheel is None else wheel
     different = []
-    for i, (line, original, actual) in enumerate(zip(lines[:-1], rows, wheel, strict=True), 1):
+    for i, (line, original, actual) in enumerate(zip(lines, rows, expected_rows, strict=True), 1):
         answer = json.loads(line)
         if "error" in actual:
             if (isinstance(answer, dict) and set(answer) == {"id", "error"} and answer["id"] == i
@@ -113,9 +134,10 @@ def diagnostic(helper: Path, rows: list[dict], wheel: list[dict]) -> None:
                 print(f"helper: {json.dumps(answer)}\n wheel: {json.dumps(expected)}")
                 different.append(i)
                 continue
-        raise SystemExit(f"Unexpected diagnostic helper answer at row {i}: {json.dumps(answer)}\n"
-                         f"wheel: {json.dumps(actual)}")
-    print(f"Diagnostic helper matches the wheel on {len(rows) - len(different)} of {len(rows)} rows")
+        raise SystemExit(f"Unexpected answer from {helper} at row {i}: {json.dumps(answer)}\n"
+                         f"expected: {json.dumps(actual)}")
+    reference = "signed pairs" if wheel is None else "wheel"
+    print(f"{helper} matches the {reference} on {len(rows) - len(different)} of {len(rows)} rows")
 
 
 class Reference:
@@ -179,12 +201,15 @@ def main() -> int:
     parser.add_argument("--write", action="store_true", help="write the answers into the file")
     parser.add_argument("--pairs", type=Path, default=PAIRS, help="the file (default: %(default)s)")
     parser.add_argument("--diagnostic-helper", type=Path, help="compare an alternate executable to the wheel")
+    parser.add_argument("--baseline-helper", type=Path, help="time and recheck the normal executable as well")
     args = parser.parse_args()
     windows = sys.platform == "win32" and args.pairs.resolve() == PAIRS.resolve()
     if args.write and windows:
         parser.error("The signed pairs are generated on Linux. Use --pairs for a separate Windows capture.")
     if args.write and args.diagnostic_helper:
         parser.error("Check the diagnostic helper without --write")
+    if args.baseline_helper and not args.diagnostic_helper:
+        parser.error("--baseline-helper needs --diagnostic-helper")
 
     installed = metadata.version("piper-tts")
     if installed != PIPER_TTS:
@@ -219,6 +244,8 @@ def main() -> int:
     if windows:
         print(f"Windows Piper has one different pronunciation from the signed Linux pairs at row {WINDOWS_ROW}. "
               "Parity with the standard helper is still open.")
+    if args.baseline_helper:
+        diagnostic(args.baseline_helper, rows)
     if args.diagnostic_helper:
         diagnostic(args.diagnostic_helper, rows, made)
     return 0
