@@ -12,7 +12,7 @@ use std::sync::{Arc, Weak, mpsc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::frames::{END, MAX_FRAME_SAMPLES, frames, pcm16};
+use super::frames::{END, MAX_FRAME_SAMPLES, SAMPLE_RATE, frames, pcm16};
 
 /// The private --piper argument confirms the installed voice. Always open the
 /// path built from the running exe, never a relative path or a caller's alias.
@@ -138,6 +138,10 @@ enum Failure {
     Output(io::Error),
 }
 
+// Bound even a faulty decoder's silent prefix by the bridge's default six
+// seconds of PCM. Each recorded frame accounts for at least one sample.
+const MAX_LEADING_SILENCE: u64 = 6 * SAMPLE_RATE as u64;
+
 fn speak(speaker: &mut impl Speaker, line: &Line, out: &mut impl Write) -> Result<u64, Failure> {
     let check = || {
         if line.cancelled.load(Ordering::Acquire) {
@@ -151,6 +155,16 @@ fn speak(speaker: &mut impl Speaker, line: &Line, out: &mut impl Write) -> Resul
     } else {
         (&line.text[..], None)
     };
+    let mut send = |pcm: &[i16]| {
+        check()?;
+        out.write_all(&frames(pcm)).map_err(Failure::Output)?;
+        out.flush().map_err(Failure::Output)
+    };
+    // The bridge commits to this voice on the first sample, even a zero.
+    // For words and numbers, keep only the lengths of initial silent frames
+    // until real PCM follows. A line without words may intentionally be empty.
+    let mut needs_sound = line.text.chars().any(char::is_alphanumeric);
+    let mut pauses = Vec::new();
     let mut samples = 0;
     for part in [Some(head), tail].into_iter().flatten() {
         check()?;
@@ -161,14 +175,30 @@ fn speak(speaker: &mut impl Speaker, line: &Line, out: &mut impl Write) -> Resul
             }
             let audio = speaker.say(&phones, line.speed).map_err(Failure::Voice)?;
             for piece in audio.chunks(MAX_FRAME_SAMPLES) {
-                check()?;
-                out.write_all(&frames(&pcm16(piece))).map_err(Failure::Output)?;
-                out.flush().map_err(Failure::Output)?;
+                let pcm = pcm16(piece);
                 samples += piece.len() as u64;
+                if needs_sound {
+                    if pcm.iter().all(|&s| s == 0) {
+                        check()?;
+                        if samples > MAX_LEADING_SILENCE {
+                            return Err(Failure::Voice("the backup voice gave only silence".into()));
+                        }
+                        pauses.push(pcm.len());
+                        continue;
+                    }
+                    needs_sound = false;
+                    for &len in &pauses {
+                        send(&vec![0; len])?;
+                    }
+                }
+                send(&pcm)?;
             }
         }
     }
     check()?;
+    if needs_sound {
+        return Err(Failure::Voice("the backup voice made no sound".into()));
+    }
     Ok(samples)
 }
 

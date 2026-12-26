@@ -44,12 +44,14 @@ fn the_private_model_argument_cannot_choose_another_voice() {
 struct TestVoice {
     ready: bool,
     fail_warmup: bool,
+    warm_sample: f32,
 }
 
 fn voice() -> Result<TestVoice, String> {
     Ok(TestVoice {
         ready: false,
         fail_warmup: false,
+        warm_sample: 0.1,
     })
 }
 
@@ -61,13 +63,19 @@ impl Speaker for TestVoice {
         if !self.ready {
             assert_eq!(text, "Ready.");
         }
+        // As in phonemes/tests/data/pairs.jsonl, even digits can yield no phonemes.
+        if matches!(text, "١٢٣٤٥" | "...") {
+            return Ok(vec![String::new()]);
+        }
         Ok(text.split('|').map(str::to_owned).collect())
     }
 
     fn say(&mut self, phones: &str, speed: f64) -> Result<Vec<f32>, String> {
         self.ready = true;
         Ok(match phones {
-            "Ready." => vec![0.1; 123],
+            "Ready." => vec![self.warm_sample; 123],
+            "quiet" => vec![0.0, 1e-10, -1e-10],
+            "pause" => vec![0.0; MAX_FRAME_SAMPLES],
             "many" => vec![0.25; MAX_FRAME_SAMPLES + 1],
             "failed" => return Err("model stopped".into()),
             "speed" => vec![speed as f32 / 2.5],
@@ -126,13 +134,81 @@ fn a_failed_warmup_never_announces_ready() {
     let mut buffer = Vec::new();
     let load = || {
         Ok(TestVoice {
-            ready: false,
             fail_warmup: true,
+            ..voice().unwrap()
         })
     };
     assert!(serve(io::empty(), &mut buffer, load).is_err());
     let mut out = buffer.as_slice();
     assert_eq!(response(&mut out), json!({"state":"error","error":"helper stopped"}));
+    assert!(out.is_empty());
+}
+
+#[test]
+fn a_silent_warmup_never_announces_ready() {
+    let mut out = Vec::new();
+    let mut silent = voice().unwrap();
+    silent.warm_sample = 1e-10; // nonzero in f32, silent in the bridge's PCM
+    assert!(serve(io::empty(), &mut out, || Ok(silent)).is_err());
+    let mut out = out.as_slice();
+    assert_eq!(response(&mut out)["state"], "error");
+    assert!(out.is_empty());
+}
+
+#[test]
+fn silence_cannot_commit_the_bridge_or_spill_into_the_next_line() {
+    let lines = r#"{"id":1,"text":"١٢٣٤٥"}
+{"id":2,"text":"quiet"}
+{"id":3,"text":"quiet|failed"}
+{"id":4,"text":"next"}
+{"id":5,"text":"..."}
+"#;
+    let mut buffer = Vec::new();
+    serve(Cursor::new(lines), &mut buffer, voice).unwrap();
+    let mut out = buffer.as_slice();
+    assert_eq!(response(&mut out), json!({"state":"ready"}));
+    for _ in 0..3 {
+        assert!(read(&mut out).is_empty(), "no PCM before the failed status");
+        let status = response(&mut out);
+        assert_eq!(status["ok"], false);
+        assert!(!status["error"].as_str().unwrap().is_empty());
+    }
+    assert_eq!(read(&mut out), [1, 128, 255, 127]);
+    assert!(read(&mut out).is_empty());
+    assert_eq!(response(&mut out), json!({"ok":true,"samples":2}));
+    assert!(read(&mut out).is_empty());
+    assert_eq!(response(&mut out), json!({"ok":true,"samples":0}));
+    assert!(out.is_empty());
+}
+
+#[test]
+fn a_spoken_line_keeps_every_pause_and_frame_boundary() {
+    let mut speaker = voice().unwrap();
+    warm(&mut speaker).unwrap();
+    let mut line = Line {
+        text: "pause|quiet|next|quiet".into(),
+        speed: 1.0,
+        hurry: false,
+        cancelled: Arc::default(),
+    };
+    let mut out = Vec::new();
+    let samples = speak(&mut speaker, &line, &mut out).ok();
+    assert_eq!(samples, Some(MAX_FRAME_SAMPLES as u64 + 8));
+    let expected = [
+        frames(&[0; MAX_FRAME_SAMPLES]),
+        frames(&[0; 3]),
+        frames(&[-32767, 32767]),
+        frames(&[0; 3]),
+    ];
+    assert_eq!(out, expected.concat());
+
+    // The bound counts samples, so several short pauses remain intact.
+    line.text = "pause|".repeat(12) + "next";
+    out.clear();
+    assert_eq!(speak(&mut speaker, &line, &mut out).ok(), Some(MAX_LEADING_SILENCE + 2));
+    line.text = "pause|".repeat(12) + "quiet|next";
+    out.clear();
+    assert!(matches!(speak(&mut speaker, &line, &mut out), Err(Failure::Voice(_))));
     assert!(out.is_empty());
 }
 
@@ -149,7 +225,7 @@ fn a_cancellation_can_arrive_before_the_model_starts_a_line() {
     let second = lines.recv().unwrap();
     let mut voice = TestVoice {
         ready: true,
-        fail_warmup: false,
+        ..voice().unwrap()
     };
     let mut output = Vec::new();
     assert!(matches!(
@@ -181,7 +257,7 @@ fn a_cancellation_during_a_sentence_stops_the_very_next_frame() {
     let mut sink = Sink(&line.cancelled, Vec::new());
     let mut voice = TestVoice {
         ready: true,
-        fail_warmup: false,
+        ..voice().unwrap()
     };
     assert!(matches!(speak(&mut voice, &line, &mut sink), Err(Failure::Cancelled)));
     assert_eq!(sink.1.len(), MAX_FRAME_SAMPLES * 2 + 4);
