@@ -660,9 +660,16 @@ async function main() {
     c = await card();
     if ((await asked()) < waits + 2 || c.title !== 'Close World of Warcraft to install' || c.offered) problems.push(`[${label}] an update that waits for the game for half an hour: ${JSON.stringify(c)}`);
     // The full kit after all, and a connection that is gone: the amount is still there to read.
-    for (const words of ['Full kit', 'Reconnecting']) {
-      await host({ percent: 100, bytes: [7.3e9, 7.3e9], label: words });
-      await until(`"${words}" is not shown`, () => /7\.3 of 7\.3 GB/.test(document.getElementById('update-step').textContent));
+    for (const [words, size, amount] of [
+      ['Full kit', 7.3e9, '7.3 of 7.3 GB'], ['Reconnecting', 7.3e9, '7.3 of 7.3 GB'],
+      ['Reconnecting', 999.9e6, '999.9 of 999.9 MB'],
+    ]) {
+      await host({ percent: 100, bytes: [size, size], label: words });
+      // The amount can stay the same through a reconnect. Wait for the new stage before measuring its text.
+      await page.waitForFunction(([stage, count]) => {
+        const line = document.getElementById('update-step').textContent;
+        return line.startsWith(stage) && line.includes(count);
+      }, [words, amount], { timeout: 5000 }).catch(() => problems.push(`[${label}] "${words}" with ${amount} is not shown`));
       const cut = await page.evaluate(() => { const el = document.getElementById('update-step'); return el.scrollWidth > el.clientWidth; });
       if (cut) problems.push(`[${label}] the line of the download is cut after "${words}"`);
     }
