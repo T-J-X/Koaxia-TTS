@@ -25,8 +25,8 @@ cargo test --release --locked
 If `CARGO_TARGET_DIR` is set, use its `native` subfolder in both CMake commands. To use a separate native
 build folder, set `KOAXIA_PHONEMES_NATIVE` to its absolute path at build time. Neither setting is read by
 the helper. The tests copy the executable and its data to a temporary folder and run it over pipes. Neither
-the Rust tests nor the helper require Python. CI then checks the same pairs independently with the
-Piper 1.9.0 wheel on each platform.
+the Rust tests nor the helper require Python. CI checks the Piper 1.9.0 wheel independently on each
+platform. Both standard native builds must match every signed pair, including row 767.
 
 To run by hand, put the whole `target/native/share/espeak-ng-data` directory beside
 `target/release/koaxia-phonemes.exe` (on Linux, `koaxia-phonemes`). One way to do that is
@@ -82,11 +82,30 @@ check them against `native/data.sha256` before use. The helper only opens the da
 - Characters that do not show (controls, zero-width and private-use characters, every space but the plain one) are
   written as `\u` escapes, so that a diff shows them.
 
-They were made on Linux with Python 3.13 and the `piper-tts` 1.9.0 wheel from PyPI:
+They were made on Linux with Python 3.13 and the `piper-tts` 1.9.0 wheel from PyPI.
 
     pip install -r phonemes/tools/requirements.txt
     python phonemes/tools/make_pairs.py --write
 
-`python phonemes/tools/make_pairs.py` without `--write` checks instead that every answer in the file is what
-piper-tts 1.9.0 gives on the machine it runs on. To add a line, append `{"kind": "...", "text": "..."}` and run with
-`--write`.
+`python phonemes/tools/make_pairs.py` without `--write` checks every answer against the installed
+piper-tts 1.9.0 wheel. To add a line, append `{"kind": "...", "text": "..."}` and run with `--write` on Linux.
+
+## One open difference on Windows
+
+The Windows x64 Piper 1.9.0 wheel spells the letter `a` in `tank需要治疗` as `ˈeɪ`. The Linux wheel and
+both standard helper builds give `ɐ`. This was the only difference in 1,295 inputs in the Windows run
+of the phoneme helper workflow (job 160398981696). Exact Windows Piper parity remains open.
+
+The Windows wheel check requires the complete answer in `tests/data/piper-windows.jsonl` for row 767
+and `tests/data/pairs.jsonl` for every other row. A change in either direction fails the check. The Linux
+wheel check and both native tests always use the original file alone.
+
+The English dictionary gives `a` a different pronunciation at the end of a clause. In the pinned
+espeak-ng, `translate.c` stores the clause in `sbuf` and replays individual letters from `number_buf`.
+The end-of-clause rule in `dictionary.c` compares pointers that can refer to those separate arrays.
+Their order can depend on the compiler and its optimization settings.
+
+The Windows workflow also builds the static libraries with Ninja and no build type, as in Piper's
+eSpeak sub-build. It links a separate helper with the usual verified data and compares every answer
+to the Windows wheel directly. The diagnostic reports the exact signed answer at row 767 if it still
+differs and fails on any other variation. It leaves the normal release executable alone.
