@@ -191,3 +191,12 @@ def test_public_pin_inventory_excludes_unneeded_encoders():
                 "Rust.txt", "MIT-GPT.txt", "MPL-2.0.txt", "espeak-COPYING.txt", "phosphor.txt",
                 "WebView2-LICENSE.txt", "WebView2-NOTICE.txt", "Visual-C++-Licence.rtf"}
     assert required.issubset(native.pins("native-terms"))
+
+
+def test_guide_assets_are_local_pinned_and_have_no_other_voices():
+    assets = native.pins("native-assets")
+    assert len(assets) == 36 and "kafka_app.ico" in assets
+    for name, pin in assets.items():
+        assert Path(name).suffix in {".jpg", ".png", ".ico", ".svg", ".woff2", ".txt"}
+        native.File.read(native.ROOT / "install/assets" / name, pin)
+    assert native.COPY["install/tutorial.html"] == "install/native/tutorial.html"

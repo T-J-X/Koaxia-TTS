@@ -40,6 +40,7 @@ COPY = {
     "install/Install.cmd": "install/native/Install.cmd",
     "install/install.ps1": "install/native/install.ps1",
     "install/Uninstall.cmd": "install/native/Uninstall.cmd",
+    "install/tutorial.html": "install/native/tutorial.html",
     "install/setup-window.txt": "install/setup-window.txt",
     "server/lexicon.txt": "server/lexicon.txt",
     "bridge/dist/kafka_sapi.dll": "bridge/dist/kafka_sapi.dll",
@@ -192,6 +193,9 @@ def payload(root: Path, app: Path) -> dict[str, File]:
         File.read(ROOT / name, pin)
     for name, pin in pins("native-backup").items():
         result[name] = File.read(ROOT / name, pin)
+    for name, pin in pins("native-assets").items():
+        path = "install/assets/" + name
+        result[path] = File.read(ROOT / path, pin)
     voice = pins("sovits-v2pro")
     exact(root / "voice", voice)
     for name, pin in voice.items():

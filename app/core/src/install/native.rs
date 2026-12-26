@@ -35,6 +35,8 @@ impl Part {
     pub fn destination(&self) -> Option<&str> {
         match self.name.as_str() {
             "install/Uninstall.cmd" => Some("Uninstall.cmd"),
+            "install/tutorial.html" => Some("tutorial.html"),
+            name if name.starts_with("install/assets/") => name.strip_prefix("install/"),
             name if name.starts_with("app/") => name.strip_prefix("app/"),
             name if self.reusable() || name.starts_with("phonemes/") || name.starts_with("notices/") => Some(name),
             _ => None,
@@ -104,6 +106,7 @@ fn expected() -> Expected {
         "install/install.ps1",
         "install/Uninstall.cmd",
         "install/setup-window.txt",
+        "install/tutorial.html",
         "server/lexicon.txt",
         "bridge/dist/kafka_sapi.dll.sha256",
         "phonemes/COPYING",
@@ -115,6 +118,10 @@ fn expected() -> Expected {
         files.insert(name.into(), None);
     }
     for (prefix, pins) in [
+        (
+            "install/assets/",
+            include_str!("../../../../tools/kit-inputs/native-assets.sha256"),
+        ),
         (VOICE, include_str!("../../../../tools/kit-inputs/sovits-v2pro.sha256")),
         (
             "notices/",
@@ -295,6 +302,14 @@ pub fn preflight(root: &Path, install: &Path, small: bool) -> Result<Kit, Proble
     check(root, install, small, &expected())
 }
 
+/// Quick estimate for the setup window. It does not authorize any changes.
+/// The elevated installer always runs the full preflight, including hashes.
+pub fn space_gb(root: &Path, small: bool) -> Option<u64> {
+    let manifest = text(root, PARTS).ok()?;
+    let parts = parse(&manifest, &expected()).ok()?;
+    Some(Kit { parts, small, manifest }.space_gb())
+}
+
 /// Names owned by the current kit. Never remove an entire voices directory.
 pub fn installed_files() -> Vec<String> {
     let mut names: Vec<_> = expected()
@@ -404,6 +419,8 @@ mod tests {
             assert!(!name.contains("..") && !name.contains('\\') && !name.ends_with(".py"));
         }
         assert!(seen.contains("koaxia tts.exe") && seen.contains("uninstall.cmd"));
+        assert!(seen.contains("tutorial.html") && seen.contains("assets/kafka_app.ico"));
+        assert_eq!(seen.iter().filter(|name| name.starts_with("assets/")).count(), 36);
     }
 
     #[test]
