@@ -144,7 +144,12 @@ is timed, because DirectML builds its programs the first time and the decoder's 
 it cannot load, gives values that are not numbers, does not end the line or gives silence, has not said a line in 20 s,
 or needs more than a second of work for a second of speech. One that is lost or too slow is not tried again in full
 precision. When a card needs more than 0.4 s for a second of speech, the processor says the line too, and the faster one
-speaks. The processor comes last and is only refused when it fails. Every refusal keeps its reason (`sovits-say --pick`
+speaks. A slow processor can still serve as the last resort.
+
+Every processor candidate has to finish the warm-up with real sound. When comparing speed with a card,
+the timed processor line must also finish with real sound. A silent or cut line on int8 gives full
+precision a turn. If neither succeeds, keep the working card and both refusal reasons. The card's time
+limit does not apply to the processor. Every refusal keeps its reason (`sovits-say --pick`
 prints them). A driver that never answers cannot be left from inside: whoever calls `pick` ends the process then.
 
 If a DirectML padding trial fails on a model or shape, the picker records the error and tries the
