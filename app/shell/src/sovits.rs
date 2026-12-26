@@ -5,16 +5,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use kafka_app_core::launch::SpeedTrial;
 use kafka_app_core::server::cli::Options;
 use kafka_app_core::server::frames::SAMPLE_RATE;
 use kafka_app_core::server::phrase_cache::content_of;
 use kafka_app_core::server::tuning::Tuning;
 use kafka_app_core::server::voice_worker::{SayError, Spoken, Voice};
 use kafka_lux::Card;
-use kafka_lux::dsp::resample;
+use kafka_lux::dsp::Resampler;
 use kafka_sovits::config::VOICE_FILE;
 use kafka_sovits::text::FILES;
-use kafka_sovits::{Device, EngineOptions, Error, Provider, SovitsEngine, Stop, Way, pick};
+use kafka_sovits::{Device, EngineOptions, Error, FIRST_CHUNK, Faster, Provider, SovitsEngine, Stop, Way, pick};
 
 /// Goes up when a change to the engine changes what a voice sounds like: lines said before are then made anew.
 const SOUND: u32 = 1;
@@ -57,7 +58,17 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
         ..EngineOptions::default()
     };
     let voice = kafka_sovits::Voice::read(&folder.join(VOICE_FILE)).map_err(words)?;
-    let picked = pick(folder, &voice, &opts).map_err(words)?;
+    let mut picked = pick(folder, &voice, &opts).map_err(words)?;
+    // Speed work that changes a line's samples runs only where `SpeedTrial` asks for it: nobody has heard it yet.
+    picked.engine.faster = faster(speed_trial(), picked.way.device);
+    if let Err(e) = picked.engine.warm_decoder(&Stop::new()) {
+        eprintln!("GPT-SoVITS: the padded decoder failed ({e}), so it is left as it was");
+        picked.engine.faster.padded_decoder = false;
+    }
+    if picked.engine.faster != Faster::default() {
+        // Beside the line below in the worker's console log: whoever tries it sees that the switch was read.
+        eprintln!("GPT-SoVITS: SpeedTrial is on, {:?}", picked.engine.faster);
+    }
     let refused: Vec<String> = picked
         .refused
         .iter()
@@ -93,6 +104,37 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
         cost: picked.cost,
         engine: picked.engine,
     }))
+}
+
+/// What the player's `SpeedTrial` says (`kafka_app_core::launch::speed_trial`). Nothing, where there is no registry.
+#[cfg(windows)]
+fn speed_trial() -> SpeedTrial {
+    kafka_app_core::win::settings::speed_trial()
+}
+
+#[cfg(not(windows))]
+fn speed_trial() -> SpeedTrial {
+    SpeedTrial::default()
+}
+
+/// What of a trial runs on `device`. The padding is for DirectML, which builds its program again for every new length;
+/// elsewhere it only costs time. Pieces are for a card: once a sentence's first piece plays, the rest has to be made
+/// faster than it is heard, or the sentence stops in the middle of a word, and the processor may not keep up.
+fn faster(trial: SpeedTrial, device: Device) -> Faster {
+    Faster {
+        padded_decoder: trial.padding && matches!(device, Device::DirectMl | Device::DirectMlSoftware),
+        chunks: (trial.chunks && device != Device::Cpu).then_some(FIRST_CHUNK),
+    }
+}
+
+/// A voice's identity with the trial it speaks with. A line said with a trial on is another take: it is never played
+/// for the same line without it, nor the other way round. Without one the identity is what it was before there were
+/// trials, so nobody's saved lines are made anew.
+fn with_trial(identity: String, faster: Faster) -> String {
+    if faster == Faster::default() {
+        return identity;
+    }
+    format!("{identity} {faster:?}")
 }
 
 /// ONNX Runtime from the install folder, by its full path only: never one that PATH or a variable names.
@@ -154,10 +196,11 @@ impl Voice for Sovits {
     }
 
     fn identity(&self) -> String {
-        format!(
+        let identity = format!(
             "sovits {SOUND} {:?} {:?} {:?} {}",
             self.way, self.seed, self.engine.settings, self.content
-        )
+        );
+        with_trial(identity, self.engine.faster)
     }
 
     fn tune(&mut self, tuning: Tuning) {
@@ -166,7 +209,8 @@ impl Voice for Sovits {
     }
 
     fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<Spoken, SayError> {
-        let rate = self.engine.config().sample_rate;
+        // A sentence that comes in pieces is resampled as one sound: each piece alone would be wrong at its ends.
+        let mut resampler = Resampler::new(self.engine.config().sample_rate, SAMPLE_RATE);
         let mut spoken = Spoken::Whole;
         let said = self
             .engine
@@ -174,7 +218,7 @@ impl Voice for Sovits {
                 if fragment.cut {
                     spoken = Spoken::Cut;
                 }
-                sound(&resample(&fragment.audio, rate, SAMPLE_RATE));
+                sound(&resampler.next(&fragment.audio, !fragment.more));
             });
         ended(said.map(|_| spoken))
     }
@@ -231,6 +275,42 @@ mod tests {
     fn a_card_that_a_game_had_filled_is_tried_again_and_no_graphics_inside_the_processor() {
         assert!(worth_another_try(Some(8018)) && worth_another_try(Some(2002)));
         assert!(!worth_another_try(Some(128)) && !worth_another_try(None));
+    }
+
+    #[test]
+    fn a_speed_trial_runs_only_where_it_is_asked_for_and_can_help() {
+        let trial = |padding, chunks| SpeedTrial { padding, chunks };
+        let nothing = Faster::default();
+        for device in [Device::DirectMl, Device::DirectMlSoftware, Device::Cuda, Device::Cpu] {
+            assert_eq!(faster(SpeedTrial::default(), device), nothing, "{device:?}");
+        }
+        assert_eq!(faster(trial(true, true), Device::Cpu), nothing);
+        let both = faster(trial(true, true), Device::DirectMl);
+        assert_eq!((both.padded_decoder, both.chunks), (true, Some(FIRST_CHUNK)));
+        assert_eq!(faster(trial(true, false), Device::DirectMlSoftware).chunks, None);
+        assert!(!faster(trial(false, true), Device::DirectMl).padded_decoder);
+        assert_eq!(
+            faster(trial(true, true), Device::Cuda),
+            faster(trial(false, true), Device::DirectMl)
+        );
+        #[cfg(not(windows))]
+        assert_eq!(speed_trial(), SpeedTrial::default());
+    }
+
+    #[test]
+    fn lines_said_before_are_kept_unless_a_trial_is_on() {
+        let before = "sovits 1 Way { .. } Some(1234) Settings { .. } 0123abcd".to_string();
+        assert_eq!(with_trial(before.clone(), Faster::default()), before);
+        let padded = Faster {
+            padded_decoder: true,
+            chunks: None,
+        };
+        let pieces = Faster {
+            padded_decoder: false,
+            chunks: Some(FIRST_CHUNK),
+        };
+        let (a, b) = (with_trial(before.clone(), padded), with_trial(before.clone(), pieces));
+        assert!(a != before && b != before && a != b && a.starts_with(&before));
     }
 
     #[test]

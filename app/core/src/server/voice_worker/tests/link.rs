@@ -300,6 +300,58 @@ fn through_ring(ring: &Ring, writer: &Thread, shape: &Shape, script: &Script) ->
     Take::new(asked, first.expect("sound"), &lock(&script.made), &got)
 }
 
+/// The ring as it came from the owner's PC (`shm.rs`, with the two changes that make it compile): its writer.
+#[cfg(windows)]
+fn write_shm(client: &crate::server::shm::ShmClient, script: &Script, samples: &[f32], stop: &AtomicBool) {
+    let mut said = 0;
+    while !stop.load(Ordering::SeqCst) {
+        let Some(asked) = client.wait_request(said, LOOK) else {
+            continue;
+        };
+        said = asked.gen_;
+        script.say(samples, |piece| {
+            client.write_samples(said, &pcm16(piece));
+        });
+        client.finish(crate::server::shm::STATE_DONE, None);
+    }
+}
+
+/// Lines that the ring called done before the reader had all of their sound.
+#[cfg(windows)]
+static LOST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One line through that ring; one that loses its end is counted and said again.
+#[cfg(windows)]
+fn through_shm(host: &crate::server::shm::ShmHost, text: &str, shape: &Shape, script: &Script) -> Take {
+    use crate::server::shm::ShmRead;
+    let ends = shape.ends();
+    loop {
+        lock(&script.made).clear();
+        let asked = Instant::now();
+        let mut call = host.begin(text, 0).expect("the ring takes the line");
+        let (mut held, mut first, mut got) = (0, None, Vec::new());
+        loop {
+            match call.next(LOOK) {
+                ShmRead::Samples(new) => {
+                    let at = Instant::now();
+                    first.get_or_insert(at);
+                    held += new.len();
+                    while got.len() < ends.len() && held >= ends[got.len()] {
+                        got.push(at);
+                    }
+                }
+                ShmRead::Done => break,
+                ShmRead::Timeout => continue,
+                other => panic!("the ring: {other:?}"),
+            }
+        }
+        if got.len() == ends.len() {
+            return Take::new(asked, first.expect("sound"), &lock(&script.made), &got);
+        }
+        LOST.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 /// The processor time of this process so far: both ends, and every thread that has ended. `None` where neither
 /// Linux nor Windows says.
 fn work_so_far() -> Option<Duration> {
@@ -450,6 +502,26 @@ fn link_overhead() {
     let (r, voice, sound, reader) = (ring.clone(), script.clone(), samples.clone(), std::thread::current());
     let writer = std::thread::spawn(move || write_ring(&r, &voice, &sound, &reader));
 
+    #[cfg(windows)]
+    let (host, shm_stop, shm_writer) = {
+        use crate::server::shm::{ShmClient, ShmHost};
+        let began = Instant::now();
+        let host = ShmHost::create().unwrap();
+        let created = began.elapsed();
+        let began = Instant::now();
+        let client = ShmClient::open(host.name()).unwrap();
+        println!(
+            "KafkaShm: the mapping and its events made in {} ms, opened in {} ms",
+            ms(created),
+            ms(began.elapsed())
+        );
+        client.mark_ready();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (voice, sound, over) = (script.clone(), samples.clone(), stop.clone());
+        let writer = std::thread::spawn(move || write_shm(&client, &voice, &sound, &over));
+        (host, stop, writer)
+    };
+
     let mut ways: Vec<Way> = vec![
         (
             "today",
@@ -460,6 +532,11 @@ fn link_overhead() {
             Box::new(|shape, _| through_ring(&ring, writer.thread(), shape, &script)),
         ),
     ];
+    #[cfg(windows)]
+    ways.push((
+        "KafkaShm",
+        Box::new(|shape, text| through_shm(&host, text, shape, &script)),
+    ));
 
     // Once each, unmeasured: the first line of a process pays for what the next ones find ready.
     let mut said = 0;
@@ -496,6 +573,16 @@ fn link_overhead() {
     ring.stop.store(true, Ordering::SeqCst);
     writer.thread().unpark();
     writer.join().unwrap();
+
+    #[cfg(windows)]
+    {
+        shm_stop.store(true, Ordering::SeqCst);
+        shm_writer.join().unwrap();
+        println!(
+            "KafkaShm called {} lines done before the reader had all of their sound",
+            LOST.load(Ordering::SeqCst)
+        );
+    }
 
     println!("all rounds");
     let (mut stall, mut work, mut lines) = (Duration::ZERO, None::<Duration>, Sum::default());

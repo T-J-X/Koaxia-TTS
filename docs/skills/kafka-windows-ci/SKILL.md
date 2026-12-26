@@ -44,11 +44,12 @@ end-to-end steps load that committed DLL, and `bridge-linux` fails when it is no
 ## When the checks run
 
 Once for every push to an open pull request; a newer push ends the runs of the commit it replaces, so push as often as
-you like and look at the newest commit only. `main` is checked on every push. A branch without a pull request gets no
-checks, and nor does a merge into the phase branch: start them there by hand (`app.yml`, `bridge.yml`, `ui.yml`,
-`kit-tools.yml`, `lux.yml`, `sovits.yml`; `hygiene.yml` needs an open pull request). Each of these six runs on a pull
-request only when it touches the workflow's `paths`: start `sovits.yml` by hand when a change to the pipe or the
-bridge's source reaches its `server` job. To start one:
+you like and look at the newest commit only. Since 24 December the long ones are started by hand: `sovits.yml` and
+`lux.yml` never start by themselves, and `bridge.yml` only on a pull request. `app.yml`, `ui.yml` and `kit-tools.yml`
+run on a pull request and on a push to `main`, each only when its `paths` are touched; `hygiene.yml` runs on every
+pull request and needs one. A branch without a pull request gets no checks. So a change to `app/sovits`, `app/lux` or
+an export tool is not checked until you start its workflow on your branch, and a change to the pipe or the bridge's
+source needs `sovits.yml` for its `server` job. To start one:
 
 ```
 gh api -X POST repos/T-J-X/Koaxia-TTS/actions/workflows/app.yml/dispatches -f ref=<branch>

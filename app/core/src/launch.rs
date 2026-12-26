@@ -393,6 +393,31 @@ pub fn transport(user: Option<&str>, machine: Option<&str>, engine: Engine) -> T
     }
 }
 
+/// Speed work of the own voice (GPT-SoVITS) that changes a line's samples, to be tried before anyone gets it:
+/// `SpeedTrial` under `HKCU` or `HKLM\SOFTWARE\KafkaTTS` (a proposal: `docs/PHASE2_DECISIONS.md`, 2026-12-24).
+pub const SPEED_TRIAL_VALUE: &str = "SpeedTrial";
+
+/// What of that speed work is tried. Nothing, until the owner has heard it and says otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SpeedTrial {
+    /// The decoder's inputs padded to fixed lengths, on a card through DirectML.
+    pub padding: bool,
+    /// A sentence's sound in pieces while the rest is made, on a card.
+    pub chunks: bool,
+}
+
+/// The trial from the player's value and the machine's, as [`engine`] reads them: `padding`, `chunks` or `both`. Not
+/// set, `off` or anything else is nothing: a value this build does not know never changes how a voice sounds.
+pub fn speed_trial(user: Option<&str>, machine: Option<&str>) -> SpeedTrial {
+    let (padding, chunks) = match chosen(user, machine) {
+        v if v.eq_ignore_ascii_case("padding") => (true, false),
+        v if v.eq_ignore_ascii_case("chunks") => (false, true),
+        v if v.eq_ignore_ascii_case("both") => (true, true),
+        _ => (false, false),
+    };
+    SpeedTrial { padding, chunks }
+}
+
 /// The voice token's registry key under `HKLM`.
 pub fn voice_token_key(token_key: &str) -> String {
     format!(r"SOFTWARE\Microsoft\Speech\Voices\Tokens\{token_key}")
@@ -729,6 +754,31 @@ mod tests {
             cases += 1;
         }
         assert!(cases >= 29, "{cases}");
+    }
+
+    #[test]
+    fn no_speed_trial_unless_it_is_asked_for_by_name() {
+        let trial = |padding, chunks| SpeedTrial { padding, chunks };
+        assert_eq!(SpeedTrial::default(), trial(false, false));
+        for nothing in [
+            None,
+            Some(""),
+            Some("  "),
+            Some("off"),
+            Some("on"),
+            Some("1"),
+            Some("chunk"),
+            Some("true"),
+        ] {
+            assert_eq!(speed_trial(nothing, None), trial(false, false), "{nothing:?}");
+            assert_eq!(speed_trial(None, nothing), trial(false, false), "{nothing:?}");
+        }
+        assert_eq!(speed_trial(Some("padding"), None), trial(true, false));
+        assert_eq!(speed_trial(Some(" Chunks "), None), trial(false, true));
+        assert_eq!(speed_trial(None, Some("BOTH")), trial(true, true));
+        // The player's value counts before the machine's, and an empty one of theirs leaves the machine's.
+        assert_eq!(speed_trial(Some("off"), Some("both")), trial(false, false));
+        assert_eq!(speed_trial(Some(""), Some("chunks")), trial(false, true));
     }
 
     #[test]

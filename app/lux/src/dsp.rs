@@ -173,6 +173,24 @@ fn round_half_even(x: f64) -> usize {
     r.max(0.0) as usize
 }
 
+/// torchaudio's `lowpass_filter_width`.
+const LOWPASS_WIDTH: f64 = 6.0;
+
+/// The two rates without their common factor: [`resample`] makes the second number of samples from each step of the
+/// first number of them. With them, how many samples it reads before and after such a step.
+fn steps(orig: u32, new: u32) -> (usize, usize, usize) {
+    let gcd = |mut a: u32, mut b: u32| {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    };
+    let g = gcd(orig, new).max(1);
+    let (orig, new) = ((orig / g) as usize, (new / g) as usize);
+    let base = orig.min(new) as f64 * 0.99;
+    (orig, new, (LOWPASS_WIDTH * orig as f64 / base).ceil() as usize)
+}
+
 /// `torchaudio.functional.resample(x, orig, new)` with its defaults (windowed sinc, Hann window squared,
 /// `lowpass_filter_width=6`, `rolloff=0.99`), as `LuxTTSBackend.load` resamples a reference clip that is not
 /// at 24 kHz. Returns `ceil(len * new / orig)` samples.
@@ -180,17 +198,9 @@ pub fn resample(x: &[f32], orig: u32, new: u32) -> Vec<f32> {
     if orig == new || x.is_empty() {
         return x.to_vec();
     }
-    let gcd = |mut a: u32, mut b: u32| {
-        while b != 0 {
-            (a, b) = (b, a % b);
-        }
-        a
-    };
-    let g = gcd(orig, new);
-    let (orig, new) = ((orig / g) as usize, (new / g) as usize);
-    let lowpass_width = 6.0f64;
+    let (orig, new, width) = steps(orig, new);
+    let lowpass_width = LOWPASS_WIDTH;
     let base = orig.min(new) as f64 * 0.99;
-    let width = (lowpass_width * orig as f64 / base).ceil() as usize;
     let taps = 2 * width + orig;
     let scale = base / orig as f64;
     // One kernel per output phase, as torchaudio's `_get_sinc_resample_kernel`.
@@ -223,6 +233,60 @@ pub fn resample(x: &[f32], orig: u32, new: u32) -> Vec<f32> {
     }
     out.truncate(target);
     out
+}
+
+/// [`resample`] for a sound that comes in pieces. What it gives for the pieces is, end to end, sample for sample what
+/// [`resample`] gives for the whole sound. A piece resampled alone is not: [`resample`] reads silence before its first
+/// sample and after its last, which is wrong wherever a piece ends in the middle of a sound.
+pub struct Resampler {
+    rates: (u32, u32),
+    /// [`steps`].
+    steps: (usize, usize, usize),
+    /// The sound that later samples still depend on. It starts at one of [`resample`]'s steps.
+    held: Vec<f32>,
+    /// How many of `held`'s steps have gone out.
+    done: usize,
+}
+
+impl Resampler {
+    pub fn new(orig: u32, new: u32) -> Self {
+        Resampler {
+            rates: (orig, new),
+            steps: steps(orig, new),
+            held: Vec::new(),
+            done: 0,
+        }
+    }
+
+    /// The samples that `piece` settles: those that no later piece can change. With `last`, all that are left, and
+    /// the next piece starts another sound. A whole sound in one call is [`resample`] of it.
+    pub fn next(&mut self, piece: &[f32], last: bool) -> Vec<f32> {
+        let (orig, new, width) = self.steps;
+        if orig == new {
+            return piece.to_vec();
+        }
+        self.held.extend_from_slice(piece);
+        // A step is settled once the samples it reads after it are here.
+        let settled = match last {
+            true => usize::MAX,
+            false => self.held.len().saturating_sub(width) / orig,
+        };
+        if settled <= self.done {
+            return Vec::new();
+        }
+        let all = resample(&self.held, self.rates.0, self.rates.1);
+        let out = all[(self.done * new).min(all.len())..settled.saturating_mul(new).min(all.len())].to_vec();
+        if last {
+            self.held.clear();
+            self.done = 0;
+            return out;
+        }
+        // Keep the steps that the next ones read before them, so that none of those reads before `held`.
+        let keep = width.div_ceil(orig).min(settled);
+        self.held.drain(..(settled - keep) * orig);
+        self.done = keep;
+        out
+    }
 }
 
 /// Silence between a streamed clause and the rest (`JOIN_GAP_MS` in luxtts.py).
@@ -483,6 +547,54 @@ mod tests {
         assert!(jump <= tone_jump * 1.01, "{jump} > {tone_jump}");
         assert!(join_head(&[0.0; 100]).len() >= gap);
         assert_eq!(join_rest(&[0.0; 100]).len(), 100);
+    }
+
+    #[test]
+    fn a_sound_resampled_in_pieces_is_the_sound_resampled_whole() {
+        // Not a tone: every sample counts, and a step that reads the wrong ones shows.
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut noise = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 40) as f32 / (1u64 << 23) as f32 - 1.0
+        };
+        let x: Vec<f32> = (0..20_011).map(|_| noise()).collect();
+        for (orig, new) in [(32_000, 24_000), (44_100, 24_000), (24_000, 32_000), (24_000, 24_000)] {
+            let whole = resample(&x, orig, new);
+            // Pieces of a sentence's sound, pieces shorter than the filter, an empty one, and all at once.
+            for sizes in [
+                &[15_360usize, 30_080, 640][..],
+                &[1, 2, 3, 5, 8, 13, 0, 21, 4000],
+                &[20_011],
+            ] {
+                let mut resampler = Resampler::new(orig, new);
+                let (mut out, mut at) = (Vec::new(), 0);
+                for &size in sizes.iter().cycle() {
+                    let to = (at + size).min(x.len());
+                    out.extend(resampler.next(&x[at..to], to == x.len()));
+                    at = to;
+                    if at == x.len() {
+                        break;
+                    }
+                }
+                assert!(out == whole, "{orig} to {new} in pieces of {sizes:?}");
+                // And the next sound starts afresh.
+                assert!(resampler.next(&x[..5000], true) == resample(&x[..5000], orig, new));
+            }
+        }
+        // What it is for: a piece resampled alone is wrong at its ends, by a good part of the sound's own size.
+        let (a, b) = x.split_at(15_360);
+        let alone = [resample(a, 32_000, 24_000), resample(b, 32_000, 24_000)].concat();
+        let whole = resample(&x, 32_000, 24_000);
+        let join = 15_360 * 3 / 4;
+        let off = |range: std::ops::Range<usize>| range.map(|i| (alone[i] - whole[i]).abs()).fold(0f32, f32::max);
+        assert!(
+            off(join - 8..join + 8) > 0.1 && off(0..join - 8) == 0.0,
+            "{}",
+            off(join - 8..join + 8)
+        );
+        assert!(Resampler::new(32_000, 24_000).next(&[], true).is_empty());
     }
 
     #[test]

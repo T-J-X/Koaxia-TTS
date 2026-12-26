@@ -147,6 +147,37 @@ The pipe also closes a security gap for good, which is the real reason to do it:
 - A loopback TCP port is still open to every local process. A pipe with an ACL for the signed-in
   user closes that too.
 
+### The ring, asked again (2026-12-24, task T3)
+
+A shared-memory ring for the sound (`KafkaShm`: `shm.rs`, never compiled, wired into nothing) came from the owner's
+PC on the branch `wip/speed-pipelines`. Its own first lines say which link it is for: the server to its voice
+worker, in place of the request and the connection of each line (`Supervisor::relay` to `Service::speak`).
+
+**The gate, written before anything was measured.** The ring is finished only if that link, as it is on `main`,
+costs a line more than one of these. Below all three, T3 is closed and the ring is not merged.
+
+| | What is timed | The ring goes on above |
+| :-- | :-- | :-- |
+| First sound | From the server asking the worker until the line's first sound is in the server's hands, with a voice that takes no time. 95 of 100 lines | 10 ms |
+| A stall | From the voice handing over a piece of sound until the server holds it, with pieces coming as a card makes them. 99 of 100 pieces | 20 ms |
+| Processor | Both ends together, for each second of speech | 10 ms, which is 1% of one core while she speaks |
+
+- The line: 5 s of speech, which is 240 KB. Handed over whole (as `main` does for a sentence), in pieces of 24 tokens
+  (0.96 s, as the speed work on that branch does) and of one token (40 ms: "tiny and many", the one case this section
+  names). A line of 1 s and one of 15 s beside it.
+- Why 10 ms: the fastest first sound reported from the owner's card is 0.16 s, and takes of one line differ by more
+  than 6% of that. It is 1% of the 1.0 s that `BETA_PLAN.md` section 7 asks for, and 0.2% of the 4.8 s after which
+  the backup voice takes a line. A gain under it is not heard and cannot be shown.
+- Why 20 ms: a piece is heard late only when it comes after the piece before it has been played. A voice that makes a
+  second of speech in 0.13 s is most of a second ahead. 20 ms is half of one token's sound.
+- The ring is not free, and its own cost counts against it: memory mapped in both processes, a mapping and two events
+  with names and a descriptor at every start of the worker, a wake through the scheduler for every piece as a
+  connection has, and a second way for the sound beside HTTP, which stays for `/health`, the settings, the Python
+  workers and the engines added by hand. So the best a ring can do is measured in the same sitting: one writer and
+  one reader over plain memory in one process, woken as an event wakes. A real ring is never faster than that.
+- Where: a Linux container, the release profile, both ends over a real port of 127.0.0.1, turn by turn. The owner's PC
+  is where a number counts (`docs/TASKS.md`), so the result also says how many times under the gate it is.
+
 ## 4. Where latency really goes
 
 | Stage | Time | Source |

@@ -124,6 +124,15 @@ pub fn transport() -> launch::Transport {
     )
 }
 
+/// What of the own voice's speed work is tried (`SpeedTrial` under `HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; nothing
+/// unless it says `padding`, `chunks` or `both`). The voice worker reads it when it loads the voice.
+pub fn speed_trial() -> launch::SpeedTrial {
+    launch::speed_trial(
+        read_string(HKEY_CURRENT_USER, SETTINGS_KEY, launch::SPEED_TRIAL_VALUE).as_deref(),
+        read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, launch::SPEED_TRIAL_VALUE).as_deref(),
+    )
+}
+
 /// One of the player's values under `HKCU\SOFTWARE\KafkaTTS` (`QuitWithoutAsking`, `TrayHintShown`), read
 /// as `if (Get-RegValue ...)` reads it: a DWORD that is not 0, or a string that is not empty.
 pub fn user_flag(name: &str) -> bool {

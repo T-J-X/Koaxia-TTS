@@ -293,17 +293,17 @@ pub fn sddl_for(sid: &str) -> String {
     format!("O:{sid}D:P(D;;GA;;;NU)(D;;GA;;;AN)(A;;GA;;;{sid})")
 }
 
-/// The security attributes every instance of the pipe is created with.
-struct Security {
+/// The security attributes every instance of the pipe (and worker shared memory) is created with.
+pub(crate) struct Security {
     descriptor: PSECURITY_DESCRIPTOR,
-    attributes: SECURITY_ATTRIBUTES,
+    pub(crate) attributes: SECURITY_ATTRIBUTES,
 }
 
 // SAFETY: the descriptor is a LocalAlloc'd block only this value reads and frees.
 unsafe impl Send for Security {}
 
 impl Security {
-    fn for_me() -> io::Result<Security> {
+    pub(crate) fn for_me() -> io::Result<Security> {
         let sddl = wide(&sddl_for(&owner::my_sid()?));
         let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
         // SAFETY: `descriptor` receives a LocalAlloc'd block, freed on drop.
