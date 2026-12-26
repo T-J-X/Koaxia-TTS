@@ -65,6 +65,19 @@ target_include_directories(espeak-include INTERFACE "${source}/src/include" "${s
 add_subdirectory("${source}/src/ucd-tools" ucd)
 add_subdirectory("${source}/src/libespeak-ng" espeak)
 
+# Piper's Windows wheel builds TranslateClause with MSVC stack checks.
+# Keep that stack layout in just this file. All other sources keep the
+# release optimizations. Do not edit the upstream C or its dictionaries.
+option(KOAXIA_MSVC_CLAUSES "Compare MSVC clause handling with Windows Piper" OFF)
+if(KOAXIA_MSVC_CLAUSES)
+    if(NOT MSVC)
+        message(FATAL_ERROR "The Windows Piper comparison needs MSVC")
+    endif()
+    set_source_files_properties("${source}/src/libespeak-ng/translate.c"
+        DIRECTORY "${source}/src/libespeak-ng"
+        PROPERTIES COMPILE_OPTIONS "/Od;/Ob0;/RTC1")
+endif()
+
 # Build data with the same code. A cross build uses a native generator supplied by the caller.
 if(CMAKE_CROSSCOMPILING)
     if(NOT EXISTS "${HOST_ESPEAK}")

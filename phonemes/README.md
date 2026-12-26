@@ -110,9 +110,13 @@ the same difference from the Windows wheel (job 160405745766). Piper leaves this
 which defaults to Debug for MSVC with Ninja. The Windows wheel has the MSVC stack checks enabled.
 In the recorded layout for `TranslateClause`, `number_buf` comes after all of `sbuf`.
 
-The Windows workflow now tries those checks (`/RTC1`) in a separate eSpeak build. It keeps the static
-release C runtime (`/MT`), the usual verified data and a release Rust executable. It checks both
-executables for debug CRT imports and reports their size and median time over three runs of the same
-corpus including startup. All three answers to each input must agree. The normal build must match
-every signed answer. The diagnostic compares directly to the Windows wheel and reports the exact
-signed answer at row 767 if it still differs. Any other variation fails. This build stays out of kits.
+With the wheel's stack checks (`/RTC1`), the static release runtime (`/MT`), the same data and a
+release Rust executable, the [Windows comparison](https://github.com/T-J-X/Koaxia-TTS/actions/runs/51889220664/job/160426461977)
+matched every Windows answer three times. The standard helper matched every signed answer. Median
+time per 1,295 lines including startup was 0.594 s with checks on all eSpeak objects, 0.452 s without.
+The two executables were 1,119,232 and 960,512 bytes. Neither imported a debug runtime.
+
+CI also checks whether limiting these options to `translate.c` in a Release build keeps the exact
+Windows answers. It checks both executables for debug CRT imports, verifies the same 20 data files
+again beside each and compares three complete runs. Any difference from the relevant reference
+fails. This comparison is separate from kit builds.

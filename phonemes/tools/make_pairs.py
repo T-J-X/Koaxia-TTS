@@ -113,8 +113,7 @@ def diagnostic(helper: Path, rows: list[dict], wheel: list[dict] | None = None) 
     """Compare the normal build to signed pairs or the alternate to this run's wheel."""
     lines = run_helper(helper, rows)
     expected_rows = rows if wheel is None else wheel
-    different = []
-    for i, (line, original, actual) in enumerate(zip(lines, rows, expected_rows, strict=True), 1):
+    for i, (line, actual) in enumerate(zip(lines, expected_rows, strict=True), 1):
         answer = json.loads(line)
         if "error" in actual:
             if (isinstance(answer, dict) and set(answer) == {"id", "error"} and answer["id"] == i
@@ -124,20 +123,10 @@ def diagnostic(helper: Path, rows: list[dict], wheel: list[dict] | None = None) 
             expected = {"id": i, "phonemes": actual["phonemes"], "sentences": actual["sentences"]}
             if answer == expected:
                 continue
-            # Only this diagnostic may report the unchanged signed answer instead of
-            # the Windows wheel's. Both mandatory checks above it have one oracle each.
-            if i == WINDOWS_ROW and actual != original and answer == {
-                "id": i, "phonemes": original["phonemes"], "sentences": original["sentences"]
-            }:
-                print(f"::warning::Windows wheel parity still open at {PAIRS.name}:{i}. "
-                      "The diagnostic helper gave the signed Linux answer.")
-                print(f"helper: {json.dumps(answer)}\n wheel: {json.dumps(expected)}")
-                different.append(i)
-                continue
         raise SystemExit(f"Unexpected answer from {helper} at row {i}: {json.dumps(answer)}\n"
                          f"expected: {json.dumps(actual)}")
     reference = "signed pairs" if wheel is None else "wheel"
-    print(f"{helper} matches the {reference} on {len(rows) - len(different)} of {len(rows)} rows")
+    print(f"{helper} matches the {reference} on all {len(rows)} rows")
 
 
 class Reference:
