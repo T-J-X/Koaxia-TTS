@@ -29,15 +29,20 @@ file(ARCHIVE_EXTRACT INPUT "${ESPEAK_ARCHIVE}" DESTINATION "${CMAKE_BINARY_DIR}"
     "${tree}/src/include/espeak-ng/*" "${tree}/src/ucd-tools/*" "${tree}/src/libespeak-ng/*"
     ${inputs})
 
-# Piper's two build fixes. MSVC has no __has_include_next. In the shared phoneme
-# table, let the Kyrgyz consonants take their IPA from the mnemonic.
+# Select the same two build fixes as Piper. MSVC cannot ask GCC to find
+# another copy of these headers. Select the existing upstream fallback.
 if(MSVC)
     foreach(header unistd endian getopt)
         set(path "${source}/src/include/compat/${header}.h")
         file(READ "${path}" contents)
-        file(WRITE "${path}" "#ifndef __has_include_next\n#define __has_include_next(header) 0\n#endif\n${contents}")
+        string(REPLACE "__has_include_next(<${header}.h>)" "0" selected "${contents}")
+        if(selected STREQUAL contents OR selected MATCHES "__has_include_next")
+            message(FATAL_ERROR "Unexpected header in pinned espeak-ng: ${header}")
+        endif()
+        file(WRITE "${path}" "${selected}")
     endforeach()
 endif()
+# In the phoneme table, let the Kyrgyz consonants take their IPA from the mnemonic.
 set(path "${source}/phsource/ph_kyrgyz")
 file(READ "${path}" contents)
 foreach(symbol tS dZ S N X)
