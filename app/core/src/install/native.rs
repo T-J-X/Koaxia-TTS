@@ -9,6 +9,14 @@ use std::path::{Path, PathBuf};
 
 use super::rules::{file_sha256, sha256_from_text};
 
+/// The preflight log identifies this kit format for support. The builder
+/// also checks the complete line. Short individual options can disappear
+/// into instructions when MSVC optimises the argument comparisons.
+#[cfg(not(feature = "test-hooks"))]
+pub const BUILD_ID: &str = "Koaxia native kit 1 | --install --server --voice-worker --backup-voice";
+#[cfg(feature = "test-hooks")]
+pub const BUILD_ID: &str = "Koaxia native test build | KAFKA_APP_TEST_";
+
 pub const PARTS: &str = "native-files.sha256";
 pub const SIZES: &str = "kit-manifest.txt";
 pub const STAMP: &str = "kit-version.txt";
@@ -450,6 +458,24 @@ mod tests {
     impl Drop for Trial {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn the_native_release_identifies_its_own_command_protocol() {
+        if cfg!(feature = "test-hooks") {
+            assert!(BUILD_ID.contains("KAFKA_APP_TEST_"));
+        } else {
+            let (_, options) = BUILD_ID.split_once(" | ").unwrap();
+            assert_eq!(
+                options.split_whitespace().collect::<Vec<_>>(),
+                [
+                    "--install",
+                    crate::launch::SERVER_ARG,
+                    crate::launch::VOICE_WORKER_ARG,
+                    crate::launch::BACKUP_VOICE_ARG,
+                ]
+            );
         }
     }
 

@@ -34,6 +34,7 @@ SIZES = "kit-manifest.txt"
 STAMP = "kit-version.txt"
 HELPER = "koaxia-phonemes.exe"
 KEPT = (PUBLIC, "piper/")
+BUILD_ID = b"Koaxia native kit 1 | --install --server --voice-worker --backup-voice"
 TEST_HOOKS = (b"KAFKA_APP_TEST_", b"KAFKA_TTS_TEST_", b"remote-debugging")
 COPY = {
     "Install.cmd": "install/native/Install.cmd",
@@ -157,7 +158,7 @@ def image(path: Path, *, app: bool = False) -> None:
     if app:
         if any(flag in data or flag.decode().encode("utf-16-le") in data for flag in TEST_HOOKS):
             raise ValueError("Test hooks in the release app")
-        if any(flag not in data for flag in (b"--server", b"--voice-worker", b"--backup-voice", b"--install")):
+        if BUILD_ID not in data:
             raise ValueError("Incomplete native app")
         player_loader(data)
 
@@ -312,6 +313,8 @@ def verify(path: Path, files: dict[str, File], tag: str | None = None, *, small:
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest="command", required=True)
+    check = sub.add_parser("check-app", help="check the MSVC release before assembling the kit")
+    check.add_argument("--app", type=Path, required=True)
     for name in ("build", "verify"):
         command = sub.add_parser(name)
         command.add_argument("--inputs", type=Path, required=True)
@@ -324,6 +327,10 @@ def main() -> int:
             command.add_argument("archive", type=Path)
     args = cli.parse_args()
     try:
+        if args.command == "check-app":
+            image(args.app, app=True)
+            print("Checked the native build ID, Windows loader and absence of test hooks.")
+            return 0
         files = payload(args.inputs, args.app)
         if args.command == "build":
             build(args.out, files, args.version, small=args.small)

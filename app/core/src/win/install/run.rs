@@ -382,6 +382,7 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
     // ---- 0. Checks, before anything changes ------------------------------------------------------------
     console::step(1, 7, "PRE-FLIGHT TELEMETRY // CHECKING KIT & HARDWARE");
     if kit.join(native::PARTS).try_exists().map_err(|err| err.to_string())? {
+        console::to_log(native::BUILD_ID);
         if o.no_voice_test {
             return Err("Beta setup must verify the new voice before it can finish. Use --yes for a silent Windows speech test.".to_string().into());
         }

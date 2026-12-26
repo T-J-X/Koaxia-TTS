@@ -223,6 +223,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Check the MSVC player build with the native kit reader
+        run: python tools/native_kit.py check-app --app "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe"
       - name: Lifecycle against a stub server (test build; one app, show and exit events, Quit, the job)
         shell: pwsh
         run: ./app/shell/tests/lifecycle/lifecycle.ps1 -Exe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path

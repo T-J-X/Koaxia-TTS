@@ -206,6 +206,12 @@ def test_release_image_shape_and_hooks(tmp_path):
         native.image(exe, app=True)
     raw.extend(b"--server --voice-worker --backup-voice --install")
     exe.write_bytes(raw)
+    with pytest.raises(ValueError, match="Incomplete"):
+        native.image(exe, app=True)
+    recorded = (native.ROOT / "app/core/src/install/native.rs").read_text(encoding="utf-8")
+    assert f'pub const BUILD_ID: &str = "{native.BUILD_ID.decode()}";' in recorded
+    raw.extend(native.BUILD_ID)
+    exe.write_bytes(raw)
     native.image(exe, app=True)
     for flag in native.TEST_HOOKS:
         for encoded in (flag, flag.decode().encode("utf-16-le")):
