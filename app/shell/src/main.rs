@@ -4,6 +4,7 @@
 // No console window in a release build.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod backup;
 mod commands;
 mod host;
 mod own_voice;
@@ -16,6 +17,13 @@ mod tray;
 mod window_watch;
 
 fn main() {
+    // Only the length-prefixed backup protocol may reach stdout in this process.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == kafka_app_core::launch::BACKUP_VOICE_ARG)
+    {
+        std::process::exit(backup::main(&std::env::args_os().skip(2).collect::<Vec<_>>()));
+    }
     // `--install ...` / `--uninstall ...` (R3): the installer, elevated, with a console of its own; first, before
     // anything loads or claims the single instance.
     #[cfg(windows)]
