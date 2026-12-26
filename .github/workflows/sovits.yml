@@ -56,7 +56,7 @@ jobs:
           pip install --no-deps g2p_en==2.1.0 wordsegment==1.3.1
           echo "ORT_DYLIB_PATH=$(python -c "import glob, os, onnxruntime as o; print(sorted(glob.glob(os.path.join(os.path.dirname(o.__file__), 'capi', 'libonnxruntime.so*')))[0])")" >> "$GITHUB_ENV"
       - name: Export matches PyTorch (tiny random weights; other versions and planted code refused)
-        run: python -m pytest -q -rs tools/tests/test_export_sovits_onnx.py tools/tests/test_sovits_bundle.py
+        run: python -m pytest -q -rs tools/tests/test_export_sovits_onnx.py tools/tests/test_sovits_bundle.py tools/tests/test_sovits_compare.py
       - name: Rust tests and lints
         working-directory: app
         run: |
@@ -94,6 +94,8 @@ jobs:
           (cd app && cargo build --release -p kafka_sovits --locked)
           say() { app/target/release/sovits-say --model "$RUNNER_TEMP/${model:-sovits}-onnx" --provider cpu --seed 1234 --bench 1 --out "$S/$1" --json "$S/$1.json" "${@:2}" --lines app/sovits/tests/data/lines.txt; }
           say linux-fp32
+          say linux-padded --pad-decoder
+          python tools/sovits_compare.py --check-padding --pair "$S/linux-fp32" "$S/linux-padded" --out "$RUNNER_TEMP/padding-check"
           say linux-int8 --int8
           say linux-fixed --cache fixed
           model=plus say linux-plus-fp32
@@ -191,6 +193,9 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v7
+      - name: Paired decoder runs hold precision and alternate order
+        shell: powershell
+        run: ./tools/tests/sovits_decoder_checks.ps1
       - uses: actions/cache@v6
         with:
           path: |
@@ -285,6 +290,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "sovits-say on $provider ended with $LASTEXITCODE" }
             $report = Get-Content $json -Raw | ConvertFrom-Json
             "$($report.device), caches: $cache $more, $($report.card), driver $($report.driver), ONNX Runtime $($report.runtime_version): $($report.warm_up.token_ms.median) ms a token, card memory $($report.peak_card_mb) MB" | Out-Host
+            if ($report.decoder_format -ne 3 -or $report.padded_decoder -ne ($more -contains '--pad-decoder') -or $report.early -ne ($more -contains '--stream-chunks')) { throw "The requested decoder was not used" }
             if ($report.lines.Count -ne 1) { throw "$provider said nothing in its time" }
             $report.lines[0].fragments[0].tokens -join ' '
           }

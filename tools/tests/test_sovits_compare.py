@@ -224,3 +224,44 @@ def test_no_output_in_checkout_or_through_symlink(tmp_path):
     with pytest.raises(tool.InvalidPair, match="checkout"):
         tool.build([], link / "set", 0)
     assert list(root.iterdir()) == [root / "tools"]
+
+
+def test_speaker_scores_stay_in_input_order_when_listening_sides_swap(tmp_path):
+    a = run(tmp_path / "a", [tone(), tone()])
+    b = run(tmp_path / "b", [tone(300), tone(300)])
+    scores = iter([0.2, 0.5, 0.4, 0.8])
+    summary = tool.build([(a, b)], tmp_path / "out", 8, speaker=lambda pcm, rate: next(scores))
+    assert summary["speaker_cosine"] == pytest.approx({
+        "baseline_median": 0.3, "candidate_median": 0.65, "paired_delta_median": 0.35})
+    assert tool.unit_features([3, 4]) == pytest.approx([0.6, 0.8])
+    for v in ([0, 0], [np.nan], [np.inf]):
+        with pytest.raises(tool.InvalidPair):
+            tool.unit_features(v)
+
+
+def test_speaker_encoder_requires_pinned_weights(tmp_path):
+    with pytest.raises(tool.InvalidPair, match="speaker weights"):
+        tool.speaker_score(tmp_path, tmp_path / "clip.wav")
+
+
+def test_check_padding_needs_two_effective_profiles_and_preserved_samples(tmp_path):
+    a = run(tmp_path / "a", [tone()])
+    b = run(tmp_path / "b", [tone() + 1 / 32768])
+    change(a, lambda r: r.update(decoder_format=3, early=False, padded_decoder=False))
+    change(b, lambda r: r.update(decoder_format=3, early=False, padded_decoder=True))
+    result = tool.build([(a, b)], tmp_path / "ok", 1234, check_padding=True)
+    assert result["same_tokens"] == 1 and result["same_pcm"] == 0
+    for field in ({"early": True}, {"padded_decoder": False}, {"decoder_format": 2}, {"device": "different"}):
+        old = (b / "report.json").read_bytes()
+        change(b, lambda r: r.update(field))
+        with pytest.raises(tool.InvalidPair, match="padding check needs"):
+            tool.build([(a, b)], tmp_path / "failed", 1234, check_padding=True)
+        (b / "report.json").write_bytes(old)
+    for i, wrong in enumerate((tone()[:-1], tone() + 0.01, tone())):
+        other = run(tmp_path / f"c{i}", [wrong])
+        change(other, lambda r: r.update(decoder_format=3, early=False, padded_decoder=True))
+        if i == 2:
+            change(other, lambda r: r["lines"][0]["fragments"][0].update(tokens=[10]))
+        with pytest.raises(tool.InvalidPair, match="limit on line 0"):
+            tool.build([(a, other)], tmp_path / "failed", 1234, check_padding=True)
+        assert not (tmp_path / "failed").exists()

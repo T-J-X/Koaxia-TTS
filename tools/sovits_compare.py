@@ -29,7 +29,7 @@ else:
     import compare_wavs
 
 SR = compare_wavs.SR  # the game's rate, 24 kHz
-FLAGS = ("device", "runtime_version", "threads", "fixed_cache", "int8", "fp16", "settings", "padded_decoder", "chunks")
+FLAGS = ("device", "runtime_version", "threads", "fixed_cache", "int8", "fp16", "settings", "decoder_format", "padded_decoder", "early", "chunks")
 
 
 class InvalidPair(Exception):
@@ -82,7 +82,7 @@ def read_run(folder, transcripts):
     return run
 
 
-def paired_runs(pairs, transcripts):
+def paired_runs(pairs, transcripts, check_padding=False):
     require(pairs, "supply at least one pair of runs")
     trials, seeds = [], set()
     prompts = flags = None
@@ -97,6 +97,11 @@ def paired_runs(pairs, transcripts):
             require(prompts is None or prompts == texts, "prompt count, order or text differs")
             prompts = texts
         current = {k: [run.get(k) for run in runs] for k in FLAGS}
+        if check_padding:
+            require(all(r.get("decoder_format") == 3 and r.get("early") is False for r in runs)
+                    and runs[0].get("padded_decoder") is False and runs[1].get("padded_decoder") is True
+                    and all(a == b for name, (a, b) in current.items() if name != "padded_decoder"),
+                    "padding check needs matching format 3 runs, whole first, then padding alone")
         require(flags is None or flags == current, "settings changed between seeds")
         flags = current
         for i, (a, b) in enumerate(zip(runs[0]["lines"], runs[1]["lines"])):
@@ -186,12 +191,62 @@ def blind_wav(path, wav, target):
     return db(gain)
 
 
-def measure(trial, number, swapped, listen, dtw):
+def unit_features(features):
+    flat = np.asarray(features, dtype=np.float64).reshape(-1)
+    length = np.linalg.norm(flat)
+    require(math.isfinite(length) and length > 0, "invalid speaker features")
+    return flat / length
+
+
+def speaker_score(public, reference):
+    """Compare the features v2 Pro conditions on. Only the pinned speaker encoder is loaded."""
+    if __package__:
+        from . import fetch_sovits_weights as weights
+    else:
+        import fetch_sovits_weights as weights
+    _, name, digest, size = next(entry for entry in weights.FILES if "/sv/" in entry[1])
+    path = public / name
+    require(path.is_file() and path.stat().st_size == size and weights.sha256(path) == digest,
+            "missing or unrecognized public speaker weights")
+    try:
+        import torch
+        import torchaudio
+        import soundfile as sf
+        if __package__:
+            from .sovits_arch import SpeakerNet
+        else:
+            from sovits_arch import SpeakerNet
+    except ImportError:
+        raise InvalidPair("speaker comparison requires the export environment") from None
+
+    model = SpeakerNet.from_file(path)
+
+    @torch.inference_mode()
+    def encode(pcm, rate):
+        require(0.1 <= len(pcm) / rate <= 60, "speaker comparison needs 0.1 to 60 seconds of audio")
+        require(np.isfinite(pcm).all() and np.ptp(pcm) > 0, "invalid audio for speaker comparison")
+        wave16 = torch.from_numpy(pcm.astype(np.float32)).unsqueeze(0)
+        if rate != 16000:
+            wave16 = torchaudio.functional.resample(wave16, rate, 16000)
+        bank = torchaudio.compliance.kaldi.fbank(wave16, num_mel_bins=80, sample_frequency=16000, dither=0)
+        return unit_features(model(bank.unsqueeze(0)).numpy())
+
+    with sf.SoundFile(reference) as source:
+        require(source.samplerate in (8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 96000, 192000)
+                and source.channels <= 2 and 0 < len(source) <= 60 * source.samplerate, "unsupported reference clip")
+        ref = encode(source.read(dtype="float32", always_2d=True).mean(axis=1), source.samplerate)
+    return lambda pcm, rate: float(np.clip(ref @ encode(pcm, rate), -1, 1))
+
+
+def measure(trial, number, swapped, listen, dtw, speaker=None):
     seed, i, base, candidate, a, b = trial
     sr_a, pcm_a = read_take(base, i, a)
     sr_b, pcm_b = read_take(candidate, i, b)
     wa, left = describe(sr_a, pcm_a, a)
     wb, right = describe(sr_b, pcm_b, b)
+    if speaker is not None:
+        left["speaker_cosine"] = speaker(pcm_a, sr_a)
+        right["speaker_cosine"] = speaker(pcm_b, sr_b)
     with np.errstate(invalid="ignore", divide="ignore"):
         distances = compare_wavs.compare(wa, wb)
     if not math.isfinite(distances["log_mel_corr"]):
@@ -234,15 +289,20 @@ def summarize(rows, changed, transcripts):
             errors = sum(row[side]["word_errors"] for row in rows)
             total = sum(row[side]["words"] for row in rows)
             summary[side] = {"errors": errors, "words": total, "wer": errors / total}
+    if "speaker_cosine" in rows[0]["baseline"]:
+        scores = np.array([[row[side]["speaker_cosine"] for side in ("baseline", "candidate")] for row in rows])
+        summary["speaker_cosine"] = {"baseline_median": float(np.median(scores[:, 0])),
+                                     "candidate_median": float(np.median(scores[:, 1])),
+                                     "paired_delta_median": float(np.median(scores[:, 1] - scores[:, 0]))}
     return summary
 
 
-def build(pairs, out, blind_seed, transcripts=False, dtw=False):
+def build(pairs, out, blind_seed, transcripts=False, dtw=False, speaker=None, check_padding=False):
     out = out.resolve()
     require(not any((p / ".git").exists() or (p / "tools" / "make_kit.sh").is_file() for p in (out, *out.parents)),
             "use scratch outside every checkout")
     require(not out.exists(), "choose a new output directory")
-    trials, changed = paired_runs(pairs, transcripts)
+    trials, changed = paired_runs(pairs, transcripts, check_padding)
     rng = random.Random(blind_seed)
     rng.shuffle(trials)
     swaps = [False, True] * (len(trials) // 2)
@@ -256,7 +316,13 @@ def build(pairs, out, blind_seed, transcripts=False, dtw=False):
         stage.mkdir(mode=0o700)
         listen = stage / "listen"
         listen.mkdir()
-        rows = [measure(t, i, swap, listen, dtw) for i, (t, swap) in enumerate(zip(trials, swaps), 1)]
+        rows = [measure(t, i, swap, listen, dtw, speaker) for i, (t, swap) in enumerate(zip(trials, swaps), 1)]
+        if check_padding:
+            # Use the full-precision maximum absolute error limit in app/sovits/tests/parity.rs.
+            for row in rows:
+                require(row["same_phones"] and row["same_tokens"] and row["native_max_abs"] is not None
+                        and row["native_max_abs"] < 5e-3,
+                        f'padding changed the tokens, length or samples beyond the limit on line {row["line"]}')
         with (listen / "ratings.csv").open("w", newline="", encoding="utf-8") as f:
             sheet = csv.writer(f)
             sheet.writerow(["trial", "clearer words", "more natural", "closer voice", "faults on A", "faults on B"])
@@ -276,10 +342,16 @@ def main(argv=None):
     ap.add_argument("--blind-seed", type=int, help="replay a listening order from metrics.json")
     ap.add_argument("--transcripts", action="store_true", help="also score transcripts.txt in every input directory")
     ap.add_argument("--dtw", action="store_true", help="also compute time-aligned mel-cepstral distortion (slow)")
+    ap.add_argument("--check-padding", action="store_true", help="require whole vs masked padding parity")
+    ap.add_argument("--speaker-model", type=Path, help="root made by fetch_sovits_weights.py, for speaker cosine")
+    ap.add_argument("--reference", type=Path, help="local reference recording for speaker cosine")
     args = ap.parse_args(argv)
+    if bool(args.speaker_model) != bool(args.reference):
+        ap.error("use --speaker-model and --reference together")
     seed = args.blind_seed if args.blind_seed is not None else secrets.randbits(64)
     try:
-        summary = build(args.pair, args.out, seed, args.transcripts, args.dtw)
+        speaker = speaker_score(args.speaker_model, args.reference) if args.speaker_model else None
+        summary = build(args.pair, args.out, seed, args.transcripts, args.dtw, speaker, args.check_padding)
     except InvalidPair as e:
         ap.error(str(e))
     except (OSError, EOFError, wave.Error, ValueError, KeyError, TypeError, AttributeError, OverflowError, RuntimeError):

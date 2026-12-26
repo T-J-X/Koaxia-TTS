@@ -72,9 +72,8 @@ the commit's id.
   6. **After the engine:** WoW's speech-rate setting stretches the sound in the server
      (`app/core/src/server/stretch.rs`). Compare `sovits-say`'s own file with what WoW plays, at the game's normal
      rate.
-- **Candidate fix in the tree:** the refusal for an unusual rate says "save it at 32000, 44100 or 48000". Reword it
-  so that nobody raises the rate of a clip that already has a common one, and say in the starter pack's words that
-  the original recording is the best clip.
+- **Progress:** both the unusual-rate message and starter pack recommend the original recordings.
+  A 24 kHz input is already supported. That advice alone does not identify the cause of the robotic sound.
 - **Rust only.** Scripts that measure a clip are for finding the cause and stay in scratch. If a check turns out to
   be worth having for every voice (a clip whose rate was raised, a clip that clips), it is written in Rust in
   `app/sovits`, where `Clip::prepare` already reads the clip, and it says what it found in words a player can act on.

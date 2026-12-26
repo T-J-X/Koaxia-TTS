@@ -50,8 +50,9 @@ GPL code.
    ARPAbet phonemes. There is no espeak-ng, and no BERT (GPT-SoVITS feeds zeros for English).
 2. **GPT** (`t2s.onnx`). It reads the clip's and the line's phonemes and the clip's 133 semantic tokens, then writes the
    line's tokens one by one, 25 for each second of speech, keeping what it worked out before (the cache) on the device.
-3. **Decoder** (`vits.onnx`). The tokens, the phonemes and the voice embedding become 32 kHz audio in one go, so a
-   sentence plays once all of it is made.
+3. **Decoder.** A format 2 voice uses `vits.onnx`. Format 3 separates the speech frames
+   (`vits_latent.onnx`) from their 32 kHz waveform (`vits_sound.onnx`). The app reads both formats.
+   A new export needs the new app or its matching starter pack. Keep format 2 voices for Alpha 0.13.8.
 
 What the reference clips come to is worked out once, by the export, and kept in `voice.json` (22 KB): the first clip's
 tokens and transcript, and the voice embedding (the timbre). With extra clips the embedding is averaged over those
@@ -79,14 +80,57 @@ would cost it a second copy of the model and, on DirectML, a start graph built a
 longest answer do not fit takes the longer cache by itself; only one that really fills 2048 places is refused, with "too
 long to say in one go". Old exports work as before.
 
-**Still built again:** the decoder, whose shapes follow the line's length. Every line of a new length may wait for
-DirectML there. How long that is, only a card can show (the speed test says lines of six lengths). If it is much, the
-decoder needs a few fixed lengths too.
+By default, decoder shapes still follow the line's length. DirectML can rebuild its program for each
+new length. The optional padding trial below limits this cost. Only measurements on a card can show
+whether the saved builds make up for the extra work.
 
 **Half precision** (`--fp16`) writes those two and the decoder again at half the size, for cards. The caches are half
 precision too, the logits stay full. Held to PyTorch at full precision on the public weights, on a processor: the GPT's
 numbers are 0.1 % off (the limit is 1 %) and it would pick another token at 1.7 % of the steps (limit 10 %); the
 decoder's error is 2 % of the audio's loudness (limit 5 %). `sovits-say --fp16` speaks with them.
+
+### Speed work behind a switch
+
+Without a trial the worker speaks a sentence at a time. A format 2 voice always follows that path. The
+`SpeedTrial` registry value was proposed for these tests in December 2026. The comparison commands in
+[SOVITS_COMPARE.md](SOVITS_COMPARE.md) work without changing the registry.
+
+| Trial | CLI | What the listener gets with a format 3 voice |
+| :-- | :-- | :-- |
+| Off | No extra flag | All tokens and all samples of a sentence before the first handoff |
+| Padding | `--pad-decoder` | All tokens, then each complete sound window as soon as it is ready |
+| Chunks | `--early` | A prefix of the sentence while the GPT is still finishing later tokens |
+| Both | `--pad-decoder --early` | The same prefix schedule with masked inputs and fixed generator windows |
+
+The worker limits padding to DirectML and early playback to cards. A CPU run of the CLI can exercise
+the two options explicitly for comparison. `--cache fixed` controls GPT memory separately. Read
+`decoder_format`, `padded_decoder`, `early` and each line's `joins_s` to check what actually ran.
+The phrase cache includes every graph used and the effective trials. The starter pack leaves the graphs
+for encoding clips out of the speaking folder.
+
+**Complete context.** The decoder masks the padding in the phoneme, content and frame inputs. The noise
+covers the real frames. One latent session handles all input sizes. The generator keeps a 128-frame
+window and reads 11 neighbouring frames on each side where available. At 50 frames per second the
+first complete window releases 2.34 seconds, and later full windows advance by 2.12 seconds. This bounds the
+generator input and avoids keeping another copy of the latent model for every length. Changes of length
+can still cost a DirectML rebuild. Measure that trade on the card.
+
+**Limited context.** The first 24 tokens have eight more tokens of lookahead. Later steps advance by 48.
+Keep a single time grid, draw noise in frame order and blend the overlapping latent frames. The generator
+reads those settled frames before handing off audio. No two independent waveform phases are crossfaded.
+Short sentences can stay whole. The worker's rate conversion continues across pieces of a sentence.
+This path can change the sound, so it stays opt-in until heard.
+
+**Why compare both.** The [DirectML documentation](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)
+explains why predictable dimensions help and [I/O binding](https://onnxruntime.ai/docs/performance/tune-performance/iobinding.html)
+explains the cost of device copies. The GPT already binds its caches. The decoder still moves latent
+frames through host memory. Measure those copies before adding another device path.
+[Research on lookahead](https://arxiv.org/abs/2009.02035) found that even small changes to representations
+could affect how listeners judged a line. That study concerns text, so it cannot specify how many semantic
+tokens this voice needs. [CosyVoice 2](https://arxiv.org/abs/2412.10117) trained a chunk-aware decoder.
+A future model trained on prefixes should be compared against full-context v2 Pro on held-out lines,
+including unfamiliar names, sustained vowels and short commands. Compare word errors, blind preference,
+speaker features, p95 first sound and peak VRAM together before replacing the current model.
 
 ### Which device speaks
 
