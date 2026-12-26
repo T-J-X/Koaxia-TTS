@@ -1,8 +1,8 @@
 # Comparing two SoVITS pipelines
 
 Use [sovits_compare.py](../tools/sovits_compare.py) on a build machine with Python, NumPy and SciPy. It reads
-local WAVs and reports, measures the differences on the CPU and makes a blind listening set. It never loads
-weights, downloads a model or calls a service. Nothing here runs in the player kit.
+local WAVs and reports, measures the differences on the CPU and makes a blind listening set. The optional speaker comparison uses local public weights. Neither path downloads a model or calls a
+service. Nothing here runs in the player kit.
 
 **Keep the inputs, listening set, transcripts and results in private scratch outside every checkout.** Do not
 upload private takes or put their names, locations, text or tokens in logs. Use only the public weights in CI.
@@ -37,6 +37,11 @@ foreach ($seed in 1234, 4321, 5678) {
 }
 python tools/sovits_compare.py @compare --out (Join-Path $Work 'comparison')
 ```
+
+For a full-precision decoder regression test add `--check-padding`. Supply the default format 3
+run first and the same run with only `--pad-decoder` second. The test requires identical phonemes,
+tokens, sample rate and sample count, and a maximum absolute sample difference below 0.005.
+The comparison of different performances with `--early` has no such equivalence claim.
 
 For existing takes, a single pair works too.
 
@@ -96,3 +101,36 @@ Only the owner can judge likeness. Record **not heard** until the owner has list
 and 20 measured takes per line per run. Report first sound and time per second of speech at the median and
 95th percentile, plus load and memory ([procedure](skills/kafka-hot-path/SKILL.md)). Changed words, duration
 or a different device can confound the speed comparison.
+
+## Measure likeness to the reference
+
+In the export environment, add `--speaker-model <folder made by fetch_sovits_weights.py> --reference <recording>`
+to the comparison. Both paths stay local. The tool checks the public ERes2NetV2 weights against the pinned
+digest before loading them. It resamples each recording to 16 kHz, computes 80 Kaldi filterbank channels and
+compares the 20,480 mean features that v2 Pro uses for conditioning. For each line it reports cosine similarity
+to the same reference. The summary includes the median of the paired differences. A positive value means the
+candidate is closer by this particular measure.
+
+This encoder also conditions the model, so it can favour v2 Pro. A score of 1 would mean parallel feature
+vectors. It cannot establish identity, correct words or natural speech. Use a clean held-out recording for a
+second comparison when available. Keep the reference, both sets of takes and the key on the same machine.
+Have listeners enter their ratings before seeing the key. For intelligibility, use independent transcripts.
+
+## Compare the decoder on Windows
+
+The starter pack's ordinary speed test still measures the default voice. To test a format 3 export on the
+graphics card, run one of these in Windows PowerShell 5.1 in the unpacked pack. Omit `-Own` and its value
+to test the public voice. The commands leave the installed app's settings alone.
+
+```powershell
+.\speed-test.ps1 -Own $VoiceFolder -CompareDecoder padding
+.\speed-test.ps1 -Own $VoiceFolder -CompareDecoder chunks
+.\speed-test.ps1 -Own $VoiceFolder -CompareDecoder both
+```
+
+Each comparison uses DirectML and the same precision throughout. In each state it measures the default, the
+trial twice, then the default again, in fresh processes. Each run targets ten takes per line after warm-up.
+Compare ordinary first sound, long-line first sound, seconds of work per second of speech and peak card memory.
+The report and local WAVs are under `Koaxia voices\Measured\Decoder <time>`. Check the effective settings,
+the per-line handoff counts, and whether every run finished. A missing card reading, timeout, precision change
+or incomplete set cannot prove a win. A short line may finish before early playback starts.

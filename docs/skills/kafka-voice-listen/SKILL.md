@@ -90,20 +90,20 @@ Read `kafka-onnx-voice` first (exporting, speed, devices, private voices). This 
 ### 6. Shapes: padding and masks
 - In the tree today: on DirectML the GPT's phonemes are padded to a multiple of 128 (`PADDED`, `app/sovits/src/gpt.rs`)
   and the step graph reads a mask for the places that count. `--verify` holds both layouts to PyTorch, every token.
-- Not in the tree yet: the decoder's `codes` and `phones` padded to fixed lengths. When that code is in the tree,
-  padding without a correct mask is a suspect. Sounds like: a wrong or smeared end of a sentence, a tail of noise.
-- Check: `--cache fixed` against `--cache growing`, one device, `--top-k 1`: equal tokens (check 7). For a padded
-  decoder: the same tokens decoded padded and not, compared over the true length (check 6). Draw the noise for the
-  true length (`vocode` draws `channels x frames`), or the two differ for that reason alone.
-- Change: padding off, all else the same. Decides: the numbers. A padded graph says what the unpadded one says.
+- Format 2 has one decoder. Format 3 can pad codes, phonemes and frames with explicit masks. Compare
+  `--pad-decoder` with whole decoding at identical precision, prompt, tokens and speed. Check the effective
+  `padded_decoder` field. A request against an old export leaves it false.
+- Check the true frames only and test the masked tail separately. Keep the noise draw identical over the real
+  length. `app/sovits/tests/parity.rs` compares the collected samples with the ones handed to the player.
 
 ### 7. Chunked streaming
-- In the tree today the decoder makes a sentence in one go (`vocode`), and a line plays sentence by sentence. Not in
-  the tree yet: a sentence decoded in chunks that are crossfaded. When that code is in the tree it is a suspect: the
-  decoder was trained on whole sentences, and a chunk does not see its neighbours.
-- Sounds like: clicks, or steps in loudness or timbre at a steady beat (a chunk of 24 tokens, as described, is 0.96 s).
-- Check: check 4 at the chunk edges; check 6 between a sentence whole and in chunks, same tokens and noise. Change:
-  chunks off; then their length or overlap, one at a time. Decides: the numbers for clicks, the owner for steps.
+- Compare the whole line with `--early` alone, then both trials. Confirm the effective `early` field and
+  `joins_s` in the report. A sentence can be short enough that it has no joins.
+- With padding alone the generator receives windows of a complete sentence. With early playback the decoder
+  commits latent frames with limited future context, blends their overlap and sends each sample once.
+  The latter can change a held vowel even when the words and total length match.
+- Run `tools/sovits_compare.py` on matching reports and WAVs. Listen blind to the same line and seed. Check
+  clicks, repeated or dropped syllables, pitch, changes of level and sentence endings. See `docs/SOVITS_COMPARE.md`.
 
 ### 8. After the engine
 - Each sentence is resampled from 32 to 24 kHz (`kafka_lux::dsp::resample` in `app/shell/src/sovits.rs`), stretched
