@@ -105,3 +105,5 @@ try {
     Remove-Item -LiteralPath $work -Recurse -Force
 }
 Write-Host 'The small archive checks and private health counters passed.'
+
+& (Join-Path $PSScriptRoot 'native_cross_version_checks.ps1')
