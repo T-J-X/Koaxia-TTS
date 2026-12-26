@@ -42,8 +42,7 @@ try {
 if (-not $PreviewOnly) {
     Assert-Admin
     Protect-InstallerEnvironment   # before anything here compiles or starts a program
-    # The calls about the window in front compile now, in the TEMP just made for this run: this window may stay open
-    # for days, and nothing it does later (the end of an install, its close) compiles
+    # Bind Windows' foreground calls here so that no handler needs to set them up when the install ends.
     [void](Initialize-FrontCalls)
 }
 
