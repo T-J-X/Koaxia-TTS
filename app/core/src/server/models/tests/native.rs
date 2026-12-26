@@ -159,3 +159,31 @@ fn older_kits_choices_migrate_without_touching_installed_models_or_engines() {
         assert_eq!(saved(&old), Json::obj().with("model_id", SOVITS));
     }
 }
+
+#[test]
+fn interrupted_saves_and_links_cannot_damage_another_file() {
+    let tmp = TempDir::new("native-interrupted");
+    let root = tmp.path();
+    let public = root.join("voices").join(SOVITS);
+    voice(&public);
+    let old = ModelManager::new(&root.join("state"), None, None);
+    old.save_active_id("luxtts");
+    let scratch = old.state_file().with_extension("tmp");
+    write(&scratch, "{");
+    assert_eq!(saved(&native(root)), Json::obj().with("model_id", SOVITS));
+    assert!(!scratch.exists());
+
+    // Hard links work without special permissions on Windows. Neither the temporary name nor
+    // the destination can cause the voice file itself to be opened for writing.
+    let keep = public.join("voice.json");
+    for link in [scratch.as_path(), old.state_file()] {
+        old.save_active_id("qwen-1.7b");
+        if link == old.state_file() {
+            fs::remove_file(link).unwrap();
+        }
+        fs::hard_link(&keep, link).unwrap();
+        assert_eq!(saved(&native(root)), Json::obj().with("model_id", SOVITS));
+        assert_eq!(fs::read_to_string(&keep).unwrap(), "{}");
+        assert!(!scratch.exists());
+    }
+}

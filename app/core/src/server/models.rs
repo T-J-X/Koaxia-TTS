@@ -1621,7 +1621,14 @@ impl ModelManager {
             fs::create_dir_all(&self.state_dir)?;
             let tmp = self.state_file.with_extension("tmp");
             let text = Json::obj().with("model_id", model_id).dumps_indented();
-            fs::write(&tmp, text)?;
+            // An interrupted save may have left a file or a link here. Replace the directory entry
+            // before writing, so startup migration never truncates the file a link points at.
+            if let Err(e) = fs::remove_file(&tmp)
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                return Err(e);
+            }
+            fs::File::create_new(&tmp)?.write_all(text.as_bytes())?;
             fs::rename(&tmp, &self.state_file)
         };
         let _ = write();
