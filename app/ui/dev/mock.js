@@ -159,7 +159,8 @@ async function refuseOutsideKit(id) {
 // ?own=offered|incomplete: a voice of the player's own among the cards; ?own=card|processor: it is picked, and where it
 // runs; ?own=loading|resting|backup|offline: it is picked and another voice speaks (the last with ?state=offline);
 // ?own=python: there is one, and the server that runs cannot speak with it
-const ownVoice = params.get('own');
+// ?own=native-card|native-processor|native-personal and the other native-* scenes start with the included voice.
+let ownVoice = params.get('own');
 const own = async (which = ownVoice) => (which ? (await modelsData).own_voice[which] : null);
 
 // server/tuning.rs in hundredths of the pace and tenths of a second. This file survives a model switch.
@@ -415,6 +416,12 @@ const ANSWERS = {
   // The cards stay as a Use or a Remove left them (the server's list after it), as the server's would.
   models_panel: async () => opened(hfMock.panel || ((await own()) || (await models())).models_panel),
   async model_use({ id }) {
+    if (ownVoice?.startsWith('native-')) {
+      const card = (await own()).models_panel.cards.find((c) => c.id === id);
+      if (!card?.enabled) throw new Error('This voice is unavailable');
+      ownVoice = id === 'sovits-v2pro' ? 'native-card' : 'native-personal';
+      return { ok: true, panel: (await own()).models_panel, note: null };
+    }
     await refuseOutsideKit(id);
     const mine = id.startsWith('sovits-v2pro:') && await own('card');
     const answer = mine ? { ok: true, panel: mine.models_panel, note: null } : pick((await models()).model_use, id);

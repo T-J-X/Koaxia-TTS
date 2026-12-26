@@ -17,7 +17,7 @@ export const title = 'Health';
 const TIERS = [
   // Kafka's own card names the model the server has (engines are data: docs/PHASE2_DECISIONS.md, 14 Dec) and where it
   // runs. The host writes both (core's voice_card); these words stand until its first readout.
-  { key: 'qwen', colour: 'green', title: 'Kafka (GPU)', text: "Kafka's neural voice on the GPU.", model: true },
+  { key: 'qwen', colour: 'green', title: 'Kafka', text: "Kafka's neural voice.", model: true },
   { key: 'piper', colour: 'amber', title: 'Piper (CPU)', text: 'Speaks while Kafka warms up.' },
   { key: 'wake', colour: 'red', title: 'Auto-wake', text: 'The backup voice speaks while the TTS server wakes.' },
 ];
@@ -125,6 +125,10 @@ export function mount(panel, frameApi) {
     const button = e.target.closest('[data-tool]');
     if (button) runTool(TOOLS.find((t) => t.tool === button.dataset.tool));
   });
+  window.addEventListener('kafka:catalog', (e) => {
+    sovits = e.detail.native || e.detail.sovits;
+    setText(el.pipeline, pipeline());
+  });
   window.addEventListener('kafka:status', (e) => {
     showTier(e.detail.status.colour);
     if (e.detail.health) sovits = e.detail.status.sovits;   // (with no server: as last heard)
@@ -135,7 +139,7 @@ export function mount(panel, frameApi) {
     const stats = e.detail && e.detail.stats;
     if (!stats || !stats.voice) return;
     // With no server the host can only guess the graphics card: a voice last heard on the processor stays there.
-    if (voice && voice.title === 'Kafka (CPU)' && stats.model.state === 'offline') return;
+    if (stats.model.state === 'offline' && (!e.detail.known || sovits || voice?.title === 'Kafka (CPU)')) return;
     voice = stats.voice;
     showModel();
   });

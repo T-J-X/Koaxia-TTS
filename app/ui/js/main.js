@@ -340,22 +340,30 @@ function setState(colour) {
   }
 }
 
+// A server that is offline cannot name its engine. Keep the last known voice family for the counters.
+let countKafka = false;
+function showCounts(status) {
+  const counts = countKafka && !status.online ? status.stats_line.replace(/^Qwen\b/, 'Kafka') : status.stats_line;
+  setText('stats-line', counts);
+}
+
 function applyStatus(answer) {
   const { status } = answer;
+  if (answer.health) countKafka = status.sovits;
   lastStatus = status;
   if (!serverBusy) document.body.classList.remove('is-starting-server');
   // While the host starts the server (app://server, begin to done) the state line says so; the next answer
   // after it takes over.
   if (serverBusy) {
     setState(status.colour);
-    setText('stats-line', status.stats_line);
+    showCounts(status);
     $('btn-start').hidden = status.online;   // (offline her greeting names it; it stays off until the host is done)
     fire('kafka:status', answer);
     return;
   }
   setState(status.colour);
   setStateLine(status.state_line);
-  setText('stats-line', status.stats_line);
+  showCounts(status);
   const server = $('btn-server');
   setText('btn-server', status.server_button);
   server.classList.toggle('is-start', !status.online);
@@ -602,6 +610,10 @@ function wireTooltips() {
 async function boot() {
   hero.init($('stage'));
   sysstats.init();
+  window.addEventListener('kafka:catalog', (e) => {
+    countKafka = e.detail.native || e.detail.sovits;
+    if (lastStatus) showCounts(lastStatus);
+  });
   wireTabs();
   wirePopovers();
   wireSettings();

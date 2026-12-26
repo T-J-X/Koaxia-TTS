@@ -181,26 +181,32 @@ pub const PACK_ONLY: bool = true;
 /// What a greyed-out control says.
 pub const PACK_ONLY_TIP: &str = "Coming later: only the voices in the kit for now";
 
-/// Whether a model of the server's list is a voice the player trained (`server::voices`): it is on this PC already.
-fn own_voice(m: &Value) -> bool {
-    text(m.get("repo")).starts_with("voices/")
+/// A native kit's included voice has the plain id. The player's own voices use the same export
+/// and have their own ids. Neither kind is downloaded by the tab.
+fn included_voice(m: &Value) -> bool {
+    m.get("id").and_then(Value::as_str) == Some(crate::server::cli::SOVITS)
+        && m.get("repo").and_then(Value::as_str) == Some("kit/sovits-v2pro")
+}
+
+fn local_voice(m: &Value) -> bool {
+    included_voice(m) || text(m.get("repo")).starts_with("voices/")
 }
 
 /// What the tab says under its heading when the player has a voice of their own that the server does not list: only
 /// the Rust server can speak with it. `has_own`: there is one in their folder.
 pub fn own_voice_hint(models: Option<&Value>, has_own: bool) -> Option<&'static str> {
     let list = models.and_then(Value::as_array)?;
-    (has_own && !list.iter().any(own_voice))
+    (has_own && !list.iter().any(local_voice))
         .then_some("Your own voice needs the Rust server. It shows here once ServerEngine is set to rust.")
 }
 
 /// Whether a model of the server's list (`id`, `repo`) is one of [`ALLOWED_MODELS`], an engine added by hand or a
-/// voice of the player's own.
+/// local voice (included or trained by the player).
 pub fn allowed_model(m: &Value) -> bool {
     let (id, repo) = (text(m.get("id")), text(m.get("repo")));
     // An engine added by hand (`server/engines/<id>`, listed with the repo `engines/<id>`) is on this PC already,
     // as the kit's server folder holds it: nothing of it comes from Hugging Face.
-    if repo.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("engines/")) || own_voice(m) {
+    if repo.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("engines/")) || local_voice(m) {
         return true;
     }
     ALLOWED_MODELS
@@ -208,9 +214,17 @@ pub fn allowed_model(m: &Value) -> bool {
         .any(|(i, r)| i.eq_ignore_ascii_case(&id) || (!repo.is_empty() && r.eq_ignore_ascii_case(&repo)))
 }
 
-/// Whether the tab may switch to `id` (`POST /model`, which downloads it first when it is not there): always,
-/// unless only the allowed voices are, and `id` is not one of them by its id or by the server's last list.
+/// Whether the tab may switch to `id`. A native catalog permits only complete local voices.
+/// On the Alpha a missing model can be downloaded first, subject to the kit's allowlist.
 pub fn may_use(id: &str, models: Option<&Value>) -> bool {
+    // Once the server identifies a native kit, even a stale Alpha button can only select a listed voice.
+    if let Some(list) = models.and_then(Value::as_array)
+        && list.first().is_some_and(included_voice)
+    {
+        return list.iter().any(|m| {
+            local_voice(m) && text(m.get("id")).eq_ignore_ascii_case(id) && m.get("installed").is_some_and(truthy)
+        });
+    }
     if !PACK_ONLY || ALLOWED_MODELS.iter().any(|(i, _)| i.eq_ignore_ascii_case(id)) {
         return true;
     }
@@ -310,7 +324,7 @@ fn card(m: &Value) -> Card {
     let id = text(m.get("id"));
     let name = text(m.get("name"));
     let flag = |k: &str| m.get(k).is_some_and(truthy);
-    let own = own_voice(m);
+    let local = local_voice(m);
     // A model that says no size or speed leaves it out, never "0 GB VRAM" (nobody has measured a voice of the player's
     // own); and nothing of that one is downloaded.
     let mut spec = Vec::new();
@@ -318,7 +332,7 @@ fn card(m: &Value) -> Card {
         spec.push(format!("{} GB VRAM", text(m.get("vram_gb"))));
     }
     spec.extend(Some(text(m.get("speed_hint"))).filter(|s| !s.is_empty()));
-    if !own && !flag("installed") {
+    if !local && !flag("installed") {
         spec.push(format!("{} GB HF", text(m.get("size_gb"))));
     }
     let mut card = Card {
@@ -364,7 +378,7 @@ fn card(m: &Value) -> Card {
         card.button = "USE MODEL".into();
         card.button_tone = Tone::Hi;
         card.button_tip = TIP_USE.into();
-    } else if own {
+    } else if local {
         card.state = CardState::Installed;
         card.button = "INCOMPLETE".into();
         card.enabled = false;
@@ -381,7 +395,7 @@ fn card(m: &Value) -> Card {
         }
     }
     // Also on the card in use: its files may have changed since it was picked.
-    if own && !flag("installed") {
+    if local && !flag("installed") {
         card.progress = Some(Progress {
             pct: 0.0,
             text: text(m.get("download_error")),
