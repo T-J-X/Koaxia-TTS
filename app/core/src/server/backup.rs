@@ -5,6 +5,7 @@
 mod hurry;
 
 use std::io::{self, BufRead, Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak, mpsc};
 
@@ -12,6 +13,35 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::frames::{END, MAX_FRAME_SAMPLES, frames, pcm16};
+
+/// The private --piper argument confirms the installed voice. Always open the
+/// path built from the running exe, never a relative path or a caller's alias.
+pub fn installed_model(exe: &Path, supplied: &Path) -> Result<PathBuf, String> {
+    let root = exe
+        .parent()
+        .filter(|dir| dir.is_absolute())
+        .ok_or("missing app folder")?;
+    let folder = root.join("piper");
+    let model = folder.join(crate::install::names::PIPER_VOICE);
+    if !supplied.is_absolute()
+        || !supplied
+            .to_str()
+            .zip(model.to_str())
+            .is_some_and(|(given, installed)| crate::install::rules::same_place(given, installed))
+    {
+        return Err("expected the backup voice from this install".into());
+    }
+    // Check the directory first, before walking down into it. Both files
+    // are supplied by the kit, including the settings the model reads first.
+    let file = |path: &Path| path.symlink_metadata().is_ok_and(|m| m.is_file());
+    if !folder.symlink_metadata().is_ok_and(|m| m.is_dir())
+        || !file(&model)
+        || !file(&model.with_extension("onnx.json"))
+    {
+        return Err("the installed backup voice or its settings are missing or linked".into());
+    }
+    Ok(model)
+}
 
 /// One worker owns a model and its phoneme helper, and says one line at a time.
 pub trait Speaker {
