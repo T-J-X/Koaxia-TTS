@@ -1,0 +1,92 @@
+# koaxia-phonemes
+
+This program turns a line of text into the IPA phonemes that Koaxia's backup voice understands. It is free
+software under the GNU General Public License, version 3 or later (`COPYING`). Only this executable links
+espeak-ng. It has its own Cargo project, outside `app/`.
+
+This is the standalone helper for B3.1. Nothing in an installed kit starts it yet. The parent process, its
+half-second timeout, restart and kill-on-close job belong to B3.3. Packaging and offering the corresponding
+source with the kit belong to B5 and B6.
+
+## Build and test
+
+Use x86-64 Windows with MSVC, or Linux with a C compiler and Make. Use current stable Rust and CMake 3.21
+or newer. From `phonemes/`, with the default Cargo target folder, run these commands one at a time.
+
+```
+cmake -S native -B target/native -DCMAKE_BUILD_TYPE=Release
+cmake --build target/native --config Release
+cargo fmt --all -- --check
+cargo clippy --release --all-targets --locked -- -D warnings
+cargo build --release --locked
+cargo test --release --locked
+```
+
+If `CARGO_TARGET_DIR` is set, use its `native` subfolder in both CMake commands. To use a separate native
+build folder, set `KOAXIA_PHONEMES_NATIVE` to its absolute path at build time. Neither setting is read by
+the helper. The tests copy the executable and its data to a temporary folder and run it over pipes. Neither
+the Rust tests nor the helper require Python. CI then checks the same pairs independently with the
+Piper 1.9.0 wheel on each platform.
+
+To run by hand, put the whole `target/native/share/espeak-ng-data` directory beside
+`target/release/koaxia-phonemes.exe` (on Linux, `koaxia-phonemes`). One way to do that is
+`cmake -E copy_directory target/native/share/espeak-ng-data target/release/espeak-ng-data`.
+The native build's generator, build tree and static libraries stay on the build machine.
+
+## Input and output
+
+Write one UTF-8 JSON object per line. The helper flushes one answer per request, in order. Here is a request
+followed by its answer.
+
+    {"id":1,"text":"hi"}
+    {"id":1,"phonemes":"hˈaɪ","sentences":["hˈaɪ"]}
+
+The joined phonemes match `server/kafkatts/phonemize_stdio.py`. The additional `sentences` field preserves
+the boundaries Piper uses. Each answer is either those two fields and the id, or `{"id":1,"error":"..."}`.
+Only answers go to stdout. Blank lines are ignored. Closing stdin ends the helper after any last line, even
+without a final newline.
+
+The input is stricter than the Python script. A request needs an unsigned 64-bit integer id and string text.
+An embedded null, malformed input, a request over 64 KiB before the newline or a phoneme result over 1 MiB
+gets an error. If the request or id could not be read, the answer's id is null. A bad line does not consume
+the next one. Missing or changed English data makes each request fail instead of selecting a system voice.
+
+## What is pinned
+
+`native/CMakeLists.txt` uses espeak-ng `724808c5a83f9ef95fdd0db886ba7ba537ff224a`, the revision in
+`CMakeLists.txt` of the piper-tts 1.9.0 source distribution. It checks the source archive's SHA-256 before
+extracting it, makes the same two compatibility fixes and builds espeak-ng and ucd statically with audio
+and asynchronous processing disabled. For an offline native build, pass `-DESPEAK_ARCHIVE=<file>` to the
+first command with that same source archive. Keep that archive, this folder and the locked Rust dependency
+sources for the corresponding source distribution.
+
+Only the US English voice is present. The English translator itself switches dictionaries when it encounters
+some scripts, even within an English sentence. Removing them changes the test answers and can crash espeak-ng
+on Telugu. The build keeps the dictionaries referenced by the alphabet table in `src/libespeak-ng/tr_languages.c`,
+the shared phoneme tables and the one voice file. Together they take 2,073,464 bytes. The build and the helper
+check them against `native/data.sha256` before use. The helper only opens the data beside its own executable.
+
+## The test pairs
+
+`tests/data/pairs.jsonl` holds the lines the helper is tested with and the answer each must get: what piper-tts
+1.9.0 answers today, through `server/kafkatts/phonemize_stdio.py`. One JSON object a line:
+
+    {"kind": "chat", "text": "gg wp", "phonemes": "...", "sentences": ["..."]}
+
+- `text` is made up for this file: game chat, names, numbers, other scripts, punctuation, markup, edge cases and
+  long lines. Nothing in it was written by a real person in a chat, and it names nobody.
+- `phonemes` is the answer of `phonemize_stdio.py`, started as the kit starts it.
+- `sentences` is the same answer cut where espeak-ng ends a sentence; joined with nothing between, they are
+  `phonemes`.
+- A text that piper-tts refuses (one with a null character in it) has `error` with its reason instead.
+- Characters that do not show (controls, zero-width and private-use characters, every space but the plain one) are
+  written as `\u` escapes, so that a diff shows them.
+
+They were made on Linux with Python 3.13 and the `piper-tts` 1.9.0 wheel from PyPI:
+
+    pip install -r phonemes/tools/requirements.txt
+    python phonemes/tools/make_pairs.py --write
+
+`python phonemes/tools/make_pairs.py` without `--write` checks instead that every answer in the file is what
+piper-tts 1.9.0 gives on the machine it runs on. To add a line, append `{"kind": "...", "text": "..."}` and run with
+`--write`.
