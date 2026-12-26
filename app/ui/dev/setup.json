@@ -44,6 +44,114 @@
         "text": "World of Warcraft found (retail, classic)"
       }
     },
+    "native-again": {
+      "asks": true,
+      "drives": [],
+      "folder": {
+        "free": "8 GB free on C:",
+        "ok": true,
+        "path": "C:\\Program Files\\Koaxia TTS",
+        "why": ""
+      },
+      "gpu": {
+        "ok": true,
+        "text": "Tested on NVIDIA RTX. Kafka tries AMD or Intel before the processor."
+      },
+      "installed": true,
+      "name": "",
+      "native": true,
+      "start_with_windows": true,
+      "version": "0.1.0",
+      "wow": {
+        "ok": true,
+        "text": "World of Warcraft found (retail, classic)"
+      }
+    },
+    "native-first": {
+      "asks": true,
+      "drives": [],
+      "folder": {
+        "free": "8 GB free on C:",
+        "ok": true,
+        "path": "C:\\Program Files\\Koaxia TTS",
+        "why": ""
+      },
+      "gpu": {
+        "ok": true,
+        "text": "Tested on NVIDIA RTX. Kafka tries AMD or Intel before the processor."
+      },
+      "installed": false,
+      "name": "",
+      "native": true,
+      "start_with_windows": true,
+      "version": "0.1.0",
+      "wow": {
+        "ok": true,
+        "text": "World of Warcraft found (retail, classic)"
+      }
+    },
+    "native-no-space": {
+      "asks": true,
+      "drives": [
+        {
+          "free_gb": 340,
+          "name": "D:",
+          "path": "D:\\Koaxia TTS"
+        },
+        {
+          "free_gb": 52,
+          "name": "E:",
+          "path": "E:\\Koaxia TTS"
+        },
+        {
+          "free_gb": 3,
+          "name": "F:",
+          "path": "F:\\Koaxia TTS"
+        }
+      ],
+      "folder": {
+        "free": "1 GB free on C:",
+        "ok": false,
+        "path": "C:\\Program Files\\Koaxia TTS",
+        "why": "C: has 1 GB free and Koaxia TTS needs about 3 GB. Choose another drive."
+      },
+      "gpu": {
+        "ok": true,
+        "text": "Tested on NVIDIA RTX. Kafka tries AMD or Intel before the processor."
+      },
+      "installed": false,
+      "name": "",
+      "native": true,
+      "start_with_windows": true,
+      "version": "0.1.0",
+      "wow": {
+        "ok": false,
+        "text": "World of Warcraft not found yet (the voice works once it is there)"
+      }
+    },
+    "native-update": {
+      "asks": false,
+      "drives": [],
+      "folder": {
+        "free": "8 GB free on C:",
+        "ok": true,
+        "path": "C:\\Program Files\\Koaxia TTS",
+        "why": ""
+      },
+      "gpu": {
+        "ok": true,
+        "text": "Tested on NVIDIA RTX. Kafka tries AMD or Intel before the processor."
+      },
+      "installed": true,
+      "name": "",
+      "native": true,
+      "start_with_windows": true,
+      "version": "0.1.0",
+      "wow": {
+        "ok": true,
+        "text": "World of Warcraft found (retail, classic)"
+      }
+    },
     "no-card": {
       "asks": true,
       "drives": [],
@@ -273,6 +381,161 @@
       "notes": [],
       "screen": "stopped",
       "title": "The install has ended"
+    },
+    "native-check": {
+      "bar": {
+        "doing": "Checking the kit and free disk space",
+        "percent": 0.0,
+        "seconds": 3,
+        "step": 1
+      },
+      "can_cancel": true,
+      "can_retry": false,
+      "has_log": true,
+      "line": "",
+      "more": "",
+      "notes": [],
+      "screen": "installing",
+      "title": "Installing Koaxia TTS"
+    },
+    "native-checks": {
+      "bar": {
+        "doing": "Checking the Windows voice",
+        "percent": 71.42857142857143,
+        "seconds": 3,
+        "step": 6
+      },
+      "can_cancel": false,
+      "can_retry": false,
+      "has_log": true,
+      "line": "",
+      "more": "",
+      "notes": [],
+      "screen": "installing",
+      "title": "Installing Koaxia TTS"
+    },
+    "native-done": {
+      "bar": null,
+      "can_cancel": false,
+      "can_retry": false,
+      "has_log": true,
+      "line": "Open Test Kafka Voice on the desktop. In World of Warcraft, type /sp and pick Spoken Players Kafka.",
+      "more": "",
+      "notes": [],
+      "screen": "done",
+      "title": "Koaxia TTS is installed"
+    },
+    "native-files": {
+      "bar": {
+        "doing": "Copying files",
+        "percent": 14.285714285714286,
+        "seconds": 3,
+        "step": 2
+      },
+      "can_cancel": false,
+      "can_retry": false,
+      "has_log": true,
+      "line": "",
+      "more": "",
+      "notes": [],
+      "screen": "installing",
+      "title": "Installing Koaxia TTS"
+    },
+    "native-full-kit": {
+      "bar": {
+        "doing": "Checking the kit and free disk space",
+        "percent": 0.0,
+        "seconds": 2,
+        "step": 1
+      },
+      "can_cancel": false,
+      "can_retry": false,
+      "has_log": true,
+      "line": "Download and extract the full Beta kit, then run Install.cmd.",
+      "more": "Nothing was changed.",
+      "notes": [],
+      "screen": "stopped",
+      "title": "This PC needs the full download"
+    },
+    "native-runtime": {
+      "bar": {
+        "doing": "Setting up the runtime and signing the voice",
+        "percent": 28.571428571428573,
+        "seconds": 3,
+        "step": 3
+      },
+      "can_cancel": false,
+      "can_retry": false,
+      "has_log": true,
+      "line": "",
+      "more": "",
+      "notes": [],
+      "screen": "installing",
+      "title": "Installing Koaxia TTS"
+    },
+    "native-server": {
+      "bar": {
+        "doing": "Scheduling the voice server",
+        "percent": 42.857142857142854,
+        "seconds": 3,
+        "step": 4
+      },
+      "can_cancel": false,
+      "can_retry": false,
+      "has_log": true,
+      "line": "",
+      "more": "",
+      "notes": [],
+      "screen": "installing",
+      "title": "Installing Koaxia TTS"
+    },
+    "native-stopped": {
+      "bar": {
+        "doing": "Setting up the runtime and signing the voice",
+        "percent": 28.571428571428573,
+        "seconds": 6,
+        "step": 3
+      },
+      "can_cancel": false,
+      "can_retry": true,
+      "has_log": true,
+      "line": "Windows could not verify the voice signature. Check the install log.",
+      "more": "Try again carries on with the same choices.",
+      "notes": [],
+      "screen": "stopped",
+      "title": "The runtime or signature check failed"
+    },
+    "native-test": {
+      "bar": {
+        "doing": "Testing speech through Windows",
+        "percent": 85.71428571428571,
+        "seconds": 3,
+        "step": 7
+      },
+      "can_cancel": false,
+      "can_retry": false,
+      "has_log": true,
+      "line": "",
+      "more": "If no speakers are available, Windows can check speech silently.",
+      "notes": [],
+      "screen": "installing",
+      "title": "Installing Koaxia TTS"
+    },
+    "native-voice": {
+      "bar": {
+        "doing": "Registering the Windows voice",
+        "percent": 57.142857142857146,
+        "seconds": 3,
+        "step": 5
+      },
+      "can_cancel": false,
+      "can_retry": false,
+      "has_log": true,
+      "line": "",
+      "more": "",
+      "notes": [],
+      "screen": "installing",
+      "title": "Installing Koaxia TTS"
     },
     "no-room": {
       "bar": {
