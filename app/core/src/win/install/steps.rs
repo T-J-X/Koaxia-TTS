@@ -679,6 +679,16 @@ fn lock_unfinished(full: &str) -> bool {
 /// is every file with a second name elsewhere; and engines added by hand are turned off. Nothing else in it is deleted before this
 /// has run. An error leaves the [`locking`] value: the next run starts again.
 pub fn protect_install_folder(full: &str) -> io::Result<(Protected, sys::Held)> {
+    protect(full, false)
+}
+
+/// A native upgrade may never clear an existing runtime to fix permissions.
+/// Check again after acquiring the directory, before changing any ACLs.
+pub fn protect_native_folder(full: &str) -> io::Result<(Protected, sys::Held)> {
+    protect(full, true)
+}
+
+fn protect(full: &str, native: bool) -> io::Result<(Protected, sys::Held)> {
     let refuse = || match install_folder_problem(full) {
         Some(problem) => Err(io::Error::other(format!("{full} {problem}"))),
         None => Ok(()),
@@ -707,6 +717,11 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, sys::Held)> 
             (false, true) => Protected::Already,
         };
         return Ok((what, pin));
+    }
+    if native && std::fs::read_dir(p)?.next().is_some() {
+        return Err(io::Error::other(
+            "The existing folder is not protected. Choose an empty folder under Program Files.",
+        ));
     }
     crate::win::settings::write_dword(sys::HKLM, SETTINGS_KEY, &locking(full), 1)?;
     sys::flush_key(SETTINGS_KEY);

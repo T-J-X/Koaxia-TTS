@@ -145,6 +145,17 @@ pub fn remove_certificates() -> usize {
 /// [`remove_certificates`], all but the one with this thumbprint.
 pub fn remove_certificates_but(keep: &str) -> usize {
     remove_leftover_keys();
+    remove_matching(|thumbprint| thumbprint != keep)
+}
+
+/// A failed install must not remove trust from the earlier signed voice.
+pub(super) fn remove_new_certificate(added: &str) {
+    if !added.is_empty() {
+        remove_matching(|thumbprint| thumbprint == added);
+    }
+}
+
+fn remove_matching(remove: impl Fn(&str) -> bool) -> usize {
     let mut removed = 0;
     for (name, machine) in [("Root", true), ("TrustedPublisher", true), ("My", false), ("My", true)] {
         let Ok(store) = open_store(name, machine) else { continue };
@@ -158,7 +169,7 @@ pub fn remove_certificates_but(keep: &str) -> usize {
                 if c.is_null() {
                     break;
                 }
-                if is_ours(&subject_of(c)) && thumbprint(c) != keep {
+                if is_ours(&subject_of(c)) && remove(&thumbprint(c)) {
                     ours.push(Cert(CertDuplicateCertificateContext(Some(c))));
                 }
                 prev = c;

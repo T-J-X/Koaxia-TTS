@@ -55,8 +55,8 @@ pub fn voice_name(token_key: &str) -> String {
 // ---- The host's settings (C2) ---------------------------------------------------------------------------
 
 /// The port the install chose, when it is a port: `HKLM\SOFTWARE\KafkaTTS\Port`, else the voice token's `ServerPort`,
-/// which every install writes and the bridge goes by. (Neither installer writes `Port`: after a reinstall with
-/// `-Port`, which server.log advises when Windows has reserved the usual one, WoW spoke and the app said offline.)
+/// which every install writes and the bridge goes by. Native setup also
+/// writes the machine setting. Earlier kits wrote the voice token alone.
 pub fn installed_port() -> Option<u16> {
     read_dword(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "Port")
         .or_else(|| {
@@ -126,10 +126,13 @@ fn engine_for(native: bool, read: impl Fn(HKEY) -> Option<String>) -> launch::En
     launch::engine(read(HKEY_CURRENT_USER).as_deref(), read(HKEY_LOCAL_MACHINE).as_deref())
 }
 
-/// Which installer runs updates (`InstallerEngine` under `HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; PowerShell unless it
+/// Native installs always use the installed Rust updater. Alpha follows the setting (`InstallerEngine` under `HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; PowerShell unless it
 /// says `rust`).
 pub fn installer_engine() -> crate::install::options::Engine {
     use crate::install::names::ENGINE_VALUE;
+    if native_server() {
+        return crate::install::options::Engine::Rust;
+    }
     crate::install::options::Engine::from_values(
         read_string(HKEY_CURRENT_USER, SETTINGS_KEY, ENGINE_VALUE).as_deref(),
         read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, ENGINE_VALUE).as_deref(),

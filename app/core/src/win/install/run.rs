@@ -13,7 +13,6 @@ use windows::core::HSTRING;
 use super::console::{self, Tone};
 use super::steps::{self, note};
 use super::{com, fetch, procs, python, setup, sign, sys, watched};
-use crate::install::folder;
 use crate::install::names::*;
 use crate::install::options::{
     CHECK_SAYS, EXIT_BUSY, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_NO_FOLDER, EXIT_OK, InstallOptions,
@@ -21,9 +20,12 @@ use crate::install::options::{
 };
 use crate::install::ours;
 use crate::install::rules::{self, Lexicon, ServerSpec, VoiceSpec};
+use crate::install::{folder, native};
 use crate::setup::progress::Note;
 use crate::win::front;
 use crate::win::instance::AppInstance;
+
+mod native_install;
 
 type R<T> = Result<T, String>;
 
@@ -276,6 +278,7 @@ struct Plan {
     version_text: String,
     kit_version: String,
     full_kit: bool,
+    native: Option<native::Kit>,
     install_dir: String,
     earlier: Vec<String>,
     user: String,
@@ -340,10 +343,11 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
         Some(n) => n.clone(),
         None => crate::win::settings::player_name().unwrap_or_default(),
     };
-    let plan = Plan {
+    let mut plan = Plan {
         kit_version: rules::kit_version_label(&version_text),
         version_text,
         full_kit: kit.join("kit-manifest.txt").is_file(),
+        native: None,
         install_dir,
         earlier,
         user,
@@ -377,6 +381,29 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
 
     // ---- 0. Checks, before anything changes ------------------------------------------------------------
     console::step(1, 7, "PRE-FLIGHT TELEMETRY // CHECKING KIT & HARDWARE");
+    if kit.join(native::PARTS).try_exists().map_err(|err| err.to_string())? {
+        let dir = Path::new(install_dir);
+        let verified = native::preflight(kit, dir, o.skip_python).map_err(|problem| match problem {
+            native::Problem::Full(why) => Stopped {
+                code: EXIT_FULL_KIT,
+                why,
+            },
+            native::Problem::Bad(why) => Stopped::from(why),
+        })?;
+        check_bridge(kit)?;
+        check_install_dir(
+            install_dir,
+            &kit_s,
+            &plan.earlier,
+            o.skip_python,
+            Some(verified.space_gb()),
+        )?;
+        native_install::check_destination(dir, &verified)?;
+        e(setup::temp_dir().map(drop))?;
+        console::line("Native kit and voice verified. The processor is available without a graphics card.");
+        plan.native = Some(verified);
+        return Ok(plan);
+    }
     if plan.full_kit {
         let missing = kit_manifest_missing(kit);
         if let Some(first) = missing.first() {
@@ -389,7 +416,7 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
         console::line("kit complete");
     }
     check_bridge(kit)?;
-    check_install_dir(install_dir, &kit_s, &plan.earlier, o.skip_python)?;
+    check_install_dir(install_dir, &kit_s, &plan.earlier, o.skip_python, None)?;
     if let Some(why) = own_model_in_the_way(Path::new(install_dir), o) {
         return Err(why.into());
     }
@@ -480,7 +507,6 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         install_dir,
         earlier,
         user,
-        player_name,
         ..
     } = &plan;
     let dir = PathBuf::from(install_dir);
@@ -526,6 +552,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             console::say(Tone::Yellow, "  Install cancelled.");
             return Ok(EXIT_CANCELLED);
         }
+    }
+
+    if let Some(verified) = &plan.native {
+        return native_install::install(o, course, &plan, verified);
     }
 
     // ---- 1. The voice model ---------------------------------------------------------------------------
@@ -1081,6 +1111,54 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         &args,
         &server_dir.display().to_string(),
     ))?;
+    finish(
+        o,
+        course,
+        &plan,
+        Ready {
+            app_exe,
+            restart_needed,
+            checkpoint,
+            voice: spec.voice_label(),
+            thumbprint,
+        },
+    )
+}
+
+struct Ready {
+    app_exe: Option<PathBuf>,
+    restart_needed: bool,
+    checkpoint: String,
+    voice: String,
+    thumbprint: String,
+}
+
+/// Shared end of setup. Both layouts must register the same COM class,
+/// token, shortcuts and tray, and exercise the actual Windows voice.
+fn finish(o: &InstallOptions, course: &mut Course, plan: &Plan, ready: Ready) -> Result<i32, Stopped> {
+    let Plan {
+        kit,
+        install_dir,
+        user,
+        player_name,
+        ..
+    } = plan;
+    let Ready {
+        app_exe,
+        restart_needed,
+        checkpoint,
+        voice,
+        thumbprint,
+    } = ready;
+    let no_task = course.no_task;
+    let native = plan.native.is_some();
+    let dir = PathBuf::from(install_dir);
+    let start_cmd = dir.join("start-server.cmd");
+    let dll_target = dir.join(BRIDGE);
+    let lexicon = dir.join("server").join("lexicon.txt");
+    let w = |name: &str, value: &str| {
+        crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, name, value).map_err(|e| e.to_string())
+    };
     if !no_task {
         match com::run_task(SERVER_TASK) {
             Ok(()) => console::line(&format!("task '{SERVER_TASK}' registered and started")),
@@ -1167,66 +1245,12 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     }
     w("InstallDir", install_dir)?;
     w("Checkpoint", &checkpoint)?;
-    w("Voice", &spec.voice_label())?;
+    w("Voice", &voice)?;
     w("TokenKey", &token_key)?;
     w("User", user)?;
     w("PlayerName", player_name)?;
-    let _ = crate::win::settings::set_player_name(player_name);
     w("Certificate", &thumbprint)?;
 
-    // Desktop icons for everyone, and the Start menu
-    let ico = dir.join(r"assets\kafka_app.ico");
-    let ico_s = ico.display().to_string();
-    if let Ok(desktop) = sys::known_folder(&FOLDERID_PublicDesktop) {
-        for (name, desc) in DESKTOP_ICONS {
-            let target = dir.join(format!("{name}.cmd")).display().to_string();
-            let r = com::save_shortcut(
-                &Path::new(&desktop).join(format!("{name}.lnk")),
-                &com::Shortcut {
-                    target: &target,
-                    working_dir: install_dir,
-                    description: desc,
-                    icon: ico.is_file().then_some((ico_s.as_str(), 0)),
-                    ..Default::default()
-                },
-            );
-            if let Err(err) = r {
-                console::warn(&format!(
-                    "could not put '{name}' on the desktop ({err}): it is in {install_dir}"
-                ));
-            }
-        }
-    }
-    let start_menu = match steps::start_menu_dir() {
-        Ok(d) => {
-            let _ = std::fs::create_dir_all(&d);
-            if let Some(exe) = &app_exe
-                && let Err(err) = steps::new_app_shortcut(&dir, exe)
-            {
-                console::warn(&format!("could not add 'Koaxia TTS' to the Start menu: {err}"));
-            }
-            let guide = dir.join("tutorial.html");
-            if guide.is_file() {
-                let g = guide.display().to_string();
-                let _ = com::save_shortcut(
-                    &d.join(GUIDE_SHORTCUT),
-                    &com::Shortcut {
-                        target: &g,
-                        working_dir: install_dir,
-                        description: "How to use Koaxia TTS with Spoken Players - Chat TTS and how the Rust SAPI bridge works",
-                        icon: ico.is_file().then_some((ico_s.as_str(), 0)),
-                        ..Default::default()
-                    },
-                );
-            }
-            steps::update_desktop_shortcuts(user, &dir);
-            Some(d)
-        }
-        Err(err) => {
-            console::warn(&format!("could not add 'Koaxia TTS' to the Start menu: {err}"));
-            None
-        }
-    };
     let mut webview2 = "not needed (no app)".to_string();
     if app_exe.is_some() {
         webview2 = if webview2_installed() {
@@ -1285,13 +1309,96 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         e(steps::register_tray_task(user, exe))?;
     }
     let _ = sys::delete_value(sys::HKLM, SETTINGS_KEY, steps::START_VALUE); // (the task, or that there is none, says it now)
-    // WoW can use the voice, and nothing below stops the install: from now on this kit is what is installed (the app reads
-    // it when it starts below), after a power cut too
+    // Verify a native upgrade before opening the app or giving up the
+    // previous files. A fallback or an uncounted SAPI call proves nothing.
+    let mut tested = None;
+    if native && !o.no_voice_test {
+        console::step(7, 7, "TESTING THE WINDOWS VOICE WITH THE INSTALLED MODEL");
+        let result = voice_test(
+            user,
+            app_exe.as_deref(),
+            &o.voice_name,
+            player_name,
+            o.port,
+            Some(o.unattended),
+        );
+        match result {
+            VoiceTest::Real(_) => tested = Some(result),
+            VoiceTest::NotReady(why) | VoiceTest::Not(why) | VoiceTest::Failed(why) => {
+                return Err(format!("The new voice did not pass its Windows test. {why}").into());
+            }
+        }
+    }
+    // The final version is the last required write.
     let _ = sys::flush_disk(&dir);
-    e(sys::copy_file(
-        &kit.join("kit-version.txt"),
-        &dir.join("kit-version.txt"),
-    ))?;
+    if native {
+        e(sys::write_file(&dir.join(native::STAMP), plan.version_text.as_bytes()))?;
+    } else {
+        e(sys::copy_file(
+            &kit.join("kit-version.txt"),
+            &dir.join("kit-version.txt"),
+        ))?;
+    }
+    // Do not retarget an earlier installation's shortcuts or change player
+    // preferences before the native voice and version have been committed.
+    let _ = crate::win::settings::set_player_name(player_name);
+    // Desktop icons for everyone, and the Start menu
+    let ico = dir.join(r"assets\kafka_app.ico");
+    let ico_s = ico.display().to_string();
+    if let Ok(desktop) = sys::known_folder(&FOLDERID_PublicDesktop) {
+        for (name, desc) in DESKTOP_ICONS {
+            let (program, arguments) = match (native, name) {
+                (true, "Test Kafka Voice") => (dir.join(APP_EXE), "--test-voice"),
+                (true, "Kafka Doctor") => (dir.join(APP_EXE), "--doctor"),
+                _ => (dir.join(format!("{name}.cmd")), ""),
+            };
+            let target = program.display().to_string();
+            let r = com::save_shortcut(
+                &Path::new(&desktop).join(format!("{name}.lnk")),
+                &com::Shortcut {
+                    target: &target,
+                    arguments,
+                    working_dir: install_dir,
+                    description: desc,
+                    icon: ico.is_file().then_some((ico_s.as_str(), 0)),
+                    ..Default::default()
+                },
+            );
+            if let Err(err) = r {
+                console::warn(&format!(
+                    "could not put '{name}' on the desktop ({err}): it is in {install_dir}"
+                ));
+            }
+        }
+    }
+    match steps::start_menu_dir() {
+        Ok(d) => {
+            let _ = std::fs::create_dir_all(&d);
+            if let Some(exe) = &app_exe
+                && let Err(err) = steps::new_app_shortcut(&dir, exe)
+            {
+                console::warn(&format!("could not add 'Koaxia TTS' to the Start menu: {err}"));
+            }
+            let guide = dir.join("tutorial.html");
+            if guide.is_file() {
+                let g = guide.display().to_string();
+                let _ = com::save_shortcut(
+                    &d.join(GUIDE_SHORTCUT),
+                    &com::Shortcut {
+                        target: &g,
+                        working_dir: install_dir,
+                        description: "How to use Koaxia TTS with Spoken Players - Chat TTS and how the Rust SAPI bridge works",
+                        icon: ico.is_file().then_some((ico_s.as_str(), 0)),
+                        ..Default::default()
+                    },
+                );
+            }
+            steps::update_desktop_shortcuts(user, &dir);
+        }
+        Err(err) => {
+            console::warn(&format!("could not add 'Koaxia TTS' to the Start menu: {err}"));
+        }
+    }
     // Nothing below needs the kit again, and this window may be closed during the voice test
     fetch::forget();
     course.app_closed = None;
@@ -1321,14 +1428,20 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     }
 
     // ---- 7. Prove it: start the server, wait, and speak through the real voice ---------------------------
-    let mut tested = None;
-    if !o.no_voice_test {
+    if !native && !o.no_voice_test {
         console::step(7, 7, "LIVE VOICE TEST // WARMING MODEL & SPEAKING PERSONAL STATUS LINE");
         console::say(
             Tone::Cyan,
             "  The server loads Kafka's model (1 to 8 minutes the first time), then she speaks (turn your speakers up).",
         );
-        tested = Some(voice_test(user, app_exe.as_deref(), &o.voice_name, player_name, o.port));
+        tested = Some(voice_test(
+            user,
+            app_exe.as_deref(),
+            &o.voice_name,
+            player_name,
+            o.port,
+            None,
+        ));
     }
 
     console::boxed(
@@ -1357,7 +1470,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             o.voice_name
         ),
     );
-    if let Some(engines) = steps::engines_note(&dir) {
+    if !native && let Some(engines) = steps::engines_note(&dir) {
         console::line(&format!("Your voice engines: {engines}"));
     }
     if let Some(left) = steps::earlier_note() {
@@ -1397,7 +1510,6 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     if course.app_was_open {
         open_again(o, no_task, std::slice::from_ref(&dir));
     }
-    let _ = start_menu;
     Ok(EXIT_OK)
 }
 
@@ -1420,7 +1532,7 @@ pub fn kit_manifest_missing(kit: &Path) -> Vec<String> {
 }
 
 /// The install folder's checks (install.ps1's `$checkInstallDir`), for a `fast` update or the full kit.
-fn check_install_dir(install_dir: &str, kit: &str, earlier: &[String], fast: bool) -> R<()> {
+fn check_install_dir(install_dir: &str, kit: &str, earlier: &[String], fast: bool, native_gb: Option<u64>) -> R<()> {
     if let Some(problem) = steps::install_folder_problem(install_dir) {
         return Err(format!("The install folder {install_dir} {problem}"));
     }
@@ -1450,10 +1562,16 @@ fn check_install_dir(install_dir: &str, kit: &str, earlier: &[String], fast: boo
         ));
     }
     let root = folder::path_root(install_dir);
-    let room = steps::room_for(install_dir, earlier, fast);
+    let (comes_free, need_gb) = match native_gb {
+        Some(gb) => (0, gb),
+        None => {
+            let room = steps::room_for(install_dir, earlier, fast);
+            (room.comes_free, room.needs_gb)
+        }
+    };
     let free = crate::win::hardware::disk_free(Path::new(&root))
         .map_err(|why| format!("{root} cannot be read ({why}): is the disk there?"))?;
-    let (free_gb, need_gb) = ((free + room.comes_free) >> 30, room.needs_gb);
+    let free_gb = (free + comes_free) >> 30;
     if free_gb < need_gb {
         return Err(format!(
             "Kafka needs about {need_gb} GB free on {root} and there is {free_gb} GB. Empty the Recycle Bin and delete the downloaded zip (the unzipped folder is enough), then run the install again."
@@ -1663,7 +1781,7 @@ enum VoiceTest {
 /// read until the voice is ready, then the test line is spoken through the real Windows voice by the app's speak
 /// mode, run as the player through a short-lived task (never elevated: nothing of this writes into the player's
 /// folders as administrator).
-fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u16) -> VoiceTest {
+fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u16, native: Option<bool>) -> VoiceTest {
     let _ = com::run_task(SERVER_TASK);
     let client = crate::server_api::Client::new(port);
     let started = Instant::now();
@@ -1674,7 +1792,7 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
         match word("state").as_deref() {
             Some("ready") => {
                 let speed = health.as_ref().and_then(|h| h.get("speed")?.as_f64()).unwrap_or(0.0);
-                if speed > 0.0 && speed < 1.3 {
+                if native.is_none() && speed > 0.0 && speed < 1.3 {
                     console::warn(&format!(
                         "the graphics card makes speech at only {speed:.2}x real time: lines may stutter or start late in game. Update the NVIDIA driver, and lower WoW's graphics settings."
                     ));
@@ -1713,13 +1831,21 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
             "the TTS server is ready ({how}); this kit has no app to speak a line with."
         ));
     };
+    if native.is_some() && !before.as_ref().is_some_and(crate::health::speaks_with_sovits) {
+        return VoiceTest::Failed("The server did not load the installed SoVITS voice.".into());
+    }
     let line = if player.is_empty() {
         "Hi there. Kafka is ready.".to_string()
     } else {
         format!("Hi {player}. Kafka is ready.")
     };
+    let flag = if native == Some(true) {
+        crate::speech::CHECK_VOICE_FLAG
+    } else {
+        crate::speech::SPEAK_FLAG
+    };
     let args = format!(
-        "--speak --voice \"{}\" --text \"{}\"",
+        "{flag} --voice \"{}\" --text \"{}\"",
         voice.replace('"', ""),
         line.replace('"', "")
     );
@@ -1757,6 +1883,22 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
             std::thread::sleep(Duration::from_millis(250));
         }
     };
+    if let (Some(memory), Some(before)) = (native, before.as_ref()) {
+        let after = answer();
+        let exit = code.and_then(crate::speech::SpeakExit::from_code);
+        let (result, message) = crate::tools::diagnostics::result(exit, before, after.as_ref());
+        if result == 0 && after.as_ref().is_some_and(crate::health::speaks_with_sovits) {
+            let method = if memory { "SAPI memory stream" } else { "SAPI playback" };
+            return VoiceTest::Real(format!("{how}, {method}"));
+        }
+        // A PC with no playback device can still render through SAPI. Never
+        // treat a backup response or another voice's successful call as proof.
+        if !memory && result == 4 && code == Some(crate::speech::SpeakExit::Failed.code()) {
+            console::warn("Windows could not play the test. Checking the audio through SAPI without the speakers.");
+            return voice_test(user, Some(exe), voice, player, port, Some(true));
+        }
+        return VoiceTest::Failed(message.into());
+    }
     match code {
         Some(0) => match rules::who_spoke(before.as_ref(), answer().as_ref()) {
             rules::Spoke::Kafka => VoiceTest::Real(how),
@@ -2088,6 +2230,9 @@ fn remove_install(d: &str, all: bool, whose: Whose) -> bool {
     }
     if !all {
         return true;
+    }
+    if std::fs::symlink_metadata(dir.join(native::PARTS)).is_ok() {
+        return native_install::uninstall(dir, pin);
     }
     let (keep, but, may_be) = match whose {
         Whose::ThisInstall => (None, "", "is, or may be, yours or another program's"),

@@ -452,7 +452,7 @@ impl Worker {
                 }
                 let now = Instant::now();
                 self.log.info(&format!(
-                    "started the Qwen3-TTS worker (pid {}, port {port})",
+                    "started the primary voice worker (pid {}, port {port})",
                     child.id()
                 ));
                 st.proc = Some(child);
@@ -592,7 +592,7 @@ impl Worker {
         }
         let pid = child.id();
         self.log.info(&format!(
-            "ending the Qwen3-TTS worker (pid {pid}) to free all of its memory ({why}); the next line starts it again"
+            "ending the primary voice worker (pid {pid}) to free all of its memory ({why}); the next line starts it again"
         ));
         self.end_on_purpose(child, was_ready, before);
         Some(pid)
@@ -620,7 +620,8 @@ impl Worker {
             st.last_error = None;
             st.last_cause = None;
         }
-        self.log.info(&format!("starting the Qwen3-TTS worker again: {why}"));
+        self.log
+            .info(&format!("starting the primary voice worker again: {why}"));
         self.wake_up();
         true
     }

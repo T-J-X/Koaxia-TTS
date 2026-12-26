@@ -266,10 +266,15 @@ fn check(root: &Path, install: &Path, small: bool, files: &Expected) -> Result<K
     if major != 0 || minor < 100 || minor % 100 != 0 || version != format!("v0.{minor}.{patch}\n") {
         return Err("The native kit needs a Beta version number.".to_string().into());
     }
-    if small && regular(install, PARTS).is_err() {
-        return Err(Problem::Full(
-            "The first update from Alpha needs the full Beta kit.".into(),
-        ));
+    if small {
+        // Never reuse a voice after an incomplete update or an Alpha
+        // install, even when someone has copied in a matching model.
+        let prior = text(install, PARTS).and_then(|prior| parse(&prior, files));
+        if prior.is_err() || fs::symlink_metadata(install.join("server/kafka_server.py")).is_ok() {
+            return Err(Problem::Full(
+                "The previous installation needs the full Beta kit.".into(),
+            ));
+        }
     }
     let mut sizes = BTreeMap::from([(PARTS.to_owned(), manifest.len() as u64)]);
     for part in &parts {
@@ -308,6 +313,30 @@ pub fn space_gb(root: &Path, small: bool) -> Option<u64> {
     let manifest = text(root, PARTS).ok()?;
     let parts = parse(&manifest, &expected()).ok()?;
     Some(Kit { parts, small, manifest }.space_gb())
+}
+
+/// The installed manifest can decide ownership only for paths this build
+/// already knows. Edited files, extra voice folders and links are preserved.
+pub fn unchanged(root: &Path) -> Result<Vec<String>, String> {
+    unchanged_with(root, &expected())
+}
+
+fn unchanged_with(root: &Path, files: &Expected) -> Result<Vec<String>, String> {
+    let parts = parse(&text(root, PARTS)?, files)?;
+    let mut owned = Vec::new();
+    for part in parts {
+        let paths = match part.name.as_str() {
+            "server/lexicon.txt" => vec!["server/lexicon.txt", "server/lexicon.default.txt"],
+            STAMP => vec![STAMP],
+            _ => part.destination().into_iter().collect(),
+        };
+        for name in paths {
+            if regular(root, name).and_then(|path| part.verify(&path)).is_ok() {
+                owned.push(name.to_owned());
+            }
+        }
+    }
+    Ok(owned)
 }
 
 /// Names owned by the current kit. Never remove an entire voices directory.
@@ -460,7 +489,14 @@ mod tests {
     fn small_update_reuses_only_the_two_exact_voice_directories() {
         let t = Trial::new("small", true);
         assert!(matches!(t.read(true), Err(Problem::Full(_))));
-        fs::write(t.install.join(PARTS), "previous").unwrap();
+        fs::write(t.install.join(PARTS), "truncated").unwrap();
+        assert!(matches!(t.read(true), Err(Problem::Full(_))));
+        fs::copy(t.kit.join(PARTS), t.install.join(PARTS)).unwrap();
+        fs::create_dir(t.install.join("server")).unwrap();
+        let script = t.install.join("server/kafka_server.py");
+        fs::write(&script, "Alpha").unwrap();
+        assert!(matches!(t.read(true), Err(Problem::Full(_))));
+        fs::remove_file(script).unwrap();
         assert!(t.read(true).unwrap().small);
         for rel in ["voices/sovits-v2pro/voice.json", "piper/en_US-kafka-medium.onnx"] {
             let path = t.install.join(rel);
@@ -506,13 +542,36 @@ mod tests {
         assert_eq!(super::super::rules::kit_version_text(&t.kit), Err(SIZES));
     }
 
+    #[test]
+    fn removal_checks_the_actual_content_of_installed_files() {
+        let t = Trial::new("keep-voices", false);
+        let kit = t.read(false).unwrap();
+        for part in &kit.parts {
+            if let Some(name) = part.destination() {
+                let dest = t.install.join(name);
+                fs::create_dir_all(dest.parent().unwrap()).unwrap();
+                fs::copy(t.kit.join(&part.name), dest).unwrap();
+            }
+        }
+        fs::write(t.install.join(PARTS), kit.manifest).unwrap();
+        fs::create_dir_all(t.install.join("voices/player")).unwrap();
+        fs::write(t.install.join("voices/player/voice.json"), "mine").unwrap();
+        let rel = "voices/sovits-v2pro/voice.json";
+        let owned = || unchanged_with(&t.install, &t.pins).unwrap();
+        assert!(owned().iter().any(|name| name == rel));
+        fs::write(t.install.join(rel), "custom").unwrap();
+        assert!(!owned().iter().any(|name| name == rel || name.contains("player")));
+        fs::write(t.install.join(PARTS), "outside").unwrap();
+        assert!(unchanged(&t.install).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn no_links_on_the_way_to_new_or_reused_files() {
         use std::os::unix::fs::symlink;
         for small in [true, false] {
             let t = Trial::new("linked", small);
-            fs::write(t.install.join(PARTS), "previous").unwrap();
+            fs::copy(t.kit.join(PARTS), t.install.join(PARTS)).unwrap();
             let root = if small { &t.install } else { &t.kit };
             let other = t.root.join("elsewhere");
             fs::rename(root.join("voices"), &other).unwrap();
