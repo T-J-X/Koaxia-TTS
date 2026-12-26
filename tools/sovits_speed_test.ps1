@@ -210,6 +210,8 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
     if ($all.takes) {
         $out.takes = $all.takes
         if (-not $out.first_round_only) { $out.cost = Get-Number $all.cost_per_second_overall }
+        $out.extra_buffer_s = @((Get-Number $all.extra_buffer_s.median), (Get-Number $all.extra_buffer_s.p95))
+        $out.continuous_start_s = @((Get-Number $all.continuous_start_s.median), (Get-Number $all.continuous_start_s.p95))
         $out.token_ms = @((Get-Number $all.token_ms.median 1), (Get-Number $all.token_ms.p95 1))
         $out.start_ms = @((Get-Number $all.start_of_line_ms.median 0), (Get-Number $all.start_of_line_ms.p95 0))
         $out.decoder_ms = @((Get-Number $all.decoder_ms.median 0), (Get-Number $all.decoder_ms.p95 0))
@@ -231,6 +233,7 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
     }
     $out.lines = @($lines | ForEach-Object {
         [ordered]@{ handoffs = @($_.joins_s | Where-Object { $null -ne $_ }).Count; takes = $_.runs; warm_up = Get-Number $_.warm_up_first_audio_s 2; first_sound = Get-Number $_.first_audio_s 2
+            continuous_start = Get-Number $_.continuous_start_s; buffer_p95 = Get-Number (Get-Part $_.extra_buffer_s 0.95)
             all = Get-Number $_.total_s 2; cost = Get-Number $_.rtf; speech = Get-Number $_.levels.seconds 1 }
     })
     return $out
@@ -373,6 +376,9 @@ function Save-Report {
             $what += ': first sound {0} / {1} / {2} s of {3}, long line {4} s, work {5}, card memory {6} MB, takes {7}' -f `
                 $r.ordinary_first_sound_s[0], $r.ordinary_first_sound_s[1], $r.ordinary_first_sound_s[2], $r.ordinary_first_sound_s[3], $(if ($r.long_line_first_sound_s) { $r.long_line_first_sound_s[0] } else { '-' }),
                 $r.cost, $r.peak_card_mb, $r.takes
+            if ($paired -and $null -ne $r.continuous_start_s[1]) {
+                $what += ", continuous start p95 $($r.continuous_start_s[1]) s, extra wait p95 $($r.extra_buffer_s[1]) s"
+            }
         }
         elseif (-not $r.error) { $what += ": too slow, $(Get-Slow $r), card memory $($r.peak_card_mb) MB" }
         if ($r.error) { $what += ": $($r.error)" }

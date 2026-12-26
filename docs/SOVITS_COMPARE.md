@@ -134,3 +134,15 @@ Compare ordinary first sound, long-line first sound, seconds of work per second 
 The report and local WAVs are under `Koaxia voices\Measured\Decoder <time>`. Check the effective settings,
 the per-line handoff counts, and whether every run finished. A missing card reading, timeout, precision change
 or incomplete set cannot prove a win. A short line may finish before early playback starts.
+
+### Will speech keep playing?
+
+For each take the CLI timestamps each nonempty delivery from the engine. If a piece arrives at 1.4 s
+and 0.9 s of speech came before it, playback has to start at 0.5 s or later to avoid a gap there.
+The latest of those limits over the whole line is `continuous_start_s`. The extra wait after the
+first audio is `extra_buffer_s`. A line delivered all at once needs no extra wait.
+
+The report gives the median and 95th percentile across takes. Look at these alongside first audio
+and total cost. A lower time to first audio can hide a pause in the middle of a word. This
+calculation stops at the engine boundary. It excludes resampling, the worker link, the audio
+device and the game's rate setting. It adds no playback delay to the app.
