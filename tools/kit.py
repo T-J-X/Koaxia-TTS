@@ -883,11 +883,36 @@ def one_line_paragraphs(text: str) -> str:
 
 
 def release_notes(zip_name: str, parts: list[tuple[str, int]], zip_sha256: str, zip_size: int, version: str) -> str:
+    from kit_release import is_beta, title
+
     join_gb = zip_size // 1024 ** 3 + 1
     rows = "\n".join(f"| `{p}` | {s / 1024 ** 3:.2f} GB |" for p, s in parts)
-    number = version.lstrip("vV")
-    shown = f"Alpha {number}" if number.startswith("0.") else number  # docs/VERSIONING.md
-    return one_line_paragraphs(f"""# Koaxia TTS {shown}
+    heading = title(version)
+    if is_beta(version):
+        return one_line_paragraphs(f"""# {heading}
+
+This full kit brings the SoVITS voice and its runtime together. There is no small update for this trial.
+The Beta runs without Python. Qwen3-TTS, LuxTTS and Python voice engines are available in the earlier Alpha kits.
+
+## Trying the kit
+
+1. Use a Windows test machine. Save a snapshot first so you can restore the Alpha after the trial.
+2. Extract the dry-run artifact into an empty folder. Keep every numbered part with `{JOINER}`.
+3. Run `{JOINER}` to check the parts and join them into `{zip_name}`.
+4. Choose **Extract All** on that zip. Close World of Warcraft before running the installer in the extracted folder.
+
+The filenames use `{version}` so older updaters recognise a newer kit. Apps up to 0.13.7 may show
+`Alpha {version.removeprefix("kit-").removeprefix("v")}` in the update card.
+
+## Files
+
+| File | Size |
+| --- | --- |
+{rows}
+
+The SHA-256 of `{zip_name}` ({zip_size} bytes) is `{zip_sha256}`.
+""")
+    return one_line_paragraphs(f"""# {heading}
 
 World of Warcraft's chat, read aloud in Kafka's voice, made on your own NVIDIA graphics card. For the
 [Spoken Players - Chat TTS](https://www.curseforge.com/wow/addons/spoken-players-chat-tts) addon. By TJX.
@@ -955,7 +980,14 @@ SHA-256 of `{zip_name}` ({zip_size} bytes):
 
 
 def cmd_split(args) -> int:
+    from kit_release import check_beta_zip
+
     src = Path(args.zip).resolve()
+    try:
+        check_beta_zip(src, args.version)
+    except (OSError, ValueError, zipfile.BadZipFile) as error:
+        print(f"Cannot split the Beta kit. {error}", file=sys.stderr)
+        return 1
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     part_bytes = args.part_bytes or args.part_mb * 1024 * 1024
