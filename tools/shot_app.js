@@ -433,6 +433,10 @@ async function main() {
     b = await banner();
     if (b.state !== 'ready') problems.push(`[${label}] a check by hand on the stable channel: ${JSON.stringify(b)}`);
     await still();
+    // Keep the preview at Connecting through the screenshot and the automatic check. On a busy runner the
+    // screenshot alone can take longer than the preview's two seconds before it moves on to Downloading.
+    const at = (progress) => page.evaluate((p) => { window.__kafkaMock.progress = p; }, progress);
+    await at({ percent: 2, stage: 1, label: 'Connecting' });
     // By keyboard: the button rests, and the keyboard stays on the card (not on <body>)
     await page.focus('#update-download');
     await page.keyboard.press('Enter');
@@ -468,7 +472,6 @@ async function main() {
       problems.push(`[${label}] a check on its own offered Download again while the update starts: ${JSON.stringify(same)}`);
     }
     // While it downloads the pill says how far it is, and so does its name.
-    const at = (progress) => page.evaluate((p) => { window.__kafkaMock.progress = p; }, progress);
     await at({ percent: 35, stage: 2, label: 'Downloading', bytes: [1_420_000_000, 3_330_000_000] });
     await page.waitForFunction(() => /35%/.test(document.getElementById('update-word').textContent), null, { timeout: 5000 })
       .catch(() => problems.push(`[${label}] the pill does not follow the download`));
