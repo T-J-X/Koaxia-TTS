@@ -1,18 +1,28 @@
 #!/usr/bin/env bash
 # Release builder only. The installed app does not start this script or need its environment.
 set -euo pipefail
-[[ $# == 2 ]] || { echo "usage: $0 NEW_INPUTS WINDOWS_HELPER_BUNDLE" >&2; exit 2; }
+usage() {
+    echo "usage: $0 NEW_INPUTS WINDOWS_HELPER_BUNDLE | --check-voice NEW_INPUTS" >&2
+    exit 2
+}
+[[ $# == 2 ]] || usage
 cd "$(dirname "$0")/.."
-inputs=$(realpath -m "$1")
-helper=$(realpath "$2")
-[[ ! -e "$inputs" && ! -L "$inputs" && -d "$helper" ]] || { echo "Need a fresh staging folder and Windows helper" >&2; exit 1; }
+helper=''
+if [[ $1 == --check-voice ]]; then
+    inputs=$(realpath -m "$2")
+else
+    [[ $1 != -* ]] || usage
+    inputs=$(realpath -m "$1")
+    helper=$(realpath "$2")
+    [[ -d "$helper/phonemes" ]] || usage
+fi
+[[ ! -e "$inputs" && ! -L "$inputs" ]] || { echo "Need a fresh staging folder" >&2; exit 1; }
 mkdir "$inputs"
 stage=$(mktemp -d "$(dirname "$inputs")/export.XXXXXXXX")
-cp -R "$helper/phonemes" "$inputs/phonemes"
+if [[ -n $helper ]]; then
+    cp -R "$helper/phonemes" "$inputs/phonemes"
+fi
 
-# Use one CPU thread when encoding the public reference. The verifier compares the encoded voice and
-# every speaking graph to reviewed hashes. Do not derive new pins from the files being packaged.
-export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
 export NUMBA_CACHE_DIR="$stage/numba"
 unset PYTHONPATH PYTHONHOME
 python -m venv "$stage/build"
@@ -23,8 +33,11 @@ py="$stage/build/bin/python"
     soundfile==0.14.0 numba==0.68.1 llvmlite==0.50.0 cabarchive==0.2.5
 "$py" -m pip install --only-binary=:all: --no-deps g2p_en==2.1.0 wordsegment==1.3.1
 "$py" -I tools/fetch_sovits_weights.py --v2pro-only "$stage/public"
-"$py" -I tools/export_sovits_onnx.py --gpt-sovits "$stage/public" --out "$inputs/voice" \
-    --two-graphs --fp16 --int8 --verify
+# Fail on any changed byte before fetching or packaging runtime files.
+"$py" -u tools/native_kit.py export-voice --source "$stage/public" --out "$inputs/voice"
+if [[ -z $helper ]]; then
+    exit 0
+fi
 "$py" tools/kit.py runtime --out "$inputs/runtime"
 "$py" - "$inputs" <<'PY'
 import sys

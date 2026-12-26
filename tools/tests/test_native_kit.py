@@ -237,6 +237,32 @@ def test_public_pin_inventory_excludes_unneeded_encoders():
     assert required.issubset(native.pins("native-terms"))
 
 
+def test_voice_export_checks_the_same_pins_as_packaging(tmp_path, monkeypatch):
+    out = tmp_path / "graphs"
+    source = tmp_path / "public"
+    out.mkdir()
+    (out / "voice.json").write_bytes(b"good")
+    original = native.pins
+    fake = {"voice.json": (hashlib.sha256(b"good").hexdigest(), 4)}
+    monkeypatch.setattr(native, "pins", lambda name: fake if name == "sovits-v2pro" else original(name))
+    assert set(native.public_voice(out)) == {native.PUBLIC + "voice.json"}
+    with pytest.raises(ValueError, match="new directory"):
+        native.export_voice(source, out)
+    (out / "voice.json").write_bytes(b"evil")
+    with pytest.raises(ValueError, match="Changed kit input"):
+        native.public_voice(out)
+    (out / "extra.onnx").write_bytes(b"unreviewed")
+    with pytest.raises(ValueError, match="Unexpected or missing"):
+        native.public_voice(out)
+
+
+@pytest.mark.parametrize("library", ["numpy", "torch"])
+def test_voice_export_needs_a_fresh_process(tmp_path, monkeypatch, library):
+    monkeypatch.setitem(sys.modules, library, object())
+    with pytest.raises(ValueError, match="fresh process"):
+        native.export_voice(tmp_path / "public", tmp_path / "new")
+
+
 def test_guide_assets_are_local_pinned_and_have_no_other_voices():
     assets = native.pins("native-assets")
     assert len(assets) == 36 and "kafka_app.ico" in assets

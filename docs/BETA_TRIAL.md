@@ -43,6 +43,28 @@ to return to Alpha. A failed update's automatic recovery is a separate check.
    and speed controls, a skip, a long line, a custom voice, idle unloading, primary loss
    and restoration. Check the published upgrade path independently before signing.
 
+## Rebuild the public voice alone
+
+From a Linux x86-64 checkout with Python 3.12, run
+`bash tools/prepare_native_kit.sh --check-voice "$HOME/koaxia-voice-check"` with a new
+destination outside the checkout. The dedicated pull request check runs the same export.
+It downloads the ten pinned public inputs needed by v2 Pro and leaves out the Plus model.
+There is no voice, executable or installer upload from this check.
+
+The builder compares the speaking graphs to PyTorch, then checks all 20 files against
+`tools/kit-inputs/sovits-v2pro.sha256`. Review any mismatch before considering a new pin.
+The two reference files also have their own pins. A single thread alone gave different
+speaker vectors on different CPU instruction sets. The builder selects baseline x86
+kernels before importing PyTorch and disables oneDNN for this export. The starter pack
+and the player's inference settings are independent of that choice.
+
+In a CPU comparison with the preceding kit export, 19 files matched byte for byte.
+Only `voice.json` changed. Its 133 prompt tokens were identical. The largest change in the
+1,024 speaker values was below 0.00019. On the six test lines, seeds 1234, 4321 and 5678
+at FP32 and INT8, all 36 pairs matched in duration and all 4,953 generated tokens agreed.
+The largest absolute difference was 14 PCM16 units. The comparison checks the effect of
+the build recipe on these samples. Listening and the Windows checks remain separate.
+
 ## Collect comparable measurements
 
 Use the same PC, power setting, driver and lines for Alpha and Beta. Record the model,
@@ -57,6 +79,11 @@ and an exact cache repeat. Keep speech files and logs private.
 | Worker connection | Windows link test in the app workflow | Protocol overhead only. Keep the shared-memory comparison in tests. |
 | Backup after a reset | Windows 100-line load overlap test | A warm backup and a forced failure before sound. Check at least 95 on time within 1.2 s and all 100 overlaps. Also try a genuine stall and a cold launch. |
 | Game playback and VRAM | Target PC with WoW running | Use a local recording or measured playback trace, peak dedicated memory and a listening verdict. Report gaps, missing words, identity, cadence and focus changes. |
+
+The separate scheduling diagnostic uses the test build and a temporary copy of the
+backup graph with fixed noise seeds. It alternates the default and sleeping CPU workers,
+checks the paired PCM and reports first sound and load overlap. The release test still
+uses the original graph and the real supervisor. Its 100-line gate is unchanged.
 
 Record unavailable values as missing. Save counts and distributions with the machine
 description. The public health endpoint deliberately withholds the text over TCP in pipe

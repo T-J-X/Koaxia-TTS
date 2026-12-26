@@ -210,6 +210,44 @@ def terms(root: Path) -> dict[str, File]:
     return result
 
 
+def check_reference() -> None:
+    for name, pin in pins("native-reference").items():
+        File.read(ROOT / name, pin)
+
+
+def public_voice(folder: Path) -> dict[str, File]:
+    """Use the same reviewed pins in the export rehearsal and the final archive."""
+    check_reference()
+    voice = pins("sovits-v2pro")
+    exact(folder, voice)
+    return {PUBLIC + name: File.read(folder / name, pin) for name, pin in voice.items()}
+
+
+def export_voice(source: Path, out: Path) -> None:
+    """Only for the kit builder. Keep the starter pack and player inference unchanged."""
+    if linked(out) or out.exists():
+        raise ValueError("The exported voice needs a new directory")
+    check_reference()
+    # Set the dispatch controls before importing any numerical library. One thread alone
+    # still gives different speaker embeddings on AVX2 and AVX-512.
+    if "torch" in sys.modules or "numpy" in sys.modules:
+        raise ValueError("Run export-voice in a fresh process")
+    os.environ.update(OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
+                      MKL_CBWR="COMPATIBLE", ATEN_CPU_CAPABILITY="default", TOKENIZERS_PARALLELISM="false")
+    import torch
+
+    torch.backends.mkldnn.enabled = False
+    if torch.get_num_threads() != 1 or torch.backends.cpu.get_cpu_capability() != "NO AVX":
+        raise ValueError("The build requires the single-threaded baseline x86 CPU kernels")
+    import export_sovits_onnx
+
+    if export_sovits_onnx.main(["--gpt-sovits", str(source), "--out", str(out),
+                                "--two-graphs", "--fp16", "--int8", "--verify"]):
+        raise ValueError("The exported graphs failed the PyTorch comparisons")
+    files = public_voice(out)
+    print(f"Verified {len(files)} public voice files against the reviewed hashes.")
+
+
 def payload(root: Path, app: Path) -> dict[str, File]:
     """Reopen every expected file. Unrelated material in the voice or binary directories is an error."""
     if bridge_dll.problems():
@@ -223,17 +261,12 @@ def payload(root: Path, app: Path) -> dict[str, File]:
         result["app/" + name] = File.read(root / "runtime" / name, runtime["app/" + name])
     redist = "vcredist/vc_redist.x64.exe"
     result[redist] = File.read(root / "vc_redist.x64.exe", runtime[redist])
-    for name, pin in pins("native-reference").items():
-        File.read(ROOT / name, pin)
     for name, pin in pins("native-backup").items():
         result[name] = File.read(ROOT / name, pin)
     for name, pin in pins("native-assets").items():
         path = "install/assets/" + name
         result[path] = File.read(ROOT / path, pin)
-    voice = pins("sovits-v2pro")
-    exact(root / "voice", voice)
-    for name, pin in voice.items():
-        result[PUBLIC + name] = File.read(root / "voice" / name, pin)
+    result.update(public_voice(root / "voice"))
     result.update(helper_files(root / "phonemes"))
     result.update(terms(root))
     return result
@@ -313,6 +346,9 @@ def main() -> int:
     sub = cli.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check-app", help="check the MSVC release before assembling the kit")
     check.add_argument("--app", type=Path, required=True)
+    voice = sub.add_parser("export-voice", help="build and check only the public voice in a fresh process")
+    voice.add_argument("--source", type=Path, required=True)
+    voice.add_argument("--out", type=Path, required=True)
     helper = sub.add_parser("bundle-helper", help="stage the standalone Windows helper with corresponding source")
     helper.add_argument("--helper", type=Path, required=True)
     helper.add_argument("--out", type=Path, required=True)
@@ -328,6 +364,9 @@ def main() -> int:
             command.add_argument("archive", type=Path)
     args = cli.parse_args()
     try:
+        if args.command == "export-voice":
+            export_voice(args.source, args.out)
+            return 0
         if args.command == "bundle-helper":
             bundle_helper(args.helper, args.out)
             print("Checked the helper and staged its source and licences.")
