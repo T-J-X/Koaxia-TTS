@@ -3,6 +3,10 @@
 //! The export tool writes it (`voice.json` beside the graphs), so the engine never runs HuBERT or the speaker
 //! model. A folder exported with `--voice-graphs` can also encode new clips here ([`Voice::encode`]).
 
+mod inspect;
+
+pub use inspect::ClipReport;
+
 use std::path::{Path, PathBuf};
 
 use kafka_lux::dsp::{Wav, read_wav, resample};
@@ -231,17 +235,22 @@ pub struct Clip {
 }
 
 impl Clip {
-    /// `TTS._get_ref_spec` and the resampling of `_set_prompt_semantic`.
-    pub fn prepare(wav: &Wav, cfg: &SovitsConfig) -> Result<Self> {
+    fn check_input(wav: &Wav) -> Result<()> {
         if !RATES.contains(&wav.sample_rate) {
             return Err(Error::Format(format!(
-                "the clip says it has {} samples a second: save it at 32000, 44100 or 48000",
+                "the clip reports an unusual rate ({} Hz). Use the original recording. Common rates including 24000 Hz work without raising the rate",
                 wav.sample_rate
             )));
         }
         if wav.samples.iter().any(|s| !s.is_finite()) {
             return Err(Error::Format("the clip has samples that are not numbers".into()));
         }
+        Ok(())
+    }
+
+    /// `TTS._get_ref_spec` and the resampling of `_set_prompt_semantic`.
+    pub fn prepare(wav: &Wav, cfg: &SovitsConfig) -> Result<Self> {
+        Self::check_input(wav)?;
         let mut full = resample(&wav.samples, wav.sample_rate, cfg.sample_rate);
         let peak = full.iter().fold(0f32, |m, s| m.max(s.abs()));
         if peak > 1.0 {
@@ -386,7 +395,10 @@ pub(crate) mod tests {
                 sample_rate,
                 ..tone(4 * 24000)
             };
-            assert!(Clip::prepare(&damaged, &cfg()).is_err(), "{sample_rate}");
+            let Err(error) = Clip::prepare(&damaged, &cfg()) else {
+                panic!("accepted {sample_rate}")
+            };
+            assert!(error.to_string().contains("original recording"));
         }
         assert!(fits(&tone(4 * 24000), true).is_ok() && fits(&tone(20 * 24000), false).is_ok());
         assert!(fits(&tone(2 * 24000), true).is_err() && fits(&tone(11 * 24000), true).is_err());

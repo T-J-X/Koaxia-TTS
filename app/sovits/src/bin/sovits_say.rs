@@ -9,7 +9,11 @@
 //! sovits-say --model <onnx folder> --ref <clip> --ref-text <file> [--aux <clip>]... [--timbre extra|all]
 //!            [--save-voice <file>] ...
 //! sovits-say --model <onnx folder> --phones "<text>" ...
+//! sovits-say --check-clips <original.wav> [<other.wav> ...]
 //! ```
+//!
+//! `--check-clips` needs only the WAVs. It prints measurements in order, without names or paths.
+//! Put the original before any higher-rate copies (see `app/sovits/REFERENCE_CLIPS.md`).
 //!
 //! `--pick` takes the first of the provider's devices, or the processor, that says a test line right and in time.
 //!
@@ -46,6 +50,7 @@ use kafka_lux::card::peak_memory_mb;
 use kafka_lux::dsp::wav_bytes;
 use kafka_lux::engine::runtime_version;
 use kafka_sovits::text::{FrontEnd, fragments};
+use kafka_sovits::voice::ClipReport;
 use kafka_sovits::{Card, EngineOptions, Error, Settings, SovitsConfig, SovitsEngine, Stop, Synthesis, Timbre, Voice};
 use serde_json::{Value, json};
 
@@ -69,7 +74,8 @@ struct Args {
     lines: Vec<String>,
 }
 
-const USAGE: &str = "usage: sovits-say --model <folder> [--voice file | --ref clip --ref-text file [--aux clip]... \
+const USAGE: &str = "usage: sovits-say --check-clips <original.wav> [<other.wav> ...]\n       \
+                     sovits-say --model <folder> [--voice file | --ref clip --ref-text file [--aux clip]... \
                      [--timbre extra|all] [--save-voice file]] [--provider auto|cpu|cuda|directml] [--pick] [--threads N] [--int8|--fp16] [--cache fixed|growing] \
                      [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--speed F] \
                      [--split cut0|cut3|cut4] [--interval S] [--pad-decoder] [--early|--stream-chunks] [--bench N] [--for seconds] [--json file] \
@@ -576,8 +582,73 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
     result
 }
 
+fn clip_summary(report: &ClipReport, original: Option<u32>) -> String {
+    let mut summary = format!(
+        "{} Hz, {:.3} s, RMS {:.1} dBFS, peak {:.1} dBFS\n  \
+         Quiet / loud tenths {:.1} / {:.1} dBFS, {} samples near full scale, {} flat peaks",
+        report.sample_rate,
+        report.seconds,
+        report.rms_dbfs,
+        report.peak_dbfs,
+        report.quiet_dbfs,
+        report.loud_dbfs,
+        report.near_full_scale,
+        report.flat_peaks
+    );
+    if let (Some(rate), Some(power)) = (original, report.above_original_db) {
+        let edge = f64::from(rate) / 2.0;
+        summary.push_str(&format!(
+            "\n  Power above {edge} Hz (clip 1 limit) {power:.1} dB relative to total"
+        ));
+    }
+    for note in &report.advice {
+        summary.push_str("\n  ");
+        summary.push_str(note);
+    }
+    summary
+}
+
+/// A separate, read-only mode. Keep the paths as OS strings and never echo them, even on error.
+fn check_clips(paths: std::env::ArgsOs) -> Result<(), String> {
+    use std::io::Write;
+    if paths.len() == 0 {
+        return Err(USAGE.into());
+    }
+    let mut out = std::io::stdout().lock();
+    let mut original = None;
+    let mut failed = false;
+    for (i, path) in paths.enumerate() {
+        if path.as_encoded_bytes().starts_with(b"--") {
+            return Err("--check-clips takes only WAV files, without speech options".into());
+        }
+        let line = match ClipReport::read(Path::new(&path), original) {
+            Ok(report) => {
+                if i == 0 {
+                    original = Some(report.sample_rate);
+                }
+                clip_summary(&report, original)
+            }
+            Err(error) => {
+                failed = true;
+                error.to_string()
+            }
+        };
+        writeln!(out, "Clip {}  {line}", i + 1).map_err(|_| "cannot write the clip report")?;
+    }
+    if failed {
+        return Err("Some clips could not be checked.".into());
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
-    match parse(std::env::args().skip(1)).and_then(run) {
+    let mut args = std::env::args_os();
+    let result = if args.nth(1).is_some_and(|arg| arg == "--check-clips") {
+        check_clips(args)
+    } else {
+        parse(std::env::args().skip(1)).and_then(run)
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(m) => {
             eprintln!("{m}");
