@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from assets import REPO, scratch, stage
 from decoder import CORE, FUTURE, Pro, V5, projection_names, tabulate
 
-VARIANTS = ("pro", "turbo", "table", "compact", "int8", "prefix", "short", "dev", "dev-table")
+VARIANTS = ("pro", "turbo", "table", "compact", "int8", "prefix", "short", "short-int8", "dev", "dev-table")
 PROMPT_SHA256 = "9b33353de45be7749b796c9039dbe9b70fca99164e4afe730e74ac7badc9cec4"
 DEFAULTS = ("Settings { sampling: Sampling { top_k: 15, top_p: 0.85, temperature: 0.85, "
             "repetition_penalty: 1.35 }, speed: 0.95, split: Periods, fragment_interval: 0.3 }")
