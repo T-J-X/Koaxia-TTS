@@ -21,9 +21,9 @@ use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, OpenMutexW, SetEvent};
 
 use super::install::{console, run, steps, sys};
-use super::{OwnedHandle, elevate, hardware, settings, sysstats, wide, wow};
+use super::{OwnedHandle, elevate, front, hardware, settings, sysstats, wide, wow};
 use crate::install::folder;
-use crate::install::names::{APP_EXE, INSTALL_MUTEX};
+use crate::install::names::{APP_EXE, INSTALL_MUTEX, LEGACY_APP_EXES};
 use crate::install::options::{EXIT_CANCELLED, EXIT_FAILED};
 use crate::setup::choices::{self, Drive, Folder, SetupOptions};
 use crate::setup::probes::{self, Info};
@@ -292,16 +292,35 @@ pub fn open_log() -> io::Result<()> {
         .map(drop)
 }
 
-/// The installed app, from the folder the install registered (which only an administrator writes).
-pub fn open_app() -> io::Result<()> {
-    let exe = settings::installed_dir()
-        .map(|dir| dir.join(APP_EXE))
-        .filter(|exe| exe.is_file())
-        .ok_or_else(|| io::Error::other("Koaxia TTS is not where it was installed."))?;
-    std::process::Command::new(&exe)
-        .current_dir(exe.parent().unwrap_or(Path::new(r"C:\")))
-        .spawn()
-        .map(drop)
+/// How long the window waits for the app's window to be in front before it goes.
+const APP_IN_FRONT: Duration = Duration::from_secs(12);
+
+/// The installed app, from the folder the install registered (which only an administrator writes), opened in front:
+/// this window has the foreground to give, and goes once the app has it. `asked`: the player pressed for it; else a game
+/// in front keeps its place (`front::open_app`).
+pub fn open_app(asked: bool) -> io::Result<front::Opened> {
+    let exe = installed_app().ok_or_else(|| io::Error::other("Koaxia TTS is not where it was installed."))?;
+    front::open_app(&exe, asked, APP_IN_FRONT)
+}
+
+/// The app in the folder the install registered: by today's name, or an earlier kit's (an install that stopped before
+/// it put the new one there leaves that one). `None`: there is none for the window to open.
+pub fn installed_app() -> Option<PathBuf> {
+    let dir = settings::installed_dir()?;
+    std::iter::once(APP_EXE)
+        .chain(LEGACY_APP_EXES)
+        .map(|name| dir.join(name))
+        .find(|exe| exe.is_file())
+}
+
+/// Whether World of Warcraft is in front: then this window shows without taking its place.
+pub fn game_in_front() -> bool {
+    front::game_in_front()
+}
+
+/// Shows the window `hwnd` in the taskbar only.
+pub fn show_behind(hwnd: isize) {
+    front::show_behind(hwnd);
 }
 
 #[cfg(test)]
