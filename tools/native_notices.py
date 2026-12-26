@@ -46,10 +46,18 @@ The original project code, voices, pictures and third-party files have separate 
 - Rust.txt lists the Windows dependencies by program, with their licence texts. See also the
   Rust library notices. MPL sources are available unmodified at the precise URLs listed there.
 - WebView2: both Microsoft SDK files are included. The Visual C++ terms are the English
-  licence from the unmodified redistributable. See also app/onnxruntime-licenses.txt for
-  ONNX Runtime and DirectML (including their third-party notices).
+  licence from the unmodified redistributable. Confirm the separate Visual C++
+  redistribution entitlement before publishing. The kit carries the ONNX Runtime
+  and DirectML notices in app/onnxruntime-licenses.txt. Setup installs that file
+  beside Koaxia TTS.exe as onnxruntime-licenses.txt.
+- The Rust SAPI bridge uses GNU Windows support code. See MinGW-w64.txt,
+  MinGW-public-domain.txt and GCC-runtime-exception.txt. The GPL version 3 text is
+  also in phonemes/COPYING. Runtime terms apply to their respective components.
 - The Phosphor icons are used as CSS masks. The four OFL texts cover the five font families.
 - GPT-SoVITS v2 Pro: see voices/sovits-v2pro/LICENSES.txt for file provenance and changes.
+  This kit contains the public v2 Pro voice and ten ONNX graphs. Four run the
+  split GPT, two run the full GPT, and four run the decoder in two stages.
+  The optional voice encoders and Plus weights mentioned by the exporter are absent.
   The English homographs and network come from g2p_en 2.1.0, the word counts from
   wordsegment 1.3.1. Their terms do not grant rights to recordings or voices.
 - The backup model is described in piper/README.md. Its provenance is not a licence grant.

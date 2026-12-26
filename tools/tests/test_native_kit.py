@@ -232,6 +232,7 @@ def test_public_pin_inventory_excludes_unneeded_encoders():
             native.File.read(native.ROOT / name, pin)
     required = {"OFL-Geist.txt", "OFL-Exo2.txt", "OFL-JetBrainsMono.txt", "OFL-Sora.txt",
                 "Rust.txt", "MIT-GPT.txt", "MPL-2.0.txt", "espeak-COPYING.txt", "phosphor.txt",
+                "GCC-runtime-exception.txt", "MinGW-public-domain.txt", "MinGW-w64.txt",
                 "WebView2-LICENSE.txt", "WebView2-NOTICE.txt", "Visual-C++-Licence.rtf"}
     assert required.issubset(native.pins("native-terms"))
 

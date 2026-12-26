@@ -4,6 +4,11 @@
     1754,
     "https://raw.githubusercontent.com/cmusphinx/cmudict/master/LICENSE"
   ],
+  "GCC-runtime-exception.txt": [
+    "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74",
+    3324,
+    "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-14.2.0/COPYING.RUNTIME"
+  ],
   "MIT-GPT.txt": [
     "8a064eada186601fc602e45feef61c6abb62246d5ae9c3764dd1fc92d946c3c6",
     1065,
@@ -13,6 +18,16 @@
     "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85",
     16726,
     "https://www.mozilla.org/media/MPL/2.0/index.815ca599c9df.txt"
+  ],
+  "MinGW-public-domain.txt": [
+    "87f33608570312a0f2a9745edcb2527275df813b13982e8c3b3f893d88a4141a",
+    454,
+    "https://raw.githubusercontent.com/mingw-w64/mingw-w64/v12.0.0/DISCLAIMER.PD"
+  ],
+  "MinGW-w64.txt": [
+    "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f",
+    2326,
+    "https://raw.githubusercontent.com/mingw-w64/mingw-w64/v12.0.0/COPYING"
   ],
   "OFL-Exo2.txt": [
     "7f95a8eeecc6904ffc81cd10cc8ebc7fcee72a67922924bf45f02dff03b88127",

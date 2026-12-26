@@ -486,7 +486,7 @@ mod tests {
             (VOICE, 20),
             (BACKUP, 3),
             ("phonemes/", 22),
-            ("notices/", 25),
+            ("notices/", 28),
             ("app/", 4),
         ] {
             assert_eq!(
