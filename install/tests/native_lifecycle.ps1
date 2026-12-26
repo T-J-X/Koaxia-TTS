@@ -70,7 +70,7 @@ function Write-Fixture([string]$Path, [string]$Text) {
     [IO.File]::WriteAllText($Path, $Text)
 }
 function Get-Health {
-    try { return Invoke-RestMethod -Uri 'http://127.0.0.1:41729/health' -TimeoutSec 3 } catch { return $null }
+    try { return Invoke-RestMethod -Uri 'http://127.0.0.1:41729/health' -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 3 } catch { return $null }
 }
 function Get-Programs {
     Get-CimInstance Win32_Process -Filter "Name='Koaxia TTS.exe' OR Name='koaxia-phonemes.exe'"
@@ -204,11 +204,17 @@ function Expand-Release {
         Require ($name -notmatch '(^|/)(\.{0,2})(/|$)') 'unsafe path in native inventory'
         if ($name -clike 'app/*') { $target = $name.Substring(4) }
         elseif ($name -cmatch '^install/(Uninstall\.cmd$|tutorial\.html$|assets/)') { $target = $name.Substring(8) }
-        elseif ($name -cmatch '^(voices/sovits-v2pro|piper|phonemes|notices)/') { $target = $name }
+        elseif ($name -ceq 'server/lexicon.txt') {
+            # Neither the fresh install nor this Alpha fixture has a player-edited lexicon.
+            $installedHashes.Add('server/lexicon.default.txt', @{ Hash = $hash; Size = $size })
+            $target = $name
+        }
+        elseif ($name -ceq 'kit-version.txt' -or $name -cmatch '^(voices/sovits-v2pro|piper|phonemes|notices)/') { $target = $name }
         else { continue }
         $installedHashes.Add($target, @{ Hash = $hash; Size = $size })
     }
     foreach ($target in 'Koaxia TTS.exe', 'Uninstall.cmd', 'tutorial.html', 'onnxruntime.dll', 'DirectML.dll', 'notices/Source.sha256',
+            'kit-version.txt', 'server/lexicon.txt', 'server/lexicon.default.txt', 'piper/README.md',
             'voices/sovits-v2pro/voice.json', 'voices/sovits-v2pro/sovits-onnx.json', 'piper/en_US-kafka-medium.onnx',
             'phonemes/koaxia-phonemes.exe', 'phonemes/espeak-ng-data/en-us') {
         Require ($installedHashes.ContainsKey($target)) "the inventory lacks $target"
@@ -250,6 +256,16 @@ function Expand-SmallUpdate {
 
 function Test-SmallUpdate([int]$Previous) {
     $arguments = '--install --kit "{0}" --yes --fast-update' -f $small
+    # The backup is also omitted from the small archive. Temporarily move
+    # one file the live process never loads out of the backup folder.
+    $notice = Join-Path $install 'piper\README.md'
+    $saved = Join-Path $install 'README.held'
+    [IO.File]::Move($notice, $saved)
+    try {
+        Invoke-Program 'missing Piper file needs full kit' $smallApp "$arguments --check" -Expected 5
+        Require (-not (Test-Path -LiteralPath $notice)) 'preflight replaced a missing file'
+        Require ((Get-Health).supervisor.pid -eq $Previous) 'preflight replaced the live server'
+    } finally { [IO.File]::Move($saved, $notice) }
     $voice = Join-Path $install 'voices\sovits-v2pro\voice.json'
     $original = [IO.File]::ReadAllBytes($voice)
     $changed = $original.Clone()
@@ -294,15 +310,7 @@ function Test-NativeRollback {
         Require ((Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash -ceq $before[$part]) "rollback changed $part"
     }
     Require ((Get-Registration $settings 'Certificate') -eq $thumb) 'rollback changed the registered certificate'
-    foreach ($store in 'Root', 'TrustedPublisher') {
-        $certs = @(Get-ChildItem -Path "Cert:\LocalMachine\$store" |
-            Where-Object { $_.Subject.Replace('"', '') -eq 'CN=Kafka TTS voice (signed on this PC only)' })
-        Require ($certs.Count -eq 1 -and $certs[0].Thumbprint -eq $thumb) "rollback did not restore $store"
-    }
-    foreach ($part in $app, "$install\kafka_sapi.dll") {
-        $sig = Get-AuthenticodeSignature -LiteralPath $part
-        Require ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Thumbprint -eq $thumb) "invalid signature after rollback for $part"
-    }
+    Assert-InstalledSignatures $thumb
     $task = Get-ScheduledTask -TaskName 'KafkaTTS Server'
     Require ($task.Actions[0].Execute -eq $app -and $task.Actions[0].Arguments -eq '--server --port 41729') 'the old task did not come back'
     if (-not (Get-Health)) { Start-ScheduledTask -TaskName 'KafkaTTS Server' }
@@ -345,7 +353,8 @@ function New-Alpha {
     # Use the exact tagged scripts. Edited and unrelated names alongside them
     # are player files and must survive both the update and the uninstall.
     [void][IO.Directory]::CreateDirectory((Join-Path $install 'server\kafkatts'))
-    foreach ($name in 'kafka_server.py', 'kafkatts\__init__.py', 'kafkatts\guard.py') {
+    $scripts = 'kafka_server.py', 'kafkatts\__init__.py', 'kafkatts\guard.py'
+    foreach ($name in $scripts) {
         [IO.File]::Copy("$repo\alpha-source\server\$name", "$install\server\$name")
     }
     Write-Fixture (Join-Path $install 'venv\pyvenv.cfg') "home = $install\python"
@@ -385,6 +394,12 @@ function New-Alpha {
         $original = Join-Path $launchers $oldPrograms[$name]
         Assert-File (Join-Path $install $name) (Get-FileHash -LiteralPath $original).Hash (Get-Item -LiteralPath $original).Length
     }
+    foreach ($name in $scripts) {
+        $original = "$repo\alpha-source\server\$name"
+        Assert-File "$install\server\$name" (Get-FileHash -LiteralPath $original).Hash (Get-Item -LiteralPath $original).Length
+    }
+    Require ([IO.File]::ReadAllText((Join-Path $install 'venv\pyvenv.cfg')) -ceq "home = $install\python" -and
+        [IO.File]::ReadAllText((Join-Path $install 'venv\.kafka-ok')) -ceq 'ok') 'failed preflight changed the Alpha environment'
     Require ([IO.File]::ReadAllText($stamp) -ceq 'kit-v0.13.6' -and
         (Get-Registration $settings 'ServerPythonw') -eq $python) 'failed preflight modified the Alpha'
     Test-PlayerFiles $true
@@ -423,6 +438,30 @@ function Test-Speech {
     return $before.supervisor.pid
 }
 
+# Setup signs both binaries on this PC. Uninstall uses the registered
+# thumbprint to distinguish them from files that belong to somebody else.
+function Assert-InstalledSignatures([string]$Thumb) {
+    Require ($Thumb -match '^[0-9a-f]{40}$') 'missing or invalid registered certificate'
+    foreach ($store in 'Root', 'TrustedPublisher') {
+        $certs = @(Get-ChildItem -Path "Cert:\LocalMachine\$store" |
+            Where-Object { $_.Subject.Replace('"', '') -eq 'CN=Kafka TTS voice (signed on this PC only)' })
+        Require ($certs.Count -eq 1 -and $certs[0].Thumbprint -eq $Thumb) "unexpected kit certificate in $store"
+    }
+    foreach ($part in $app, "$install\kafka_sapi.dll") {
+        $sig = Get-AuthenticodeSignature -LiteralPath $part
+        Require ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Thumbprint -eq $Thumb) "unexpected signer for $part"
+    }
+}
+
+# Read the four links without saving or opening them. A missing shortcut
+# must not pass merely because uninstall left no shortcut behind.
+function Assert-Shortcut($Reader, [string]$Path, [string]$Target, [string]$Arguments) {
+    Require (Test-Path -LiteralPath $Path -PathType Leaf) "missing shortcut $Path"
+    $shortcut = $Reader.CreateShortcut($Path)
+    Require ($shortcut.TargetPath -eq $Target -and [string]$shortcut.Arguments -ceq $Arguments -and
+        $shortcut.WorkingDirectory -eq $install) "wrong shortcut $Path"
+}
+
 function Test-Installed([bool]$FromAlpha) {
     Assert-NoRecoveryKey
     $report = [IO.File]::ReadAllText((Join-Path $env:ProgramData 'KafkaTTS\install-live.log'))
@@ -449,12 +488,20 @@ function Test-Installed([bool]$FromAlpha) {
     $dll = Join-Path $install 'kafka_sapi.dll'
     Require ((Get-Registration $token 'CLSID') -eq $clsid -and
         (Get-Registration "$class\InprocServer32" '') -eq $dll) 'wrong SAPI registration'
-    $signature = Get-AuthenticodeSignature -LiteralPath $dll
-    $exeSignature = Get-AuthenticodeSignature -LiteralPath $app
-    Require ($signature.Status -eq 'Valid' -and $exeSignature.Status -eq 'Valid' -and
-        $signature.SignerCertificate.Thumbprint -eq $exeSignature.SignerCertificate.Thumbprint) 'the app or bridge signature is wrong'
+    # The SAPI check speaks to a running server. It cannot prove the token
+    # still points to the installed launcher when the server is stopped.
+    $start = '"{0}" /d /s /c ""{1}\start-server.cmd""' -f $cmd, $install
+    Require ((Get-Registration $token 'StartCommand') -eq $start -and
+        (Get-Registration $token 'ServerHost') -eq '127.0.0.1' -and (Get-Registration $token 'ServerPort') -eq 41729 -and
+        (Get-Registration $token 'FirstAudioMs') -eq 6000) 'wrong SAPI server settings'
+    Assert-InstalledSignatures (Get-Registration $settings 'Certificate')
+    $reader = New-Object -ComObject WScript.Shell
+    Assert-Shortcut $reader (Join-Path $links[0] 'Koaxia TTS.lnk') $app ''
+    Assert-Shortcut $reader (Join-Path $links[0] 'Koaxia TTS guide.lnk') (Join-Path $install 'tutorial.html') ''
+    Assert-Shortcut $reader $links[1] $app '--test-voice'
+    Assert-Shortcut $reader $links[2] $app '--doctor'
     Test-PlayerFiles $FromAlpha
-    Write-Host "Checked $($installedHashes.Count) installed files, both signatures, the server task and SAPI registration."
+    Write-Host "Checked $($installedHashes.Count) installed files, both signatures, four shortcuts, the server task and SAPI registration."
     $server = Test-Speech
     Confirm-Trace
     return $server
