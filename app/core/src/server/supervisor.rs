@@ -186,10 +186,7 @@ impl Supervisor {
 
     /// Starts Piper's load and the worker's watch, each on a thread of its own.
     pub fn start(self: &Arc<Self>) {
-        let piper = self.piper.clone();
-        let _ = std::thread::Builder::new()
-            .name("kafkatts-piper".into())
-            .spawn(move || piper.load());
+        self.piper.load_in_background();
         let w = self.worker.clone();
         let _ = std::thread::Builder::new()
             .name("kafkatts-worker".into())
@@ -214,10 +211,7 @@ impl Supervisor {
     /// at a time.
     pub(super) fn restart_piper_if_needed(&self) {
         if self.piper.needs_restart() {
-            let piper = self.piper.clone();
-            let _ = std::thread::Builder::new()
-                .name("kafkatts-piper".into())
-                .spawn(move || piper.load());
+            self.piper.load_in_background();
         }
     }
 
