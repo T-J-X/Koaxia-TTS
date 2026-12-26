@@ -1334,7 +1334,9 @@ mod tests {
     #[test]
     fn a_window_follows_its_own_install_and_no_other() {
         let exe = r#""D:\Kafka Kit\kit\Koaxia TTS.exe""#;
-        let run = "0011223344556677";
+        // Two independent 16-digit suffixes, drawn from the same OS source as setup's new_run.
+        let names = crate::server::worker::fresh_key().unwrap();
+        let (run, other) = names.split_at(16);
         let pid = 42;
         let own = window_run(pid, run);
         assert!(crate::setup::progress::is_run(&own));
@@ -1343,12 +1345,13 @@ mod tests {
         assert!(window_follows(&direct, pid, &own));
         assert!(!window_follows(&direct, pid + 1, &own));
         assert!(!window_follows(&direct, pid, run));
-        assert!(!window_follows(&direct, pid, &window_run(pid, "abc")));
-        assert!(!window_follows(&direct, pid, &window_run(pid, "zzzzzzzzzzzzzzzz")));
+        assert!(!window_follows(&direct, pid, &own[..own.len() - 1]));
+        let bad_digit = format!("{}z", &own[..own.len() - 1]);
+        assert!(!window_follows(&direct, pid, &bad_digit));
         // The one the updater had opened, for this install and for no other
         let watching = format!(r#"{exe} --setup --kit "D:\雪 & co --watch kit" --watch "{run}""#);
         assert!(window_follows(&watching, pid, run));
-        assert!(!window_follows(&watching, pid, "8899aabbccddeeff"));
+        assert!(!window_follows(&watching, pid, other));
         assert!(window_follows(&watching, pid, &own), "Try again in that same window");
         assert!(!window_follows(&watching, pid + 1, &own));
         // Not the installer, the app, or a kit in a folder with a telling name
