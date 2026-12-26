@@ -228,8 +228,18 @@ async function main() {
   const views = opts.tabs.flatMap((tab) => (tab === 'voice' ? [[tab, 'studio', ''], [tab, 'studio_penthouse', '-penthouse']] : [[tab, 'studio', '']]));
   for (const state of opts.states) {
     for (const [tab, scene, name] of views) {
-      await look(`index.html?state=${state}&tab=${tab}${opts.update ? '&update=ready' : ''}`, `${state}-${tab}${name}`, scene,
-        opts.voice ? (page) => page.evaluate((level) => window.__kafkaHero.voice(level), opts.voice) : null);
+      const query = `index.html?state=${state}&tab=${tab}${opts.update ? '&update=ready' : ''}`;
+      const speak = opts.voice ? (page) => page.evaluate((level) => window.__kafkaHero.voice(level), opts.voice) : null;
+      await look(query, `${state}-${tab}${name}`, scene, speak);
+      if (tab === 'models' && state === 'ready') {
+        // The four-model layout with SoVITS selected, its reset button on and the speed announcement in view.
+        await look(`${query}&own=card`, 'ready-models-tuning', scene, async (page) => {
+          if (speak) await speak(page);
+          await page.click('[data-tune="faster"]');
+          await page.waitForFunction(() => document.getElementById('tuning-speed').textContent === '1.00×', null, { timeout: 5000 });
+          await page.mouse.move(700, 660);
+        });
+      }
     }
   }
   await browser.close();

@@ -1,7 +1,7 @@
 //! The Models tab and the live readout (C5): one card per model the server lists (`GET /models`, `POST /model`,
 //! `POST /model/delete`), voice stability and memory (`/voice-settings`, `POST /unload`), this PC
 //! (`GET /hardware`), Find more voices (`/hf/search`, `/hf/download`, `/hf/status`, `/hf/cancel`, Use), and
-//! the CPU, GPU and model readout (`system_stats`).
+//! the CPU, GPU and model readout (`system_stats`). SoVITS speed and pause are local file settings.
 //!
 //! Every server call goes through `kafka_app_core::models::call` on `server_api`, off the main thread, with
 //! the WPF app's timeout for it. The words the tab shows come from `kafka_app_core::models` and
@@ -9,14 +9,15 @@
 
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
-use kafka_app_core::health;
 use kafka_app_core::models::{
     self, Answer, HfProgressed, HfSearch, HfSearched, HfView, Line, ModelAction, ModelsPanel, SettingsChange,
     VoiceSettingsView, timeouts,
 };
+use kafka_app_core::server::tuning::{self, Change, PAUSE, SPEED, Tuning};
 use kafka_app_core::server::voices::OwnVoices;
 use kafka_app_core::server_api::{Client, Method};
 use kafka_app_core::sysstats::{self, Monitor, SystemStats};
+use kafka_app_core::{health, paths};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::State;
@@ -28,6 +29,7 @@ super::area_commands![
     model_use,
     model_remove,
     voice_settings,
+    voice_tuning,
     set_stability,
     set_idle_unload,
     free_vram,
@@ -144,6 +146,43 @@ async fn model_remove(host: State<'_, HostState>, id: String) -> Result<ModelAct
         ))
     })
     .await
+}
+
+// ---- SoVITS speed and pause ----
+
+#[derive(Serialize)]
+pub struct VoiceTuning {
+    speed: f32,
+    pause: f32,
+    speed_range: (f32, f32),
+    pause_range: (f32, f32),
+    recipe: bool,
+}
+
+/// The worker checks this user's own-voice.json before every line, including a phrase-cache hit.
+/// No change means a read. No server call or restart is needed, even while the voice is resting.
+#[tauri::command]
+async fn voice_tuning(change: Option<Change>) -> Result<VoiceTuning, String> {
+    blocking(move || {
+        let dir = paths::data_dir();
+        let result = match change {
+            Some(action) => tuning::change(&dir, action),
+            None => tuning::read(&dir),
+        };
+        let value = result.map_err(|e| {
+            let action = if change.is_some() { "save" } else { "read" };
+            crate::host::log(&format!("Could not {action} SoVITS speed and pause: {e}"));
+            format!("Could not {action} speed and pause. Check the logs folder and press F5 to refresh.")
+        })?;
+        Ok(VoiceTuning {
+            speed: value.speed,
+            pause: value.pause,
+            speed_range: (SPEED.0, SPEED.1),
+            pause_range: (PAUSE.0, PAUSE.1),
+            recipe: value == Tuning::RECIPE,
+        })
+    })
+    .await?
 }
 
 // ---- Voice stability and memory ----
