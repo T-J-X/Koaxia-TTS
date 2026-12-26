@@ -15,6 +15,8 @@ SPEED = 0.95
 FIRST_TOKENS = 24
 CORE, FUTURE, HISTORY, FADE = 64, 12, 32, 4  # 10 ms frames
 HOP = 480
+INT8_VARIANTS = ("int8", "short-int8")
+FIRST_REFERENCE = {"prefix": None, "short": 128, "short-int8": 128}
 
 
 class StepIndex(nn.Module):
@@ -144,9 +146,9 @@ class V5:
         del weights, checkpoint
         self.info = {"runtime": torch.__version__, "steps": self.steps,
                      "decoder_parameters": sum(p.numel() for p in self.model.parameters())}
-        if variant in ("compact", "int8"):
+        if variant == "compact" or variant in INT8_VARIANTS:
             omit_full_masks(self.model.cfm.estimator)
-        if variant == "int8":
+        if variant in INT8_VARIANTS:
             self.info.update(quantize_blocks(self.model.cfm.estimator))
 
         # GPT_SoVITS/TTS_infer_pack/TTS.py, init_vocoder and using_vocoder_synthesis.
@@ -184,7 +186,7 @@ class V5:
         def encode(prefix):
             return self.model.decode_encp(prefix, ids, self.spec, self.ge, SPEED)[0]
 
-        if self.variant in ("prefix", "short") and len(tokens) > FIRST_TOKENS:
+        if self.variant in FIRST_REFERENCE and len(tokens) > FIRST_TOKENS:
             first = torch.tensor([[tokens[:FIRST_TOKENS]]])
             yield from self.prefix(first, lambda: torch.tensor([[tokens[FIRST_TOKENS:]]]), encode)
         else:
@@ -201,7 +203,7 @@ class V5:
         head = encode(codes)
         if head.size(-1) < CORE + FUTURE + 24:
             raise ValueError("The first prefix has too little future context")
-        cap = 128 if self.variant == "short" else self.mel.size(-1)
+        cap = FIRST_REFERENCE[self.variant] or self.mel.size(-1)
         first = self.whole(self.model, self.features[..., -cap:], head[..., :CORE + FUTURE], self.mel[..., -cap:])
         audio = self.vocode(first)[:CORE * HOP]
         fade = FADE * HOP

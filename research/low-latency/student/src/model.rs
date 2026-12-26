@@ -9,7 +9,7 @@ pub const ANCHORS: usize = 6;
 pub const CEPSTRA: usize = 32;
 pub const STRIDE: usize = 2 + CEPSTRA;
 const WIDTH: usize = 128;
-const OUTPUTS: usize = 1 + ANCHORS * STRIDE;
+pub const OUTPUTS: usize = 1 + ANCHORS * STRIDE;
 
 struct Layer<const IN: usize, const OUT: usize> {
     weights: Vec<f32>,

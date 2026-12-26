@@ -40,14 +40,45 @@ take cannot then be reported complete.
 
 ## When text is still arriving
 
+Use `Worker::spawn_streaming` to allow both complete and incremental
+requests. A regular `submit` always carries a complete string, even an
+empty one. Calling `begin` on a regular worker returns `Error::Closed`
+and leaves its active line alone.
+
+1. Call `worker.begin()` once. Feed the resulting line with
+   `line.push_bytes(chunk)` in order. Empty packets are harmless.
+   Call `line.finish()` once for clean input EOF. On disconnect cancel or
+   drop the line. Continue draining PCM while text arrives.
+2. In the callback, `out.streaming()` distinguishes incremental input.
+   Its initial string is empty. Read `out.next_bytes(timeout)` until
+   `Ok(None)`. Each `Ok(Some(bytes))` combines every unread packet and
+   can end partway through a UTF-8 character. An input timeout permits a
+   retry. Respect the request deadline and propagate terminal errors.
+3. Feed each batch to `Phrases::push_bytes` and render each stable phrase
+   immediately. At EOF render the remainder from `Phrases::finish`.
+   A callback returning success before reading EOF produces a model
+   error. A callback returning an error keeps its original reason.
+   Both close input, even while previously queued PCM is being drained.
+
+[code] One allocation holds up to 8,192 input bytes for the entire line,
+including bytes already read. Validation checks new bytes and up to
+three bytes of an incomplete character. Each read copies its batch once
+into the renderer's own vector. Writers never wait for PCM space or a
+model call. Invalid UTF-8, a truncated character at EOF or a byte over
+the limit cancels the active request and discards its queued PCM.
+The writer gets the specific error. Other readers see cancellation.
+Further writes after successful finish return `Error::Closed`.
+See the [input tests](tests/input.rs) and the
+[early phrase example](tests/phrases.rs). The transport timings below
+use complete submissions and predate incremental worker input.
+
 `Phrases::prepare` applies the existing supervisor cleanup, shared lexicon
 and voice lexicon to a full chat line. Unresolved markup or multi-word
 rules must stay together. A stream that already supplies clean text can
 start directly with `Phrases::push` or `push_bytes`. These accept text or
 fragments of UTF-8 and return only the stable phrases. Feed each to the
 model in the **same** rendering call, then call `finish` once. On a text
-error, cancel the line. See the streaming example in
-[the tests](tests/phrases.rs).
+error, cancel the line.
 
 The default waits for a stop, whitespace and the start of the next word.
 It holds decimals and common English titles and spells dotted initials

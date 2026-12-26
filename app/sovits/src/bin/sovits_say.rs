@@ -3,7 +3,7 @@
 //! ```text
 //! sovits-say --model <onnx folder> [--voice <voice.json>] [--provider auto|cpu|cuda|directml] [--pick]
 //!            [--threads N] [--int8|--fp16] [--cache fixed|growing] [--runtime <onnxruntime library>] [--seed N]
-//!            [--top-k N] [--top-p F] [--temperature F] [--speed F] [--split cut0|cut3|cut4] [--interval S]
+//!            [--top-k N] [--top-p F] [--temperature F] [--speed F] [--split cut0|cut3|cut4|keep-stops] [--interval S]
 //!            [--pad-decoder] [--early] [--bench N] [--for SECONDS] [--json <file>] [--out <folder>] [--until-closed]
 //!            [--lines <file>] "<text>" ["<text>" ...]
 //! sovits-say --model <onnx folder> --ref <clip> --ref-text <file> [--aux <clip>]... [--timbre extra|all]
@@ -78,7 +78,7 @@ const USAGE: &str = "usage: sovits-say --check-clips <original.wav> [<other.wav>
                      sovits-say --model <folder> [--voice file | --ref clip --ref-text file [--aux clip]... \
                      [--timbre extra|all] [--save-voice file]] [--provider auto|cpu|cuda|directml] [--pick] [--threads N] [--int8|--fp16] [--cache fixed|growing] \
                      [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--speed F] \
-                     [--split cut0|cut3|cut4] [--interval S] [--pad-decoder] [--early|--stream-chunks] [--bench N] [--for seconds] [--json file] \
+                     [--split cut0|cut3|cut4|keep-stops] [--interval S] [--pad-decoder] [--early|--stream-chunks] [--bench N] [--for seconds] [--json file] \
                      [--out folder] [--until-closed] [--phones] [--lines file] \"text\" [\"text\" ...]";
 
 /// The checkout of this repository that `path` is in, or would be made in: this one, another clone or a worktree.
