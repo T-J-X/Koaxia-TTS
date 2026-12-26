@@ -227,9 +227,26 @@ measured lines. **Neither run passed the gate.** The limits apply to the worst w
 Other jobs ran on the host. The container recorded throttling in the first run and very little in the
 second. On two CPUs the same 15 s whole-line workload went from 20.227 ms to 1.334 ms first-sound p95
 between rounds. All measured lines over 10 ms in that run used an existing socket. The source of the
-remaining delay is unresolved. Repeat on Windows and on the owner's PC with chunks enabled before
-closing T3. From `app/`, run
+remaining delay is unresolved. Repeat on the owner's PC with chunks enabled before closing T3.
+From `app/`, run
 `cargo test --release -p kafka_app_core --locked --lib link_overhead -- --ignored --nocapture`.
+
+[measured] On 26 December two hosted Windows x64 MSVC jobs ran the same release-profile check
+with a scripted voice, 1,110 measured lines on each transport. Both checked worker links stayed within
+all three limits. Each cell under a limit gives the worst shape for that measure. The line and piece
+columns can describe different shapes.
+
+| Windows check | Overall first p95 | First p95 (10 ms) | Piece p99 (20 ms) | CPU ms per second of speech (10 ms) |
+| :-- | --: | --: | --: | --: |
+| [Alpha 9e49780](https://github.com/T-J-X/Koaxia-TTS/actions/runs/51882755671/job/160405745348) | 0.714 | 1.514 | 1.910 | 4.688 |
+| [Beta 1ef0660](https://github.com/T-J-X/Koaxia-TTS/actions/runs/51883498617/job/160408156069) | 0.659 | 0.744 | 10.401 | 3.711 |
+
+[code] The shared memory comparison in `app/core/src/win/shm.rs` compiles only into Windows unit tests.
+It uses two threads of one process. The writer accepts each line once, waits at most ten seconds for
+space without progress and gives up its right to write when it ends the line. Cancellation stops delivery
+even of samples already waiting. The reader checks the final write position after observing the line's
+state. A missing sample now fails the comparison instead of dropping the observation and timing another
+line. Both earlier Windows runs reported zero retried lines. This does not settle the time to speech in game.
 
 **Recommendation.** Keep the checked warm socket for the worker and the existing pipe for the bridge.
 Keep shared memory in the benchmark. The first-sound timing ends when the supervisor gets PCM bytes.
@@ -238,9 +255,11 @@ Time to audible speech also includes synthesis, the bridge and playback.
 - [as reported] On 25 December 2026 the [Windows worker benchmark][win-link] put the ring's worst
   first-sound p95 at 0.524 ms and piece p99 at 0.854 ms, against 21.107 ms and 2.674 ms for fresh TCP.
   The ring's scripted writer bypasses HTTP, guard, text and cache handling.
-  [code] `ShmHost::begin` holds one turn for a whole line. A cache hit would wait behind synthesis.
+  [code] `ShmHost::begin` borrows the host exclusively for a whole line. A cache hit would wait behind synthesis.
   `write_samples` and `ShmCall::next` copy PCM into and out of the mapping. The wrap and cancel test in
-  `shm.rs` is still ignored after a stale wake. A real two-process comparison needs those cases covered.
+  `shm.rs` runs alongside checks for a stale wake, a stalled reader, a split read and write, a forgotten
+  request and a cancelled request that has yet to be read.
+  A real two-process transport would still need its own lifecycle and failure tests.
 - [as reported] The [bridge test][win-bridge] averaged 0.027 ms for a kept pipe and 0.945 ms for fresh
   TCP over 500 short replies the same day. It measures another hop. A second pipe would need a comparison
   with warm TCP on the worker link.

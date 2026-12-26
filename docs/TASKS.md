@@ -86,13 +86,12 @@ the commit's id.
 
 - [ ] Done
 - **Progress:** #171 defines the gate in `docs/RUST_PLAN.md` section 3. #176 (d8cb4c5) brought in the
-  benchmark from #172 and a scratch ring for comparison. Only the benchmark uses it. Compare #172 against
-  the current tree before proceeding to avoid losing the comparison.
-- **First:** investigate the Windows `link_overhead` failure. Separate the cost of checking the port from
-  moving audio. Measure on the owner's PC with T1 chunks on, using the thresholds already agreed.
+  benchmark from #172 and a ring for comparison. Only Windows unit tests build the ring. Two Windows
+  runners passed the gate with the checked socket kept open between lines. Section 3 has the numbers.
+- **Next:** measure on the owner's PC with T1 chunks on, using the thresholds already agreed.
 - **Scope:** the native voice worker to the server. Keep the HTTP API, guard and
   `app/core/src/server/frames.rs` contract. Leave the production path alone unless measurements justify a change.
-- **Files:** `app/core/src/server/shm.rs`, `app/core/src/server/voice_worker/tests/link.rs`,
+- **Files:** `app/core/src/win/shm.rs`, `app/core/src/server/voice_worker/tests/link.rs`,
   `app/core/src/win/` and `app/core/src/server/{worker,voice_worker,supervisor}.rs`.
 - **Skills:** `kafka-shm-ring`, `kafka-voice-worker`, `kafka-rust-review`, `kafka-windows-ci`, `kafka-hot-path`.
 - **Done when:** either a note in `docs/RUST_PLAN.md` with the measured numbers and the ring out of production, or

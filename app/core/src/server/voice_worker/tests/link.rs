@@ -16,6 +16,8 @@ use super::super::super::frames::MAX_FRAME_SAMPLES;
 use super::super::super::relay::{Line as Request, Socket};
 use super::super::super::supervisor::speak_body;
 use super::*;
+#[cfg(windows)]
+use crate::win::shm::{ShmClient, ShmEnd, ShmHost, ShmRead};
 
 /// The samples of one token of the voice: 40 ms.
 const TOKEN: usize = SAMPLE_RATE as usize / 25;
@@ -255,56 +257,45 @@ fn through_ring(ring: &Ring, writer: &Thread, shape: &Shape, script: &Script) ->
     Take::new(asked, first.expect("sound"), &lock(&script.made), &got)
 }
 
-/// The ring as it came from the owner's PC (`shm.rs`, with the two changes that make it compile): its writer.
+/// The writer of the test-only shared memory comparison.
 #[cfg(windows)]
-fn write_shm(client: &crate::server::shm::ShmClient, script: &Script, samples: &[f32], stop: &AtomicBool) {
-    let mut said = 0;
+fn write_shm(mut client: ShmClient, script: &Script, samples: &[f32], stop: &AtomicBool) {
     while !stop.load(Ordering::SeqCst) {
-        let Some(asked) = client.wait_request(said, LOOK) else {
+        let Some(mut asked) = client.wait_request(LOOK) else {
             continue;
         };
-        said = asked.gen_;
         script.say(samples, |piece| {
-            client.write_samples(said, &pcm16(piece));
+            assert!(asked.write_samples(&pcm16(piece)));
         });
-        client.finish(crate::server::shm::STATE_DONE, None);
+        asked.finish(ShmEnd::Done);
     }
 }
 
-/// Lines that the ring called done before the reader had all of their sound.
+/// Never retry a truncated line or discard a slow observation.
 #[cfg(windows)]
-static LOST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// One line through that ring; one that loses its end is counted and said again.
-#[cfg(windows)]
-fn through_shm(host: &crate::server::shm::ShmHost, text: &str, shape: &Shape, script: &Script) -> Take {
-    use crate::server::shm::ShmRead;
+fn through_shm(host: &mut ShmHost, text: &str, shape: &Shape, script: &Script) -> Take {
     let ends = shape.ends();
+    lock(&script.made).clear();
+    let asked = Instant::now();
+    let mut call = host.begin(text, 0).expect("the ring takes the line");
+    let (mut held, mut first, mut got) = (0, None, Vec::new());
     loop {
-        lock(&script.made).clear();
-        let asked = Instant::now();
-        let mut call = host.begin(text, 0).expect("the ring takes the line");
-        let (mut held, mut first, mut got) = (0, None, Vec::new());
-        loop {
-            match call.next(LOOK) {
-                ShmRead::Samples(new) => {
-                    let at = Instant::now();
-                    first.get_or_insert(at);
-                    held += new.len();
-                    while got.len() < ends.len() && held >= ends[got.len()] {
-                        got.push(at);
-                    }
+        match call.next(LOOK) {
+            ShmRead::Samples(new) => {
+                let at = Instant::now();
+                first.get_or_insert(at);
+                held += new.len();
+                while got.len() < ends.len() && held >= ends[got.len()] {
+                    got.push(at);
                 }
-                ShmRead::Done => break,
-                ShmRead::Timeout => continue,
-                other => panic!("the ring: {other:?}"),
             }
+            ShmRead::Done => break,
+            ShmRead::Timeout => assert!(asked.elapsed() < Duration::from_secs(30), "ring writer stopped"),
+            other => panic!("the ring: {other:?}"),
         }
-        if got.len() == ends.len() {
-            return Take::new(asked, first.expect("sound"), &lock(&script.made), &got);
-        }
-        LOST.fetch_add(1, Ordering::SeqCst);
     }
+    assert_eq!(held, ends.last().copied().unwrap(), "the ring lost or added samples");
+    Take::new(asked, first.expect("sound"), &lock(&script.made), &got)
 }
 
 /// The processor time of this process so far: both ends, and every thread that has ended. `None` where neither
@@ -503,13 +494,12 @@ fn link_overhead() {
     let writer = std::thread::spawn(move || write_ring(&r, &voice, &sound, &reader));
 
     #[cfg(windows)]
-    let (host, shm_stop, shm_writer) = {
-        use crate::server::shm::{ShmClient, ShmHost};
+    let (mut host, shm_stop, shm_writer) = {
         let began = Instant::now();
-        let host = ShmHost::create().unwrap();
+        let mut host = ShmHost::create().unwrap();
         let created = began.elapsed();
         let began = Instant::now();
-        let client = ShmClient::open(host.name()).unwrap();
+        let client = host.attach().unwrap();
         println!(
             "KafkaShm: the mapping and its events made in {} ms, opened in {} ms",
             ms(created),
@@ -518,7 +508,7 @@ fn link_overhead() {
         client.mark_ready();
         let stop = Arc::new(AtomicBool::new(false));
         let (voice, sound, over) = (script.clone(), samples.clone(), stop.clone());
-        let writer = std::thread::spawn(move || write_shm(&client, &voice, &sound, &over));
+        let writer = std::thread::spawn(move || write_shm(client, &voice, &sound, &over));
         (host, stop, writer)
     };
 
@@ -536,7 +526,7 @@ fn link_overhead() {
     #[cfg(windows)]
     ways.push((
         "KafkaShm",
-        Box::new(|shape, text| through_shm(&host, text, shape, &script)),
+        Box::new(|shape, text| through_shm(&mut host, text, shape, &script)),
     ));
 
     // Once each, unmeasured: the first line of a process pays for what the next ones find ready.
@@ -579,10 +569,6 @@ fn link_overhead() {
     {
         shm_stop.store(true, Ordering::SeqCst);
         shm_writer.join().unwrap();
-        println!(
-            "KafkaShm called {} lines done before the reader had all of their sound",
-            LOST.load(Ordering::SeqCst)
-        );
     }
 
     println!("all rounds");
