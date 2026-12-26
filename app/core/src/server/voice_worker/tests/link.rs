@@ -160,7 +160,16 @@ fn today(port: u16, text: &str, shape: &Shape, script: &Script, socket: &mut Opt
     let body = speak_body(text, 0);
     let ends = shape.ends_in_frames();
     let asked = Instant::now();
-    let mut line = Request::request(port, Some(KEY), 1, true, socket.take(), body.as_bytes()).unwrap();
+    let mut line = Request::request(
+        port,
+        Some(KEY),
+        1,
+        true,
+        socket.take(),
+        body.as_bytes(),
+        asked + Timings::default().first_audio,
+    )
+    .unwrap();
     let (mut first, mut got, mut frames) = (None, Vec::new(), 0);
     while !line.done() {
         assert!(asked.elapsed() < Duration::from_secs(30), "the worker stalled");
@@ -643,6 +652,10 @@ fn link_overhead() {
     );
 }
 
+fn deadline() -> Instant {
+    Instant::now() + Timings::default().first_audio
+}
+
 /// The same exchange as the stopwatch with a real frame check and a limit on the whole exchange.
 fn receive(line: &mut Request) -> Result<Vec<u8>, String> {
     let began = Instant::now();
@@ -682,7 +695,16 @@ fn a_kept_link_still_checks_the_key_and_each_line_has_its_own_sound() {
         ("two", 2, -32767, false), // even a worker on the same port gets a fresh socket
     ] {
         let body = speak_body(text, 0);
-        let mut line = Request::request(w.port, Some(KEY), starts, true, socket.take(), body.as_bytes()).unwrap();
+        let mut line = Request::request(
+            w.port,
+            Some(KEY),
+            starts,
+            true,
+            socket.take(),
+            body.as_bytes(),
+            deadline(),
+        )
+        .unwrap();
         assert_eq!(line.reused, reused);
         // Compare lengths and frame boundaries too, including the very first frame of a long sentence.
         let mut expected = crate::server::frames::frames(&vec![sample; if text.is_empty() { 0 } else { 100_001 }]);
@@ -691,7 +713,7 @@ fn a_kept_link_still_checks_the_key_and_each_line_has_its_own_sound() {
         socket = line.keep();
         assert!(socket.is_some());
     }
-    let mut refused = Request::request(w.port, Some("wrong"), 2, true, socket, b"{}").unwrap();
+    let mut refused = Request::request(w.port, Some("wrong"), 2, true, socket, b"{}", deadline()).unwrap();
     assert!(refused.reused);
     assert_eq!(receive(&mut refused), Err("it answered 403".into()));
     assert!(refused.keep().is_none());
@@ -710,7 +732,7 @@ fn only_the_private_rust_link_is_kept() {
         } else {
             serve("", load, None).ready()
         };
-        let mut line = Request::request(worker.port, key, 1, native, None, body.as_bytes()).unwrap();
+        let mut line = Request::request(worker.port, key, 1, native, None, body.as_bytes(), deadline()).unwrap();
         let (samples, ended) = unframe(&receive(&mut line).unwrap());
         assert!(ended && samples.len() == 20);
         assert!(line.keep().is_none());
@@ -731,8 +753,18 @@ fn dropping_a_kept_link_cancels_only_that_line_and_a_cache_hit_does_not_wait() {
         sound(&[0.5; 20]);
         Ok(())
     }));
-    let ask =
-        |text, socket| Request::request(w.port, Some(KEY), 1, true, socket, speak_body(text, 0).as_bytes()).unwrap();
+    let ask = |text, socket| {
+        Request::request(
+            w.port,
+            Some(KEY),
+            1,
+            true,
+            socket,
+            speak_body(text, 0).as_bytes(),
+            deadline(),
+        )
+        .unwrap()
+    };
     let mut first = ask("cached", None);
     let sound = receive(&mut first).unwrap();
     let long = ask("long", first.keep());
@@ -760,7 +792,16 @@ fn a_worker_error_before_or_after_sound_closes_the_kept_link() {
     }));
     for (text, heard) in [("early", false), ("late", true)] {
         let ask = |text, socket| {
-            Request::request(w.port, Some(KEY), 1, true, socket, speak_body(text, 0).as_bytes()).unwrap()
+            Request::request(
+                w.port,
+                Some(KEY),
+                1,
+                true,
+                socket,
+                speak_body(text, 0).as_bytes(),
+                deadline(),
+            )
+            .unwrap()
         };
         let mut first = ask("start", None);
         receive(&mut first).unwrap();

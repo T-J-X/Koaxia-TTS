@@ -273,7 +273,7 @@ impl Worker {
 
     /// Take the one idle link, if any. Concurrent lines (including a cache hit during synthesis) have their
     /// own sockets, so a cancellation stops exactly one line. No network calls under the state lock.
-    pub(super) fn request_line(&self, body: &[u8]) -> std::io::Result<Line> {
+    pub(super) fn request_line(&self, body: &[u8], by: Instant) -> std::io::Result<Line> {
         let (port, starts, native, socket) = {
             let mut st = self.lock();
             if st.port == 0 || !st.proc.as_mut().is_some_and(running) {
@@ -282,7 +282,7 @@ impl Worker {
             let native = st.argv.get(1).is_some_and(|a| a == VOICE_WORKER_ARG);
             (st.port, st.starts, native, st.socket.take())
         };
-        Line::request(port, self.key.as_deref(), starts, native, socket, body)
+        Line::request(port, self.key.as_deref(), starts, native, socket, body, by)
     }
 
     /// The old process can finish speaking while a model switch or a restart is in progress.

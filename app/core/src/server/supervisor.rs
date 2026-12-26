@@ -984,7 +984,7 @@ impl Supervisor {
     ) -> (String, bool) {
         let started = Instant::now();
         let mut by = came.unwrap_or(started) + self.t.first_audio;
-        let mut line = match self.worker.request_line(body) {
+        let mut line = match self.worker.request_line(body, by) {
             Ok(line) => line,
             Err(e) => return (format!("no answer: {e}"), false),
         };
