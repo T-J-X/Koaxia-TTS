@@ -118,11 +118,18 @@ jobs:
         if: needs.plan.outputs.beta == 'true'
         shell: powershell
         run: ./tools/build_phonemes.ps1 -Out "$env:RUNNER_TEMP\phonemes"
+      - name: Include the matching helper source and third-party licences
+        if: needs.plan.outputs.beta == 'true'
+        shell: powershell
+        run: |
+          rustup component add rust-docs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/native_kit.py bundle-helper --helper "$env:RUNNER_TEMP\phonemes" --out "$env:RUNNER_TEMP\helper-bundle"
       - uses: actions/upload-artifact@v7
         if: needs.plan.outputs.beta == 'true'
         with:
           name: koaxia-phonemes-windows
-          path: ${{ runner.temp }}/phonemes/
+          path: ${{ runner.temp }}/helper-bundle/
           if-no-files-found: error
           retention-days: 3
 
@@ -203,12 +210,12 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: koaxia-phonemes-windows
-          path: ${{ runner.temp }}/phonemes
+          path: ${{ runner.temp }}/helper-bundle
       - name: Build and check the native Beta kit
         if: needs.plan.outputs.beta == 'true'
         run: |
           rustup component add rust-docs
-          bash tools/prepare_native_kit.sh "$WORK/inputs" "$RUNNER_TEMP/phonemes"
+          bash tools/prepare_native_kit.sh "$WORK/inputs" "$RUNNER_TEMP/helper-bundle"
           python tools/native_kit.py build --version "$VERSION" --inputs "$WORK/inputs" \
             --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" --out "$WORK/KafkaTTS_${VERSION}.zip"
           python tools/native_kit.py verify "$WORK/KafkaTTS_${VERSION}.zip" --inputs "$WORK/inputs" \

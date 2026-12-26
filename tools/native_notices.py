@@ -12,6 +12,7 @@ from importlib.metadata import distribution
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -106,10 +107,12 @@ def crates(folder: Path, target: str):
         raise ValueError(f"No metadata for {sorted(ids)}")
 
 
-def rust_notices(files: dict[str, Path]) -> bytes:
+def rust_notices(files: dict[str, Path], *, helper_only: bool = False) -> bytes:
     sections = []
     texts = {}
     for name, toolchain in (("app", "msvc"), ("bridge", "gnu"), ("phonemes", "msvc")):
+        if helper_only and name != "phonemes":
+            continue
         packages = sorted(crates(ROOT / name, "x86_64-pc-windows-" + toolchain), key=lambda p: p["id"])
         if not packages:
             raise ValueError(f"No dependencies for {name}")
@@ -134,6 +137,23 @@ def rust_notices(files: dict[str, Path]) -> bytes:
     return ("".join(sections) + "".join(f"\n[{i}]\n{text}\n" for text, i in texts.items())).encode()
 
 
+def espeak_terms(archive: Path) -> dict[str, bytes]:
+    result = {}
+    with tarfile.open(archive) as source:
+        for name in ("COPYING", "COPYING.APACHE", "COPYING.BSD2", "COPYING.UCD",
+                     "src/ucd-tools/COPYING", "src/ucd-tools/COPYING.UCD"):
+            entry = source.getmember(f"espeak-ng-{ESPEAK}/{name}")
+            if not entry.isfile():
+                raise ValueError(f"Expected licence text {name}")
+            result["espeak-" + name.replace("/", "-") + ".txt"] = source.extractfile(entry).read()
+    return result
+
+
+def library_terms() -> bytes:
+    sysroot = Path(run(ROOT, "rustc", "--print", "sysroot").strip())
+    return (sysroot / "share/doc/rust/COPYRIGHT-library.html").read_bytes()
+
+
 def notices(files: dict[str, Path], redist: Path) -> dict[str, bytes]:
     from cabarchive import CabArchive
 
@@ -154,23 +174,16 @@ def notices(files: dict[str, Path], redist: Path) -> dict[str, bytes]:
     cabinet = CabArchive(redist.read_bytes()[479744:479744 + 195988])
     result["Visual-C++-Licence.rtf"] = checked(
         cabinet["u4"].buf, "8099dc3cf9502c335da829e5c755948a12e3e6de490eb492a99deb673d883d8b", "VC++ terms")
-    with tarfile.open(files["espeak-source.tar.gz"]) as source:
-        for name in ("COPYING", "COPYING.APACHE", "COPYING.BSD2", "COPYING.UCD",
-                     "src/ucd-tools/COPYING", "src/ucd-tools/COPYING.UCD"):
-            entry = source.getmember(f"espeak-ng-{ESPEAK}/{name}")
-            if not entry.isfile():
-                raise ValueError(f"Expected licence text {name}")
-            result["espeak-" + name.replace("/", "-") + ".txt"] = source.extractfile(entry).read()
+    result.update(espeak_terms(files["espeak-source.tar.gz"]))
     result["Rust.txt"] = rust_notices(files)
-    sysroot = Path(run(ROOT, "rustc", "--print", "sysroot").strip())
-    result["Rust-library.html"] = (sysroot / "share/doc/rust/COPYRIGHT-library.html").read_bytes()
+    result["Rust-library.html"] = library_terms()
     result["Distribution.txt"] = TERMS.encode()
     if any(not content.strip() for content in result.values()):
         raise ValueError("An empty licence or notice")
     return result
 
 
-def source_files(cache: dict[str, Path], temp: Path):
+def source_files(archive: bytes, temp: Path, *, offline: bool):
     """No build outputs or untracked files. Vendor from the locked crate checksums, including build dependencies."""
     listed = run(ROOT, "git", "ls-files", "-z", "--", "phonemes").split("\0")
     for rel in filter(None, listed):
@@ -179,9 +192,9 @@ def source_files(cache: dict[str, Path], temp: Path):
             raise ValueError(f"Missing or linked helper source {rel}")
         if not rel.startswith("phonemes/tools/"):  # optional Python reference check, unused in the build
             yield rel, path.read_bytes()
-    yield "phonemes/" + ARCHIVE, cache["espeak-source.tar.gz"].read_bytes()
+    yield "phonemes/" + ARCHIVE, archive
     vendor = temp / "vendor"
-    run(HELPER, "cargo", "vendor", "--locked", "--versioned-dirs", str(vendor))
+    run(HELPER, "cargo", "vendor", "--locked", "--versioned-dirs", "--quiet", *(["--offline"] if offline else []), str(vendor))
     for path in sorted(vendor.rglob("*")):
         if path.is_symlink():
             raise ValueError("Unexpected link in vendored source")
@@ -199,16 +212,67 @@ def source_files(cache: dict[str, Path], temp: Path):
                         "See phonemes/README.md for the data folder and protocol.\n").encode()
 
 
-def assemble(root: Path, cache: Path) -> None:
+def espeak_source(data: bytes) -> bytes:
+    pin = json.loads(PINS.read_text(encoding="utf-8"))["espeak-source.tar.gz"]
+    return checked(data, pin[0], "espeak-ng source")
+
+
+def check_source(source: Path, *, offline: bool = True) -> None:
+    """Compare every member to the tree and Cargo.lock even if the ZIP checksum was regenerated."""
+    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(source) as z:
+        remaining = set(z.namelist())
+        if len(remaining) != len(z.namelist()):
+            raise ValueError("Duplicate helper source")
+        name = "phonemes/" + ARCHIVE
+        pin = json.loads(PINS.read_text(encoding="utf-8"))["espeak-source.tar.gz"]
+        if name not in remaining or z.getinfo(name).file_size != pin[1]:
+            raise ValueError("Missing or different espeak-ng source")
+        archive = espeak_source(z.read(name))
+        for name, data in source_files(archive, Path(tmp), offline=offline):
+            if name not in remaining or z.getinfo(name).file_size != len(data) or z.read(name) != data:
+                raise ValueError(f"Missing or different helper source: {name}")
+            remaining.remove(name)
+        if remaining:
+            raise ValueError("Unexpected helper source")
+
+
+def write_source(source: Path, archive: Path, supplied: Path | None = None) -> None:
+    """Preserve the compiler host's source ZIP when assembling the kit."""
+    if supplied is not None:
+        with supplied.open("rb") as src, source.open("xb") as dest:
+            shutil.copyfileobj(src, dest)
+        check_source(source, offline=False)
+        return
+    data = espeak_source(archive.read_bytes())
+    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(source, "x") as z:
+        for name, content in source_files(data, Path(tmp), offline=False):
+            z.writestr(zipfile.ZipInfo(name), content, compress_type=zipfile.ZIP_DEFLATED)
+    check_source(source)
+
+
+def helper_terms(root: Path, archive: Path) -> None:
+    """Even a Windows intermediate download must include its source and licences."""
+    write_source(root / SOURCE, archive)
+    texts = espeak_terms(archive)
+    texts["Rust.txt"] = rust_notices({}, helper_only=True)
+    texts["Rust-library.html"] = library_terms()
+    texts["COPYING"] = (HELPER / "COPYING").read_bytes()
+    texts["README.md"] = (HELPER / "README.md").read_bytes()
+    texts["Source.sha256"] = f"{kit.sha256_file(root / SOURCE)[0]}  {SOURCE}\n".encode()
+    for name, data in texts.items():
+        if not data.strip():
+            raise ValueError(f"Empty helper notice: {name}")
+        (root / name).write_bytes(data)
+
+
+def assemble(root: Path, cache: Path, supplied: Path | None = None) -> None:
     files = inputs(cache, fetch=True)
     out = root / "notices"
     out.mkdir()
     for name, content in notices(files, root / "vc_redist.x64.exe").items():
         (out / name).write_bytes(content)
     source = root / SOURCE
-    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(source, "x") as z:
-        for name, data in source_files(files, Path(tmp)):
-            z.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
+    write_source(source, files["espeak-source.tar.gz"], supplied)
     (out / "Source.sha256").write_text(f"{kit.sha256_file(source)[0]}  {SOURCE}\n", encoding="ascii", newline="\n")
 
 
@@ -216,5 +280,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--helper-source", type=Path, help="source which accompanied the Windows helper")
     args = parser.parse_args()
-    assemble(args.root, args.cache)
+    assemble(args.root, args.cache, args.helper_source)

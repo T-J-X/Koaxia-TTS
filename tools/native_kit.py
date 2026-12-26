@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -186,6 +185,15 @@ def helper_files(folder: Path) -> dict[str, File]:
     return result
 
 
+def bundle_helper(folder: Path, out: Path) -> None:
+    """Retain the compiler input, third-party terms and checksum with this executable."""
+    helper_files(folder)
+    out.mkdir()
+    notices.helper_terms(out, notices.HELPER / "target/native" / notices.ARCHIVE)
+    shutil.copytree(folder, out / "phonemes")
+    helper_files(out / "phonemes")
+
+
 def terms(root: Path) -> dict[str, File]:
     """The helper's source stays beside the download. Check it before building and again at verification."""
     folder = root / "notices"
@@ -198,17 +206,7 @@ def terms(root: Path) -> dict[str, File]:
     source = root / notices.SOURCE
     index = f"{File.read(source).sha}  {notices.SOURCE}\n".encode()
     result["notices/Source.sha256"] = File.read(folder / "Source.sha256", (notices.digest(index), len(index)))
-    with zipfile.ZipFile(source) as z:
-        files = z.namelist()
-        if len(files) != len(set(files)) or z.testzip() or not any(p.startswith("vendor/") for p in files):
-            raise ValueError("Incomplete helper source archive")
-        for path in ("phonemes/COPYING", "phonemes/src/main.rs", "phonemes/src/espeak.rs", "phonemes/src/data.rs",
-                     "phonemes/build.rs", "phonemes/native/CMakeLists.txt", "phonemes/native/data.sha256",
-                     "phonemes/Cargo.toml", "phonemes/Cargo.lock", "phonemes/.cargo/config.toml"):
-            if z.read(path) != (ROOT / path).read_bytes():
-                raise ValueError("The helper source is from a different build")
-        wanted = json.loads(notices.PINS.read_text(encoding="utf-8"))["espeak-source.tar.gz"][0]
-        notices.checked(z.read("phonemes/" + notices.ARCHIVE), wanted, "espeak-ng source")
+    notices.check_source(source)
     return result
 
 
@@ -315,6 +313,9 @@ def main() -> int:
     sub = cli.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check-app", help="check the MSVC release before assembling the kit")
     check.add_argument("--app", type=Path, required=True)
+    helper = sub.add_parser("bundle-helper", help="stage the standalone Windows helper with corresponding source")
+    helper.add_argument("--helper", type=Path, required=True)
+    helper.add_argument("--out", type=Path, required=True)
     for name in ("build", "verify"):
         command = sub.add_parser(name)
         command.add_argument("--inputs", type=Path, required=True)
@@ -327,6 +328,10 @@ def main() -> int:
             command.add_argument("archive", type=Path)
     args = cli.parse_args()
     try:
+        if args.command == "bundle-helper":
+            bundle_helper(args.helper, args.out)
+            print("Checked the helper and staged its source and licences.")
+            return 0
         if args.command == "check-app":
             image(args.app, app=True)
             print("Checked the native build ID, Windows loader and absence of test hooks.")

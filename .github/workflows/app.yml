@@ -10,9 +10,9 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/installer-ui.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/process_vectors.txt", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/handoff_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "tools/kit.py", "tools/kit-inputs/**", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "phonemes/**", "tools/build_phonemes.ps1", "tools/tests/native_backup.*", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/installer-ui.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/process_vectors.txt", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/handoff_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "tools/kit.py", "tools/kit-inputs/**", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "phonemes/**", "tools/build_phonemes.ps1", "tools/native_kit.py", "tools/native_notices.py", "tools/tests/native_backup.*", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/installer-ui.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/process_vectors.txt", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/handoff_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "tools/kit.py", "tools/kit-inputs/**", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "phonemes/**", "tools/build_phonemes.ps1", "tools/tests/native_backup.*", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/installer-ui.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/process_vectors.txt", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/handoff_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "tools/kit.py", "tools/kit-inputs/**", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "phonemes/**", "tools/build_phonemes.ps1", "tools/native_kit.py", "tools/native_notices.py", "tools/tests/native_backup.*", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -239,6 +239,18 @@ jobs:
           ./tools/build_phonemes.ps1 -Out "$env:RUNNER_TEMP\phonemes"
           ./tools/tests/native_backup.ps1 -App "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" `
             -Phonemes "$env:RUNNER_TEMP\phonemes" -Runtime "$env:RUNNER_TEMP\runtime"
+      - name: Include the matching helper source and third-party licences
+        shell: powershell
+        run: |
+          rustup component add rust-docs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/native_kit.py bundle-helper --helper "$env:RUNNER_TEMP\phonemes" --out "$env:RUNNER_TEMP\helper-bundle"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: koaxia-phonemes-msvc-review
+          path: ${{ runner.temp }}/helper-bundle/
+          if-no-files-found: error
+          retention-days: 3
       - name: Clean reinstall over a simulated 0.12.2 install, with the exe players get (Windows PowerShell 5.1)
         shell: powershell
         run: ./install/tests/reinstall_checks.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python -Runtime "$env:RUNNER_TEMP\runtime"

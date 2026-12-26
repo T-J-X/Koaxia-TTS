@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Release builder only. The installed app does not start this script or need its environment.
 set -euo pipefail
-[[ $# == 2 ]] || { echo "usage: $0 NEW_INPUTS WINDOWS_HELPER" >&2; exit 2; }
+[[ $# == 2 ]] || { echo "usage: $0 NEW_INPUTS WINDOWS_HELPER_BUNDLE" >&2; exit 2; }
 cd "$(dirname "$0")/.."
 inputs=$(realpath -m "$1")
 helper=$(realpath "$2")
 [[ ! -e "$inputs" && ! -L "$inputs" && -d "$helper" ]] || { echo "Need a fresh staging folder and Windows helper" >&2; exit 1; }
 mkdir "$inputs"
 stage=$(mktemp -d "$(dirname "$inputs")/export.XXXXXXXX")
-cp -R "$helper" "$inputs/phonemes"
+cp -R "$helper/phonemes" "$inputs/phonemes"
 
 # Use one CPU thread when encoding the public reference. The verifier compares the encoded voice and
 # every speaking graph to reviewed hashes. Do not derive new pins from the files being packaged.
@@ -36,4 +36,5 @@ path = Path(sys.argv[1]) / "vc_redist.x64.exe"
 if kit.download(kit.VCREDIST_URL, path) != kit.read_kit_files()["vcredist/vc_redist.x64.exe"]:
     raise SystemExit("The Visual C++ redistributable has changed. Review the new version and its terms.")
 PY
-"$py" tools/native_notices.py "$inputs" --cache "$stage/notices"
+"$py" tools/native_notices.py "$inputs" --cache "$stage/notices" \
+    --helper-source "$helper/koaxia-phonemes-source.zip"
