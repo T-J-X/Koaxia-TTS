@@ -479,6 +479,7 @@ Write-Host '  STOPPED: nobody ended it'
 } catch {
     Check 'the run' $false "$_ $($_.ScriptStackTrace)"
 } finally {
+    Remove-WindowProbe
     Get-Ours | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     if ($game) { Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue }
     if ($control -and -not $control.HasExited) { Stop-Process -Id $control.Id -Force -ErrorAction SilentlyContinue }

@@ -145,6 +145,9 @@ pictures. The PowerShell screens keep their look (decision of 2026-12-23) and th
   and `switches_checks.ps1` ("the window is gone: closed, or by itself with nothing to read": it knows `DONE_FOR`).
 - `KafkaWindows` (`app/shell/tests/windows.ps1`) knows `Shown`, `Open`, `FrontPid`, `ToFront`, `Visible`, `Consoles`
   (console windows on the whole desktop, whoever hosts them) and `Close`.
+  These checks need a Windows desktop and `rustc`. The test builds `app/shell/tests/fixtures/window_probe.rs`
+  in temporary storage and runs it with `CreateNoWindow` so the probe cannot add to its own console count.
+  Only this test program simulates a key press to give the installer focus. It stays out of the kit.
   `setup_window_checks.ps1` asks which window is in front at the end ("One window in front at the end": a stop that
   stays alone, an update whose window goes, a game in front) and runs Download update without a console: a stand-in
   script that stops in words, one whose download window is closed (the script and what it started are ended), and
