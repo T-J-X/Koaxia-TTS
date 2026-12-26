@@ -1,0 +1,425 @@
+<#
+  Gate C on a clean, disposable Windows runner. The kit comes from the same manual dry run.
+  Setup, SAPI, both updaters and removal are real. Only the old install, the release host and
+  the process-trace controls are fixtures. Do not run this against a player's installation.
+#>
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+Set-StrictMode -Version 2
+if ($env:CI -ne 'true' -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+    $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or $env:DRY_RUN -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
+    -not [Environment]::Is64BitProcess -or $PSVersionTable.PSVersion.Major -ne 5) {
+    throw 'This test installs into Program Files on a fresh hosted Windows runner only.'
+}
+$me = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Expected a runner with administrator rights.' }
+$version = $env:BETA_VERSION
+if ($version -cnotmatch '^v0\.[1-9][0-9]{0,3}00\.(0|[1-9][0-9]{0,5})$') { throw 'Expected a Beta kit number.' }
+$repo = Split-Path (Split-Path $PSScriptRoot)
+$release = Join-Path $env:RUNNER_TEMP 'lifecycle-release'
+$tools = Join-Path $env:RUNNER_TEMP 'lifecycle-tools'
+$work = Join-Path $env:RUNNER_TEMP 'native trial'
+$kit = Join-Path $work "KafkaTTS_$version"
+$kitApp = Join-Path $kit 'app\Koaxia TTS.exe'
+$install = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Koaxia TTS'
+$app = Join-Path $install 'Koaxia TTS.exe'
+$settings = 'HKLM:\SOFTWARE\KafkaTTS'
+$token = 'HKLM:\SOFTWARE\Microsoft\Speech\Voices\Tokens\SpokenPlayers_kafka'
+$clsid = '{fb2427b7-6214-4ca4-8b52-aaf531bd0ae1}'
+$class = "HKLM:\SOFTWARE\Classes\CLSID\$clsid"
+$personal = Join-Path $env:USERPROFILE 'Koaxia voices\Lifecycle test\mine.txt'
+$model = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
+$configuration = Join-Path $install "$model\speech_tokenizer\configuration.json"
+$python = Join-Path $install 'venv\Scripts\pythonw.exe'
+$stamp = Join-Path $install 'kit-version.txt'
+$manifest = 'native-files.sha256'
+$installedHashes = @{}
+$system = [Environment]::SystemDirectory
+$shell = Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'
+$cmd = Join-Path $system 'cmd.exe'
+# Keep the runner's developer tools and Windows' optional py.exe launcher off the test process's PATH.
+$env:PATH = "$system;$system\Wbem;$PSHOME"
+$trace = 'native-' + [guid]::NewGuid().ToString('N')
+$control = Join-Path $work 'pythonw.exe'
+$playerModel = 'models\Player--Download\model.safetensors'
+$owned = @('voices\Player voice\mine.txt', $playerModel, 'server\engines\Local engine\mine.txt')
+$registry = $settings, $token, $class
+$links = @(
+    (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Koaxia TTS'),
+    (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Test Kafka Voice.lnk'),
+    (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Kafka Doctor.lnk')
+)
+
+function Require([bool]$Condition, [string]$What) {
+    if (-not $Condition) { throw "FAILED  $What" }
+}
+function Wait-For([string]$What, [scriptblock]$Test, [int]$Seconds = 30) {
+    $until = [datetime]::UtcNow.AddSeconds($Seconds)
+    do {
+        if (& $Test) { return }
+        Start-Sleep -Milliseconds 300
+    } while ([datetime]::UtcNow -lt $until)
+    throw "Timed out after $Seconds seconds waiting for $What."
+}
+function Write-Fixture([string]$Path, [string]$Text) {
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path))
+    [IO.File]::WriteAllText($Path, $Text)
+}
+function Get-Health {
+    try { return Invoke-RestMethod -Uri 'http://127.0.0.1:41729/health' -TimeoutSec 3 } catch { return $null }
+}
+function Get-Programs {
+    Get-CimInstance Win32_Process -Filter "Name='Koaxia TTS.exe' OR Name='koaxia-phonemes.exe'"
+}
+function Get-Pipes {
+    [IO.Directory]::GetFiles('\\.\pipe\', 'KafkaTTS*')
+}
+function Get-Registration([string]$Path, [string]$Name) {
+    $key = Get-Item -LiteralPath $Path
+    try { return $key.GetValue($Name) } finally { $key.Close() }
+}
+function Assert-NoRecoveryKey {
+    Require (-not (Test-Path -Path 'HKLM:\SOFTWARE\Koaxia-Setup-*')) 'setup left an unfinished registry backup'
+}
+function Assert-NoRegistration {
+    Assert-NoRecoveryKey
+    foreach ($path in $registry + $links) { Require (-not (Test-Path -LiteralPath $path)) "registration or shortcut left at $path" }
+    $tasks = @(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue)
+    Require ($tasks.Count -eq 0) 'a Koaxia task is present'
+    $certs = @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher |
+        Where-Object { $_.Subject -eq 'CN=Kafka TTS voice (signed on this PC only)' })
+    Require ($certs.Count -eq 0) 'a Koaxia machine certificate is present'
+    Require (@(Get-Pipes).Count -eq 0 -and -not (Get-Health)) 'the voice service is still available'
+}
+
+# Subscribe before starting anything from the kit. ProcessStartTrace also sees tasks and processes that
+# exit before Get-Process could poll them. Only the exact PID of a deliberately short Rust control is exempt.
+function Read-Starts([int]$Expected = 0) {
+    $found = $false
+    foreach ($event in @(Get-Event | Where-Object { $_.SourceIdentifier -eq $trace })) {
+        $started = $event.SourceEventArgs.NewEvent
+        Remove-Event -EventIdentifier $event.EventIdentifier
+        if ($started.ProcessName -notmatch '^(i?python.*|pypy.*|pyw?\.exe|pip[0-9.]*\.exe)$') { continue }
+        if ($Expected -gt 0 -and -not $found -and $started.ProcessName -eq 'pythonw.exe' -and $started.ProcessID -eq $Expected) {
+            $found = $true
+        } else {
+            throw "Python process started during the native trial: $($started.ProcessName), PID $($started.ProcessID)."
+        }
+    }
+    return $found
+}
+function Confirm-Trace {
+    [void](Read-Starts)
+    $info = [Diagnostics.ProcessStartInfo]::new($control, '--trace-control')
+    $info.UseShellExecute = $false
+    $p = [Diagnostics.Process]::Start($info)
+    try {
+        Require ($p.WaitForExit(5000) -and $p.ExitCode -eq 0) 'the process-trace control failed'
+        Wait-For 'the short-lived pythonw.exe control in ProcessStartTrace' { Read-Starts $p.Id } 15
+    } finally { $p.Dispose() }
+    Write-Host 'ProcessStartTrace caught the short-lived Rust control.'
+}
+
+# Keep the current directory outside the install so Uninstall.cmd can remove its own files.
+function Invoke-Program([string]$Label, [string]$File, [string]$Arguments, [hashtable]$EnvVars = @{},
+                        [int]$Expected = 0, [int]$Seconds = 900) {
+    Write-Host "Running $Label"
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.UseShellExecute = $false
+    $info.FileName = $File
+    $info.Arguments = $Arguments
+    $info.WorkingDirectory = $work
+    foreach ($key in $EnvVars.Keys) { $info.EnvironmentVariables[$key] = $EnvVars[$key] }
+    $p = [Diagnostics.Process]::Start($info)
+    try {
+        if (-not $p.WaitForExit($Seconds * 1000)) {
+            $p.Kill()
+            throw "$Label timed out."
+        }
+        [void](Read-Starts)
+        Require ($p.ExitCode -eq $Expected) "$Label exited with $($p.ExitCode), expected $Expected"
+    } finally { $p.Dispose() }
+}
+
+function Assert-File([string]$Path, [string]$Hash, [long]$Size) {
+    $item = Get-Item -LiteralPath $Path
+    Require ($item.Length -eq $Size -and (Get-FileHash -LiteralPath $Path).Hash -eq $Hash) "size or SHA-256 differs for $($item.Name)"
+}
+
+function Expand-Release {
+    $meta = Get-Content -LiteralPath "$release\kit.json" -Raw | ConvertFrom-Json
+    Require ($meta.version -ceq $version -and $meta.zip -ceq "KafkaTTS_$version.zip") 'the wrong release was downloaded'
+    Require (@(Get-ChildItem -LiteralPath $release -Filter 'KafkaTTS_update.zip*').Count -eq 0) 'this trial must be full only'
+    $parts = @(Get-ChildItem -LiteralPath $release -File -Filter '*.zip.*')
+    Require ($parts.Count -gt 0 -and $parts.Count -eq $meta.parts.Count) 'missing or extra kit parts'
+    $archive = Join-Path $work $meta.zip
+    $joined = [IO.File]::Open($archive, 'CreateNew', 'Write')
+    try {
+        $index = 0
+        foreach ($part in $meta.parts) {
+            $index++
+            Require ($part.name -ceq ('{0}.{1:000}' -f $meta.zip, $index)) 'unexpected part name or order'
+            $path = Join-Path $release $part.name
+            Assert-File $path $part.sha256 $part.size
+            $stream = [IO.File]::OpenRead($path)
+            try { $stream.CopyTo($joined) } finally { $stream.Dispose() }
+        }
+    } finally { $joined.Dispose() }
+    Assert-File $archive $meta.sha256 $meta.size
+    & "$system\tar.exe" -xf $archive -C $work
+    Require ($LASTEXITCODE -eq 0) 'could not unpack the checked archive'
+    [IO.File]::Delete($archive)
+    Require ([IO.File]::ReadAllText((Join-Path $kit 'kit-version.txt')).Trim() -ceq $version) 'wrong version in the archive'
+    $blocked = @(Get-ChildItem -LiteralPath $kit -Recurse -Force | Where-Object {
+        $_.Name -match '^python|^(venv|wheels|__pycache__)$|(\.py[codwz]?|\.whl)$'
+    })
+    Require ($blocked.Count -eq 0) 'Python files in the native kit'
+
+    # Compare the public models against the repository pins independently of the kit and installer.
+    $pins = @{ 'sovits-v2pro' = 'voices\sovits-v2pro'; 'native-backup' = '.'; 'native-assets' = 'install\assets'; 'native-terms' = 'notices' }
+    foreach ($list in $pins.Keys) {
+        $base = Join-Path $kit $pins[$list]
+        foreach ($line in (Get-Content -LiteralPath "$repo\tools\kit-inputs\$list.sha256")) {
+            $hash, $size, $name = $line -split '\s+', 3
+            Assert-File (Join-Path $base $name) $hash $size
+        }
+    }
+    # The app and bridge are signed on this PC. Everything else is copied byte for byte.
+    foreach ($line in (Get-Content -LiteralPath "$kit\$manifest")) {
+        Require ($line -cmatch '^([a-fA-F0-9]{64}) ([1-9][0-9]*) ([A-Za-z0-9+_. /-]+)$') 'malformed native inventory'
+        $hash, $size, $name = $Matches[1], $Matches[2], $Matches[3]
+        Require ($name -notmatch '(^|/)(\.{0,2})(/|$)') 'unsafe path in native inventory'
+        if ($name -clike 'app/*') { $target = $name.Substring(4) }
+        elseif ($name -cmatch '^install/(Uninstall\.cmd$|tutorial\.html$|assets/)') { $target = $name.Substring(8) }
+        elseif ($name -cmatch '^(voices/sovits-v2pro|piper|phonemes|notices)/') { $target = $name }
+        else { continue }
+        $installedHashes.Add($target, @{ Hash = $hash; Size = $size })
+    }
+    foreach ($target in 'Koaxia TTS.exe', 'Uninstall.cmd', 'tutorial.html', 'onnxruntime.dll', 'DirectML.dll', 'notices/Source.sha256',
+            'voices/sovits-v2pro/voice.json', 'voices/sovits-v2pro/sovits-onnx.json', 'piper/en_US-kafka-medium.onnx',
+            'phonemes/koaxia-phonemes.exe', 'phonemes/espeak-ng-data/en-us') {
+        Require ($installedHashes.ContainsKey($target)) "the inventory lacks $target"
+    }
+    Require (@($installedHashes.Keys | Where-Object { $_ -clike 'assets/*' }).Count -gt 0) 'the guide has no assets'
+    $installedHashes.Remove('Koaxia TTS.exe')
+    $installedHashes.Add($manifest, @{ Hash = (Get-FileHash -LiteralPath "$kit\$manifest").Hash; Size = (Get-Item -LiteralPath "$kit\$manifest").Length })
+    Write-Host "Checked all $index kit parts and the voice, guide and notice pins."
+    return $meta
+}
+
+function Test-PlayerFiles([bool]$FromAlpha) {
+    Require ([IO.File]::ReadAllText($personal) -ceq 'player voice') 'the personal voices folder changed'
+    if ($FromAlpha) {
+        foreach ($path in $owned) {
+            Require ([IO.File]::ReadAllText((Join-Path $install $path)) -ceq $path) "a player file changed at $path"
+        }
+    }
+}
+
+function New-Alpha {
+    Require (-not (Test-Path -LiteralPath $install)) 'expected a fresh stand-in folder'
+    Assert-NoRegistration
+    Write-Fixture $stamp 'kit-v0.13.6'
+    [IO.File]::Copy((Join-Path $tools 'alpha.exe'), $app)
+    Write-Fixture (Join-Path $install 'server\kafka_server.py') '# Alpha marker'
+    Write-Fixture (Join-Path $install 'venv\pyvenv.cfg') "home = $install\python"
+    Write-Fixture (Join-Path $install 'venv\.kafka-ok') 'ok'
+    $oldPrograms = (Join-Path $install 'python\python.exe'), (Join-Path $install 'venv\Scripts\python.exe'), $python
+    foreach ($file in $oldPrograms) {
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
+        [IO.File]::Copy($control, $file)
+    }
+    # An interrupted Alpha model download. A single genuine kit file, with no BOM or final newline.
+    Write-Fixture $configuration '{"framework": "pytorch", "task": "feature-extraction", "allow_remote": true}'
+    foreach ($path in $owned) { Write-Fixture (Join-Path $install $path) $path }
+    # A genuine Alpha setup created these files with Administrators as their owner. Runner policy
+    # can otherwise assign ownership to the account. Change only this fresh stand-in.
+    & "$system\icacls.exe" $install /setowner '*S-1-5-32-544' /T /Q | Out-Null
+    Require ($LASTEXITCODE -eq 0) 'could not assign the Alpha fixture to Administrators'
+    (New-Item -Path $settings).Close()
+    $values = @{
+        InstallDir = $install; TokenKey = 'SpokenPlayers_kafka'; InstallerEngine = 'ps'
+        ServerEngine = 'python'; ServerPythonw = $python; ServerDir = "$install\server"
+    }
+    foreach ($key in $values.Keys) { Set-ItemProperty -LiteralPath $settings -Name $key -Value $values[$key] }
+
+    # Before a successful line, every Alpha component and every player file must survive.
+    Invoke-Program 'small update from Alpha' $kitApp ('--install --kit "{0}" --no-questions --fast-update --check' -f $kit) -Expected 5
+    Assert-File $configuration '6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd' 76
+    foreach ($file in $oldPrograms) {
+        Assert-File $file (Get-FileHash -LiteralPath $control).Hash (Get-Item -LiteralPath $control).Length
+    }
+    Require ([IO.File]::ReadAllText($stamp) -ceq 'kit-v0.13.6' -and
+        (Get-Registration $settings 'ServerPythonw') -eq $python) 'failed preflight modified the Alpha'
+    Test-PlayerFiles $true
+}
+
+function Test-Speech {
+    Wait-For 'the installed SoVITS voice to be ready' {
+        $h = Get-Health
+        $h -and $h.state -eq 'ready' -and $h.voice -eq 'qwen' -and $h.model_id -eq 'sovits-v2pro' -and
+            $h.backend -match '^sovits-v2pro \((CPU|DirectML)\)$'
+    } 300
+    $before = Get-Health
+    $processes = @(Get-Programs | Where-Object { $_.ExecutablePath -eq $app })
+    $servers = @($processes | Where-Object { $_.CommandLine -match ' --server\b' })
+    $workers = @($processes | Where-Object { $_.CommandLine -match ' --voice-worker\b' })
+    Require ($servers.Count -eq 1 -and $servers[0].ProcessId -eq $before.supervisor.pid) 'unexpected supervisor'
+    Require ($workers.Count -eq 1 -and $workers[0].ProcessId -eq $before.worker.pid) 'unexpected voice worker'
+    $runtime = @((Get-Process -Id $before.worker.pid).Modules | Where-Object { $_.ModuleName -eq 'onnxruntime.dll' })
+    Require ($runtime.Count -eq 1 -and $runtime[0].FileName -eq "$install\onnxruntime.dll") 'worker loaded a different ONNX Runtime'
+    $pipe = "\\.\pipe\KafkaTTS-$($me.Identity.User.Value)"
+    Require (((Get-Pipes) -join '|') -eq $pipe) 'unexpected voice pipe'
+    Invoke-Program 'a new line through Windows SAPI' $shell ('-NoProfile -NonInteractive -File "{0}\native_speech.ps1"' -f $PSScriptRoot) -Seconds 90
+    Wait-For 'exactly one new SoVITS line and no Piper line' {
+        $h = Get-Health
+        $h -and $h.supervisor.pid -eq $before.supervisor.pid -and $h.worker.pid -eq $before.worker.pid -and
+            $h.lines_by_voice.qwen -eq ($before.lines_by_voice.qwen + 1) -and $h.lines_by_voice.piper -eq $before.lines_by_voice.piper -and
+            $h.last_line.voice -eq 'qwen'
+    } 10
+    Write-Host "$($before.backend) served a new SAPI line. Piper's count did not change."
+    return $before.supervisor.pid
+}
+
+function Test-Installed([bool]$FromAlpha) {
+    Assert-NoRecoveryKey
+    $report = [IO.File]::ReadAllText((Join-Path $env:ProgramData 'KafkaTTS\install-live.log'))
+    Require ($report.Contains('KOAXIA TTS // INSTALLATION COMPLETE') -and $report.Contains('SAPI memory stream')) 'setup did not confirm speech through Windows'
+    if ($FromAlpha) {
+        $retained = "$install\models ($($playerModel.Length) bytes)"
+        Require ($report.Contains($retained)) 'the retained model folder and its size were not reported'
+    }
+    Require ([IO.File]::ReadAllText($stamp).Trim() -ceq $version) 'wrong installed version'
+    foreach ($name in $installedHashes.Keys) {
+        $item = $installedHashes[$name]
+        Assert-File (Join-Path $install $name) $item.Hash $item.Size
+    }
+    foreach ($old in 'python', 'venv', 'server\kafka_server.py', $model) {
+        Require (-not (Test-Path -LiteralPath (Join-Path $install $old))) "Alpha files still present at $old"
+    }
+    Require ((Get-Registration $settings 'InstallDir') -eq $install -and $null -eq (Get-Registration $settings 'ServerPythonw') -and
+        $null -eq (Get-Registration $settings 'ServerDir') -and (Get-Registration $settings 'ServerArgs') -eq '--port 41729') 'wrong native server registration'
+    $task = Get-ScheduledTask -TaskName 'KafkaTTS Server'
+    Require (@($task.Actions).Count -eq 1 -and $task.Actions[0].Execute -eq $app -and
+        $task.Actions[0].Arguments -eq '--server --port 41729') 'the task must run the installed server'
+    $launcher = [IO.File]::ReadAllText((Join-Path $install 'start-server.cmd'))
+    Require ($launcher -match 'Koaxia TTS\.exe" --server --port 41729\b' -and $launcher -notmatch 'python|kafka_server\.py') 'wrong fallback server command'
+    $dll = Join-Path $install 'kafka_sapi.dll'
+    Require ((Get-Registration $token 'CLSID') -eq $clsid -and
+        (Get-Registration "$class\InprocServer32" '') -eq $dll) 'wrong SAPI registration'
+    $signature = Get-AuthenticodeSignature -LiteralPath $dll
+    $exeSignature = Get-AuthenticodeSignature -LiteralPath $app
+    Require ($signature.Status -eq 'Valid' -and $exeSignature.Status -eq 'Valid' -and
+        $signature.SignerCertificate.Thumbprint -eq $exeSignature.SignerCertificate.Thumbprint) 'the app or bridge signature is wrong'
+    Test-PlayerFiles $FromAlpha
+    Write-Host "Checked $($installedHashes.Count) installed files, both signatures, the server task and SAPI registration."
+    $server = Test-Speech
+    Confirm-Trace
+    return $server
+}
+
+function Remove-Installed([bool]$FromAlpha) {
+    Invoke-Program 'Uninstall.cmd' $cmd ('/d /s /c ""{0}\Uninstall.cmd" --yes"' -f $install) -Seconds 180
+    Wait-For 'uninstall and its processes to finish' {
+        @(Get-Programs).Count -eq 0 -and -not (Test-Path -LiteralPath $app) -and
+            -not (Test-Path -LiteralPath "$install\Uninstall.cmd")
+    } 45
+    Assert-NoRegistration
+    Test-PlayerFiles $FromAlpha
+    if ($FromAlpha) {
+        $left = @(Get-ChildItem -LiteralPath $install -Recurse -File -Force | ForEach-Object {
+            $_.FullName.Substring($install.Length + 1)
+        })
+        Require ((($left | Sort-Object) -join '|') -ceq (($owned | Sort-Object) -join '|')) 'uninstall left unexpected files'
+        # Reset only our known markers and empty folders. Never remove an unexpected file.
+        foreach ($path in $owned) { [IO.File]::Delete((Join-Path $install $path)) }
+        foreach ($dir in (Get-ChildItem -LiteralPath $install -Recurse -Directory -Force | Sort-Object FullName -Descending)) {
+            [IO.Directory]::Delete($dir.FullName)
+        }
+        [IO.Directory]::Delete($install)
+    }
+    Wait-For 'the empty install folder to be gone' { -not (Test-Path -LiteralPath $install) }
+    Confirm-Trace
+    Write-Host 'Uninstall removed the kit and registration and kept every player file.'
+}
+
+function Invoke-AlphaUpdate([string]$Mode, $Meta) {
+    Write-Host "Upgrading a fresh Alpha 0.13.6 stand-in with $Mode."
+    New-Alpha
+    $state = Join-Path $work $Mode
+    [void][IO.Directory]::CreateDirectory($state)
+    $arguments = '"{0}" {1} "{2}"' -f $release, $version, $state
+    $server = Start-Process -FilePath "$tools\release.exe" -ArgumentList $arguments -NoNewWindow -PassThru
+    try {
+        Wait-For 'the local release server' {
+            if ($server.HasExited) { throw 'The release fixture stopped.' }
+            Test-Path -LiteralPath "$state\ready.txt"
+        } 15
+        $base = [IO.File]::ReadAllText((Join-Path $state 'ready.txt'))
+        Require ($base -cmatch '^http://127\.0\.0\.1:[0-9]+$') 'expected a loopback fixture'
+        if ($Mode -eq 'PowerShell') {
+            $api = '/repos/T-J-X/Koaxia-TTS/releases'
+            $download = Join-Path $state 'download'
+            $vars = @{
+                KAFKA_KIT_TEST = '1'; KAFKA_KIT_API = $base; KAFKA_KIT_DIR = $download
+                KAFKA_KIT_NONINTERACTIVE = '1'; KAFKA_UPDATE_CHANNEL = 'alpha'; KAFKA_INSTALLER_ENGINE = 'ps'
+            }
+            Invoke-Program 'get-kafka.ps1' $shell ('-NoProfile -NonInteractive -File "{0}\get-kafka.ps1"' -f $repo) $vars
+            Require ((Get-Content -LiteralPath "$download\installed.txt" -Raw).Trim() -ceq "kit-$version") 'wrong update receipt'
+        } else {
+            $api = '/repos/T-J-X/True-Kafka-TTS/releases'
+            $vars = @{ KAFKA_APP_TEST_GITHUB = $base; KAFKA_APP_TEST_INSTALL_ARGS = '--yes' }
+            Invoke-Program 'the original Alpha app updater' $app '--update --channel alpha' $vars
+            # The updater returns after the first three seconds. Wait for the install it handed off.
+            Wait-For 'the new installer to finish' {
+                @(Get-Programs | Where-Object { $_.CommandLine -match ' --install\b' }).Count -eq 0
+            } 900
+        }
+        $requests = @(Get-Content -LiteralPath "$state\requests.log")
+        Require ($requests -ccontains $api) 'the updater did not read its releases list'
+        foreach ($name in @('kit.json') + @($Meta.parts.name)) {
+            Require ($requests -ccontains "/dl/kit-$version/$name") "the updater did not download $name"
+        }
+        Write-Host "$Mode downloaded the complete kit from the local release."
+    } finally {
+        if (-not $server.HasExited) { $server.Kill(); [void]$server.WaitForExit(5000) }
+        $server.Dispose()
+    }
+    [void](Test-Installed $true)
+    Remove-Installed $true
+}
+
+# No machine or user state from outside this job is an input to this test.
+foreach ($path in $work, $install, (Split-Path $personal), (Join-Path (Split-Path $install) 'KafkaTTS'), 'HKCU:\SOFTWARE\KafkaTTS') {
+    Require (-not (Test-Path -LiteralPath $path)) 'expected an unused runner'
+}
+Require (@(Get-Programs).Count -eq 0) 'a previous instance is running'
+Require (@(Get-Command python.exe, pythonw.exe, py.exe, pyw.exe -ErrorAction SilentlyContinue).Count -eq 0) 'Python on the trial PATH'
+Assert-NoRegistration
+[void][IO.Directory]::CreateDirectory($work)
+[IO.File]::Copy("$tools\release.exe", $control)
+Register-WmiEvent -Class Win32_ProcessStartTrace -SourceIdentifier $trace | Out-Null
+try {
+    Confirm-Trace
+    $metadata = Expand-Release
+    Write-Fixture $personal 'player voice'
+    Invoke-Program 'full kit preflight' $kitApp ('--install --kit "{0}" --no-questions --check' -f $kit)
+    Require (-not (Test-Path -LiteralPath $install)) 'preflight installed files'
+    Invoke-Program 'clean install from Install.cmd' $cmd ('/d /s /c ""{0}\Install.cmd" --yes"' -f $kit)
+    $first = Test-Installed $false
+    [IO.File]::Delete("$install\tutorial.html")
+    Invoke-Program 'full repair from the kit' $kitApp ('--install --kit "{0}" --yes' -f $kit)
+    $next = Test-Installed $false
+    Require ($first -ne $next) 'repair left the old server running'
+    Remove-Installed $false
+    foreach ($mode in 'PowerShell', 'Rust') { Invoke-AlphaUpdate $mode $metadata }
+    [IO.File]::Delete($personal)
+    [IO.Directory]::Delete((Split-Path $personal))
+    Confirm-Trace
+} finally {
+    try { [void](Read-Starts) } finally {
+        Unregister-Event -SourceIdentifier $trace
+        Remove-Event -SourceIdentifier $trace -ErrorAction SilentlyContinue
+    }
+}
+Write-Host 'Native install, speech, repair, both full Alpha updates and uninstall passed without Python.'

@@ -1,0 +1,64 @@
+name: Test the native Beta kit on Windows
+
+# Called only from the manual kit dry run, with its checked, full release artifact.
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  native-lifecycle:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: powershell
+    env:
+      BETA_VERSION: ${{ inputs.version }}
+      DRY_RUN: ${{ github.event.inputs.dry_run }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - name: Require the full Beta trial from this run
+        run: |
+          if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or $env:DRY_RUN -ne 'true' -or
+              $env:BETA_VERSION -cnotmatch '^v0\.[1-9][0-9]{0,3}00\.(0|[1-9][0-9]{0,5})$') {
+            throw 'The Windows lifecycle test needs a manual Beta dry run.'
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Get the original Alpha 0.13.6 updater
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 1456cf595cb7c8548489ee787d10381e9ebb2267 # kit-v0.13.6
+          path: alpha-source
+          persist-credentials: false
+      - name: Build the local release server and the old updater in isolation
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'lifecycle-tools'
+          New-Item -ItemType Directory -Path $tools | Out-Null
+          rustc --edition=2024 -D warnings --test install\tests\native_release.rs -o "$tools\release-tests.exe"
+          if ($LASTEXITCODE) { throw 'Could not build release fixture tests.' }
+          & "$tools\release-tests.exe"
+          if ($LASTEXITCODE) { throw 'Release fixture tests failed.' }
+          rustc --edition=2024 -D warnings install\tests\native_release.rs -o "$tools\release.exe"
+          if ($LASTEXITCODE) { throw 'Could not build the release fixture.' }
+          # A console entry point to the tagged core. Only this old updater gets the loopback test hook.
+          Copy-Item -LiteralPath install\tests\native_alpha_updater.rs -Destination alpha-source\app\core\src\bin\
+          cargo build --locked --manifest-path alpha-source\app\Cargo.toml -p kafka_app_core --features test-hooks --bin native_alpha_updater --target-dir "$tools\build"
+          if ($LASTEXITCODE) { throw 'Could not build the pinned Alpha updater.' }
+          Copy-Item -LiteralPath "$tools\build\debug\native_alpha_updater.exe" -Destination "$tools\alpha.exe"
+      - name: Get the full kit directly from the current run
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: KafkaTTS_${{ inputs.version }}-dry-run
+          path: ${{ runner.temp }}/lifecycle-release
+      - name: Install, speak, repair, update both ways and uninstall without Python
+        timeout-minutes: 50
+        run: ./install/tests/native_lifecycle.ps1
