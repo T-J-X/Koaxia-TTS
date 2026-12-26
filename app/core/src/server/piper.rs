@@ -573,7 +573,7 @@ mod tests {
 printf '\022\000\000\000{"state": "ready"}'
 while IFS= read -r line; do
     printf '%s\n' "$line" >> requests
-    printf '\002\000\000\000\001\000\000\000\000\000\013\000\000\000{"ok":true}'
+    printf '\002\000\000\000\001\000\000\000\000\000\027\000\000\000{"ok":true,"samples":1}'
 done"#,
         );
         piper.load();
