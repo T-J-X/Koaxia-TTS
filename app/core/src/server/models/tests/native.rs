@@ -65,7 +65,7 @@ fn fresh_or_broken_install_keeps_the_public_card_and_worker() {
 #[test]
 fn saved_personal_voice_is_kept_only_if_the_export_still_works() {
     let tmp = TempDir::new("native-own");
-    let folder = tmp.path().join("own/Personal");
+    let folder = tmp.path().join("own").join("Personal");
     voice(&folder);
     voice(&tmp.path().join("voices").join(SOVITS));
     let mm = native(tmp.path());
