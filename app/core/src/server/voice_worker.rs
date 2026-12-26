@@ -652,16 +652,18 @@ impl Service {
         let asked = Instant::now();
         let sentences = textnorm::for_own_voice(text, &self.words.get());
         let key = Key::of(&sentences, rate);
-        let said_before = || {
-            if *lock(&self.tuned) != self.tuning.get() {
-                return None; // said at another speed
+        let said_before = |tuning: Tuning| {
+            if *lock(&self.tuned) != tuning {
+                return None; // said at another speed or pause
             }
             let sound = self.cache.get(key.as_ref()?)?;
             let mut line = Said::default();
             line.send(&sound, asked, writer);
             Some(line)
         };
-        if let Some(line) = said_before() {
+        if key.is_some()
+            && let Some(line) = said_before(self.tuning.get())
+        {
             return Ok(line);
         }
         let pace = speed_of(rate);
@@ -669,13 +671,15 @@ impl Service {
         if over.load(Ordering::SeqCst) {
             return Err(SayError::Stopped); // while it waited its turn
         }
+        // Read again after waiting for the voice. Use this same pair to
+        // tune it and to look for the line that just finished.
         let tuning = self.tuning.get();
         if let Some(voice) = voice.as_mut().filter(|_| *lock(&self.tuned) != tuning) {
             voice.tune(tuning);
             self.cache.set_voice(voice.identity());
             *lock(&self.tuned) = tuning;
         }
-        if let Some(line) = said_before() {
+        if let Some(line) = said_before(tuning) {
             return Ok(line); // by the line it waited for
         }
         let voice = voice
