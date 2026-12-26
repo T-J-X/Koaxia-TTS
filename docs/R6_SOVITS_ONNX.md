@@ -168,6 +168,26 @@ The owner's listening line ("Imagine getting accepted like L G D, ..."), beside 
 | Rust, base weights | 14.7 s | -19.3 dBFS | -0.9 dBFS | two, at 2.7 s and 7.8 s |
 | Rust, base weights, int8 GPT | 16.1 s | -19.2 dBFS | -1.6 dBFS | three |
 
+## Listening for short stops
+
+A short reply can join the next sentence in the same fragment. In `cut4`, “Wait. The gate is opening.”
+then loses its first full stop. The optional `keep-stops` trial gives the model that stop and a space,
+without asking it to synthesise “Wait” separately. It leaves decimals alone. If the added marks would
+take a group past 510 characters including its last stop, that group keeps the ordinary `cut4` text.
+The app and the command line still default to `cut4`.
+
+In a scratch folder outside the checkout, try the same voice and seed three ways.
+
+```text
+sovits-say --model voice --seed 1234 --split cut4       --out normal "Wait. The gate is opening."
+sovits-say --model voice --seed 1234 --split keep-stops --out stops  "Wait. The gate is opening."
+sovits-say --model voice --seed 1234 --split cut0       --out whole  "Wait. The gate is opening."
+```
+
+Compare the end of “Wait”, the first word after it, the pause and the time to first sound. Try a longer
+opening sentence too. With `cut0`, the model may need to make the whole line before the first
+word can play. A mark in the input does not guarantee a particular pause. The listening verdict is open.
+
 ## Speed and memory
 
 The six lines after a warm-up, sampled with the recipe's settings, 4 vCPUs each. The real-time factor is the time spent

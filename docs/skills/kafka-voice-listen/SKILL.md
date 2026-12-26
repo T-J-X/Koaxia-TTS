@@ -163,7 +163,7 @@ takes are by what changed, write "not heard" for all of it, and say what stays o
 
 - Nothing here has been heard on the owner's voice. Why it sounds robotic is not known.
 - Whether the raised clips are the cause, and whether the training lines were raised too.
-- Padding the decoder to fixed lengths, chunked overlap-add and a new GPT loop are described for a work branch
-  (`wip/sovits-speed`) and are not in this tree. Read that code before using suspects 6 and 7 on it.
+- #177 brought the speed experiments from `wip/speed-pipelines` behind `SpeedTrial`. Record the effective
+  settings and graph format for suspects 6 and 7. Compare whole and streamed output separately from padding.
 - How any precision sounds on a real card (R6, "Not measured"), and which settings the owner's own take used.
 - What each fault "sounds like", and every threshold in the checks, is an expectation, not a measurement.

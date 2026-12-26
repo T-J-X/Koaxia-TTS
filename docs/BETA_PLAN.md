@@ -73,11 +73,11 @@ Koaxia TTS.exe --install / --update    the installer
 
 ### For the owner
 
-**Answered on 23 December: D2, D3, D4 and D6, each as recommended** (`docs/PHASE2_DECISIONS.md`). Open: D1 and D5.
+**Answered on 23 December: D2, D3, D4 and D6, each as recommended** (`docs/PHASE2_DECISIONS.md`). D1 was settled on 24 December. D5 remains open.
 
 | # | Question | Recommendation |
 | :-- | :-- | :-- |
-| D1 | **Which voice do players get?** The public SoVITS model copying Kafka's clip, or the voice you trained? Yours means publishing your trained files for anyone to download, for good. | Not yet. Build with the public one, use yours on your own PC, compare them by ear, and decide before phase 3 ends. |
+| D1 | Which voice do players get? | The public SoVITS model copying Kafka's clip. The trained voice stays private. |
 | D2 | May Qwen3-TTS, LuxTTS and voice engines added by hand leave with the Beta? This replaces two earlier decisions (LuxTTS and Qwen 0.6B stay usable; engines added by hand stay). | Yes, because they need Python. An engine's files stay where they are, but it stops speaking. Your own SoVITS comes in as a voice folder instead. The last Alpha keeps everything. |
 | D3 | May the update to the Beta delete Python, PyTorch and the kit's Qwen model once the new voice has spoken? This replaces two earlier decisions (an update keeps the models, and a working Python). | Yes: that is most of the 13 GB. Going back then means the 7.8 GB download again. Voices you downloaded in the Models tab stay until you delete them. |
 | D4 | May the kit carry a small helper under the GPL-3.0 licence, with its source beside each kit? It keeps the backup voice the one players know. | Yes. Today's kit already carries the same GPL code inside a Python package. |
@@ -125,7 +125,7 @@ Six chats, never more than two building at once. Each gets its brief when it sta
 
 - **Can start first:** B1, as soon as the owner says go; and the version rule (B5.1), which belongs in the next Alpha.
 - **B3** fills any free place once D4 is answered and PR #83 has landed.
-- **Before gate B:** the owner's Rust server and pipe check on 0.13.6 has passed, because only the Rust server can start
+- **Before gate B:** check the Rust server and pipe on 0.13.8, because only the Rust server can start
   the new voice.
 - **Before the installer work (B5.7 on):** #118 and #116 are in, the owner has tried the Rust installer, and players
   have used the Rust server for a while (D6).

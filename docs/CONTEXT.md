@@ -71,14 +71,13 @@ R1 to R6 are the tracks that moved the rest into Rust: R1 the server, R2 the pip
 (built, not used by the app), R5 a fast processor voice (not started), R6 GPT-SoVITS v2 Pro on ONNX, which became
 Beta 0.1.0.
 
-## 4. Where it stands on 2026-12-24
+## 4. Release snapshot on 2026-12-26
 
-- **`main` is 0e51302, and Alpha 0.13.8 was published from it** (a pre-release, 14:19 UTC). The phase branch was merged
-  into `main` and is gone. No pull request is open.
+- **Alpha 0.13.8** was published from 0e51302 on 24 December. At the review, `main` was 24daaa2.
+  See `docs/TASKS.md` for the work since then. The phase branch is gone.
 - **The Rust server and the pipe are the default in 0.13.8** (commit 9fe0069, the first step of task B2.12): with
   nothing saved, a player gets `rust` and `pipe`. `server/tests/switch_vectors.txt` is the table. The installer's
-  default is still `ps`. `docs/ALPHA_TODO.md` section 2 and the status table of the decisions log were written before
-  that commit and still say `python` and `http`: the code is right.
+  default is still `ps`.
 - **Beta 0.1.0, by `docs/BETA_TASKS.md`.** Done: the engine, two fixed-shape graphs for cards, half precision, the
   voice worker, the text rules, the phrase cache, the own voice as a card, the runtime in the kit, the name. Open:
   B1.10 (choose the device by a test line, with the owner's numbers), B2.12 (its "done when": what players report),
@@ -91,9 +90,10 @@ Beta 0.1.0.
 - **CI.** Since 0e51302 the long workflows (`sovits`, `lux`) start by hand only, and `bridge` on pull requests only.
   `hygiene` runs on every pull request. `app`, `ui` and `kit tools` run for their own paths.
 
-## 5. What exists only on the owner's PC
+## 5. What came from the owner's PC
 
-A session on the owner's Windows PC handed over on 24 December. None of the following is on GitHub. Every number is
+The 24 December handover arrived on `wip/speed-pipelines` (68d2837). The table records the original report.
+See T1 and T3 for the changes that reached `main` through #177 and #176. Every number is
 **as reported from that PC, not reproduced in CI**.
 
 | Work | State there | Reported |
@@ -108,7 +108,7 @@ A session on the owner's Windows PC handed over on 24 December. None of the foll
   taken again by `sovits-say` from a commit.
 - `docs/RUST_PLAN.md` section 3 says: do not build a shared-memory ring, the sound is 48 KB a second, unless profiling
   says otherwise. So `KafkaShm` needs a measured reason before anyone finishes it (`docs/TASKS.md`, T3).
-- How that code reaches the repository, and the robotic voice: `docs/TASKS.md`.
+- The remaining checks and the robotic voice: `docs/TASKS.md`.
 
 ## 6. Where that handover and this repository disagree
 

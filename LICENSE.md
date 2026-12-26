@@ -1,8 +1,8 @@
 # Koaxia TTS source code
 
-**Draft for the owner (D5).** This proposal grants no rights until the owner adopts it.
+**Owner decision D5, adopted 26 December 2026.**
 
-## Proposed terms
+## Terms
 
 Copyright 2026 TJX
 
