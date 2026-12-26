@@ -181,6 +181,11 @@ def test_workflow_gates_and_artifacts():
     assert "needs.plan.outputs.beta == 'true'" in native
     assert "tools/native_kit.py build" in native and "tools/native_kit.py verify" in native
     assert WORKFLOW.index("tools/native_kit.py verify") < WORKFLOW.index("tools/kit.py split")
+    trial = step("Check both layouts with the Rust installer")
+    assert "needs.plan.outputs.beta == 'true'" in trial
+    assert "--small" in trial and "--example kit_preflight" in trial
+    assert WORKFLOW.index("--example kit_preflight") < WORKFLOW.index("tools/kit.py split")
+    assert "$WORK/release" not in trial
     assert "needs.plan.outputs.beta == 'false'" in step("Build the Alpha kit")
     assert "needs.plan.outputs.small_update == 'true'" in step("Make the optional small update")
     publish = step("Publish the release")
