@@ -336,6 +336,26 @@ def record_stage(diagnostic, stage: str, value) -> None:
         diagnostic(stage, tuple(array.shape), array.dtype.str, array.tobytes(order="C"))
 
 
+def reference_magnitude(spec, diagnostic=None):
+    """Keep the original float32 operation sequence; optionally compare sqrt kernels on the pinned public clip."""
+    squared = torch.view_as_real(spec).pow(2)
+    summed = squared.sum(-1)
+    energy = summed + 1e-8
+    refer = torch.sqrt(energy)
+    if diagnostic is not None:
+        for name, value in (("squared", squared), ("sum", summed), ("energy", energy)):
+            record_stage(diagnostic, "clip.magnitude." + name, value)
+        array = energy.detach().cpu().contiguous().numpy()
+        baseline = refer.detach().cpu().contiguous().numpy()
+        numpy_sqrt = np.sqrt(array, dtype=np.float32)
+        scalar_sqrt = np.fromiter((math.sqrt(float(x)) for x in array.flat),
+                                  dtype=np.float32, count=array.size).reshape(array.shape)
+        for name, candidate in (("numpy_sqrt", numpy_sqrt), ("scalar_sqrt", scalar_sqrt)):
+            different = int(np.count_nonzero(candidate.view(np.uint32) != baseline.view(np.uint32)))
+            record_stage(diagnostic, f"clip.magnitude.{name}.different_count={different}", candidate)
+    return refer
+
+
 def read_clip(path: Path, rate: int, n_fft: int, hop: int, *, diagnostic=None) -> dict:
     """A clip as GPT-SoVITS prepares it: what HuBERT hears (16 kHz, then 0.3 s of the model rate's count of zeros), the
     spectrogram at the model rate, and the Kaldi filterbank the speaker model reads."""
@@ -362,7 +382,7 @@ def read_clip(path: Path, rate: int, n_fft: int, hop: int, *, diagnostic=None) -
     result = {
         "wav16k": wav16k,
         "heard": torch.from_numpy(np.concatenate([wav16k, np.zeros(int(rate * 0.3), np.float32)])).unsqueeze(0),
-        "refer": torch.sqrt(torch.view_as_real(spec).pow(2).sum(-1) + 1e-8),
+        "refer": reference_magnitude(spec, diagnostic),
         "fbank": fbank.unsqueeze(0),
     }
     if diagnostic is not None:
