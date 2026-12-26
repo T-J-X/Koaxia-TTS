@@ -411,7 +411,9 @@ async function readCards() {
     cardsKey = cardsKeyOf(health);   // (here: a read already out is from before this status)
     cardsAt = Date.now();
     try {
-      drawCards(await call('models_panel'));
+      const panel = await call('models_panel');
+      // On the first offline read the host has no cached cards yet.
+      drawCards(panel, !panel.online && !panel.cards.length && (await api.appInfo).native);
     } catch (err) {
       console.warn('models_panel', err);
     }
@@ -479,8 +481,8 @@ function setHardware(text) {
 
 // ---- The cards ----
 
-function drawCards(panel) {
-  const included = panel.cards[0]?.id === 'sovits-v2pro';
+function drawCards(panel, nativeKit = false) {
+  const included = nativeKit || panel.cards[0]?.id === 'sovits-v2pro';
   if (native !== included) {
     native = included;
     el.panel.classList.toggle('is-native', native);

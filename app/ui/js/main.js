@@ -632,7 +632,11 @@ async function boot() {
     return { player_name: '', voice_name: '', token_key: '' };
   });
   wireVoices(voiceInfo);
-  const frameApi = { call, refresh, savePlayerName, voiceInfo, notify };
+  const appInfo = call('app_info').catch((err) => {
+    console.warn('app_info', err);
+    return {};
+  });
+  const frameApi = { call, refresh, savePlayerName, voiceInfo, appInfo, notify };
   for (const tab of TABS) tab.module.mount($(`panel-${tab.module.id}`), frameApi);
   wirePanelCues();
 
@@ -643,15 +647,15 @@ async function boot() {
   else startBurst();
   if (inApp) await visibility;
 
-  const info = await voiceInfo;
+  const [info, app] = await Promise.all([voiceInfo, appInfo]);
   playerName = info.player_name || '';
   $('player-name').value = playerName;
   fire('kafka:name', { name: playerName });
 
-  call('app_info').then((app) => {
-    kitVersion = app.kit_version || '';
-    showCaption();
-  }).catch((err) => console.warn('app_info', err));
+  kitVersion = app.kit_version || '';
+  showCaption();
+  // The installed kit identifies itself even when the server has never answered.
+  if (app.native) fire('kafka:catalog', { native: true });
 
   await Promise.all([refresh(), document.fonts.ready, hero.setScene(sceneOf(TABS[current]))]);
   if (awake) schedulePoll();

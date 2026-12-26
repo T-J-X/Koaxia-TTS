@@ -247,7 +247,7 @@ function cleanName(raw) {
 
 const ANSWERS = {
   ...setupAnswers,   // the installer's window (installer.html)
-  app_info: () => APP_INFO,
+  app_info: () => ({ ...APP_INFO, native: ownVoice?.startsWith('native-') || false }),
   async health({ who }) {
     const data = await healthData;
     const s = (await own()) || data.states[state];

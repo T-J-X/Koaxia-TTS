@@ -145,7 +145,7 @@ export function mount(panel, frameApi) {
   });
   window.addEventListener('kafka:refresh', () => { if (open) check(); });
   // The real port before the checks answer (the server's may not be the default).
-  api.call('app_info').then((app) => { if (app.port) port = app.port; setText(el.pipeline, pipeline()); }).catch(() => {});
+  api.appInfo.then((app) => { if (app.port) port = app.port; setText(el.pipeline, pipeline()); });
 }
 
 /** The tab opens: run the checks again (the voice may have been installed or removed since). */

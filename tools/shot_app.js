@@ -22,7 +22,7 @@
  * The Models tab also gets DIR/<state>-models-search.png (the search as it is once the host allows Hugging Face,
  * all rows), and its buttons are pressed: DIR/ready-models-actions.png, DIR/piper-models-refused.png.
  * --native runs just the included voice scenes, with and without a personal voice, on a graphics card,
- * on the processor, loading, resting, on backup, needing repair and offline after reading the catalog.
+ * on the processor, loading, resting, on backup, needing repair and offline before or after reading the catalog.
  * With SoVITS selected, DIR/ready-models-tuning.png shows a changed speed and pause before reset.
  * The frame's own scenes run on the Voice tab: DIR/<state>-frame-voices.png (the voice picker, with a rail hint)
  * and DIR/<state>-frame-settings.png; the update card gets a picture ready, starting, downloading and declined. In every
@@ -288,7 +288,7 @@ async function main() {
         }
         console.log(`${label}: threads light ${rest} px at rest, ${loud} px speaking; ${seen.join('; ')}`);
       }
-      if (own && tab === 'health' && (native || own === 'processor')) {
+      if (own && tab === 'health' && own !== 'native-cold' && (native || own === 'processor')) {
         await page.waitForFunction(() => document.querySelector('[data-tier="qwen"] .tier-text').textContent.includes('SoVITS'), null, { timeout: 10000 });
       }
       if (own && tab === 'models') {   // the readout comes round again once the page knows the server's state
@@ -1190,8 +1190,17 @@ async function main() {
     check(!/Qwen|LuxTTS|ServerEngine|Python|Hugging Face|Voice stability/i.test(text), 'controls or names from the Alpha are visible');
     if (tab === 'voice') check(/^Kafka \d+/.test(await page.textContent('#stats-line')), 'the count does not name Kafka');
     if (tab === 'health') check((await page.textContent('#pipeline')).includes('(Kafka / Piper)'), 'wrong voice path');
+    if (scene === 'native-cold' && tab === 'health') {
+      check(await page.textContent('#tier-qwen-title') === 'Kafka', 'offline the app claims a device before it is known');
+    }
     if (tab !== 'models') return;
     const rows = page.locator('.model-card');
+    if (scene === 'native-cold') {
+      check(await rows.count() === 0, 'claims to know the voice list before the first read');
+      check(await page.locator('[data-kind="idle"]:enabled, #btn-free-vram:enabled').count() === 0, 'can change unloading offline');
+      await tuningScenes(page, label, false);
+      return;
+    }
     const first = rows.first();
     check(await rows.count() === (scene === 'native-only' ? 1 : 2), 'wrong number of voices');
     check(await first.getAttribute('data-id') === 'sovits-v2pro', 'the included voice is not first');
@@ -1729,6 +1738,7 @@ async function main() {
       ['piper', 'backup', together],
       ['piper', 'repair', ['models']],
       ['offline', 'offline', ['models']],
+      ['offline', 'cold', together],
     ]) {
       if (opts.states.includes(state)) {
         for (const tab of tabs) {

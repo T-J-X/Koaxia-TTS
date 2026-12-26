@@ -299,6 +299,7 @@ fn own_voice(list: &Value, server: &Value, ready: &Value) -> Value {
         "backup": waiting("error", json!("the voice's files cannot be read; starting it again in 40 s"), 0),
         "offline": scene(models::models_offline(Some(&with_mine(true, true))), None),
         "python": scene(python, Some(ready)),
+        "native-cold": scene(models::models_offline(None), None),
     });
 
     // The included voice, on its own or alongside a personal export. The worker reports the same
