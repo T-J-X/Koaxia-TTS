@@ -4,6 +4,9 @@ What Beta 0.1.0 is, and why each task is there: `docs/BETA_PLAN.md`. A task is d
 exact commit, not before. Tick it in the PR that finishes it. **After** names what must have landed first; D1 to D6 are
 the owner's answers (plan, section 4).
 
+[Beta trial checklist](BETA_TRIAL.md) covers the current candidate, the evidence needed from each
+workflow and the separate live sound and upgrade tests.
+
 ## The owner's tasks
 
 - [x] **O1. Say go**, and answer D2 to D6. Done on 23 December, except D5 (the licence). D1 was settled
