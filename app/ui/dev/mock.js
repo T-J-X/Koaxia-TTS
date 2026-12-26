@@ -36,13 +36,15 @@ async function hostRestart() {
 }
 log.trayRestart = hostRestart;
 
+const native = params.get('own')?.startsWith('native-') || false;
 const APP_INFO = {
+  native,
   name: 'Koaxia TTS',
   author: 'TJX',
   github: 'https://github.com/T-J-X/Koaxia-TTS',
   app_version: '0.1.0',
-  kit_tag: 'kit-v0.13.4',
-  kit_version: 'Alpha 0.13.4',
+  kit_tag: native ? 'kit-v0.100.0' : 'kit-v0.13.4',
+  kit_version: native ? 'Beta 0.1.0' : 'Alpha 0.13.4',
   port: 41729,
   data_dir: '%LOCALAPPDATA%\\KafkaTTS',
 };
@@ -247,7 +249,7 @@ function cleanName(raw) {
 
 const ANSWERS = {
   ...setupAnswers,   // the installer's window (installer.html)
-  app_info: () => ({ ...APP_INFO, native: ownVoice?.startsWith('native-') || false }),
+  app_info: () => ({ ...APP_INFO }),
   async health({ who }) {
     const data = await healthData;
     const s = (await own()) || data.states[state];
@@ -349,17 +351,18 @@ const ANSWERS = {
       return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: true };
     }
     if (mode === 'ready' || mode === 'unfinished') {   // unfinished: the exe's installer stopped part way
-      const tag = 'kit-v0.13.5';
+      const tag = native ? 'kit-v0.100.1' : 'kit-v0.13.5';
+      const next = native ? 'Beta 0.1.1' : 'Alpha 0.13.5';
       const half = mode === 'unfinished';
       const offer = half ? `unfinished ${tag}` : tag;
       const show = manual || dismissed !== offer;
       const banner = {
         state: 'ready',
-        title: `${half ? 'Install not finished' : 'Update ready'}  ·  Alpha 0.13.5`,
+        title: `${half ? 'Install not finished' : 'Update ready'}  ·  ${next}`,
         desc: half ? 'The last install stopped part way. Download update finishes it.'
           : `You have ${APP_INFO.kit_version}. A fast update from the ${ch} channel keeps your voice model and settings.`,
       };
-      return { channel: ch, banner: show ? banner : null, available: tag, offer, tooltip: 'Update ready: Alpha 0.13.5 (click to see it)', installed: half ? '' : APP_INFO.kit_version, failed: false };
+      return { channel: ch, banner: show ? banner : null, available: tag, offer, tooltip: `Update ready: ${next} (click to see it)`, installed: half ? '' : APP_INFO.kit_version, failed: false };
     }
     const banner = { state: 'current', title: `Up to date  ·  ${APP_INFO.kit_version}`, desc: `Nothing newer is ready on the ${ch} channel.` };
     return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: false };

@@ -1187,6 +1187,7 @@ async function main() {
   async function nativeScene(page, label, tab, scene) {
     const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
     const text = await page.locator('body').innerText();
+    check(await page.textContent('#logo-version') === '0.1.0', 'wrong kit badge in the Beta preview');
     check(!/Qwen|LuxTTS|ServerEngine|Python|Hugging Face|Voice stability/i.test(text), 'controls or names from the Alpha are visible');
     if (tab === 'voice') check(/^Kafka \d+/.test(await page.textContent('#stats-line')), 'the count does not name Kafka');
     if (tab === 'health') check((await page.textContent('#pipeline')).includes('(Kafka / Piper)'), 'wrong voice path');
