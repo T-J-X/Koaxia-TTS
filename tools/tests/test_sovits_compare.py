@@ -112,6 +112,7 @@ def test_native_length_peak_join_and_token_disagreement(tmp_path):
     def edit(report):
         report["chunks"] = 24
         report["lines"][0]["joins_s"] = [0.125]
+        report["lines"][0]["blends_s"] = [[0.12, 0.14]]
         report["lines"][0]["fragments"][0]["tokens"].pop()
 
     change(b, edit)
@@ -124,6 +125,8 @@ def test_native_length_peak_join_and_token_disagreement(tmp_path):
     got = trial["candidate"]
     assert got["samples"] == len(y) and got["near_full_scale"] == 1
     assert got["joins"]["ratios"][0] > 20 * got["joins"]["control_p95"]
+    assert got["blends"][0]["max_step"] > 0.8
+    assert got["blends"][0]["at_s"] == pytest.approx(0.125, abs=1 / 32000)
     assert trial["distance_24k"]["a_s"] == 0.25 and trial["distance_24k"]["b_s"] == 0.26
     assert np.max(np.abs(read_wav(out / "listen" / f"001-{trial['candidate_side']}.wav"))) <= 0.981
 
@@ -180,6 +183,9 @@ def test_heard_words_pooled_by_count(tmp_path):
     lambda r: r["lines"][0].update(text="different private text"),
     lambda r: r["lines"][0]["levels"].update(seconds=3),
     lambda r: r["lines"][0].update(joins_s=[0.99]),
+    lambda r: r["lines"][0].update(blends_s=[[0.1, 0.1]]),
+    lambda r: r["lines"][0].update(blends_s=[[0.05, 0.15], [0.1, 0.2]]),
+    lambda r: r["lines"][0].update(blends_s=[[0.0, 0.99]]),
     lambda r: r["lines"][0].update(fragments=[]),
 ])
 def test_invalid_pairs_leave_no_set_or_private_output(tmp_path, capsys, edit):

@@ -218,6 +218,7 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
     $out.out_of_time = $report.out_of_time
     $out.own_directml = $ours
     $out.peak_card_mb = Get-Number $report.peak_card_mb 0
+    $out.peak_card_mb_scope = $report.peak_card_mb_scope
     $out.peak_memory_mb = Get-Number $report.peak_rss_mb 0
     # Without one measured take, what the first round took: slow is an answer too.
     $all = $report.all
@@ -247,7 +248,10 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
         $out.long_line_first_sound_s = @((Get-Number (Get-Part $long 0.5) 2), (Get-Number (Get-Part $long 1.0) 2), $long.Count)
     }
     $out.lines = @($lines | ForEach-Object {
-        [ordered]@{ handoffs = @($_.joins_s | Where-Object { $null -ne $_ }).Count; takes = $_.runs; warm_up = Get-Number $_.warm_up_first_audio_s 2; first_sound = Get-Number $_.first_audio_s 2
+        [ordered]@{ warm_up_handoffs = @($_.joins_s | Where-Object { $null -ne $_ }).Count
+            handoffs_per_run = @($_.handoffs_per_run | Where-Object { $null -ne $_ })
+            early_pieces_per_run = @($_.early_pieces_per_run | Where-Object { $null -ne $_ })
+            takes = $_.runs; warm_up = Get-Number $_.warm_up_first_audio_s 2; first_sound = Get-Number $_.first_audio_s 2
             continuous_start = Get-Number $_.continuous_start_s; buffer_p95 = Get-Number (Get-Part $_.extra_buffer_s 0.95)
             all = Get-Number $_.total_s 2; cost = Get-Number $_.rtf; speech = Get-Number $_.levels.seconds 1 }
     })

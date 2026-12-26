@@ -89,7 +89,8 @@ the same command with the same input order, a new output directory and `--blind-
 | `rate`, `samples`, `seconds`, `near_full_scale` | Original WAV, including samples at or above 0.999 in magnitude. A high count warrants checking for clipping. |
 | `rms_dbfs`, `peak_dbfs`, `listen_gain_db`, `pauses` | Level at 24 kHz before playback matching, the gain applied only to the listening copy, and the engine's count of internal pauses of at least 0.2 s. |
 | `pitch` | Autocorrelation in 40 ms frames every 10 ms. A 70–400 Hz peak above half the zero-lag energy and a frame above −45 dBFS count as voiced. `spread_st` is the 10th to 90th percentile span in semitones. A missing estimate is null. Harmonics can fool this check. |
-| `joins` | At each reported boundary, absolute sample step divided by the local median step in 20 ms, floored at one PCM unit. Compare with the 95th percentile at up to 100 control points away from joins. Large ratios flag places to listen. |
+| `joins` | At each handoff in the saved take, absolute sample step divided by the local median step in 20 ms, floored at one PCM unit. Compare with the 95th percentile at up to 100 control points away from joins. Large ratios flag places to listen. |
+| `blends` | The actual overlapping decoder intervals in the saved take, and the largest sample step and its time in each. A natural consonant may also produce a large step. |
 
 For different timing add `--dtw` for time-aligned distortion across the full takes. Alignment can hide timing
 errors and costs time and memory. The tool refuses more than four million frame pairs. All distances measure
@@ -141,6 +142,13 @@ Compare ordinary first sound, long-line first sound, seconds of work per second 
 The report and local WAVs are under `Koaxia voices\Measured\Decoder <time>`. Check the effective settings,
 the per-line handoff counts, and whether every run finished. A missing card reading, timeout, precision change
 or incomplete set cannot prove a win. A short line may finish before early playback starts.
+
+A decoder blend and a handoff can occur at different times. The JSON includes `blends_s` for the
+overlaps and `joins_s` for the handoffs within the saved WAV. With a benchmark that WAV is the
+warm-up. For each measured take use `early_pieces_per_run` (predictions made with limited context)
+and `handoffs_per_run` (parts sent before the end of a sentence). A slow device may make several
+pieces and hold all of them. Padding alone can cause handoffs with no blends. Card memory is sampled
+every 100 ms *after* loading. A brief spike or a larger load-time allocation can go unobserved.
 
 ### Will speech keep playing?
 
