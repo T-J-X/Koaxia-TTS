@@ -11,11 +11,11 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from blind import build, match
-from measure import LINES, parity, rank, row, summarize
+from blind import build, match, settings
+from measure import LINES, SUITES, parity, rank, row, summarize, text_sha
 from piper_bench import pcm_metrics
 from prepare import outside_checkout
-from score import edits, pitch_span
+from score import contrasts, edits, end_movement, joins, pitch_span
 
 
 def test_nearest_rank_and_edit_distance():
@@ -27,6 +27,31 @@ def test_nearest_rank_and_edit_distance():
     assert edits("a simple test".split(), "a test".split()) == 1
     assert edits("", "xy") == 2
     assert edits([], []) == 0
+
+
+def test_held_out_texts_have_an_independent_fingerprint():
+    assert len(LINES) == 6 and len(SUITES["challenge"]) == 12
+    assert not set(LINES) & set(SUITES["challenge"])
+    assert text_sha(LINES) != text_sha(SUITES["challenge"])
+    assert text_sha(LINES) != text_sha(list(reversed(LINES)))
+
+
+def test_prosody_pairs_preserve_words_and_handle_missing_pitch():
+    lines = SUITES["prosody"]
+    assert len(lines) == 12 and not set(lines) & set(SUITES["challenge"] + LINES)
+    x = np.arange(16000)/16000
+    flat = np.sin(2*np.pi*150*x)
+    rise = np.where(x < .72, flat, np.sin(2*np.pi*250*x))
+    assert end_movement(flat) == 0
+    assert end_movement(rise) > 7
+    assert end_movement(flat*0) is None
+    a = dict(seconds=1, pitch_span_st=2, end_movement_st=None, rms_db=-20)
+    b = dict(a, seconds=2, end_movement_st=3, rms_db=-21)
+    pairs = contrasts(lines, [a, b]*6)
+    assert [pair["punctuation"] for pair in pairs] == list("???!!!")
+    assert pairs[0]["delta"] == dict(seconds=1, pitch_span_st=0, end_movement_st=None, rms_db=-1)
+    with pytest.raises(ValueError, match="mismatched"):
+        contrasts(["First.", "Other?"], [a, b])
 
 
 def test_pcm_timing_spans_frame_splits_and_uses_latest_deficit():
@@ -48,11 +73,17 @@ def test_pcm_timing_spans_frame_splits_and_uses_latest_deficit():
     assert cold["rtf"] == warm["rtf"]
     control = dict(warm, mode="sentence")
     assert parity([control, warm])["test"]["samples"] == 0
+    staged = parity([dict(control, mode="pipeline"), dict(warm, mode="staged", wav_sha256="different")])
+    assert staged["staged"]["reference"] == "pipeline" and staged["staged"]["wav_sha256"] == 1
     assert parity([control, dict(warm, mode="chunks", samples=1)])["chunks"]["samples"] == 1
     for field in ("tokens_sha256", "line", "samples"):
         with pytest.raises(ValueError):
             parity([control, dict(warm, **{field: 99})])
     assert summarize([warm, cold])["test"]["gaps"] == 2
+    assert summarize([warm, cold])["test"]["gaps_after_80_ms"] == 0
+    assert summarize([warm, cold])["test"]["aggregate_rtf"] == 1.5
+    with pytest.raises(ValueError, match="arrival sequence"):
+        row(report, dict(take, arrivals=[(10, 200), (9, 1240)]), 0, False, 100)
     with pytest.raises(ValueError):
         row(report, dict(take, samples=1439), 0, False, 100)
     with pytest.raises(ValueError):
@@ -76,6 +107,16 @@ def test_matches_levels_without_clipping_and_flags_silence():
         match(a, a * 0)
 
 
+def test_blind_replay_requires_identical_semantic_inputs():
+    a = dict(variant="pro", sample_rate=32000, device="CPU", threads=2,
+             seed=42, settings="fixed", inputs_sha256="a"*64)
+    b = dict(a, variant="turbo", sample_rate=48000)
+    assert settings([a, b], "parity", True)[:3] == ("replay", "pro", "turbo")
+    for k, v in (("inputs_sha256", "b"*64), ("settings", "other"), ("seed", 41), ("sample_rate", 32000)):
+        with pytest.raises(ValueError):
+            settings([a, dict(b, **{k: v})], "parity", True)
+
+
 def test_blind_session_balanced_key_and_seed_check(tmp_path):
     pairs = []
     for seed in range(3):
@@ -90,11 +131,13 @@ def test_blind_session_balanced_key_and_seed_check(tmp_path):
                 digest = hashlib.sha256(file.read_bytes()).hexdigest()
                 takes.append(dict(line=i, round=1, wav_sha256=digest))
             report = dict(mode=arm, seed=seed, device="CPU", ort="test", int8=False, first_tokens=9,
-                          threads=2, takes=takes)
+                          threads=2, takes=takes, suite="parity", lines_sha256=text_sha(LINES))
             (root / "report.json").write_text(json.dumps(report))
             pair.append(root)
         pairs.append(pair)
     build(tmp_path / "pack", pairs, random.Random(1234))
+    with pytest.raises(ValueError, match="same measured lines"):
+        build(tmp_path / "mismatch", pairs, random.Random(1234), "challenge")
     key = json.loads((tmp_path / "pack/key.json").read_text())["key"]
     assert len(key) == 18
     assert len(list((tmp_path / "pack/listen").glob("*.wav"))) == 36
@@ -110,3 +153,12 @@ def test_blind_session_balanced_key_and_seed_check(tmp_path):
     (pairs[2][0] / "line0.wav").write_bytes(b"wrong data")
     with pytest.raises(ValueError, match="does not match"):
         build(tmp_path / "modified", pairs, random.Random(2))
+
+def test_join_screen_tolerates_group_delay_and_catches_a_step():
+    tone = np.sin(np.arange(5000)*0.05)*0.22
+    assert joins(tone, [5000]) == []
+    assert joins(tone, [2500, 2500])[0] < 1.01
+    tone[2509:] += 0.6
+    assert joins(tone, [2500, 2500])[0] > 20
+    with pytest.raises(ValueError):
+        joins(tone, [2500, 2499])

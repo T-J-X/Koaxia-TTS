@@ -171,9 +171,37 @@ python -I "$V/../score.py" "$ASR" "$S/pro" "$S/turbo" "$S/dev" "$S/table" \
   "$S/compact" "$S/int8" "$S/prefix" "$S/short" --speaker "$CAMPPLUS" --threads 2
 ```
 
-**Not heard.** Blind the whole Turbo, prefix and short-reference takes of lines 3 and
-5 (zero-based). Check whether the first word resembles the rest of the utterance
-and whether a step or click is audible 0.60–0.64 s into a sentence. Compare whole
-v2 Pro, Turbo and Dev on the same lines for likeness and expression. Repeat the
-baseline and replay in new folders with seeds 1235 and 1236 before making a
-listening decision. The owner decides whether any take is preferred.
+### Matched listening runs
+
+**Not heard.** The timing sweep uses seed 1234. For a listening test, keep both
+arms fixed and generate two more public Rust baselines. Each decoder takes the
+seed from its matching report and adds the sentence index for its noise.
+Use all six lines in each run. Here is the v2 Pro and whole Turbo comparison,
+continuing from the same shell and using the existing seed 1234 outputs.
+
+```bash
+for seed in 1235 1236; do
+  R="$S/$seed"
+  mkdir "$R" || exit 1
+  "$SAY" --model "$KAFKA_SOVITS_MODEL" --provider cpu --threads 2 --seed "$seed" \
+    --json "$R/base.json" --out "$R/base" --lines app/sovits/tests/data/lines.txt
+  for arm in pro turbo; do
+    "${replay[@]}" "$arm" --assets "$S/v5-inputs" --onnx "$KAFKA_SOVITS_MODEL" \
+      --fixtures "$KAFKA_SOVITS_FIXTURES" --report "$R/base.json" --threads 2 --out "$R/$arm"
+  done
+  python -I "$V/compare.py" "$KAFKA_SOVITS_MODEL" "$KAFKA_SOVITS_FIXTURES" \
+    "$R/pro" "$R/turbo" --rust "$R/base"
+  python -I "$V/../score.py" "$ASR" "$R/pro" "$R/turbo" --speaker "$CAMPPLUS" --threads 2
+done
+python -B "$V/../blind.py" "$S/listening-pro-turbo" --replay \
+  --pair "$S/pro" "$S/turbo" --pair "$S/1235/pro" "$S/1235/turbo" --pair "$S/1236/pro" "$S/1236/turbo"
+```
+
+Use only the private `listen/` subdirectory for listening and keep the key hidden
+until ratings are complete. For another pair, reuse the same baselines and add
+only the missing decoder outputs for the two additional seeds. Compare whole
+Turbo with Dev for likeness and expression, whole Turbo with prefix for timing
+and joins, and prefix with short for the reference change. On lines 3 and 5
+(zero-based), check the first word against the rest of the sentence and listen
+for any click or step 0.60–0.64 s into each sentence. The owner decides whether
+any take is preferred.

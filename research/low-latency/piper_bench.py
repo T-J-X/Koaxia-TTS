@@ -18,15 +18,16 @@ import sys
 import time
 import wave
 
-from measure import LINES, ROOT
+from measure import ROOT, SUITES, text_sha
 from prepare import outside_checkout
 
 
-def read_exact(stream, n):
+def read_exact(stream, n, deadline=None):
     data = bytearray()
     while len(data) < n:
-        if not select.select([stream], [], [], 30)[0]:
-            raise TimeoutError("Piper worker timeout")
+        left = 30 if deadline is None else min(30, deadline - time.perf_counter())
+        if left <= 0 or not select.select([stream], [], [], left)[0]:
+            raise TimeoutError("worker pipe timeout")
         part = os.read(stream.fileno(), n - len(data))
         if not part:
             raise EOFError("worker disconnected")
@@ -75,7 +76,8 @@ def pcm_metrics(chunks, arrivals):
                      samples=total, chunks=counts, arrivals=list(zip(arrivals, counts, strict=True)))
 
 
-def run(dest, rounds, initial):
+def run(dest, rounds, initial, suite):
+    lines = SUITES[suite]
     out = outside_checkout(dest)
     out.mkdir()
     model = ROOT / "piper/en_US-kafka-medium.onnx"
@@ -88,9 +90,9 @@ def run(dest, rounds, initial):
         load_ms = 1000 * (time.perf_counter() - start)
         takes = []
         for r in range(rounds+1):
-            for i in (range(len(LINES)) if rounds else [initial]):
+            for i in (range(len(lines)) if rounds else [initial]):
                 chunks, arrivals = [], []
-                req = json.dumps({"id": len(takes), "text": LINES[i], "speed": 1.0}) + "\n"
+                req = json.dumps({"id": len(takes), "text": lines[i], "speed": 1.0}) + "\n"
                 cpu = ticks(proc.pid)
                 t = time.perf_counter()
                 proc.stdin.write(req.encode())
@@ -119,7 +121,8 @@ def run(dest, rounds, initial):
         proc.stdin.close()
         if proc.wait(timeout=10):
             raise RuntimeError("worker exited abnormally")
-        report = dict(mode="piper", device="CPU", load_ms=load_ms, peak_rss_mib=peak, takes=takes)
+        report = dict(mode="piper", device="CPU", load_ms=load_ms, peak_rss_mib=peak, takes=takes,
+                      suite=suite, lines_sha256=text_sha(lines))
         (out / "report.json").write_text(json.dumps(report, allow_nan=False), encoding="utf-8")
     finally:
         if proc.poll() is None:
@@ -130,4 +133,4 @@ def run(dest, rounds, initial):
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]))
+    run(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] if len(sys.argv) == 5 else "parity")

@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import math
+import statistics
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +18,7 @@ import soundfile as sf
 from scipy.signal import resample_poly
 
 LINES = Path(__file__).resolve().parents[2] / "app/sovits/tests/data/lines.txt"
+SUITES = {"parity": LINES, **{name: Path(__file__).with_name(f"{name}.txt") for name in ("challenge", "prosody")}}
 ASR_REV = "d1d751a5f8271d482d14ca55d9e2deeebbae577f"
 ASR_SHA = "62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a"
 
@@ -32,19 +34,86 @@ def edits(ref, hyp):
     return row[-1]
 
 
-def pitch_span(x):
-    """10th to 90th percentile spread of voiced 40 ms windows in semitones (16 kHz)."""
+def pitch_track(x):
+    """Crude pitch in voiced 40 ms windows at 16 kHz. No reference transcript."""
     if x.size < 640:
-        return None
+        return np.empty(0)
     y = np.lib.stride_tricks.sliding_window_view(x, 640)[::160]
     y = y - y.mean(axis=1, keepdims=True)
     acf = np.fft.irfft(np.abs(np.fft.rfft(y, n=1280))**2, n=1280)
     lag = acf[:, 40:229].argmax(axis=1) + 40
     voiced = (acf[np.arange(len(lag)), lag] > acf[:, 0] * 0.5) & (acf[:, 0] > 640 * 1e-5)
-    if voiced.sum() < 3:
+    return 16000 / lag[voiced]
+
+
+def pitch_span(x):
+    """10th to 90th percentile spread of voiced windows in semitones."""
+    track = pitch_track(x)
+    if len(track) < 3:
         return None
-    lo, hi = np.percentile(16000 / lag[voiced], [10, 90])
+    lo, hi = np.percentile(track, [10, 90])
     return round(12 * math.log2(hi/lo), 3)
+
+
+def end_movement(x):
+    """Compare the last fifth with the middle fifth of the voiced windows."""
+    track = pitch_track(x)
+    n = len(track) // 5
+    if n < 3:
+        return None
+    return round(12 * math.log2(np.median(track[-n:])/np.median(track[2*n:3*n])), 3)
+
+
+def contrasts(lines, rows):
+    """Subtract the statement from the marked reading of the same words."""
+    if len(lines) % 2 or len(lines) != len(rows):
+        raise ValueError("incomplete prosody pairs")
+    out = []
+    for i in range(0, len(lines), 2):
+        plain, marked = lines[i:i+2]
+        if plain[-1] != "." or marked[-1] not in "?!" or plain[:-1] != marked[:-1]:
+            raise ValueError("mismatched prosody pair")
+        a, b = rows[i:i+2]
+        delta = {field: None if a[field] is None or b[field] is None else round(b[field]-a[field], 4)
+                 for field in ("seconds", "pitch_span_st", "end_movement_st", "rms_db")}
+        out.append(dict(line=i, punctuation=marked[-1], delta=delta))
+    return out
+
+
+def joins(audio, lengths):
+    """Screen 24 kHz piece boundaries for transient outliers.
+
+    Compare the strongest adjacent-sample change within half a millisecond
+    of each cut with the 99th percentile in the neighboring 20 ms on each
+    side. Exclude the center from the denominator and bound it below by
+    -60 dBFS. Return raw ratios. No claim about audible clicks follows.
+    """
+    if not lengths or sum(lengths) != len(audio) or min(lengths) <= 0:
+        raise ValueError("unexpected window lengths")
+    delta = np.abs(np.diff(audio, prepend=audio[0]))
+    ratios = []
+    for i in np.cumsum(lengths)[:-1]:
+        left, right = max(0, i-12), min(len(delta), i+13)
+        surrounding = np.concatenate([delta[max(0, i-480):left], delta[right:i+481]])
+        if not len(surrounding):
+            raise ValueError("no adjacent audio")
+        base = max(float(np.percentile(surrounding, 99)), 0.001)
+        ratios.append(round(float(delta[left:right].max())/base, 4))
+    return ratios
+
+
+def check_joins(folder, rows):
+    report = json.loads((folder / "report.json").read_bytes())
+    for i, row in enumerate(rows):
+        take, = [t for t in report["takes"] if t["round"] == 1 and t["line"] == i]
+        path = folder / f"line{i}.wav"
+        with path.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != take["wav_sha256"]:
+                raise ValueError("WAV does not match measured take")
+        audio, rate = sf.read(path, dtype="float32")
+        if rate != 24000:
+            raise ValueError("expected 24 kHz delivery")
+        row["join_ratios"] = joins(audio, take["chunks"])
 
 
 class Speaker:
@@ -89,7 +158,7 @@ def score(model, normalizer, line, path, *, transcript=False, speaker=None):
     a, b = ref.replace(" ", ""), hyp.replace(" ", "")
     out = dict(words=len(ref.split()), word_errors=edits(ref.split(), hyp.split()),
                chars=len(a), char_errors=edits(a, b), seconds=len(x)/rate,
-               pitch_span_st=pitch_span(audio), peak=float(np.max(np.abs(x))),
+               pitch_span_st=pitch_span(audio), end_movement_st=end_movement(audio), peak=float(np.max(np.abs(x))),
                near_clip=int(np.count_nonzero(np.abs(x) >= 0.999)),
                rms_db=round(float(20*np.log10(max(np.mean(x**2)**0.5, 1e-8))), 3))
     if speaker is not None:
@@ -104,7 +173,15 @@ def summary(rows):
         raise ValueError("no lines")
     counts = {key: sum(x[key] for x in rows) for key in
               ("words", "word_errors", "chars", "char_errors", "near_clip")}
-    return dict(**counts, wer=counts["word_errors"]/counts["words"],
+    measures = {}
+    for key in ("pitch_span_st", "ref_cosine", "rms_db"):
+        values = [r[key] for r in rows if r.get(key) is not None]
+        if values:
+            measures[f"median_{key}"] = statistics.median(values)
+    ratios = [x for row in rows for x in row.get("join_ratios", [])]
+    if ratios:
+        measures.update(joins=len(ratios), max_join_ratio=max(ratios))
+    return dict(**counts, **measures, wer=counts["word_errors"]/counts["words"],
                 cer=counts["char_errors"]/counts["chars"], lines=rows)
 
 
@@ -124,19 +201,37 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("model", type=Path)
     p.add_argument("takes", nargs="+", type=Path)
+    p.add_argument("--joins", action="store_true", help="also screen measured Rust window boundaries")
     p.add_argument("--speaker", type=Path, help="optional pinned CAM++ graph")
     p.add_argument("--threads", type=int, default=2)
+    p.add_argument("--suite", choices=SUITES, default="parity")
     p.add_argument("--pattern", default="line{}.wav", help="one numeric placeholder for the line")
     p.add_argument("--start", type=int, default=0)
     p.add_argument("--transcript", action="store_true", help="print normalized text for offline inspection")
     a = p.parse_args()
+    if a.joins and (a.pattern != "line{}.wav" or a.start != 0):
+        p.error("--joins expects the Rust measurement layout")
     model, normalizer = load(a.model, a.threads)
     speaker = Speaker(a.speaker) if a.speaker is not None else None
-    lines = LINES.read_text(encoding="utf-8").splitlines()
+    lines = SUITES[a.suite].read_text(encoding="utf-8").splitlines()
+    lines_sha = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
     for takes in a.takes:
+        report = takes / "report.json"
+        if report.is_file():
+            meta = json.loads(report.read_bytes())
+            if ("lines_sha256" in meta and meta["lines_sha256"] != lines_sha) or (
+                    a.suite != "parity" and meta.get("suite") != a.suite):
+                raise ValueError("text and takes do not match")
+        elif a.suite != "parity":
+            raise ValueError("extra suites require measured takes")
         rows = [score(model, normalizer, line, takes / a.pattern.format(i+a.start), transcript=a.transcript, speaker=speaker)
                 for i, line in enumerate(lines)]
-        print(json.dumps(summary(rows), allow_nan=False), flush=True)
+        if a.joins:
+            check_joins(takes, rows)
+        result = summary(rows)
+        if a.suite == "prosody":
+            result["contrasts"] = contrasts(lines, rows)
+        print(json.dumps(result, allow_nan=False), flush=True)
 
 
 if __name__ == "__main__":

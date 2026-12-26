@@ -121,14 +121,12 @@ fn terminal_initials_keep_one_sentence_stop() {
 #[test]
 fn the_first_phrase_can_play_while_a_second_one_is_still_arriving() {
     use koaxia_stream::{Event, Worker};
-    use std::sync::mpsc;
     use std::time::Duration;
 
     const WAIT: Duration = Duration::from_secs(5);
-    // A bounded input here stands in for a source of already cleaned text.
     // One rendering call owns all fragments, irrespective of packet count.
-    let (send, fragments) = mpsc::sync_channel::<Option<Vec<u8>>>(5);
-    let worker = Worker::spawn(move |_, out| {
+    let worker = Worker::spawn_streaming(move |text, out| {
+        assert!(text.is_empty() && out.streaming());
         let mut phrases = Phrases::with_clauses(8);
         let mut rendered = Vec::new();
         let mut render = |phrase: String| -> Result<(), String> {
@@ -136,7 +134,7 @@ fn the_first_phrase_can_play_while_a_second_one_is_still_arriving() {
             rendered.push(phrase);
             out.send(frame).map_err(|e| e.to_string())
         };
-        while let Some(part) = fragments.recv_timeout(WAIT).map_err(|e| e.to_string())? {
+        while let Some(part) = out.next_bytes(WAIT).map_err(|e| e.to_string())? {
             for phrase in phrases.push_bytes(&part).map_err(|e| e.to_string())? {
                 render(phrase)?;
             }
@@ -147,14 +145,14 @@ fn the_first_phrase_can_play_while_a_second_one_is_still_arriving() {
         Ok(rendered)
     })
     .unwrap();
-    let line = worker.submit(String::new()).unwrap();
-    send.send(Some(b"Go to the caf\xc3".to_vec())).unwrap();
-    send.send(Some(b"\xa9, a".to_vec())).unwrap();
+    let line = worker.begin().unwrap();
+    line.push_bytes(b"Go to the caf\xc3").unwrap();
+    line.push_bytes(b"\xa9, a").unwrap();
     let expected = ["Go to the café,", "and get 2.5 gold."].map(str::to_string);
     assert_eq!(line.recv_timeout(WAIT), Ok(Event::Pcm(vec![expected[0].len() as i16])));
-    send.send(Some(b"nd get 2.".to_vec())).unwrap();
-    send.send(Some(b"5 gold!".to_vec())).unwrap();
-    send.send(None).unwrap();
+    line.push_bytes(b"nd get 2.").unwrap();
+    line.push_bytes(b"5 gold!").unwrap();
+    line.finish().unwrap();
     assert_eq!(line.recv_timeout(WAIT), Ok(Event::Pcm(vec![expected[1].len() as i16])));
     assert_eq!(line.recv_timeout(WAIT), Ok(Event::Done(Ok(expected.to_vec()))));
     worker.shutdown(WAIT).unwrap();

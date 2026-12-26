@@ -20,7 +20,9 @@ from prepare import outside_checkout
 
 ROOT = Path(__file__).resolve().parents[2]
 LINES = (ROOT / "app/sovits/tests/data/lines.txt").read_text(encoding="utf-8").splitlines()
-MODES = ("sentence", "chunks", "split", "serial", "pipeline", "adaptive", "lux", "piper")
+SUITES = {"parity": LINES, **{name: Path(__file__).with_name(f"{name}.txt").read_text(encoding="utf-8").splitlines()
+                              for name in ("challenge", "prosody")}}
+MODES = ("sentence", "chunks", "split", "serial", "pipeline", "adaptive", "staged", "lux", "piper")
 PUBLIC_PROMPT = "d89dccaa0b5615edb6760366f5bd604051e41aaf9a16c09b02ff5649a544c6b3"
 
 
@@ -29,10 +31,29 @@ def sha(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def text_sha(lines):
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
 def verify(modes, quant):
-    """Check material before timing. The prompt is the repo reference at 16 kHz."""
+    """Check reference token IDs and record the loaded asset hashes.
+
+    This does not authenticate the source checkpoints. Verify those before
+    export using the pinned upstream manifests.
+    """
+    hashes = {}
+    if "piper" in modes:
+        for name in ("en_US-kafka-medium.onnx", "en_US-kafka-medium.onnx.json"):
+            hashes[name] = sha(ROOT / "piper" / name)
+    if "lux" in modes:
+        lux = outside_checkout(Path(os.environ["KAFKA_LUX_ONNX"]))
+        suffix = "_int8.onnx" if quant == "int8" else ".onnx"
+        for filename in ("tokens.txt", "luxtts-onnx.json",
+                         *(part + suffix for part in ("text_encoder", "fm_decoder", "vocos"))):
+            hashes[filename] = sha(lux / filename)
+        hashes["ref"] = sha(ROOT / "refs/kafka_ref_short.wav")
     if not set(modes) - {"lux", "piper"}:
-        return {}
+        return hashes
     path = outside_checkout(Path(os.environ["KAFKA_SOVITS_MODEL"]))
     voice = json.loads((path / "voice.json").read_bytes())
     prompt = hashlib.sha256(str(voice["prompt"]).encode("ascii")).hexdigest()
@@ -40,7 +61,7 @@ def verify(modes, quant):
     if prompt != PUBLIC_PROMPT or voice["clips"] != 1 or voice["transcript"].strip() != script:
         raise ValueError("use the default public reference export")
     gpt = "t2s_int8.onnx" if quant == "int8" else "t2s.onnx"
-    hashes = {n: sha(path / n) for n in (gpt, "vits.onnx", "voice.json")}
+    hashes.update({n: sha(path / n) for n in (gpt, "vits.onnx", "voice.json", "sovits-onnx.json")})
     if set(modes) - {"sentence", "chunks", "lux", "piper"}:
         split = outside_checkout(Path(os.environ["SPEECH_GRAPHS"]))
         if (split / "source.sha256").read_text(encoding="ascii").strip() != hashes["vits.onnx"]:
@@ -67,6 +88,11 @@ def row(report, take, block, cold, hz):
     samples = sum(take["chunks"])
     if samples <= 0 or take["samples"] != samples or sum(n for _, n in take["arrivals"]) != samples:
         raise ValueError("sample accounting mismatch")
+    arrivals = take["arrivals"]
+    if (min(take["chunks"]) < 1 or arrivals[0][0] != first or arrivals[-1][0] > wall
+            or any(a[0] > b[0] for a, b in zip(arrivals, arrivals[1:]))
+            or any(n < 1 or n > 12000 for _, n in arrivals)):
+        raise ValueError("invalid arrival sequence")
     load = report["load_ms"] if cold else 0
     cpu = take["cpu_ticks"]
     seconds = samples / 24000
@@ -78,6 +104,7 @@ def row(report, take, block, cold, hz):
         "wall_ms": wall + load, "rtf": wall / 1000 / seconds, "seconds": seconds,
         "cpu_s_per_s": None if cpu is None else cpu / hz / seconds,
         "peak_mib": report["peak_rss_mib"], "samples": samples, "pieces": len(take["chunks"]),
+        "wave_ms": take.get("wave_ms") or None,
         **{k: take[k] for k in ("tokens", "prefill_ms", "step_ms", "condition_ms", "decoder_ms",
                                 "tokens_sha256", "wav_sha256")},
     }
@@ -87,15 +114,17 @@ def parity(rows):
     """Record all mismatches. Never mix unrelated utterances into an A/B claim."""
     def keyed(mode):
         return {(r["block"], r["round"], r["line"]): r for r in rows if r["mode"] == mode}
-    baseline = keyed("sentence")
-    if not baseline:
+    modes = {r["mode"] for r in rows} - {"lux", "piper"}
+    ref = next((m for m in ("sentence", "pipeline", "staged", "split", "serial") if m in modes), None)
+    if ref is None:
         return {}
+    baseline = keyed(ref)
     checks = {}
-    for mode in sorted({r["mode"] for r in rows} - {"sentence", "lux", "piper"}):
+    for mode in sorted(modes - {ref}):
         arm = keyed(mode)
         if arm.keys() != baseline.keys():
             raise ValueError("missing paired takes")
-        checks[mode] = {"n": len(arm)}
+        checks[mode] = {"n": len(arm), "reference": ref}
         for field in ("tokens_sha256", "samples", "wav_sha256"):
             failures = [(k, a[field], baseline[k][field]) for k, a in arm.items()
                         if a[field] != baseline[k][field]]
@@ -115,11 +144,15 @@ def summarize(rows):
     for mode, group in grouped.items():
         stats = {}
         for k in ("first_ms", "active_ms", "playable_ms", "prebuffer_ms", "wall_ms",
-                  "rtf", "cpu_s_per_s", "load_ms", "peak_mib", "step_ms", "decoder_ms"):
+                  "rtf", "cpu_s_per_s", "load_ms", "peak_mib", "step_ms", "decoder_ms", "wave_ms"):
             vals = [r[k] for r in group if r[k] is not None]
             if vals:
                 stats[k] = [round(rank(vals, p), 4) for p in (50, 95, 100)]
         stats.update(n=len(group), gaps=sum(r["prebuffer_ms"] > 0 for r in group),
+                     gaps_after_80_ms=sum(r["prebuffer_ms"] > 80 for r in group),
+                     over_4800_ms=sum(r["first_ms"] > 4800 for r in group),
+                     aggregate_rtf=round(sum(r["rtf"] * r["seconds"] for r in group) /
+                                         sum(r["seconds"] for r in group), 5),
                      wav_variants=len({(r["line"], r["wav_sha256"]) for r in group}),
                      token_variants=len({(r["line"], r["tokens_sha256"]) for r in group}))
         out[mode] = stats
@@ -128,6 +161,7 @@ def summarize(rows):
 
 def run(a):
     dest = outside_checkout(a.dest)
+    lines = SUITES[a.suite]
     binary = a.bin.resolve(strict=True) if set(a.modes) - {"piper"} else None
     hashes = verify(a.modes, a.quant)
     if binary:
@@ -136,34 +170,38 @@ def run(a):
     hz = os.sysconf("SC_CLK_TCK")
     setup = dict(modes=a.modes, threads=a.threads, hashes=hashes, quant=a.quant, rounds=a.rounds,
                  blocks=a.blocks, cold=a.cold, seed=a.seed, first=a.first, ticks_per_second=hz,
-                 affinity=sorted(os.sched_getaffinity(0)), lines=len(LINES))
+                 affinity=sorted(os.sched_getaffinity(0)), lines=len(lines),
+                 suite=a.suite, lines_sha256=text_sha(lines))
     (dest / "setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
     all_rows = []
     with (dest / "takes.csv").open("x", newline="", encoding="utf-8") as f:
         writer = None
         for block in range(a.blocks):
-            for initial in range(len(LINES) if a.cold else 1):
+            for initial in range(len(lines) if a.cold else 1):
                 for mode in a.modes:
                     out = dest / f"{mode}-{block}-{initial}"
                     print(out.name, flush=True)
                     if mode == "piper":
                         args = [sys.executable, Path(__file__).with_name("piper_bench.py"),
-                                out, str(a.rounds), str(initial)]
+                                out, str(a.rounds), str(initial), a.suite]
                     else:
                         args = [binary, mode, a.quant, str(a.threads), str(a.rounds), out,
-                                str(a.seed), str(a.first), str(initial)]
+                                str(a.seed), str(a.first), str(initial), a.suite]
                     with (dest / f"{out.name}.log").open("xb") as log:
                         subprocess.run(args, check=True, stdout=log, stderr=subprocess.STDOUT,
-                                       timeout=180 + 300 * a.rounds)
+                                       timeout=180 + 50 * len(lines) * a.rounds)
                     report = json.loads((out / "report.json").read_bytes())
                     if report["mode"] != mode or report["device"] != "CPU":
                         raise ValueError("unexpected backend")
+                    if report["suite"] != a.suite or report["lines_sha256"] != setup["lines_sha256"]:
+                        raise ValueError("binary and benchmark texts differ")
                     if mode != "piper" and (report["int8"] != (a.quant == "int8")
-                                            or report["seed"] != a.seed or report["threads"] != a.threads):
+                                            or report["seed"] != a.seed or report["threads"] != a.threads
+                                            or report["first_tokens"] != a.first):
                         raise ValueError("unexpected engine settings")
                     got = [(t["round"], t["line"]) for t in report["takes"]]
                     expected = [(0, initial)] if a.cold else [
-                        (r, i) for r in range(a.rounds + 1) for i in range(len(LINES))]
+                        (r, i) for r in range(a.rounds + 1) for i in range(len(lines))]
                     if got != expected:
                         raise ValueError("incomplete or out-of-order results")
                     for t in report["takes"]:
@@ -175,9 +213,17 @@ def run(a):
                             writer.writerow(item)
                             all_rows.append(item)
                     f.flush()
+    final = verify(a.modes, a.quant)
+    if binary:
+        final["binary"] = sha(binary)
+    if final != hashes:
+        raise ValueError("benchmark inputs or executable changed during the comparison")
     checks = parity(all_rows)
     (dest / "parity.json").write_text(json.dumps(checks, indent=2), encoding="utf-8")
     summary = summarize(all_rows)
+    for group, count in (("line", len(lines)), ("block", a.blocks)):
+        detail = [summarize([r for r in all_rows if r[group] == i]) for i in range(count)]
+        (dest / f"{group}s.json").write_text(json.dumps(detail, indent=2, allow_nan=False), encoding="utf-8")
     (dest / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False), encoding="utf-8")
     for mode, stats in summary.items():
         print(mode, stats["n"], "first / playable / e2e ms, RTF, RSS MiB (p50, p95, max)",
@@ -195,7 +241,8 @@ def main():
     p.add_argument("--first", type=int, default=9)
     p.add_argument("--rounds", type=int, default=20)
     p.add_argument("--blocks", type=int, default=2)
-    p.add_argument("--cold", action="store_true", help="one line per fresh process, all six per block")
+    p.add_argument("--cold", action="store_true", help="one line per fresh process, every line per block")
+    p.add_argument("--suite", choices=SUITES, default="parity")
     a = p.parse_args()
     if a.cold:
         a.rounds = 0
@@ -203,7 +250,7 @@ def main():
         p.error("use 1–100 warm passes and blocks")
     if len(set(a.modes)) != len(a.modes) or not 8 <= a.first <= 48 or not 0 <= a.seed < 2**64:
         p.error("use distinct modes, 8–48 initial tokens and a u64 seed")
-    if a.threads < 2 and set(a.modes) & {"pipeline", "adaptive"}:
+    if a.threads < 2 and set(a.modes) & {"pipeline", "adaptive", "staged"}:
         p.error("overlap needs two or more threads")
     run(a)
 

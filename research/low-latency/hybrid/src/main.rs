@@ -16,13 +16,17 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 mod acoustic;
+#[cfg(any(unix, test))]
+mod pipe;
 mod pipeline;
 mod semantic;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 const LINES: &str = include_str!("../../../../app/sovits/tests/data/lines.txt");
-const USAGE: &str = "speech-hybrid <sentence|chunks|split|serial|pipeline|adaptive|lux> <fp32|int8> <threads 1..4> <warm rounds 0..100> <fresh output folder> [seed] [first tokens 8..48] [initial line 0..5]";
+const CHALLENGE: &str = include_str!("../../challenge.txt");
+const PROSODY: &str = include_str!("../../prosody.txt");
+const USAGE: &str = "speech-hybrid <sentence|chunks|split|serial|pipeline|staged|adaptive|lux> <fp32|int8> <threads 1..4> <pipe | warm rounds 0..100 + fresh output folder> [seed] [first tokens 8..48] [initial line] [parity|challenge|prosody]";
 
 #[derive(Clone, Copy, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -32,13 +36,14 @@ enum Mode {
     Split,
     Serial,
     Pipeline,
+    Staged,
     Adaptive,
     Lux,
 }
 
 impl Mode {
     fn overlaps(self) -> bool {
-        matches!(self, Self::Pipeline | Self::Adaptive)
+        matches!(self, Self::Pipeline | Self::Adaptive | Self::Staged)
     }
 }
 
@@ -63,6 +68,7 @@ struct Stats {
     step_ms: Vec<f64>,
     condition_ms: f64,
     decoder_ms: f64,
+    wave_ms: f64,
 }
 
 fn folder(name: &str) -> Result<PathBuf> {
@@ -155,7 +161,7 @@ fn worker(mode: Mode, opts: &EngineOptions, first: usize) -> Result<Worker<Stats
         Ok(Worker::spawn(move |s, out| render(s, out).map_err(|e| e.to_string()))?)
     } else {
         let mut engine = pipeline::Hybrid::load(&folder, &self::folder("SPEECH_GRAPHS")?, mode, opts, first)?;
-        Ok(Worker::spawn(move |s, out| {
+        Ok(Worker::spawn_streaming(move |s, out| {
             engine.render(s, out).map_err(|e| e.to_string())
         })?)
     }
@@ -235,7 +241,7 @@ fn take(w: &Worker<Stats>, text: &str, index: usize, round: usize, output: &Path
         "tokens":stats.tokens.iter().map(Vec::len).sum::<usize>(), "sentences":stats.tokens.len(),
         "text_ms":stats.text_ms, "prefill_ms":stats.prefill_ms, "condition_ms":stats.condition_ms,
         "step_ms":percentile(&stats.step_ms,50), "step_p95_ms":percentile(&stats.step_ms,95),
-        "decoder_ms":stats.decoder_ms, "first_ms":first, "active_ms":audible, "onset_ms":20*active,
+        "decoder_ms":stats.decoder_ms, "wave_ms":stats.wave_ms, "first_ms":first, "active_ms":audible, "onset_ms":20*active,
         "prebuffer_ms":prebuffer(&arrivals), "cpu_ticks":cpu, "wall_ms":wall, "samples":pcm.len(), "seconds":seconds,
         "rtf":wall/(seconds*1000.0), "chunks":stats.chunks,"arrivals":arrivals,
     }))
@@ -249,6 +255,7 @@ fn run() -> Result<()> {
         Some("split") => Mode::Split,
         Some("serial") => Mode::Serial,
         Some("pipeline") => Mode::Pipeline,
+        Some("staged") => Mode::Staged,
         Some("adaptive") => Mode::Adaptive,
         Some("lux") => Mode::Lux,
         _ => return Err(USAGE.into()),
@@ -259,8 +266,15 @@ fn run() -> Result<()> {
         _ => return Err(USAGE.into()),
     };
     let threads: usize = args.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.parse()?;
-    let rounds: usize = args.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.parse()?;
-    let output = PathBuf::from(args.next().ok_or(USAGE)?);
+    let action = args.next().ok_or(USAGE)?;
+    let (rounds, output): (usize, Option<PathBuf>) = if action == "pipe" {
+        (0, None)
+    } else {
+        (
+            action.to_str().ok_or(USAGE)?.parse()?,
+            Some(PathBuf::from(args.next().ok_or(USAGE)?)),
+        )
+    };
     let seed: u64 = args
         .next()
         .unwrap_or_else(|| "1234".into())
@@ -279,17 +293,24 @@ fn run() -> Result<()> {
         .to_str()
         .ok_or(USAGE)?
         .parse()?;
-    let lines = LINES.lines().collect::<Vec<_>>();
+    let (suite, texts) = match args.next() {
+        None => ("parity", LINES),
+        Some(s) if s == "parity" => ("parity", LINES),
+        Some(s) if s == "challenge" && output.is_some() => ("challenge", CHALLENGE),
+        Some(s) if s == "prosody" && output.is_some() => ("prosody", PROSODY),
+        _ => return Err(USAGE.into()),
+    };
+    let lines = texts.lines().collect::<Vec<_>>();
     if !(1..=4).contains(&threads)
         || (mode.overlaps() && threads < 2)
         || rounds > 100
         || !(8..=48).contains(&first)
         || initial >= lines.len()
+        || (output.is_none() && (initial != 0 || !mode.overlaps()))
         || args.next().is_some()
     {
         return Err(USAGE.into());
     }
-    create_output(&output)?;
     let opts = EngineOptions {
         provider: Provider::Cpu,
         threads,
@@ -297,6 +318,13 @@ fn run() -> Result<()> {
         int8,
         ..Default::default()
     };
+    let Some(output) = output else {
+        #[cfg(unix)]
+        return pipe::stdio(worker(mode, &opts, first)?);
+        #[cfg(not(unix))]
+        return Err("the research pipe requires a Unix host".into());
+    };
+    create_output(&output)?;
     let load = Instant::now();
     let w = worker(mode, &opts, first)?;
     let load_ms = ms(load.elapsed());
@@ -316,6 +344,7 @@ fn run() -> Result<()> {
     w.shutdown(Duration::from_secs(10))?;
     let report = json!({
         "mode":mode, "device":"CPU", "ort":kafka_lux::engine::runtime_version(),
+        "suite":suite, "lines_sha256":digest(lines.join("\n").as_bytes()),
         "threads":threads, "int8":int8, "seed":seed, "first_tokens":first,
         "load_ms":load_ms, "peak_rss_mib":peak, "takes":takes,
     });
@@ -362,7 +391,7 @@ mod tests {
         let run = |mode| -> Result<serde_json::Value> {
             let w = worker(mode, &opts, 9)?;
             let result = take(&w, line, 0, 2, Path::new("."))?;
-            if mode == Mode::Pipeline {
+            if matches!(mode, Mode::Pipeline | Mode::Staged) {
                 let interrupted = w.submit(LINES.lines().last().unwrap().to_owned())?;
                 assert!(matches!(
                     interrupted.recv_timeout(Duration::from_secs(30))?,
@@ -377,6 +406,19 @@ mod tests {
                 assert_eq!(result["wav_sha256"], again["wav_sha256"]);
                 assert_eq!(result["tokens_sha256"], again["tokens_sha256"]);
                 assert!(result["chunks"].as_array().unwrap().len() > 2);
+                // A punctuation-only phrase can be committed before a
+                // complete one. Require real PCM before closing text input.
+                let stream = w.begin()?;
+                stream.push_bytes(b"!!! Hello there. W")?;
+                assert!(matches!(stream.recv_timeout(Duration::from_secs(30))?, Event::Pcm(_)));
+                stream.push_bytes(b"elcome back.")?;
+                stream.finish()?;
+                loop {
+                    if let Event::Done(done) = stream.recv_timeout(Duration::from_secs(30))? {
+                        assert_eq!(done?.tokens.len(), 2);
+                        break;
+                    }
+                }
             }
             w.shutdown(Duration::from_secs(10))?;
             Ok(result)
@@ -387,6 +429,9 @@ mod tests {
         assert_eq!(base["wav_sha256"], split["wav_sha256"]);
         assert_eq!(base["tokens_sha256"], pipelined["tokens_sha256"]);
         assert_eq!(base["samples"], pipelined["samples"]);
+        let staged = run(Mode::Staged)?;
+        assert_eq!(pipelined["wav_sha256"], staged["wav_sha256"]);
+        assert_eq!(pipelined["tokens_sha256"], staged["tokens_sha256"]);
         Ok(())
     }
 }
