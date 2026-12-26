@@ -2091,6 +2091,21 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
             dirs.push(d);
         }
     }
+    // Nothing has been stopped, unregistered or deleted if the current
+    // Beta needs repair. Unknown earlier folders are always left alone.
+    let mut plans = Vec::with_capacity(dirs.len());
+    for d in &dirs {
+        let current = main.as_ref() == Some(d);
+        let plan = match native_install::plan_removal(Path::new(d), current) {
+            Ok(plan) => plan,
+            Err(why) if current => return Err(why),
+            Err(why) => {
+                console::warn(&format!("Leaving {d}. {why}"));
+                native_install::Removal::Leave
+            }
+        };
+        plans.push(plan);
+    }
     console::line("Stopping Koaxia TTS and the server");
     e(steps::stop_all())?;
     for dll in dirs.iter().map(|d| Path::new(d).join(BRIDGE)) {
@@ -2125,19 +2140,29 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     let _ = sys::delete_tree(sys::HKLM, &format!(r"SOFTWARE\Classes\CLSID\{CLSID}"));
     sign::remove_certificates();
     console::line("removed the certificate the voice was signed with");
-    let left: Vec<&String> = dirs
-        .iter()
-        .filter(|d| {
-            let whose = match main.as_ref() {
-                Some(install) if install == *d => Whose::ThisInstall,
-                install => Whose::Earlier {
-                    left_by_an_update: moved_from.iter().any(|m| folder::same_dir(m, d)),
-                    install: install.map_or("", String::as_str),
-                },
-            };
-            !remove_install(d, !o.keep_files, whose)
-        })
-        .collect();
+    let mut left = Vec::new();
+    let mut failed = false;
+    for (d, plan) in dirs.iter().zip(plans) {
+        let whose = match main.as_ref() {
+            Some(install) if install == d => Whose::ThisInstall,
+            install => Whose::Earlier {
+                left_by_an_update: moved_from.iter().any(|m| folder::same_dir(m, d)),
+                install: install.map_or("", String::as_str),
+            },
+        };
+        let done = match plan {
+            native_install::Removal::Leave => continue,
+            native_install::Removal::Alpha => remove_install(d, !o.keep_files, whose),
+            native_install::Removal::Native { pin, owned } => {
+                let done = native_install::uninstall(Path::new(d), pin, owned, !o.keep_files);
+                failed |= !done;
+                done
+            }
+        };
+        if !done {
+            left.push(d);
+        }
+    }
     fetch::remove_all();
     setup::clear_temp();
     let _ = sys::delete_tree(sys::HKLM, SETTINGS_KEY); // (last: closed before this, it can run again)
@@ -2155,6 +2180,11 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
             true => crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", d),
             false => steps::set_moved_from(d, true),
         };
+    }
+    if failed {
+        return Err(
+            "Some Beta files could not be removed. Close programs using the voice and retry from the full kit.".into(),
+        );
     }
     Ok(())
 }
@@ -2233,9 +2263,6 @@ fn remove_install(d: &str, all: bool, whose: Whose) -> bool {
     }
     if !all {
         return true;
-    }
-    if std::fs::symlink_metadata(dir.join(native::PARTS)).is_ok() {
-        return native_install::uninstall(dir, pin);
     }
     let (keep, but, may_be) = match whose {
         Whose::ThisInstall => (None, "", "is, or may be, yours or another program's"),

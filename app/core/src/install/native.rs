@@ -328,6 +328,30 @@ pub fn space_gb(root: &Path, small: bool) -> Option<u64> {
     Some(Kit { parts, small, manifest }.space_gb())
 }
 
+/// Recognise a native installation even if its inventory was lost. An
+/// interrupted Beta upgrade must never select the old recursive uninstall.
+/// Extra voices alone in a working Alpha are not a native installation.
+pub fn native_layout(root: &Path) -> bool {
+    match fs::symlink_metadata(root.join(PARTS)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return true,
+    }
+    if let Ok(stamp) = text(root, STAMP) {
+        let mut lines = stamp.lines();
+        let version = match lines.next() {
+            Some(crate::version::UNFINISHED) => lines.next(),
+            first => first,
+        };
+        if version.is_some_and(|s| beta_stamp(&format!("{}\n", s.trim()))) {
+            return true;
+        }
+    }
+    regular(root, "server/kafka_server.py").is_err()
+        && ["voices/sovits-v2pro/voice.json", "phonemes/koaxia-phonemes.exe"]
+            .iter()
+            .any(|name| regular(root, name).is_ok())
+}
+
 /// The installed manifest can decide ownership only for paths this build
 /// already knows. Edited files, extra voice folders and links are preserved.
 pub fn unchanged(root: &Path) -> Result<Vec<String>, String> {
@@ -581,6 +605,32 @@ mod tests {
         assert!(t.read(false).is_err());
         fs::remove_file(t.kit.join(SIZES)).unwrap();
         assert_eq!(super::super::rules::kit_version_text(&t.kit), Err(SIZES));
+    }
+
+    #[test]
+    fn a_missing_or_broken_native_inventory_never_selects_recursive_removal() {
+        let t = Trial::new("lost-inventory", false);
+        let root = &t.install;
+        fs::create_dir_all(root.join("server")).unwrap();
+        let launcher = root.join("server/kafka_server.py");
+        fs::write(&launcher, "alpha").unwrap();
+        fs::create_dir_all(root.join(VOICE)).unwrap();
+        fs::write(root.join(VOICE).join("voice.json"), "mine").unwrap();
+        fs::write(root.join(STAMP), "v0.14.0\n").unwrap();
+        assert!(!native_layout(root));
+        for stamp in ["v0.100.0\n", "unfinished\r\nv0.100.1\r\n"] {
+            fs::write(root.join(STAMP), stamp).unwrap();
+            assert!(native_layout(root));
+            assert!(unchanged(root).is_err());
+        }
+        fs::remove_file(root.join(STAMP)).unwrap();
+        fs::write(root.join(PARTS), "damaged").unwrap();
+        assert!(native_layout(root));
+        assert!(unchanged(root).is_err());
+        fs::remove_file(root.join(PARTS)).unwrap();
+        fs::remove_file(launcher).unwrap();
+        assert!(native_layout(root));
+        assert!(unchanged(root).is_err());
     }
 
     #[test]

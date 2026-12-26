@@ -201,9 +201,9 @@ impl Pending {
     fn place(&mut self, dir: &Path, name: &str, source: Option<&Path>, keep: bool) -> R<()> {
         let preserve = keep && dir.join(name).try_exists().map_err(|err| err.to_string())?;
         self.saved |= preserve;
-        e(self
-            .files
-            .place(dir, if preserve { &self.kept } else { &self.old }, name, source))
+        self.files
+            .place(dir, if preserve { &self.kept } else { &self.old }, name, source)
+            .map_err(|error| format!("Could not replace {name} ({error})."))
     }
 
     fn cancel(&mut self, course: &mut Course) -> R<()> {
@@ -237,6 +237,25 @@ impl Pending {
 
 fn server_args(port: u16) -> Vec<String> {
     vec![crate::launch::SERVER_ARG.into(), "--port".into(), port.to_string()]
+}
+
+fn start_command(dir: &Path, port: u16) -> Vec<String> {
+    rules::start_server_cmd(
+        SERVER_TASK,
+        &dir.join(APP_EXE).display().to_string(),
+        &server_args(port),
+        &dir.display().to_string(),
+        port,
+        None,
+    )
+}
+
+fn original_start(dir: &Path) -> bool {
+    let Some(port) = settings::installed_port() else {
+        return false;
+    };
+    let expected = sys::in_code_page(&(start_command(dir, port).join("\r\n") + "\r\n"), sys::OEM);
+    sys::read_user_file(&dir.join(START), expected.len() as u64 + 1).as_ref() == Some(&expected)
 }
 
 pub(super) fn install(o: &InstallOptions, course: &mut Course, plan: &Plan, kit: &native::Kit) -> Result<i32, Stopped> {
@@ -359,16 +378,9 @@ fn apply(
     let exe = dir.join(APP_EXE);
     let args = server_args(o.port);
     let start = new.join(START);
-    let lines = rules::start_server_cmd(
-        SERVER_TASK,
-        &exe.display().to_string(),
-        &args,
-        &plan.install_dir,
-        o.port,
-        None,
-    );
-    e(write_oem(&start, &lines))?;
-    deploy.push((START, start, false));
+    e(write_oem(&start, &start_command(dir, o.port)))?;
+    let keep_start = native::native_layout(dir) && !original_start(dir);
+    deploy.push((START, start, keep_start));
     let hashes = new.join(native::PARTS);
     e(sys::write_file(&hashes, kit.manifest.as_bytes()))?;
     deploy.push((native::PARTS, hashes, false));
@@ -437,19 +449,68 @@ fn retire_alpha(dir: &Path, user: &str, course: &mut Course) {
     }
 }
 
-/// The general uninstall already handled the exe and its runtime. Only take
-/// individual remaining files from the checked inventory. No recursive delete.
-pub(super) fn uninstall(dir: &Path, pin: sys::Held) -> bool {
-    let Ok(mut owned) = native::unchanged(dir) else {
-        console::warn("The native inventory could not be checked. The voice folders have been kept.");
-        return false;
-    };
-    owned.extend([BRIDGE.to_owned(), START.to_owned()]);
+/// Decide while the previous registration, certificate and app are
+/// still in place. Hold a native folder until its last file is handled.
+pub(super) enum Removal {
+    Alpha,
+    Leave,
+    Native { pin: sys::Held, owned: Vec<String> },
+}
+
+pub(super) fn plan_removal(dir: &Path, current: bool) -> R<Removal> {
+    if !dir.exists() {
+        return Ok(Removal::Leave);
+    }
+    let pin = e(sys::pin_dir(dir))?;
+    if !native::native_layout(dir) {
+        return Ok(Removal::Alpha);
+    }
+    let mut owned = native::unchanged(dir).map_err(|why| {
+        format!(
+            "Could not check the Beta inventory in {}. {why} Repair with the full kit, then uninstall again.",
+            dir.display()
+        )
+    })?;
+    // Setup signs these after copying. The distribution hashes cannot
+    // identify them. An arbitrary replacement by the same name stays.
+    let cert = settings::read_string(sys::HKLM, SETTINGS_KEY, "Certificate").unwrap_or_default();
+    for name in [APP_EXE, BRIDGE] {
+        if let Ok(path) = native::regular(dir, name) {
+            let sig = crate::win::checks::signature(&path);
+            if sig.trust.valid()
+                && sig
+                    .signer
+                    .is_some_and(|s| s.thumbprint.len() == 40 && s.thumbprint.eq_ignore_ascii_case(&cert))
+            {
+                owned.push(name.to_owned());
+            }
+        }
+    }
+    if current && original_start(dir) {
+        owned.push(START.to_owned());
+    }
+    Ok(Removal::Native { pin, owned })
+}
+
+/// Never use the Alpha file lists, even for --keep-files. Take only
+/// individually identified files, then directories if they are empty.
+pub(super) fn uninstall(dir: &Path, pin: sys::Held, owned: Vec<String>, all: bool) -> bool {
+    let me = std::env::current_exe().unwrap_or_default();
     let mut failed = false;
     let mut dirs = std::collections::BTreeSet::new();
     for name in owned {
+        if !all && name != APP_EXE && !RUNTIME_DLLS.contains(&name.as_str()) && name != RUNTIME_LICENSES {
+            continue;
+        }
         let path = dir.join(&name);
         if !sys::no_link_on_way(&path) || !path.is_file() {
+            continue;
+        }
+        if name == APP_EXE && folder::same_dir(&me.display().to_string(), &path.display().to_string()) {
+            if !set_aside(&path) {
+                console::warn("Could not move the running app out of its folder.");
+                failed = true;
+            }
             continue;
         }
         if let Err(why) = sys::remove_user_file(&path) {
@@ -459,6 +520,9 @@ pub(super) fn uninstall(dir: &Path, pin: sys::Held) -> bool {
         for parent in path.ancestors().skip(1).take_while(|p| *p != dir) {
             dirs.insert(parent.to_path_buf());
         }
+    }
+    if !all {
+        return !failed;
     }
     for folder in dirs.iter().rev() {
         if sys::no_link_on_way(folder) {
