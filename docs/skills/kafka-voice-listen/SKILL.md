@@ -120,7 +120,9 @@ Read `kafka-onnx-voice` first (exporting, speed, devices, private voices). This 
 
 ## Checks that need no ear
 
-Scratch scripts with numpy and soundfile, outside the repository. No tool in the tree does 1 to 5.
+Use [the clip check](../../../app/sovits/REFERENCE_CLIPS.md) for 2 with the original rate known, and
+for 3. [Compare paired takes](../../SOVITS_COMPARE.md) for 4 to 7. Keep any other analysis of private
+recordings in scratch outside the repository.
 
 1. **Bandwidth.** Average the power spectra of Hann windows (2048 samples, half overlapping), in dB under the peak.
    Real content falls off slowly up to half the rate. A raised clip has a cliff at half its old rate (8 kHz for
@@ -129,9 +131,9 @@ Scratch scripts with numpy and soundfile, outside the repository. No tool in the
    floor there; more, shaped like the band below turned over, is images. Proves a poor upsampler, not that it is heard.
 3. **Clipping and noise.** Count samples at 0.999 of full scale or more, and runs of three or more equal samples at
    the file's own peak (clipped, then scaled down). For noise, the level of the quietest tenth of 20 ms windows
-   against the loudest tenth. Proves clipping, hiss or hum; not reverb, and not that it is heard.
+   against the loudest tenth. These are warning signs. Quantization can also leave flat peaks. Confirm by listening.
 4. **Clicks.** The jump between neighbouring samples at each chunk edge, over the median jump in the 20 ms around it;
-   the same ratio at a hundred places away from edges. Edges that stand out are clicks. Proves breaks, not steps.
+   the same ratio at a hundred places away from edges. Check the edges that stand out by ear. A consonant can have a sharp onset too.
 5. **Pitch movement.** Autocorrelation of 40 ms windows every 10 ms; the strongest lag between 70 and 400 Hz, voiced
    when over half of lag 0. In semitones around the median, report the 10th to 90th percentile spread. Much less
    spread than the original recordings is flat, and flat reads as robotic. It says nothing of a metallic timbre.
@@ -143,8 +145,8 @@ Scratch scripts with numpy and soundfile, outside the repository. No tool in the
 
 ## Preparing clips
 
-- Use the original recording at its own rate. Never raise the rate. Only when a rate is refused ("save it at 32000,
-  44100 or 48000": a rate outside `RATES`), resample once to 32 000 with a good band-limited resampler.
+- Use the original recording at its own rate. Never raise the rate. When the rate is outside `RATES`,
+  resample once to a supported rate with a good band-limited resampler. The engine accepts 24 000 Hz.
 - Trim in pauses, never inside a word. Leave the level alone: never normalise into clipping.
 - One main clip of about 5 to 6 s at a natural pace, not slow or breathy, with its exact words in a text file.
 - 2 to 3 more clips of the same voice for the timbre. WAV files (`sovits-say --ref` reads nothing else).
