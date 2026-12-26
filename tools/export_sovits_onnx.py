@@ -25,7 +25,7 @@ What a line needs (float32; the names are the Rust engine's contract):
   are 2 for a code, or int(2 * codes / speed) + 1 for GPT-SoVITS's speed_factor; left, right and part say which two of the
   2T content frames each frame lies between, and how far along.
 - vits_sound.onnx: latent (1, 192, F), ge, frames_real (1, 1, F) -> audio (1, 1, 640 F). A frame's sound comes from it,
-  the 10 before and the 10 after it. So a line can go through in windows that overlap by as much, and pieces of a line
+  the 11 before and the 11 after it. So a line can go through in windows that overlap by 22 frames, and pieces of a line
   that come one after the other join here without a seam: as latent, before there is any sound.
 - voice.json: what the reference clips come to: the semantic tokens of `--ref-wav` and its transcript, and the voice
   embedding (the timbre). With `--aux-wav` clips the embedding is averaged over those alone, as GPT-SoVITS's own window
@@ -123,7 +123,7 @@ PADDED = 128
 # On a graphics card, as in `app/sovits/src/decoder.rs`: the lengths a line's codes and phonemes are padded to, the frames
 # of a window of its sound, and how many of them at each inner edge are only there for the ones beside them.
 DECODER_ROOMS = ((128, 128), (256, 128), (512, 256))
-WINDOW, LEAD = 128, 10
+WINDOW, LEAD = 128, 11
 # The lines of `tools/sovits_reference.py` as ARPAbet, the first of them (`LINE_TEXT`) the one most checks say, and the
 # kit's clip's transcript: "Before I joined the Stellaron Hunters, the nature of my work."
 LINE_TEXT = "Hello there, Trailblazer. Shall we take a little walk?"
@@ -707,6 +707,22 @@ def decoder_shapes(name: str) -> list[dict[str, int]]:
             for t, n in DECODER_ROOMS for speed in (0.8, 0.5)]
 
 
+def sound_context(model: dict) -> int:
+    """How many neighbouring latent frames can affect one frame's sound in sovits_arch.Generator."""
+    # Each residual block applies a dilated convolution then an ordinary one for each dilation.
+    # The blocks run in parallel, so the longest path decides how far the layer reaches.
+    radius = max((k // 2) * sum(d + 1 for d in ds)
+                 for k, ds in zip(model["resblock_kernel_sizes"], model["resblock_dilation_sizes"]))
+    # Trace the samples of frame 0 back past conv_post (kernel 7), then through the upsampling layers.
+    first, last = -3, math.prod(model["upsample_rates"]) - 1 + 3
+    for stride, width in reversed(list(zip(model["upsample_rates"], model["upsample_kernel_sizes"]))):
+        # An input at i contributes to [i * stride - pad, i * stride - pad + width - 1].
+        pad = (width - stride) // 2
+        first = math.ceil((first - radius + pad - width + 1) / stride)
+        last = (last + radius + pad) // stride
+    return max(-first, last) + 3  # conv_pre also has kernel 7.
+
+
 def decoded(latent, sound, line: dict, speed: float, on_card: bool) -> np.ndarray:
     """A line through the decoder's two graphs: with its own lengths and in one go, or as a graphics card gets it, padded to
     lengths that come again and its sound in windows. `line`: codes, phones, ge, noise and noise_scale."""
@@ -945,6 +961,10 @@ def main(argv: list[str] | None = None) -> int:
     data, model = nets.sovits.data, nets.sovits.model
     if data["win_length"] != data["filter_length"]:
         raise SystemExit("this SoVITS checkpoint's window is not its FFT's length")
+    if math.prod(model["upsample_rates"]) != data["hop_length"]:
+        raise SystemExit("this SoVITS checkpoint's generator does not match its hop length")
+    if (context := sound_context(model)) > LEAD:
+        raise SystemExit(f"this SoVITS decoder needs {context} frames on each side, the engine provides {LEAD}")
 
     # Everything a wrong path or file could stop, before anything of an earlier export goes.
     text = args.gpt_sovits / "GPT_SoVITS" / "text"

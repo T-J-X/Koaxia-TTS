@@ -27,8 +27,9 @@ use crate::{Device, EngineOptions, Error, Result, Stop};
 pub(crate) const ROOMS: [(usize, usize); 3] = [(128, 128), (256, 128), (512, 256)];
 /// The frames a graphics card makes the sound of in one go, with those that are only there for the ones beside them.
 const WINDOW: usize = 128;
-/// The sound of a frame comes from this many frames before it, the frame itself, and this many after it.
-const LEAD: usize = 10;
+/// The sound of a frame needs this many neighbours on each side. Both Pro models need 8 after the upsampling
+/// layers and another 3 for conv_pre. The exporter checks this with `sound_context`.
+const LEAD: usize = 11;
 
 /// What a sentence's first sound waits for: 24 tokens are a second of speech.
 const FIRST: usize = 24;
@@ -618,7 +619,7 @@ mod tests {
 
     #[test]
     fn windows_give_every_frame_its_neighbours() {
-        for all in [1usize, 9, 100, 118, 119, 128, 129, 263, 1000] {
+        for all in [1usize, 9, 100, WINDOW - LEAD, WINDOW - LEAD + 1, 128, 129, 263, 1000] {
             for wanted in [0..all, 0..all.div_ceil(2), all / 3..all, all / 2..all / 2] {
                 for most in [None, Some(WINDOW)] {
                     let mut next = wanted.start;
@@ -750,7 +751,7 @@ mod tests {
         let (mut decoder, mut early) = (Steps(0.0), Early::new(said));
         assert!(!early.begun() && early.next(&mut decoder, &made[..31], &Stop::new()).unwrap().is_none());
         let first = early.next(&mut decoder, &made[..32], &Stop::new()).unwrap().unwrap();
-        // 24 tokens are 48 frames: the last 8 may still change, and the 10 before those are read with them.
+        // 24 tokens are 48 frames: the last 8 may still change, and the 11 before those are read with them.
         assert!(early.begun() && first == vec![1.0; 48 - BLEND - LEAD]);
         let rest = early.rest(&mut decoder, &made, &Stop::new()).unwrap();
         assert_eq!(rest.len(), 120 - first.len());

@@ -216,6 +216,15 @@ def test_decoder_checks_the_rooms_the_engine_uses():
     assert [s["L"] for s in tool.decoder_shapes("vits_latent")] == [321, 513, 641, 1025, 1281, 2049]
 
 
+@pytest.mark.parametrize("kernel", [16, 20])
+def test_sound_windows_keep_the_complete_context_for_both_pro_models(kernel):
+    model = {"upsample_rates": [10, 8, 2, 2, 2], "upsample_kernel_sizes": [kernel, 16, 8, 2, 2],
+             "resblock_kernel_sizes": [3, 7, 11], "resblock_dilation_sizes": [[1, 3, 5]] * 3}
+    assert tool.sound_context(model) == tool.LEAD == 11
+    model["resblock_dilation_sizes"][-1] = [1, 5, 9]
+    assert tool.sound_context(model) > tool.LEAD
+
+
 @pytest.mark.parametrize("precision", ["", "_fp16"])
 def test_decoder_masks_ignore_every_padded_input(exported, precision):
     """Change only the spare places. Real frames and samples must stay the same, and the spare outputs zero."""
