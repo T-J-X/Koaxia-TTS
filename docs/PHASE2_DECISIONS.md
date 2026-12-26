@@ -432,6 +432,33 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   - **D1:** the Beta comes with the public voice copying Kafka's clip. The owner's trained voice stays on their PC unless
     they say that it may be published.
   - The owner is asked only for what nobody else can do: running it, and saying how she sounds.
+- **2026-12-24. A handover from the owner's PC; `main` takes only the owner's signed squash.** A session on the owner's
+  PC handed over speed work on SoVITS (tested there, on no branch), an unfinished ring of shared memory, and a voice
+  that sounds robotic. Owner: "come back to me with an ultimate 39 years context , agents.md, skills.md, task.md also
+  setup agents to go and get skills". Asked four things, and then three more, the owner chose:
+  - **The context** is `docs/CONTEXT.md`, written to the bar of an engineer with 39 years behind them: what the project
+    is, how it got here, where it stands, and the habits work is held to. `docs/TASKS.md` has the handover's tasks.
+  - **The work on the PC comes from the owner**, who pushes it; nobody rebuilds it from a description. It came the same
+    evening as one branch, `wip/speed-pipelines` (`docs/TASKS.md`, T0).
+  - **GPG.** Owner: "I would like to use the gpg though". The owner's key stays on their PC. A session commits as
+    `TJX <TJX@Ngage.com>` on its own branch and opens a pull request; when it is green the owner squashes it into
+    `main` on the PC, signed. This replaces "merge locally, as TJX" (ruling of 11 December) and the baseline's
+    "sessions merge their own green PRs into the phase branch": that branch is merged into `main` and gone. The entry
+    of 15 December still holds: no session re-authors a TJX commit under another address.
+  - **Skills.** Four project skills are written for what the handover named and this repository lacked:
+    `kafka-voice-listen`, `kafka-hot-path`, `kafka-shm-ring`, `kafka-installer-ux`. They are written from this code and
+    from the makers' own documents. No plugin and no skill from elsewhere is taken in for it.
+  - **The voice.** Owner: "en voice sounding robotic", and of the lines they sent: "original voice lines but also the
+    ones I had to make a higher kHz for Sovits maybe why robotic". The owner shares those lines and their GPT-SoVITS
+    folder with one session for a short time. They stay in that session's scratch and reach no commit, pull request or
+    log. Task T2.
+  - The ring of shared memory is not finished before a number says that the transport costs time: `docs/RUST_PLAN.md`,
+    section 3, stands until then. Task T3.
+  - **Rust only.** Owner, the same day: "The end product is rust only don't forget that ever". It is the first rule in
+    `AGENTS.md` now. It does not change what Beta 0.1.0 is; it says that nothing built on the way there may add to what
+    needs Python on a player's PC, and that a check or a tool for players is written in Rust. Python stays where the
+    plan has it, on the build side. What earlier entries keep outside Rust stays: the page in WebView2 (14 December),
+    `get-kafka.ps1` (14 December) and the phoneme helper (D4).
 - **2026-12-24. A proposal, not a decision yet: `SpeedTrial`, a fourth switch, and it is off.** The owner's speed
   work for SoVITS came from their PC as one commit on a work branch: the decoder's inputs padded to fixed lengths for
   DirectML, a sentence's sound in pieces, and a GPT loop that binds the clip's tokens once. As written there it made
@@ -448,6 +475,13 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   - **What ends it.** The owner listens to the pairs in `docs/R6_SOVITS_ONNX.md`, "Speed work behind a switch". What is
     right becomes the default and its word goes; what is not is taken out of the code. `SpeedTrial` is not meant to
     stay.
+
+- **2026-12-24. Product and voice direction** (recovered from 764459f). Koaxia TTS can support more than
+  one voice. Keep existing registry and DLL names for compatibility. Bring the README and Setup Guide into
+  the Stage design. Compare V5 with v2 Pro for likeness. V2 Pro stays the Beta voice.
+- **2026-12-26. Pipeline research.** The owner prioritises likeness to Kafka, natural delivery, low latency
+  and low graphics memory use alongside the game. Explore custom pipelines, protocols and alternative models.
+  Compare them to v2 Pro with the same lines and a listening test before choosing what ships.
 
 ## Rulings between clusters
 
@@ -497,19 +531,19 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-24 18:00 UTC. Alpha 0.13.8 is published from `main` 0e51302 (14:19 UTC); what it has is in
+Last check: 2026-12-26. Alpha 0.13.8 is published from `main` 0e51302 (14:19 UTC); what it has is in
 `docs/ALPHA_TODO.md`, section 1. The phase branch is merged into `main` and gone: work goes into a branch and a pull
 request against `main`. In 0.13.8 the Rust server and the pipe are the default (9fe0069, the first step of B2.12); the
-installer's default is still `ps`. The rows below are as of 07:10 UTC and do not say that yet (`docs/TASKS.md`, T6).
+installer's default is still `ps`.
 Beta 0.1.0, task by task: `docs/BETA_TASKS.md`. What the handover from the owner's PC left to do: `docs/TASKS.md`.
 
 | Part | State | PR | Next |
 | :-- | :-- | :-- | :-- |
 | C1 to C8, the app in Rust | Shipped since 0.13.0 | #12 | - |
 | The Stage look | Shipped: finished in 0.13.5, the penthouse in 0.13.6. A third arm in two pictures is gone since 0.13.7 | #95, #109, #120 | - |
-| R1 and R2: the server in Rust and the pipe | In the kit, switched off (`ServerEngine`, `Transport`) | #45, #94, #99, #105 | On for the owner with Alpha 0.13.8. When it runs well there with WoW, on for everyone in the Alpha after it |
-| R3: the installer in the exe | In the kit, switched off (`InstallerEngine`). Its window and the last rules are on the phase branch | #102, #104, #116, #118, #121, #139 | The same: the owner's PC with Alpha 0.13.8, then everyone |
+| R1 and R2: the server in Rust and the pipe | Default since 0.13.8 (`rust`, `pipe`). Saved settings still apply | #45, #94, #99, #105, #162 | Check with WoW and fix player reports (B2.12) |
+| R3: the installer in the exe | Shipped with its window. `InstallerEngine` defaults to `ps` | #102, #104, #116, #118, #121, #139 | Test both installers with WoW and get owner approval before changing the default |
 | R4: LuxTTS in Rust | The engine is in the tree (`app/lux`), not in the app: LuxTTS still runs in the Python worker | #39 | GPU numbers from the owner's PC; wiring it in comes after R6 |
 | R5: a fast CPU voice in Rust | Not started; may fold into R6 | - | - |
-| R6: SoVITS v2 Pro in Rust, now Beta 0.1.0 | Going. The engine, the voice worker, the own voice as a card in the Models tab and the starter pack are on the phase branch. Nobody but the owner sees any of it | #83, #125, #127, #129 to #131, #140, #144, #146, #147, #149 | ONNX Runtime in the kit (#150), then Alpha 0.13.8 (gate B). After it: the backup voice without Python (B3), the kit without Python (B5), the proof (B6) |
+| R6: SoVITS v2 Pro | Engine, worker, own voice card and runtime in 0.13.8. The starter pack is separate | #125, #127, #129 to #131, #140, #144, #146, #147, #149, #150 | Gates A and B, backup voice (B3), kit without Python (B5), release proof (B6) |
 | Qwen3-TTS | Stays in the Python worker: there is no Rust version of it | - | - |
