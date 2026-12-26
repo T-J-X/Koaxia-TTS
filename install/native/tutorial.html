@@ -374,7 +374,7 @@
 
   /* Without the script there is no drawing: the whole picture stands in, under a shade for the words, and what
      only the script can work (the scene and motion switches and the copy buttons) is away. */
-  html:not(.js) .chip, html:not(.js) .stage-foot, html:not(.js) [data-copy] { display: none; }
+  html:not(.js) .stage-foot, html:not(.js) [data-copy] { display: none; }
   html:not(.js) .stage-art { background: linear-gradient(90deg, #0A0816 30%, rgba(10, 8, 22, 0) 62%), url("assets/kafka_hero_penthouse.jpg") right top / cover no-repeat; }
 
   .stage-in {
@@ -732,7 +732,7 @@
         </span>
         <button class="btn btn-primary" type="button" data-copy="/sp" aria-describedby="installNote"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy</span></button>
       </div>
-      <p class="install-note" id="installNote">Paste it in chat and pick <strong>Spoken Players Kafka</strong>.</p>
+      <p class="install-note" id="installNote">Type it in chat and pick <strong>Spoken Players Kafka</strong>.</p>
       <p class="hero-links">
         <a href="https://github.com/T-J-X/Koaxia-TTS" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-out"/></svg>Koaxia TTS on GitHub</a>
         <a href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-out"/></svg>Spoken Players on CurseForge</a>
@@ -788,7 +788,7 @@
       <div class="band-text">
         <span class="chap-num" aria-hidden="true">01</span>
         <h2 id="h-game">In the game</h2>
-        <p class="chap-lede">Four steps, once. Then every chat you pick is read aloud.</p>
+        <p class="chap-lede">Set up the voice once, then choose which channels to hear.</p>
       </div>
     </header>
 
@@ -796,22 +796,22 @@
       <li class="step">
         <span class="step-num" aria-hidden="true">1</span>
         <h3>Get Spoken Players</h3>
-        <p>Install <a href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener">Spoken Players - Chat TTS</a> from CurseForge.</p>
+        <p>Close WoW. Install <a href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener">Spoken Players - Chat TTS</a> from CurseForge.</p>
       </li>
       <li class="step">
         <span class="step-num" aria-hidden="true">2</span>
-        <h3>Voicepack first</h3>
+        <h3>Optional Voicepack</h3>
         <p>Want the <a href="https://spokenplayers.sahnet.ee" target="_blank" rel="noopener">Voicepack</a> too? Install it before Koaxia TTS.</p>
       </li>
       <li class="step">
         <span class="step-num" aria-hidden="true">3</span>
-        <h3>Restart WoW fully</h3>
-        <p>WoW looks for voices only when it starts.</p>
+        <h3>Install Koaxia TTS</h3>
+        <p>Open <code>Install.cmd</code> in the extracted Beta kit. Choose <strong>Install</strong> or <strong>Update</strong> and approve the Windows prompt.</p>
       </li>
       <li class="step">
         <span class="step-num" aria-hidden="true">4</span>
         <h3>Pick the voice</h3>
-        <p>Type <code>/sp</code> in chat and choose Kafka.</p>
+        <p>Start WoW. Type <code>/sp</code> in chat and choose <strong>Spoken Players Kafka</strong>.</p>
         <div class="pills">
           <button class="btn btn-ghost btn-sm copy-pill" type="button" data-copy="/sp" aria-label="Copy /sp"><span class="btn-text">/sp</span><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg></button>
           <button class="btn btn-ghost btn-sm copy-pill" type="button" data-copy="Spoken Players Kafka" aria-label="Copy the voice name, Spoken Players Kafka"><span class="btn-text">Spoken Players Kafka</span><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg></button>
@@ -1110,7 +1110,7 @@
         <details class="q">
           <summary>What happens when I close the window?</summary>
           <div class="q-body"><ul>
-            <li>Closing the window leaves Koaxia TTS by the clock. The app starts there when you sign in to Windows.</li>
+            <li>Closing the window leaves Koaxia TTS by the clock. If you selected <strong>Start with Windows</strong> in Setup, the app also starts there when you sign in.</li>
             <li>Choose <strong>Quit</strong> to stop the app and its voice server. Open Koaxia TTS to start it again.</li>
           </ul></div>
         </details>
@@ -1118,8 +1118,8 @@
           <summary>How do I update or repair it?</summary>
           <div class="q-body"><ul>
             <li>Open the app and choose <strong>Check for updates</strong>. Close WoW before installing and approve the Windows prompt.</li>
-            <li>The first upgrade to Beta needs the full kit. Keep your own exports in your Koaxia voices folder.</li>
-            <li>To repair a damaged installation, rerun the installer for your Beta kit.</li>
+            <li>Upgrading from Alpha? Keep your existing installation. Extract the full Beta kit and run <code>Install.cmd</code>.</li>
+            <li>For a repair, rerun <code>Install.cmd</code> from the extracted Beta kit. Keep your own exports in your Koaxia voices folder.</li>
           </ul></div>
         </details>
       </div>
