@@ -329,10 +329,19 @@ function New-Alpha {
     }
     Write-Fixture (Join-Path $install 'venv\pyvenv.cfg') "home = $install\python"
     Write-Fixture (Join-Path $install 'venv\.kafka-ok') 'ok'
-    $oldPrograms = (Join-Path $install 'python\python.exe'), (Join-Path $install 'venv\Scripts\python.exe'), $python
-    foreach ($file in $oldPrograms) {
+    # Only the four untouched launchers from the checked Alpha archive.
+    # The process-trace control is a separate file and is never installed.
+    $launchers = Join-Path $tools 'alpha-launchers'
+    $oldPrograms = @{
+        'python\python.exe' = 'python\python.exe'
+        'python\pythonw.exe' = 'python\pythonw.exe'
+        'venv\Scripts\python.exe' = 'python\Lib\venv\scripts\nt\python.exe'
+        'venv\Scripts\pythonw.exe' = 'python\Lib\venv\scripts\nt\pythonw.exe'
+    }
+    foreach ($name in $oldPrograms.Keys) {
+        $file = Join-Path $install $name
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
-        [IO.File]::Copy($control, $file)
+        [IO.File]::Copy((Join-Path $launchers $oldPrograms[$name]), $file)
     }
     # An interrupted Alpha model download. A single genuine kit file, with no BOM or final newline.
     Write-Fixture $configuration '{"framework": "pytorch", "task": "feature-extraction", "allow_remote": true}'
@@ -351,8 +360,9 @@ function New-Alpha {
     # Before a successful line, every Alpha component and every player file must survive.
     Invoke-Program 'small update from Alpha' $smallApp ('--install --kit "{0}" --no-questions --fast-update --check' -f $small) -Expected 5
     Assert-File $configuration '6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd' 76
-    foreach ($file in $oldPrograms) {
-        Assert-File $file (Get-FileHash -LiteralPath $control).Hash (Get-Item -LiteralPath $control).Length
+    foreach ($name in $oldPrograms.Keys) {
+        $original = Join-Path $launchers $oldPrograms[$name]
+        Assert-File (Join-Path $install $name) (Get-FileHash -LiteralPath $original).Hash (Get-Item -LiteralPath $original).Length
     }
     Require ([IO.File]::ReadAllText($stamp) -ceq 'kit-v0.13.6' -and
         (Get-Registration $settings 'ServerPythonw') -eq $python) 'failed preflight modified the Alpha'

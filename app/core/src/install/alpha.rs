@@ -19,9 +19,32 @@ pub struct Cleanup {
     pub notes: Vec<String>,
 }
 
+struct Launchers {
+    python: &'static str,
+    pythonw: &'static str,
+    redirector: &'static str,
+    redirectorw: &'static str,
+}
+
+// All three releases pin the same CPython 3.12.16 archive in tools/kit.py.
+// SHA-256 of python/{python,pythonw}.exe and python/Lib/venv/scripts/nt/{python,pythonw}.exe.
+// venv copies the latter pair into Scripts. Their hashes differ from the top-level pair.
+const ALPHA_LAUNCHERS: Launchers = Launchers {
+    python: "F3A0A263CDA467691712962156C8F319ED33CFCDD82738E81D19B52049FAC21C",
+    pythonw: "82B72F9BDD02F8B362028EECEDD7F877C835129D997E7C081C53544B50140968",
+    redirector: "2ACB778F9CB77E28BE45D6D611347017A83C068F5AC7D5749EEEFAA76461761A",
+    redirectorw: "0787E4AE0D52CAB9C8CF97C7DB1402CADC69289AD9D44FA8A480E48BDDC24660",
+};
+// The larger of the two redirectors. Reject oversized files before hashing them.
+const MAX_REDIRECTOR_BYTES: u64 = 262_144;
+
 /// The caller confirms a successful line from the new main voice. A failed or skipped check,
 /// including one where only the backup spoke, must leave the working Alpha untouched.
 pub fn after_speech(install: &Path, confirmed: bool) -> Cleanup {
+    cleanup(install, confirmed, &ALPHA_LAUNCHERS)
+}
+
+fn cleanup(install: &Path, confirmed: bool, launchers: &Launchers) -> Cleanup {
     let mut result = Cleanup::default();
     if !confirmed {
         return result;
@@ -38,7 +61,7 @@ pub fn after_speech(install: &Path, confirmed: bool) -> Cleanup {
             .push("Could not verify the installed app and bridge. Kept the Alpha files.".into());
         return result;
     }
-    if python(install, &mut result).is_err() {
+    if python(install, &mut result, launchers).is_err() {
         result.notes.push(format!(
             "Some Python files in {} could not be verified or removed. They stay in place.",
             install.display()
@@ -381,7 +404,7 @@ fn environment_files(root: &Path) -> io::Result<()> {
 /// The last three Alphas shared the same pinned CPython 3.12.16 archive (tools/kit.py).
 /// For a marked environment, the launchers alone may remain after an interrupted install.
 /// With any more than those, require the complete archive, including the top-level files.
-fn private_files(root: &Path) -> io::Result<bool> {
+fn private_files(root: &Path, launchers: &Launchers) -> io::Result<bool> {
     let mut files = BTreeMap::new();
     let mut caches = Vec::new();
     let mut buffer = vec![0; 1 << 20];
@@ -406,6 +429,8 @@ fn private_files(root: &Path) -> io::Result<bool> {
         .keys()
         .all(|name| matches!(name.as_str(), "python.exe" | "pythonw.exe"))
     {
+        verified(files.get("python.exe").is_some_and(|hash| hash == launchers.python))?;
+        verified(files.get("pythonw.exe").is_none_or(|hash| hash == launchers.pythonw))?;
         return Ok(false);
     }
 
@@ -441,21 +466,27 @@ fn activation(template: &str, dir: &str, shell: bool) -> String {
 }
 
 /// The launchers and activation files are created by venv, outside any wheel RECORD.
-/// Only read the templates of a private interpreter whose whole archive just matched.
-fn scripts(venv: &Path, base: Option<&Path>) -> io::Result<()> {
+/// Check the redirectors even if the interpreter is missing. Read activation
+/// templates only from an interpreter whose complete archive matched.
+fn scripts(venv: &Path, base: Option<&Path>, launchers: &Launchers) -> io::Result<()> {
     for (subfolder, name) in VENV_SCRIPTS {
         let path = venv.join("Scripts").join(name);
-        let launcher = name.ends_with(".exe");
-        if !launcher && !present(&path)? {
+        let pin = match name {
+            "python.exe" => Some(launchers.redirector),
+            "pythonw.exe" => Some(launchers.redirectorw),
+            _ => None,
+        };
+        if pin.is_none() && !present(&path)? {
             continue;
         }
         verified(plain_file(&path))?;
-        let Some(base) = base else {
-            // The marked, interrupted case has only launchers. An activation script
-            // without its template could have been changed, so leave it in place.
-            verified(launcher)?;
-            continue;
-        };
+        if let Some(pin) = pin {
+            verified(fs::symlink_metadata(&path)?.len() <= MAX_REDIRECTOR_BYTES && rules::file_sha256(&path)? == pin)?;
+            if base.is_none() {
+                continue;
+            }
+        }
+        let base = base.ok_or_else(|| io::Error::other("missing activation template"))?;
         let template = base.join("Lib/venv/scripts").join(subfolder).join(name);
         let expected = if matches!(name, "activate" | "activate.bat") {
             let dir = venv.to_str().ok_or_else(|| io::Error::other("unknown venv path"))?;
@@ -470,7 +501,7 @@ fn scripts(venv: &Path, base: Option<&Path>) -> io::Result<()> {
 
 /// The installer's own mark identifies its environment. Its home identifies the
 /// private interpreter. Never follow that setting to another Python.
-fn python(install: &Path, result: &mut Cleanup) -> io::Result<()> {
+fn python(install: &Path, result: &mut Cleanup, launchers: &Launchers) -> io::Result<()> {
     let venv = install.join("venv");
     let private = install.join("python");
     if !present(&venv)? && !present(&private)? {
@@ -491,21 +522,22 @@ fn python(install: &Path, result: &mut Cleanup) -> io::Result<()> {
     for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
         if key.trim().eq_ignore_ascii_case("home") {
             homes += 1;
+        } else if key.trim().eq_ignore_ascii_case("version") {
+            verified(value.trim() == "3.12.16")?;
         } else if key.trim().eq_ignore_ascii_case("include-system-site-packages") {
             verified(value.trim().eq_ignore_ascii_case("false"))?;
         }
     }
-    verified(homes == 1)?;
+    verified(homes == 1 && private.to_str().is_some_and(|dir| folder::same_dir(&home, dir)))?;
     if present(&private)? {
-        verified(folder::same_dir(&home, &private.display().to_string()))?;
         let base = Folder::open(&private)?;
-        let complete = private_files(&private)?;
-        scripts(&venv, complete.then_some(&private))?;
+        let complete = private_files(&private, launchers)?;
+        scripts(&venv, complete.then_some(&private), launchers)?;
         verified(plain_file(&private.join("python.exe")))?;
         // The environment says whose the Python is. Keep that evidence until it is gone.
         base.remove(&[], result)?;
     } else {
-        scripts(&venv, None)?;
+        scripts(&venv, None, launchers)?;
     }
     environment.remove(&ours::VENV_MARKS, result)
 }
