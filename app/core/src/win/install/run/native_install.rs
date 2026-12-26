@@ -5,6 +5,7 @@
 use std::fs;
 
 use super::*;
+use crate::install::old_scripts;
 use crate::install::replace::{self, Changes};
 use crate::win::settings;
 
@@ -269,9 +270,23 @@ pub(super) fn install(o: &InstallOptions, course: &mut Course, plan: &Plan, kit:
     }
     // finish has observed the voice through SAPI with a positive primary
     // counter delta. No failed or skipped test can retire the Alpha runtime.
-    let from_alpha = pending.old.join(SCRIPT).is_file();
+    let from_alpha = !o.no_voice_test && pending.old.join(SCRIPT).is_file();
+    if from_alpha {
+        // Authenticode on a previous kit's helpers can only be compared
+        // while we still have its signed bridge and trust its certificate.
+        for name in old_scripts::unchanged(dir, &pending.old) {
+            if let Err(error) = sys::remove_user_file(&dir.join(name)) {
+                console::warn(&format!("Kept {name} from the previous kit ({error})."));
+                course.look_at(Note::FilesKept);
+            }
+        }
+        let package = dir.join("server/kafkatts");
+        if sys::no_link_on_way(&package) {
+            let _ = sys::remove_user_file(&package); // only if empty
+        }
+    }
     pending.commit(course);
-    if from_alpha && !o.no_voice_test {
+    if from_alpha {
         retire_alpha(dir, &plan.user, course);
     }
     result
@@ -362,7 +377,9 @@ fn apply(
     }
     // Only the absence of this launch point selects native mode. The whole
     // Alpha runtime stays untouched until a real SoVITS line has been counted.
-    pending.place(dir, SCRIPT, None, o.no_voice_test)?;
+    // An unknown or edited launcher goes to the player's recovery folder
+    // instead. Its name alone cannot authorize retiring an environment.
+    pending.place(dir, SCRIPT, None, o.no_voice_test || !old_scripts::launcher_owned(dir))?;
     e(steps::mark_unfinished(dir, Some(&plan.version_text)))?;
     e(steps::known_here(&plan.install_dir))?;
     console::step(4, 7, "REGISTERING THE NATIVE TTS SERVER TASK");
@@ -410,19 +427,6 @@ fn retire_alpha(dir: &Path, user: &str, course: &mut Course) {
     for message in cleanup.notes.into_iter().chain(downloaded) {
         console::line(&message);
         course.look_at(Note::FilesKept);
-    }
-    // Keep personal dictionaries and every plugin. Never recurse over the
-    // player's server folder. The old scripts are no longer entry points.
-    for name in KIT_TOOL_FILES
-        .into_iter()
-        .filter(|p| !matches!(*p, "Uninstall.cmd" | "tutorial.html"))
-        .chain(LEGACY_APP_EXES)
-        .chain(["server/requirements.txt", "server/requirements-fast.txt"])
-    {
-        let path = dir.join(name);
-        if sys::no_link_on_way(&path) && path.is_file() {
-            let _ = sys::remove_user_file(&path);
-        }
     }
 }
 

@@ -44,7 +44,8 @@ $env:PATH = "$system;$system\Wbem;$PSHOME"
 $trace = 'native-' + [guid]::NewGuid().ToString('N')
 $control = Join-Path $work 'pythonw.exe'
 $playerModel = 'models\Player--Download\model.safetensors'
-$owned = @('voices\Player voice\mine.txt', $playerModel, 'server\engines\Local engine\mine.txt')
+$owned = @('voices\Player voice\mine.txt', $playerModel, 'server\engines\Local engine\mine.txt',
+    'server\kafkatts\clauses.py', 'server\kafkatts\personal.py')
 $registry = $settings, $token, $class
 $links = @(
     (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Koaxia TTS'),
@@ -263,7 +264,12 @@ function New-Alpha {
     Assert-NoRegistration
     Write-Fixture $stamp 'kit-v0.13.6'
     [IO.File]::Copy((Join-Path $tools 'alpha.exe'), $app)
-    Write-Fixture (Join-Path $install 'server\kafka_server.py') '# Alpha marker'
+    # Use the exact tagged scripts. Edited and unrelated names alongside them
+    # are player files and must survive both the update and the uninstall.
+    [void][IO.Directory]::CreateDirectory((Join-Path $install 'server\kafkatts'))
+    foreach ($name in 'kafka_server.py', 'kafkatts\__init__.py', 'kafkatts\guard.py') {
+        [IO.File]::Copy("$repo\alpha-source\server\$name", "$install\server\$name")
+    }
     Write-Fixture (Join-Path $install 'venv\pyvenv.cfg') "home = $install\python"
     Write-Fixture (Join-Path $install 'venv\.kafka-ok') 'ok'
     $oldPrograms = (Join-Path $install 'python\python.exe'), (Join-Path $install 'venv\Scripts\python.exe'), $python
@@ -336,7 +342,7 @@ function Test-Installed([bool]$FromAlpha) {
         $item = $installedHashes[$name]
         Assert-File (Join-Path $install $name) $item.Hash $item.Size
     }
-    foreach ($old in 'python', 'venv', 'server\kafka_server.py', $model) {
+    foreach ($old in 'python', 'venv', 'server\kafka_server.py', 'server\kafkatts\__init__.py', 'server\kafkatts\guard.py', $model) {
         Require (-not (Test-Path -LiteralPath (Join-Path $install $old))) "Alpha files still present at $old"
     }
     Require ((Get-Registration $settings 'InstallDir') -eq $install -and $null -eq (Get-Registration $settings 'ServerPythonw') -and

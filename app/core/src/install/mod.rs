@@ -16,6 +16,7 @@ pub mod fetch;
 pub mod folder;
 pub mod names;
 pub mod native;
+pub mod old_scripts;
 pub mod options;
 pub mod ours;
 pub mod replace;
