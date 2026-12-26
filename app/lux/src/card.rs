@@ -89,7 +89,7 @@ mod win {
         let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
         // SAFETY: the current process's pseudo handle, and a structure of the size given.
         let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) };
-        ok.as_bool().then(|| counters.PeakWorkingSetSize as f64 / MB)
+        ok.as_bool().then_some(counters.PeakWorkingSetSize as f64 / MB)
     }
 
     fn factory() -> Option<IDXGIFactory1> {
