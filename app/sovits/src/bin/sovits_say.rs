@@ -263,11 +263,34 @@ impl CardWatch {
     }
 }
 
+/// Minimum extra wait after first sound for continuous playback, computed from actual deliveries.
+/// A player starting at t must have received piece i by t + the duration of all earlier pieces.
+/// This is a bound at the engine output. The worker, bridge and audio device add their own delays.
+#[derive(Default)]
+struct Delivery {
+    first: Option<Duration>,
+    samples: usize,
+    buffer: f64,
+}
+
+impl Delivery {
+    fn add(&mut self, elapsed: Duration, samples: usize, rate: u32) {
+        if samples == 0 {
+            return;
+        }
+        let first = *self.first.get_or_insert(elapsed);
+        let available = self.samples as f64 / f64::from(rate);
+        self.buffer = self.buffer.max(elapsed.saturating_sub(first).as_secs_f64() - available);
+        self.samples += samples;
+    }
+}
+
 /// What one take took. The takes themselves are not kept: a hundred of them would be most of the memory measured.
 #[derive(Clone)]
 struct Take {
     seconds: f64,
     first_audio: f64,
+    buffer: f64,
     total: f64,
     text_ms: f64,
     /// For each fragment.
@@ -279,11 +302,12 @@ struct Take {
 }
 
 impl Take {
-    fn of(s: &Synthesis) -> Self {
+    fn of(s: &Synthesis, delivery: &Delivery) -> Self {
         let ms = |d: Duration| 1000.0 * d.as_secs_f64();
         Take {
             seconds: s.seconds(),
             first_audio: s.first_audio.as_secs_f64(),
+            buffer: delivery.buffer,
             total: s.elapsed.as_secs_f64(),
             text_ms: ms(s.sum(|f| f.text_time)),
             start_ms: s.fragments.iter().map(|f| ms(f.prefill_time)).collect(),
@@ -315,6 +339,8 @@ fn line_report(text: &str, first: &Synthesis, joins: &[usize], takes: &[Take]) -
         "warm_up_first_audio_s": first.first_audio.as_secs_f64(),
         "first_audio_s": mid(&|t| t.first_audio),
         "first_audio_all_s": each(&|t| t.first_audio),
+        "extra_buffer_s": each(&|t| t.buffer),
+        "continuous_start_s": mid(&|t| t.first_audio + t.buffer),
         "total_s": mid(&|t| t.total),
         "rtf": mid(&Take::cost),
         "rtf_all": each(&Take::cost),
@@ -338,6 +364,8 @@ fn totals(takes: &[Take]) -> Value {
         "takes": takes.len(),
         "audio_s": audio,
         "first_audio_s": spread(takes.iter().map(|t| t.first_audio).collect()),
+        "extra_buffer_s": spread(takes.iter().map(|t| t.buffer).collect()),
+        "continuous_start_s": spread(takes.iter().map(|t| t.first_audio + t.buffer).collect()),
         "cost_per_second": spread(takes.iter().map(Take::cost).collect()),
         "cost_per_second_overall": duration.map(|s| spent / s),
         "token_ms": spread(all(&|t| &t.token_ms)),
@@ -466,21 +494,24 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
     };
     // The first take of each line, and the ones that count.
     let mut first: Vec<Synthesis> = Vec::new();
+    let mut warm_up = Vec::new();
+    let rate = engine.config().sample_rate;
     let mut joins: Vec<Vec<usize>> = Vec::new();
     let mut takes: Vec<Vec<Take>> = vec![Vec::new(); a.lines.len()];
     let mut result = Ok(());
     'rounds: for round in 0..=a.bench {
         for (i, line) in a.lines.iter().enumerate() {
             let began = Instant::now();
-            let (mut said, mut ends) = (0, Vec::new());
+            let (mut delivery, mut ends) = (Delivery::default(), Vec::new());
             let take = engine.say_streaming(line, &stop, &mut |piece| {
-                said += piece.audio.len();
+                delivery.add(began.elapsed(), piece.audio.len(), rate);
                 if piece.more {
-                    ends.push(said);
+                    ends.push(delivery.samples);
                 }
             });
             match take {
                 Ok(take) if round == 0 => {
+                    warm_up.push(Take::of(&take, &delivery));
                     joins.push(ends);
                     if let Some(dir) = &a.out {
                         let wav = wav_bytes(&take.audio, take.sample_rate);
@@ -488,7 +519,7 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
                     }
                     first.push(take);
                 }
-                Ok(take) => takes[i].push(Take::of(&take)),
+                Ok(take) => takes[i].push(Take::of(&take, &delivery)),
                 Err(Error::Stopped) => {
                     // A slow device may finish no line at all: what this one took so far still says how slow.
                     let ms = |d: &Duration| 1000.0 * d.as_secs_f64();
@@ -514,14 +545,14 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
     report["peak_rss_mb"] = json!(peak_memory_mb());
     report["peak_card_mb"] = json!(watch.and_then(CardWatch::finish));
     if a.bench == 0 {
-        takes = first.iter().map(|s| vec![Take::of(s)]).collect();
+        takes = warm_up.iter().map(|s| vec![s.clone()]).collect();
     }
     let lines = a.lines.iter().zip(first.iter().zip(&joins)).zip(&takes);
     report["lines"] = lines
         .map(|((text, (first, joins)), t)| line_report(text, first, joins, t))
         .collect();
     report["all"] = totals(&takes.concat());
-    report["warm_up"] = totals(&first.iter().map(Take::of).collect::<Vec<_>>());
+    report["warm_up"] = totals(&warm_up);
 
     let number = |v: &Value| v.as_f64().map_or("-".into(), |v| format!("{v:.2}"));
     for (i, line) in report["lines"].as_array().into_iter().flatten().enumerate() {
@@ -558,6 +589,32 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wait_for_uninterrupted_sound_counts_only_earlier_samples() {
+        let mut d = Delivery::default();
+        let at = Duration::from_millis;
+        d.add(at(40), 0, 32000);
+        d.add(at(100), 3200, 32000);
+        d.add(at(180), 3200, 32000);
+        assert_eq!(d.buffer, 0.0);
+        d.add(at(350), 3200, 32000); // 50 ms late
+        d.add(at(420), 3200, 32000); // catches up a little
+        d.add(at(550), 0, 32000);
+        assert!((d.buffer - 0.05).abs() < 1e-9);
+        d.add(at(600), 3200, 32000);
+        assert_eq!(d.samples, 16000);
+        assert!((d.buffer - 0.1).abs() < 1e-9);
+        let take = Take::of(
+            &Synthesis {
+                first_audio: at(100),
+                ..Synthesis::default()
+            },
+            &d,
+        );
+        let report = totals(&[take]);
+        assert!((report["continuous_start_s"]["p95"].as_f64().unwrap() - 0.2).abs() < 1e-9);
+    }
 
     #[test]
     fn decoder_trials_are_separate_from_the_gpt_cache() {
