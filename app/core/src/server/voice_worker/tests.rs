@@ -36,7 +36,13 @@ impl Voice for Scripted {
         "test".into()
     }
     fn tune(&mut self, _: Tuning) {}
-    fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<Spoken, SayError> {
+    fn say(
+        &mut self,
+        text: &str,
+        _: f64,
+        over: &Arc<AtomicBool>,
+        sound: &mut dyn FnMut(&[f32]),
+    ) -> Result<Spoken, SayError> {
         (self.0)(text, over, sound)?;
         Ok(if text == "runaway." { Spoken::Cut } else { Spoken::Whole })
     }

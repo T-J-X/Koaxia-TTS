@@ -105,7 +105,7 @@ impl PhraseCache {
     }
 
     pub fn get(&self, key: &Key) -> Option<Arc<Vec<i16>>> {
-        let path = {
+        let voice = {
             let mut kept = self.kept();
             if let Some(at) = kept.lines.iter().position(|(k, _)| k == key) {
                 let line = kept.lines.remove(at)?;
@@ -114,9 +114,22 @@ impl PhraseCache {
                 kept.hits += 1;
                 return Some(sound);
             }
-            self.path(&kept.voice, key)?
+            self.dir.as_ref()?;
+            kept.voice.clone()
         };
-        let bytes = std::fs::read(&path).ok()?;
+        self.load_saved(key, &voice)
+    }
+
+    fn load_saved(&self, key: &Key, voice: &str) -> Option<Arc<Vec<i16>>> {
+        let path = self.path(voice, key)?;
+        // Even an interrupted write or a stray file cannot be a line longer than LONGEST.
+        // Read one byte past that size to distinguish it from a valid line.
+        let mut bytes = Vec::new();
+        std::fs::File::open(&path)
+            .ok()?
+            .take((CHECK + LONGEST * 2 + 1) as u64)
+            .read_to_end(&mut bytes)
+            .ok()?;
         let Some(sound) = unpack(&bytes).map(Arc::new) else {
             let _ = std::fs::remove_file(&path); // it would stand in the way of a good one
             return None;
@@ -127,6 +140,11 @@ impl PhraseCache {
             .open(&path)
             .and_then(|f| f.set_modified(SystemTime::now()));
         let mut kept = self.kept();
+        // A change of voice or tuning can finish while the disk is busy. Never return the
+        // old take for the new voice or let it become a hit on the next line.
+        if kept.voice != voice {
+            return None;
+        }
         kept.hits += 1;
         kept.add(key.clone(), sound.clone(), self.most);
         Some(sound)
@@ -212,7 +230,8 @@ fn pack(sound: &[i16]) -> Vec<u8> {
 fn unpack(file: &[u8]) -> Option<Vec<i16>> {
     let (check, bytes) = file.split_at_checked(CHECK)?;
     let (pairs, odd) = bytes.as_chunks::<2>();
-    let good = !pairs.is_empty() && odd.is_empty() && Sha256::digest(bytes)[..CHECK] == *check;
+    let good =
+        !pairs.is_empty() && pairs.len() <= LONGEST && odd.is_empty() && Sha256::digest(bytes)[..CHECK] == *check;
     good.then(|| pairs.iter().map(|&p| i16::from_le_bytes(p)).collect())
 }
 
@@ -317,6 +336,29 @@ mod tests {
             keep(&c, key("good game", 0), said.clone());
             assert_eq!(std::fs::read(&file).unwrap(), good);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cache_miss_started_before_a_tuning_change_cannot_restore_the_old_voice() {
+        let dir = folder("retuned");
+        let saying = key("ready", 0);
+        keep(&cache(1 << 20, &dir, "old"), saying.clone(), vec![1, 2]);
+        let c = cache(1 << 20, &dir, "old");
+        // Take the same snapshot as a miss, then finish the disk read after a settings change.
+        let old = c.kept().voice.clone();
+        c.set_voice("new".into());
+        assert!(c.load_saved(&saying, &old).is_none());
+        assert!(c.get(&saying).is_none());
+        assert_eq!(c.counts(), (0, 0));
+        keep(&c, saying.clone(), vec![3, 4]);
+        assert_eq!(*c.get(&saying).unwrap(), [3, 4]);
+        c.set_voice(old);
+        assert_eq!(*c.get(&saying).unwrap(), [1, 2]);
+        let file = c.path("old", &saying).unwrap();
+        std::fs::write(&file, pack(&vec![1; LONGEST + 1])).unwrap();
+        assert!(cache(1 << 20, &dir, "old").get(&saying).is_none());
+        assert!(!file.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

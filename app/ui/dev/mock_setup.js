@@ -59,6 +59,7 @@ export const setupAnswers = {
   setup_log: () => LOG,
   setup_open: (args) => {
     said('open')(args);
+    if (args.what === 'app' && mock.openApp) return mock.openApp();
     return null;
   },
   setup_close: (args) => {

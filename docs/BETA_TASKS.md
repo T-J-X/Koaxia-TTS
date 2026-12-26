@@ -6,8 +6,8 @@ the owner's answers (plan, section 4).
 
 ## The owner's tasks
 
-- [x] **O1. Say go**, and answer D2 to D6. Done on 23 December, except D5 (the licence). D1 (which voice players get)
-  can wait until phase 3.
+- [x] **O1. Say go**, and answer D2 to D6. Done on 23 December, except D5 (the licence). D1 was settled
+  on 24 December in favour of the public voice.
 - [ ] **O2. The starter pack** (B1.4): one paste. It asks for your GPT-SoVITS folder, your epochs and your clips, makes
   your voice, and lets you hear it beside the public one. Then the speed test: a few minutes of play when it asks for it.
   Send back the report.
@@ -18,8 +18,8 @@ the owner's answers (plan, section 4).
 - [ ] **O5. Gate B:** put your voice folder in its place, pick it in the Models tab, and play.
 - [ ] **O6. Gate D:** the checklist on the trial kit, then your OK for Beta 0.1.0.
 
-Also needed, from the current work: the Rust server and pipe check on 0.13.6, and the Rust installer check once its
-window is in a kit.
+Also needed on 0.13.8: try the default Rust server and pipe with WoW, and test the optional Rust installer
+(`docs/ALPHA_TODO.md`, section 10).
 
 ## The Manager's task
 
@@ -132,8 +132,8 @@ CUDA as a download and the processor. B2 goes on either way.
 - [x] **B2.11 The reason reaches the app.** *After: B2.7.* `Worker::health` moves the child's `device_reason` to
   `worker.status`.
   - Done when: a voice on the processor shows why, and the keys of `/health` are unchanged.
-- [ ] **B2.12 The Rust server and the pipe for everyone.** *After: the owner's check on 0.13.6; D6.* The default changes
-  in the app, the bridge (new DLL) and `kafka_server.py` together with `switch_vectors.txt`.
+- [ ] **B2.12 The Rust server and the pipe for everyone.** *After: D6.* The default changed in
+  0.13.8 (9fe0069) in the app, the bridge and `kafka_server.py` together with `switch_vectors.txt`.
   - Done when: an Alpha with it has been out before B5.5 lands, and what players reported is fixed.
 - [x] **B4.1 Which device, and why.** *After: B2.11.* From `backend` and `worker.status` into one place in core; the
   pages read it from there, with the name of the card the voice chose.
@@ -146,7 +146,8 @@ CUDA as a download and the processor. B2 goes on either way.
 - [x] **B4.3 The tabs.** *After: B4.1.* Health, Models and Voice words, the resting stability row, the counters.
   - Done when: no page names the graphics card while the processor speaks, and every page still fits without scrolling.
 - [ ] **B4.4 Speed and pause.** *After: B4.2, B2.7, B2.8.* Two controls with "back to the recipe", kept in a file of
-  their own.
+  their own. #159 added the worker side. The Alpha 0.14.0 candidate adds the controls on Models.
+  The next-line listening check and a return to the recipe still need a live voice.
   - Done when: a change is heard on the next line without a restart, and no HTTP route changed.
 - [x] **B4.5 Previews.** *After: B4.3.* The four states on SoVITS, plus: processor with a reason, resting, an own voice.
   - Done when: `node tools/shot_app.js --state all --tab all` ends without an error and every new state is in the PR.
@@ -186,7 +187,7 @@ their PC, and she speaks in WoW. Other players see nothing new.
   - Done when: a dry run with 0.100.0 is right, and 0.1.0 is refused with the reason.
 - [ ] **B5.4 The public voice in the kit.** *After: B1.8.* Fetched, exported and checked by the kit's build; its folder
   among those whose hashes are compared; licence texts with it. If two exports differ in a byte, export once and pin
-  that file. D1 decides later whether another voice takes its place.
+  that file. D1 keeps the trained voice private.
   - Done when: changing one byte of it, or putting another `voice.json` in its place, fails the kit's check.
 - [ ] **B4.6 SoVITS is the default.** *After: B4.2, B5.4, gate B.* The kit's own voice is the first card and the
   default. A saved Qwen, LuxTTS or hand-added engine moves to it. A kit without Python lists no engine from

@@ -658,7 +658,10 @@ seconds so it does not look stuck.
 - **Close while installing** asks first: "Koaxia TTS is still installing. It carries on if you close this window." It comes
   back by itself when the install stopped, or left something to read.
 
-**Done** offers Open Koaxia TTS (primary) and Finish. After an update from the app it opens the app by itself.
+**Done** offers Open Koaxia TTS (primary) and Finish. At the end one window is in front, never two (owner, task T4): when
+the app was open as the install began and there is nothing to read, the window opens the app in front and goes by itself;
+with something to read (a stop, a note) it stays alone, and opens the app when it is closed. Nothing opens over a game by
+itself. The PowerShell installer's window does the same.
 
 ## 13. Hero art kit and mature art
 

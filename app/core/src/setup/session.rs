@@ -84,6 +84,8 @@ pub struct Session {
     deaf: bool,
     /// An earlier try changed this PC and did not finish.
     unfinished: bool,
+    /// An earlier try closed the app and left it to this window to open again.
+    owes_app: bool,
 }
 
 impl Session {
@@ -96,6 +98,7 @@ impl Session {
             cancelling: false,
             deaf: false,
             unfinished: false,
+            owes_app: false,
         }
     }
 
@@ -104,6 +107,7 @@ impl Session {
         let changed = earlier.follower.last().is_some_and(|r| r.changed);
         Session {
             unfinished: earlier.unfinished || changed,
+            owes_app: earlier.reopens(),
             ..Session::asking(run, now_ms)
         }
     }
@@ -165,6 +169,12 @@ impl Session {
     /// The installer is still to be told (its event is there once it has said its first word).
     pub fn wants_cancel(&self) -> bool {
         self.cancelling && !self.deaf && !self.is_over()
+    }
+
+    /// The app was open when an install of this window closed it, and the installer left it to the window to open again
+    /// (`Report::reopen`). A try after that one finds the app closed, so what the earlier one owed still counts.
+    pub fn reopens(&self) -> bool {
+        self.owes_app || self.follower.last().is_some_and(|r| r.reopen)
     }
 
     /// Nothing more comes of it.
@@ -407,9 +417,41 @@ fn full_kit(plain: Plain<'_>) -> View {
     }
 }
 
-/// Whether an update that worked needs no reading: the window makes way for the app.
+/// Whether an install that worked needs no reading: the window makes way for the app.
 pub fn nothing_to_read(view: &View) -> bool {
     view.screen == Screen::Done && view.notes.is_empty()
+}
+
+/// What the window does when the install is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// It goes. `open_app`: the app first, in front, where this window was.
+    Leave { open_app: bool },
+    /// The player had closed it, and there is something to read: it shows again.
+    ComeBack,
+    /// It stays as it is, until the player closes it.
+    Stay,
+}
+
+/// The end of an install, so that one window is in front and not two: the app's when there is nothing to read, else
+/// this one. `code`: how it ended ([`Session::exit_code`]). `update`: the app started this window for its own update.
+/// `closed`: the player closed the window while it installed. `reopen`: the app is this window's to open again
+/// ([`Session::reopens`]).
+pub fn at_the_end(view: &View, code: i32, update: bool, closed: bool, reopen: bool) -> End {
+    // get-kafka.ps1 downloads the full kit next, and opens that one's window (nothing was changed, the app still runs)
+    if code == EXIT_FULL_KIT && !update {
+        return End::Leave { open_app: false };
+    }
+    let to_read = view.screen == Screen::Stopped || !view.notes.is_empty();
+    if nothing_to_read(view) && (update || reopen) {
+        End::Leave { open_app: reopen }
+    } else if closed && to_read {
+        End::ComeBack
+    } else if closed {
+        End::Leave { open_app: reopen }
+    } else {
+        End::Stay
+    }
 }
 
 #[cfg(test)]
@@ -613,6 +655,80 @@ mod tests {
         let v = after(&r, "notes").view(T0);
         assert_eq!((v.screen, v.notes.len()), (Screen::Done, 2));
         assert!(!nothing_to_read(&v));
+    }
+
+    #[test]
+    fn at_the_end_one_window_is_in_front() {
+        let mut r = Report::new(RUN, true, T0);
+        r.done(&[]);
+        let done = after(&r, "end-done").view(T0);
+        r.done(&[Note::Restart]);
+        let notes = after(&r, "end-notes").view(T0);
+        let mut r = Report::new(RUN, true, T0);
+        r.stopped("no room", false);
+        let stopped = after(&r, "end-stopped").view(T0);
+        let mut r = Report::new(RUN, true, T0);
+        r.cancelled();
+        let cancelled = after(&r, "end-cancelled").view(T0);
+        let (update, own, shown, closed) = (true, false, false, true);
+        // An update from the app makes way: for the app when that was open, else for nothing
+        assert_eq!(
+            at_the_end(&done, EXIT_OK, update, shown, true),
+            End::Leave { open_app: true }
+        );
+        assert_eq!(
+            at_the_end(&done, EXIT_OK, update, shown, false),
+            End::Leave { open_app: false }
+        );
+        // From the pasted line over an app that was open: the same. A first install keeps its Done screen
+        assert_eq!(
+            at_the_end(&done, EXIT_OK, own, shown, true),
+            End::Leave { open_app: true }
+        );
+        assert_eq!(at_the_end(&done, EXIT_OK, own, shown, false), End::Stay);
+        // Something to read stays in front, alone: the app opens when the player closes it (`Session::reopens`)
+        for view in [&notes, &stopped] {
+            for by in [update, own] {
+                assert_eq!(at_the_end(view, EXIT_FAILED, by, shown, true), End::Stay);
+                assert_eq!(at_the_end(view, EXIT_FAILED, by, closed, true), End::ComeBack);
+            }
+        }
+        // Closed while it installed, and nothing to read: it goes for good
+        assert_eq!(
+            at_the_end(&done, EXIT_OK, own, closed, false),
+            End::Leave { open_app: false }
+        );
+        assert_eq!(
+            at_the_end(&cancelled, EXIT_CANCELLED, own, closed, false),
+            End::Leave { open_app: false }
+        );
+        assert_eq!(at_the_end(&cancelled, EXIT_CANCELLED, own, shown, false), End::Stay);
+        // The full kit comes next, in a window of its own
+        assert_eq!(
+            at_the_end(&stopped, EXIT_FULL_KIT, own, shown, false),
+            End::Leave { open_app: false }
+        );
+        assert_eq!(at_the_end(&stopped, EXIT_FULL_KIT, update, shown, false), End::Stay);
+    }
+
+    #[test]
+    fn the_app_an_install_closed_is_the_windows_to_open_again() {
+        let mut r = Report::new(RUN, false, T0);
+        assert!(!after(&r, "reopen-no").reopens());
+        r.changes();
+        r.reopen();
+        r.stopped("no internet", false);
+        let stopped = after(&r, "reopen-stopped");
+        assert!(stopped.reopens());
+        // Try again finds the app closed: what the first try owed still counts, however the next one ends
+        let mut again = Session::again("def67890", T0, &stopped);
+        assert!(again.reopens());
+        again.answered(Ok(false));
+        assert!(Session::again("ghi67890", T0, &again).reopens());
+        // Another install's file says nothing
+        let mut other = Session::watching("zzz99999", T0);
+        other.follower.take(&r.json_text(T0));
+        assert!(!other.reopens());
     }
 
     #[test]

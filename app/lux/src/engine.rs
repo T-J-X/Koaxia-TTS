@@ -93,9 +93,12 @@ pub struct EngineOptions {
     pub runtime: Option<PathBuf>,
     /// GPT-SoVITS only: the `*_fp16.onnx` graphs (half precision), for graphics cards. It goes before `int8`.
     pub fp16: bool,
-    /// GPT-SoVITS only: the GPT's graphs with caches of a fixed length (`true`) or the one that grows (`false`). `None`:
-    /// what suits the device. `fp16` has only the first, `int8` only the second.
+    /// GPT-SoVITS only: the GPT's graphs with caches of a fixed length (`true`) or the one that grows (`false`).
+    /// `None`: what suits the device. The GPT of `fp16` has only the first, that of `int8` only the second.
     pub fixed_cache: Option<bool>,
+    /// GPT-SoVITS only, format 3: mask and pad the decoder's inputs to fixed lengths and make sound in windows.
+    /// Independent of the GPT's caches. Off unless requested.
+    pub padded_decoder: bool,
     /// Clause streaming in [`LuxEngine::say_streaming`] (`LuxStream`, as the Python worker): on by default.
     pub stream: bool,
 }
@@ -110,6 +113,7 @@ impl Default for EngineOptions {
             runtime: None,
             fp16: false,
             fixed_cache: None,
+            padded_decoder: false,
             stream: true,
         }
     }

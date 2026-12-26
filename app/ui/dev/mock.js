@@ -162,6 +162,23 @@ async function refuseOutsideKit(id) {
 const ownVoice = params.get('own');
 const own = async (which = ownVoice) => (which ? (await modelsData).own_voice[which] : null);
 
+// server/tuning.rs in hundredths of the pace and tenths of a second. This file survives a model switch.
+let speed = 95;
+let pause = 3;
+function voiceTuning({ change }) {
+  if (log.tuningError) throw new Error(log.tuningError);
+  switch (change) {
+    case null: case undefined: break;
+    case 'slower': speed = Math.max(70, speed - 5); break;
+    case 'faster': speed = Math.min(130, speed + 5); break;
+    case 'shorter': pause = Math.max(0, pause - 1); break;
+    case 'longer': pause = Math.min(10, pause + 1); break;
+    case 'recipe': speed = 95; pause = 3; break;
+    default: throw new Error('Unknown voice adjustment');
+  }
+  return { speed: speed / 100, pause: pause / 10, speed_range: [0.7, 1.3], pause_range: [0, 1], recipe: speed === 95 && pause === 3 };
+}
+
 const hfMock = { repo: null, cancelled: false, reads: 0, panel: null };   // what a preview's clicks changed
 
 // Server routes: 'METHOD /path' -> (body, query) => body. Missing: the call throws.
@@ -412,6 +429,7 @@ const ANSWERS = {
     return { ...answer, panel: opened(answer.panel) };
   },
   voice_settings: async () => ((await own()) || (await models())).voice_settings,
+  voice_tuning: voiceTuning,
   set_stability: async ({ preset }) => pick((await models()).set_stability, preset),
   set_idle_unload: async ({ minutes }) => pick((await models()).set_idle_unload, String(minutes)),
   free_vram: async () => ((await own()) || (await models())).free_vram,

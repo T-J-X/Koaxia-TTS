@@ -222,6 +222,35 @@ async function main() {
     await page.context().close();
   }
 
+  /** On a first install only Open asks for the app. A slow launch, a failure and a retry each have a single owner. */
+  async function firstOpen() {
+    const label = 'first open';
+    const finish = await open(label, 'done');
+    await finish.click('#finish');
+    await asked(finish, 'close');
+    expect(label, 'Finish opened an app that was closed', !(await calls(finish)).some(([name]) => name === 'open'));
+    await finish.context().close();
+    const page = await open(label, 'done');
+    await page.evaluate(() => {
+      window.__setupMock.openApp = () => new Promise((_, reject) => { window.__failOpen = reject; });
+      const button = document.getElementById('open-app');
+      button.click();
+      button.click();
+    });
+    await asked(page, 'open');
+    expect(label, 'two starts while waiting', (await calls(page)).filter(([name]) => name === 'open').length === 1);
+    await page.evaluate(() => window.__failOpen('Koaxia TTS could not open.'));
+    await page.waitForFunction(() => document.getElementById('more').textContent === 'Koaxia TTS could not open.');
+    expect(label, 'failed open closed the window', !(await calls(page)).some(([name]) => name === 'close'));
+    expect(label, 'the retry lost the keyboard', await page.evaluate(() => document.activeElement.id === 'open-app'));
+    await page.evaluate(() => { window.__setupMock.openApp = null; });
+    await page.keyboard.press('Enter');
+    await asked(page, 'close');
+    const actions = (await calls(page)).map(([name]) => name).filter((name) => ['open', 'close'].includes(name));
+    expect(label, 'wrong end after a successful retry', actions.join() === 'open,open,close', actions);
+    await page.context().close();
+  }
+
   /** Words from the installer are words: markup in them is shown, not made. */
   async function wordsOnly() {
     const label = 'words only';
@@ -299,7 +328,7 @@ async function main() {
 
   try {
     const work = [
-      ...[wholeWay, closing, wordsOnly, keyboard, stillness].map((check) => [check.name, check]),
+      ...[wholeWay, closing, firstOpen, wordsOnly, keyboard, stillness].map((check) => [check.name, check]),
       ...opts.screens.map((label) => [label, () => shoot(label)]),
     ];
     const worker = async () => {

@@ -278,6 +278,7 @@ mod sys {
 
     use kafka_app_core::launch::{self, ServerSettings};
     pub use kafka_app_core::win::CREATE_NO_WINDOW;
+    pub use kafka_app_core::win::front::game_in_front;
     pub use kafka_app_core::win::job::Job;
     use kafka_app_core::win::settings;
 
@@ -365,6 +366,9 @@ mod sys {
 
     pub struct Job;
 
+    pub fn game_in_front() -> bool {
+        false
+    }
     pub fn installed_port() -> Option<u16> {
         None
     }
@@ -452,7 +456,7 @@ fn watch_instance<R: Runtime>(app: &AppHandle<R>, instance: kafka_app_core::win:
                     }
                     Ok(AppSignal::Show) => {
                         log("showing the window (the app was started again)");
-                        show_main(&app);
+                        show_window(&app, false);
                     }
                     Err(e) => {
                         // The app keeps its name for the rest of its life even so.
@@ -510,7 +514,7 @@ pub fn setup<R: Runtime>(
             let made = make_main(&handle);
             life.end_making();
             match made {
-                Ok(()) => show_main(&handle),
+                Ok(()) => show_window(&handle, false),
                 Err(e) => window_failed(&handle, &e),
             }
         }
@@ -747,11 +751,32 @@ pub fn visibility<R: Runtime>(app: &AppHandle<R>) -> &'static str {
 /// Started in the tray, the window is made the first time it is shown; that is done off the main thread,
 /// because making a window from an event handler on it would wait on itself.
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
+    show_window(app, true);
+}
+
+/// A click in the tray asks for the window directly. A start of the exe can be an installer's handoff to either
+/// a new app or one already in the tray. The game can have come to the front while WebView2 was starting.
+fn show_window<R: Runtime>(app: &AppHandle<R>, clicked: bool) {
     if app.state::<HostState>().life.ending() {
         return;
     }
+    let main = app.get_webview_window(MAIN);
+    if !clicked && sys::game_in_front() {
+        if tray::exists(app) {
+            log("World of Warcraft is in front: leaving the app in the tray");
+            return;
+        }
+        // With no tray icon there must still be a way back to the app.
+        #[cfg(windows)]
+        if let Some(w) = &main {
+            if let Ok(hwnd) = w.hwnd() {
+                kafka_app_core::win::front::show_behind(hwnd.0 as isize);
+            }
+            return;
+        }
+    }
     tray::hide_menu(app);
-    let Some(w) = app.get_webview_window(MAIN) else {
+    let Some(w) = main else {
         // One make at a time: a second click (or a second start of the app) while one is under way is answered
         // by that make, which shows the window when it is done.
         if !app.state::<HostState>().life.begin_making() {
@@ -764,7 +789,7 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
             match made {
                 Ok(()) => {
                     log("the window was made");
-                    show_main(&app);
+                    show_window(&app, clicked);
                 }
                 Err(e) => window_failed(&app, &e),
             }
@@ -1120,6 +1145,7 @@ fn quit_now<R: Runtime>(app: &AppHandle<R>) {
     }
     log("quit: stopping the server, the model worker and Piper");
     crate::commands::voice::stop_current();
+    crate::commands::update::stop_for_quit();
     tray::remove(app);
     for label in [MAIN, tray::MENU] {
         if let Some(w) = app.get_webview_window(label) {

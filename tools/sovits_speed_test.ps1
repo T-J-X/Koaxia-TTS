@@ -9,7 +9,8 @@
 # The report names the graphics card, its driver and the Windows version, and nothing else about the PC. Of the voices it
 # says only "public voice" and "own voice".
 
-param([string]$Own)
+# Optional comparison on DirectML only. Run in a fresh process for every mode to measure peak card use separately.
+param([string]$Own, [ValidateSet('off', 'padding', 'chunks', 'both')][string]$CompareDecoder = 'off')
 
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -80,12 +81,52 @@ $ways = @(
 $voices = @(@{ Name = 'public voice'; Folder = Join-Path $here 'voice' })
 if ($Own) { $voices = @(@{ Name = 'own voice'; Folder = $Own }) + $voices }
 
+# A paired run uses one voice, one precision and one provider. Do not switch precision on a failed trial.
+$paired = $CompareDecoder -ne 'off'
+if ($paired) {
+    $voices = @($voices[0])
+    $modelFile = Join-Path $voices[0].Folder 'sovits-onnx.json'
+    if ((Get-Content -Raw -LiteralPath $modelFile -Encoding UTF8 | ConvertFrom-Json).format -ne 3) {
+        throw 'This comparison needs a format 3 voice. Export a new one and keep the old one.'
+    }
+    $flags = @{ padding = '--pad-decoder'; chunks = '--early'; both = '--pad-decoder --early' }
+    $baseline = $ways[0]
+    $trial = $baseline.Clone()
+    $trial.Id = "directml-$CompareDecoder"
+    $trial.Name = "Graphics card (DirectML, $CompareDecoder)"
+    $trial.Options += " $($flags[$CompareDecoder])"
+    $ways = @($baseline, $trial)
+    # Two passes per mode, alternating which one starts each pair.
+    $takes = 10
+    $idleSeconds = $gameSeconds = if ($attended) { 90 } else { 45 }
+    $measured = Join-Path $measured ("Decoder " + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+    $reportFile = Join-Path $measured 'report.txt'
+}
+
 # The version of the model for this way: half precision on a card, the small one on the processor, else the full one.
 function Get-Options($Way, $Voice) {
     $has = { param($File) Test-Path -LiteralPath (Join-Path $Voice.Folder $File) }
     if ($Way.Card -and ($Way.Half -or -not (& $has 't2s_step.onnx')) -and (& $has 't2s_step_fp16.onnx')) { return "$($Way.Options) --fp16" }
     if (-not $Way.Card -and (& $has 't2s_int8.onnx')) { return "$($Way.Options) --int8" }
     return $Way.Options
+}
+
+# The paired idle takes keep their private comparison data beside the sound.
+# Only the separate report.txt may be shared.
+function Get-MeasurementFiles($Way, $Voice, [string]$State) {
+    $takesIn = $null
+    $json = Join-Path $here 'work.json'
+    $keep = $paired -and $State -eq 'idle'
+    if ($State -eq 'idle') {
+        $takeName = "$($Voice.Name), $($Way.Id)"
+        if ($keep) { $takeName = "$($runs.Count + 1) $takeName" }
+        $takesIn = Join-Path $measured $takeName
+        if ($keep) {
+            if (Test-Path -LiteralPath $takesIn) { throw 'That comparison folder already exists. Start a new run.' }
+            $json = Join-Path $takesIn 'report.json'
+        }
+    }
+    return @{ TakesIn=$takesIn; Json=$json; Keep=$keep }
 }
 
 # Runs one way for at most $Seconds and returns what goes into the report.
@@ -99,14 +140,15 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
         if ($null -eq $before.cost -or $before.cost -gt $tooSlow) { $out.error = 'not tried: too slow with nothing else running'; return $out }
     }
     $out.card_busy_before = Get-CardBusy
-    $json = Join-Path $here 'work.json'
-    if (Test-Path -LiteralPath $json) { Remove-Item -LiteralPath $json }
+    $files = Get-MeasurementFiles $Way $Voice $State
+    $json = $files.Json
+    if (-not $files.Keep -and (Test-Path -LiteralPath $json)) { Remove-Item -LiteralPath $json }
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = Join-Path $here 'sovits-say.exe'
     $info.Arguments = '--model "{0}" --runtime "{1}" {2} --seed 1234 --bench {3} --for {4} --json "{5}" --lines "{6}" --until-closed' -f `
         $Voice.Folder, (Join-Path $here "$($Way.Runtime)\onnxruntime.dll"), $options, $takes, $Seconds, $json,
         (Join-Path $here 'lines.txt')
-    if ($State -eq 'idle') { $info.Arguments += ' --out "{0}"' -f (Join-Path $measured "$($Voice.Name), $($Way.Id)") }
+    if ($files.TakesIn) { $info.Arguments += ' --out "{0}"' -f $files.TakesIn }
     $info.WorkingDirectory = $here
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
@@ -147,7 +189,7 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
     $report = $null
     if (Test-Path -LiteralPath $json) {
         try { $report = Get-Content -LiteralPath $json -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $report = $null }
-        Remove-Item -LiteralPath $json
+        if (-not $files.Keep) { Remove-Item -LiteralPath $json }
     }
     if ($null -eq $report) {
         if (-not $out.error) {
@@ -157,6 +199,15 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
         return $out
     }
     if ($report.error) { $out.error = Hide-Private $report.error }
+    $out.decoder_format = $report.decoder_format
+    $out.padding = $report.padded_decoder
+    $out.chunks = $report.early
+    $out.fp16 = $report.fp16
+    if ($paired -and -not $out.error -and ($report.decoder_format -ne 3 -or
+        $report.padded_decoder -ne ($options -match '--pad-decoder') -or $report.early -ne ($options -match '--early') -or
+        $report.fp16 -ne ($options -match '--fp16') -or $report.device -ne 'DirectML')) {
+        $out.error = 'The device, precision or decoder settings differ from the requested run.'
+    }
     $out.device = $report.device
     $out.card = $report.card
     $out.driver = $report.driver
@@ -167,6 +218,7 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
     $out.out_of_time = $report.out_of_time
     $out.own_directml = $ours
     $out.peak_card_mb = Get-Number $report.peak_card_mb 0
+    $out.peak_card_mb_scope = $report.peak_card_mb_scope
     $out.peak_memory_mb = Get-Number $report.peak_rss_mb 0
     # Without one measured take, what the first round took: slow is an answer too.
     $all = $report.all
@@ -174,6 +226,8 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
     if ($all.takes) {
         $out.takes = $all.takes
         if (-not $out.first_round_only) { $out.cost = Get-Number $all.cost_per_second_overall }
+        $out.extra_buffer_s = @((Get-Number $all.extra_buffer_s.median), (Get-Number $all.extra_buffer_s.p95))
+        $out.continuous_start_s = @((Get-Number $all.continuous_start_s.median), (Get-Number $all.continuous_start_s.p95))
         $out.token_ms = @((Get-Number $all.token_ms.median 1), (Get-Number $all.token_ms.p95 1))
         $out.start_ms = @((Get-Number $all.start_of_line_ms.median 0), (Get-Number $all.start_of_line_ms.p95 0))
         $out.decoder_ms = @((Get-Number $all.decoder_ms.median 0), (Get-Number $all.decoder_ms.p95 0))
@@ -194,7 +248,11 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
         $out.long_line_first_sound_s = @((Get-Number (Get-Part $long 0.5) 2), (Get-Number (Get-Part $long 1.0) 2), $long.Count)
     }
     $out.lines = @($lines | ForEach-Object {
-        [ordered]@{ takes = $_.runs; warm_up = Get-Number $_.warm_up_first_audio_s 2; first_sound = Get-Number $_.first_audio_s 2
+        [ordered]@{ warm_up_handoffs = @($_.joins_s | Where-Object { $null -ne $_ }).Count
+            handoffs_per_run = @($_.handoffs_per_run | Where-Object { $null -ne $_ })
+            early_pieces_per_run = @($_.early_pieces_per_run | Where-Object { $null -ne $_ })
+            takes = $_.runs; warm_up = Get-Number $_.warm_up_first_audio_s 2; first_sound = Get-Number $_.first_audio_s 2
+            continuous_start = Get-Number $_.continuous_start_s; buffer_p95 = Get-Number (Get-Part $_.extra_buffer_s 0.95)
             all = Get-Number $_.total_s 2; cost = Get-Number $_.rtf; speech = Get-Number $_.levels.seconds 1 }
     })
     return $out
@@ -202,6 +260,7 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
 
 function Write-Result($Run) {
     $name = "$(@($ways | Where-Object { $_.Id -eq $Run.way })[0].Name), $($Run.voice)"
+    if ($paired -and $Run.error) { Say "  ${name}: $($Run.error)" 'Yellow'; return }
     if ($null -ne $Run.cost) {
         $text = '  {0}: first sound after {1} s, and {2} s of work for a second of speech' -f $name, $Run.ordinary_first_sound_s[0], $Run.cost
         Say $text 'Green'
@@ -228,6 +287,7 @@ function Measure-State([string]$State, [int]$Seconds) {
             if ($State -eq 'idle' -or $voice -eq $voices[0]) { @{ Way = $way; Voice = $voice; Time = $time } }
         }
     })
+    if ($paired) { $jobs = @($jobs[0], $jobs[1], $jobs[1].Clone(), $jobs[0].Clone()) }
     foreach ($job in $jobs) {
         $at = [array]::IndexOf($jobs, $job)
         $left = 0
@@ -236,7 +296,7 @@ function Measure-State([string]$State, [int]$Seconds) {
         [void]$runs.Add($run)
         Write-Result $run
         # A card that gives nonsense in half precision may still do in full, where the folder has it.
-        if ($State -eq 'idle' -and $run.device -and $run.error -and $run.options -match '--fp16' -and (Test-Path -LiteralPath (Join-Path $job.Voice.Folder 't2s_step.onnx'))) {
+        if (-not $paired -and $State -eq 'idle' -and $run.device -and $run.error -and $run.options -match '--fp16' -and (Test-Path -LiteralPath (Join-Path $job.Voice.Folder 't2s_step.onnx'))) {
             $job.Way.Half = $false
             $run = Measure-Way $job.Way $job.Voice $State $job.Time $left
             [void]$runs.Add($run)
@@ -324,6 +384,10 @@ function Save-Report {
         foreach ($line in @(Get-Content -LiteralPath (Join-Path $Own 'left-out.txt') -Encoding UTF8 | Where-Object { $_ })) { [void]$text.Add("Own voice, a smaller version left out: $line") }
     }
     [void]$text.Add('')
+    if ($paired) {
+        [void]$text.Add("DirectML comparison: whole, $CompareDecoder, $CompareDecoder, whole. Each run targets ten measured takes per line.")
+        [void]$text.Add('Check all six take counts per run. An error, missing VRAM or an incomplete set leaves the verdict open.')
+    }
     [void]$text.Add('First sound: ordinary sentences, the middle, 95 of 100 and the slowest, then the long line. Work: seconds for a second of speech (lower is better).')
     foreach ($r in $runs) {
         $what = '{0}, {1}, {2}' -f $r.state, $r.voice, $r.way
@@ -331,6 +395,9 @@ function Save-Report {
             $what += ': first sound {0} / {1} / {2} s of {3}, long line {4} s, work {5}, card memory {6} MB, takes {7}' -f `
                 $r.ordinary_first_sound_s[0], $r.ordinary_first_sound_s[1], $r.ordinary_first_sound_s[2], $r.ordinary_first_sound_s[3], $(if ($r.long_line_first_sound_s) { $r.long_line_first_sound_s[0] } else { '-' }),
                 $r.cost, $r.peak_card_mb, $r.takes
+            if ($paired -and $null -ne $r.continuous_start_s[1]) {
+                $what += ", continuous start p95 $($r.continuous_start_s[1]) s, extra wait p95 $($r.extra_buffer_s[1]) s"
+            }
         }
         elseif (-not $r.error) { $what += ": too slow, $(Get-Slow $r), card memory $($r.peak_card_mb) MB" }
         if ($r.error) { $what += ": $($r.error)" }
@@ -351,13 +418,14 @@ Get-Process -Name 'sovits-say' -ErrorAction SilentlyContinue | Where-Object { $_
 if (Test-Path -LiteralPath $reportFile) { Move-Item -LiteralPath $reportFile -Destination (Join-Path $measured "report before $(Get-Date -Format 'dd.MM HH.mm.ss').txt") }
 Say ''
 Say 'How fast is the voice on this PC?' 'White'
-Say "About $(if ($Own) { 20 } else { 17 }) minutes: $(if ($Own) { 9 } else { 6 }) on its own, then twice 5 while you play. You will not hear her."
+if ($paired) { Say "About 21 minutes. Comparing whole sentences with $CompareDecoder on DirectML, twice each per part." }
+else { Say "About $(if ($Own) { 20 } else { 17 }) minutes: $(if ($Own) { 9 } else { 6 }) on its own, then twice 5 while you play. You will not hear her." }
 Say 'It installs nothing and changes no setting.'
 Say ''
 Say 'Part 1 of 3: nothing else running' 'White'
 Wait-Until 'World of Warcraft' '  Please close World of Warcraft. The test goes on by itself.' { -not (Test-Running $game) }
 Wait-Koaxia
-if ($attended) { Say "  Leave the PC alone for about $(if ($Own) { 9 } else { 6 }) minutes, please. You can go and make a tea." }
+if ($attended -and -not $paired) { Say "  Leave the PC alone for about $(if ($Own) { 9 } else { 6 }) minutes, please. You can go and make a tea." }
 Measure-State 'idle' $idleSeconds
 Add-Disturbed 'idle'
 Invoke-Sound

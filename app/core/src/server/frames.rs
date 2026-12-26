@@ -46,6 +46,8 @@ pub struct FrameEnd {
     buf: Vec<u8>,
     left: u64,
     pub done: bool,
+    /// Once a length breaks the PCM contract the relay must not trust this connection again.
+    pub(super) invalid: bool,
 }
 
 impl FrameEnd {
@@ -68,6 +70,8 @@ impl FrameEnd {
                 self.buf.clear();
                 if length == 0 {
                     self.done = true;
+                } else if !length.is_multiple_of(2) || length as usize > MAX_FRAME_SAMPLES * 2 {
+                    self.invalid = true;
                 }
                 self.left = u64::from(length);
             }
@@ -113,11 +117,17 @@ impl Writer {
     }
 
     pub fn write(&self, data: &[u8]) -> io::Result<()> {
+        self.write_owned(data.to_vec())
+    }
+
+    /// Forward a whole batch of frames without copying it into a second allocation for the writer.
+    pub(super) fn write_owned(&self, data: Vec<u8>) -> io::Result<()> {
         if self.failed.load(Ordering::SeqCst) {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the client hung up"));
         }
         if let Some(tx) = &self.tx {
-            let _ = tx.send(data.to_vec());
+            tx.send(data)
+                .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "the writer stopped"))?;
         }
         Ok(())
     }
@@ -127,7 +137,7 @@ impl Writer {
         if samples.is_empty() {
             return Ok(());
         }
-        self.write(&frames(samples))
+        self.write_owned(frames(samples))
     }
 
     /// Ends the line.
