@@ -516,6 +516,8 @@ mod tests {
         }
         let opts = EngineOptions {
             provider: crate::Provider::Cpu,
+            // Keep every session within the same CPU budget as the other model-backed parity tests.
+            threads: 2,
             fixed_cache: Some(true),
             ..EngineOptions::default()
         };
