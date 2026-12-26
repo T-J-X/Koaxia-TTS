@@ -87,6 +87,11 @@ impl ServerSource {
             .unwrap_or_default();
         match self {
             ServerSource::Installed => {
+                // Check the installed layout before reading Alpha's command, venv or engine.
+                #[cfg(windows)]
+                if kafka_app_core::win::settings::native_server() {
+                    return launch::native_plan(Path::new(&app_exe));
+                }
                 let (settings, start_command) = sys::installed_settings();
                 // The ServerEngine switch (R1): `rust` starts this exe with --server first.
                 launch::plan_with_engine(
@@ -923,8 +928,8 @@ fn start_one_of<R: Runtime>(
 }
 
 /// Waits, on a thread of its own, for the server this app started as its `run`th to end. One that ended by itself
-/// leaves its exit code in the log; when it is the Rust supervisor and it failed right after its start, the Python one
-/// is started in its place at once (`launch::gives_way`), so that a PC it cannot run on still has a voice.
+/// leaves its exit code in the log. On Alpha a Python supervisor can take over when the Rust one
+/// failed right after its start (`launch::gives_way`).
 fn watch_server<R: Runtime>(app: &AppHandle<R>, mut server: Child, rust: bool, run: u64) {
     let app = app.clone();
     let started = Instant::now();
@@ -955,10 +960,13 @@ fn watch_server<R: Runtime>(app: &AppHandle<R>, mut server: Child, rust: bool, r
             log("another server answers: it is left running");
             return;
         }
+        let ways = state.life.source.ways();
+        let python: Vec<_> = ways.into_iter().filter(|way| !way.is_rust_supervisor()).collect();
+        if python.is_empty() {
+            return; // The native kit keeps its backoff. The watchdog will retry.
+        }
         // The load that ended with it is no failed one, which the next would wait two minutes for
         let _ = paths::clear_load_tries(&paths::data_dir());
-        let ways = state.life.source.ways();
-        let python = ways.into_iter().filter(|way| !way.is_rust_supervisor()).collect();
         start_one_of(&app, &state, "the Rust one failed, so the Python one", python, true);
     });
 }
