@@ -9,6 +9,8 @@ use std::ffi::{OsStr, OsString};
 
 /// The flag that starts the speak mode. It must be the first argument.
 pub const SPEAK_FLAG: &str = "--speak";
+/// Render through the selected SAPI voice, without a default audio device.
+pub const CHECK_VOICE_FLAG: &str = "--speak-to-memory";
 const VOICE_FLAG: &str = "--voice";
 const TEXT_FLAG: &str = "--text";
 
