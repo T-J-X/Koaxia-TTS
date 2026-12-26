@@ -7,9 +7,10 @@
 
 const params = new URLSearchParams(location.search);
 const data = () => fetch(new URL('./setup.json', import.meta.url)).then((r) => r.json());
-const ASKS = ['first', 'again', 'no-space', 'no-card'];
+const ASKS = ['first', 'again', 'no-space', 'no-card', 'native-first', 'native-again', 'native-no-space'];
 
 const screen = params.get('screen') || 'first';
+const native = screen.startsWith('native-');
 const mock = { calls: [], view: ASKS.includes(screen) ? null : screen, ready: null };
 window.__setupMock = mock;
 
@@ -26,12 +27,20 @@ const LOG = [
   'Installing collected packages: numpy, torch, torchaudio, transformers, faster-qwen3-tts',
 ];
 
+const NATIVE_LOG = [
+  '[1/7] Checking the kit and free disk space',
+  'disk: 8 GB free on C:\\',
+  '[2/7] Copying files',
+  '[3/7] Setting up the runtime and signing the voice',
+];
+
 const said = (name) => (args) => mock.calls.push([name, args]);
 
 export const setupAnswers = {
   setup_info: async () => {
     const { info } = await data();
-    return ASKS.includes(screen) ? info[screen] : { ...info.update, asks: params.has('asks') };
+    const update = native ? info['native-update'] : info.update;
+    return ASKS.includes(screen) ? info[screen] : { ...update, asks: params.has('asks') };
   },
   setup_view: async () => (mock.view ? (await data()).views[mock.view] : null),
   setup_pick_folder: async (args) => {
@@ -40,7 +49,11 @@ export const setupAnswers = {
   },
   setup_use_folder: async (args) => {
     said('use')(args);
-    return { folder: { ...(await data()).info.picked, path: args.path }, drives: [] };
+    const { info } = await data();
+    const folder = { ...info.picked, path: args.path };
+    const drive = info[screen]?.drives?.find((item) => item.path === args.path);
+    if (native && drive) folder.free = `${drive.free_gb} GB free on ${drive.name}`;
+    return { folder, drives: [] };
   },
   setup_install: (args) => {
     said('install')(args);
@@ -56,7 +69,7 @@ export const setupAnswers = {
     said('cancel')(args);
     return null;
   },
-  setup_log: () => LOG,
+  setup_log: () => native ? NATIVE_LOG : LOG,
   setup_open: (args) => {
     said('open')(args);
     if (args.what === 'app' && mock.openApp) return mock.openApp();

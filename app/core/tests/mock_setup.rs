@@ -34,7 +34,8 @@ impl Moments {
     }
 
     fn view(&mut self, name: &str, session: &mut Session, now: u64) {
-        self.views.insert(name.into(), json!(session.view(now)));
+        let view = session.view_for(now, name.starts_with("native-"));
+        self.views.insert(name.into(), json!(view));
     }
 }
 
@@ -96,6 +97,26 @@ fn views() -> Value {
     m.at("done-notes", 0, |r| {
         r.done(&[Note::NotReady, Note::Restart, Note::FilesKept])
     });
+    for (name, step) in [
+        ("native-check", Step::Check),
+        ("native-files", Step::Files),
+        ("native-runtime", Step::Python),
+        ("native-server", Step::Server),
+        ("native-voice", Step::Voice),
+        ("native-checks", Step::App),
+        ("native-test", Step::Test),
+    ] {
+        m.at(name, 3, into(step));
+    }
+    m.at("native-stopped", 6, |r| {
+        into(Step::Python)(r);
+        r.stopped(
+            "Windows could not verify the voice signature. Check the install log.",
+            false,
+        );
+    });
+    m.at("native-full-kit", 2, |r| r.stopped("", true));
+    m.at("native-done", 0, |r| r.done(&[]));
     let _ = std::fs::remove_dir_all(dir);
     Value::Object(m.views)
 }
@@ -111,6 +132,7 @@ fn infos() -> Value {
     };
     let first = Info {
         version: "0.14.0".into(),
+        native: false,
         asks: true,
         installed: false,
         gpu: probes::gpu(&card),
@@ -120,8 +142,24 @@ fn infos() -> Value {
         name: String::new(),
         start_with_windows: true,
     };
-    let disks = [("C:\\", 6), ("D:\\", 340), ("E:\\", 52)].map(|(root, gb)| (root.to_string(), gb));
+    let disks = [("C:\\", 6), ("D:\\", 340), ("E:\\", 52), ("F:\\", 3)].map(|(root, gb)| (root.to_string(), gb));
+    let native = Info {
+        native: true,
+        version: probes::version("kit-v0.100.0"),
+        gpu: probes::native_voice(),
+        folder: folder(dir, None, Some(8), 3),
+        ..first.clone()
+    };
     json!({
+        "native-first": native,
+        "native-again": Info { installed: true, ..native.clone() },
+        "native-no-space": Info {
+            wow: wow(&[]),
+            folder: folder(dir, None, Some(1), 3),
+            drives: drives_with_room(&disks[1..], 3),
+            ..native.clone()
+        },
+        "native-update": Info { asks: false, installed: true, ..native },
         "first": first,
         "again": Info {
             installed: true,

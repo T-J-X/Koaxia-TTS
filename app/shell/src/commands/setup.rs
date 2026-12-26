@@ -39,7 +39,7 @@ struct Choice {
 
 impl Choice {
     fn of(path: &str, setup: &Setup) -> Choice {
-        let (folder, drives) = win::folder_choice(path, setup.options.fast);
+        let (folder, drives) = win::folder_choice(path, setup.layout());
         Choice { folder, drives }
     }
 }
@@ -47,7 +47,7 @@ impl Choice {
 /// What the Setup screen opens with.
 #[tauri::command(async)]
 fn setup_info(setup: State<'_, Setup>) -> Info {
-    win::info(&setup.options)
+    win::info(&setup.options, setup.layout())
 }
 
 /// Change: Windows' own folder picker. Nothing when the player closed it.

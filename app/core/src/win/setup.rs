@@ -25,7 +25,7 @@ use super::{OwnedHandle, elevate, front, hardware, settings, sysstats, wide, wow
 use crate::install::folder;
 use crate::install::names::{APP_EXE, INSTALL_MUTEX, LEGACY_APP_EXES};
 use crate::install::options::{EXIT_CANCELLED, EXIT_FAILED};
-use crate::setup::choices::{self, Drive, Folder, SetupOptions};
+use crate::setup::choices::{self, Drive, Folder, Layout, SetupOptions};
 use crate::setup::probes::{self, Info};
 use crate::setup::progress;
 
@@ -38,25 +38,31 @@ const LOG_END: u64 = 64 << 10;
 
 // ---- The Setup screen -------------------------------------------------------------------------------------
 
-/// What the window opens with. In an update nothing is asked, and only the version counts.
-pub fn info(o: &SetupOptions) -> Info {
+/// What the window opens with. In an update only the kit version and layout are shown.
+pub fn info(o: &SetupOptions, layout: Layout) -> Info {
     let version = std::fs::read_to_string(Path::new(&o.kit).join("kit-version.txt")).unwrap_or_default();
     let pf = sys::program_files();
     let named = steps::registered_dir();
     let registered = folder::registered_here(named.as_deref(), sys::drive_there);
     let dir = folder::resolve_install_dir(None, registered, &pf);
     let installed = registered.is_some_and(|d| Path::new(d).join(APP_EXE).is_file());
-    let cards: Vec<String> = sysstats::adapters()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|a| a.name)
-        .collect();
-    let (folder, drives) = folder_choice(&dir, o.fast);
+    let gpu = if layout.is_native() {
+        probes::native_voice()
+    } else {
+        let cards: Vec<String> = sysstats::adapters()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| a.name)
+            .collect();
+        probes::gpu(&cards)
+    };
+    let (folder, drives) = folder_choice(&dir, layout);
     Info {
         version: probes::version(&version),
+        native: layout.is_native(),
         asks: o.watch.is_none(),
         installed,
-        gpu: probes::gpu(&cards),
+        gpu,
         wow: probes::wow(&crate::wow::detect(&wow::roots())),
         folder,
         drives,
@@ -65,19 +71,30 @@ pub fn info(o: &SetupOptions) -> Info {
     }
 }
 
-/// An install folder with its room, for a `fast` update or the full kit, and the drives that have it when this one's has not.
-pub fn folder_choice(path: &str, fast: bool) -> (Folder, Vec<Drive>) {
-    let registered = steps::registered_dir();
-    let earlier = steps::earlier_kit_folders(path, registered.as_deref());
-    let room = steps::room_for(path, &earlier, fast);
+/// The chosen drive and any alternatives. Native kits never count on deleting older files.
+/// A missing estimate leaves the disk requirement to the installer's full inventory check.
+pub fn folder_choice(path: &str, layout: Layout) -> (Folder, Vec<Drive>) {
+    let (comes_free, need_gb, other_gb) = match layout {
+        Layout::Native { need_gb } => (0, need_gb.unwrap_or(0), need_gb.unwrap_or(0)),
+        Layout::Alpha { fast } => {
+            let registered = steps::registered_dir();
+            let earlier = steps::earlier_kit_folders(path, registered.as_deref());
+            let room = steps::room_for(path, &earlier, fast);
+            (
+                room.comes_free,
+                room.needs_gb,
+                crate::install::rules::install_needs_gb(false, false),
+            )
+        }
+    };
     let problem = steps::install_folder_problem(path);
-    let free = free_bytes(&folder::path_root(path)).map(|free| (free + room.comes_free) >> 30);
-    let chosen = choices::folder(path, problem.as_deref(), free, room.needs_gb);
+    let free = free_bytes(&folder::path_root(path)).map(|free| (free + comes_free) >> 30);
+    let chosen = choices::folder(path, problem.as_deref(), free, need_gb);
     let drives = if chosen.ok {
         Vec::new()
     } else {
         // (nothing of what an install keeps is on another drive)
-        choices::drives_with_room(&fixed_drives(), crate::install::rules::install_needs_gb(false, false))
+        choices::drives_with_room(&fixed_drives(), other_gb)
     };
     (chosen, drives)
 }
@@ -363,14 +380,31 @@ mod tests {
             fast: false,
             watch: None,
         };
-        let info = info(&o);
+        let info = info(&o, o.layout());
         assert!(
             info.asks && !info.folder.path.is_empty() && !info.gpu.text.is_empty(),
             "{info:?}"
         );
         assert!(fixed_drives().iter().any(|(root, _)| root == r"C:\"));
-        let (none, _) = folder_choice(r"Q:\nowhere\Koaxia TTS", false);
+        let (none, _) = folder_choice(r"Q:\nowhere\Koaxia TTS", o.layout());
         assert!(!none.ok && !none.why.is_empty());
+    }
+
+    #[test]
+    fn the_native_window_allows_the_processor_on_first_install_and_watch() {
+        let mut o = SetupOptions {
+            kit: std::env::temp_dir().display().to_string(),
+            fast: false,
+            watch: None,
+        };
+        let layout = Layout::Native { need_gb: Some(3) };
+        let first = info(&o, layout);
+        assert!(first.asks && first.native && first.gpu.ok);
+        assert_eq!(first.gpu, probes::native_voice());
+        o.watch = Some(new_run().unwrap());
+        let update = info(&o, layout);
+        assert!(!update.asks && update.native);
+        assert_eq!(update.gpu, first.gpu);
     }
 
     #[test]

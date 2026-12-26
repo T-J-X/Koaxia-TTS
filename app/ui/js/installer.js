@@ -10,6 +10,7 @@ import * as lens from './lens.js';
 const POLL_MS = 400;
 const LOG_MS = 1000;
 const STEPS = ['Check', 'Files', 'Python', 'Server', 'Voice', 'App', 'Test'];
+const NATIVE_STEPS = ['Kit', 'Files', 'Runtime', 'Server', 'Voice', 'Checks', 'Test'];
 const OVER = ['declined', 'stopped', 'cancelled', 'done'];
 const SETUP = 'setup';
 
@@ -58,7 +59,7 @@ function showSetup() {
   document.body.dataset.screen = SETUP;
   const again = info.installed;
   text('title', again ? 'Update Koaxia TTS' : 'Install Koaxia TTS');
-  text('line', "Starts with Kafka's voice. More voices come later.");
+  text('line', info.native ? 'Kafka works without a graphics card.' : "Starts with Kafka's voice. More voices come later.");
   text('more', '');
   $('notes').replaceChildren();
   $('install').firstElementChild.textContent = again ? 'Update' : 'Install';
@@ -83,7 +84,9 @@ function showFolder({ folder: now, drives }) {
   const change = $('change');
   change.className = now.ok ? 'btn btn-sm btn-ghost' : 'btn btn-sm btn-primary';
   $('drives').replaceChildren(...(drives || []).map((drive) => {
-    const b = node('button', 'btn btn-chip', `Use ${drive.name} (${drive.free_gb} GB free)`);
+    const room = `${drive.free_gb} GB free`;
+    const label = info.native && drives.length === 3 ? `${drive.name} ${room}` : `Use ${drive.name} (${room})`;
+    const b = node('button', 'btn btn-chip', label);
     b.type = 'button';
     b.addEventListener('click', () => folderFrom('setup_use_folder', { path: drive.path }, $('install')));
     return b;
@@ -309,13 +312,14 @@ function wire() {
 async function boot() {
   hero.init($('stage'));
   lens.start();
-  $('steps').replaceChildren(...STEPS.map((word) => {
+  await wire();
+  info = await call('setup_info');
+  const steps = info.native ? NATIVE_STEPS : STEPS;
+  $('steps').replaceChildren(...steps.map((word) => {
     const li = node('li');
     li.append(node('span', 'step-dot'), node('span', 'step-word', word));
     return li;
   }));
-  await wire();
-  info = await call('setup_info');
   text('version', info.version);
   $('name').value = info.name;
   $('start').checked = info.start_with_windows;
