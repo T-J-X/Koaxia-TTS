@@ -36,8 +36,9 @@ def test_paired_warm_window_and_parity(tmp_path, monkeypatch):
                     lines_sha256=bench.measure.text_sha(bench.measure.LINES))
         for n in range(2):
             for line in range(len(bench.measure.LINES)):
-                data["takes"].append(dict(round=n, line=line, wall_ms=10, first_ms=4, active_ms=5,
-                    prebuffer_ms=2, onset_ms=0, samples=2400, chunks=[2400], arrivals=[[4, 2400]],
+                data["takes"].append(dict(round=n, line=line, wall_ms=10, first_ms=4, active_ms=8,
+                    prebuffer_ms=2, onset_ms=0, energy_sample=247, samples=2400,
+                    chunks=[48, 2352], arrivals=[[4, 48], [8, 2352]],
                     cpu_ticks=1, tokens=3, prefill_ms=1, step_ms=1, condition_ms=0, decoder_ms=1,
                     tokens_sha256="matched", wav_sha256="same"))
         (folder / "report.json").write_text(json.dumps(data))
@@ -58,6 +59,7 @@ def test_paired_warm_window_and_parity(tmp_path, monkeypatch):
     result = bench.summary(control + loaded, {"sentence": [trial]})
     stats = result["speech"]["sentence+task"]
     assert stats["n"] == stats["gaps"] == 6 and stats["playable_ms"][1] == 6
+    assert stats["underruns_0"] == 6 and stats["underruns_80"] == 0 and stats["dry_0_ms"][1] == 8
     assert result["parity"]["sentence+task"]["tokens_sha256"] == 0
     for field in ("tokens_sha256", "samples"):
         with pytest.raises(ValueError, match="mismatch"):

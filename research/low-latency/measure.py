@@ -78,6 +78,30 @@ def rank(values, pct):
     return sorted(values)[math.ceil(len(values) * pct / 100) - 1]
 
 
+def playout(arrivals, energy_sample, hold_ms):
+    """Replay a 24 kHz receiver with a fixed 10 ms callback and startup hold.
+
+    Each packet can first be consumed at the tick at or after its arrival.
+    Copy any available samples, pad short callbacks with zeros, never skip
+    source samples. Count no silence after the final sample. This can be
+    calculated once per packet without simulating the individual samples.
+    """
+    start = arrivals[0][0] + hold_ms
+    content = cursor = 0
+    active = None
+    for at, size in arrivals:
+        eligible = 240 * math.ceil((at - start - 1e-9) / 10)
+        cursor = max(cursor, eligible)
+        offset = energy_sample - content
+        if 0 <= offset < size:
+            active = start + (cursor + offset) / 24
+        content += size
+        cursor += size
+    if active is None:
+        raise ValueError("no onset within the take")
+    return active, (cursor - content) / 24
+
+
 def row(report, take, block, cold, hz):
     """Cold time includes engine load, excluding process spawn and OS page-cache flush."""
     first = take["first_ms"]
@@ -91,20 +115,41 @@ def row(report, take, block, cold, hz):
     arrivals = take["arrivals"]
     if (min(take["chunks"]) < 1 or arrivals[0][0] != first or arrivals[-1][0] > wall
             or any(a[0] > b[0] for a, b in zip(arrivals, arrivals[1:]))
-            or any(n < 1 or n > 12000 for _, n in arrivals)):
+            or any(not math.isfinite(at) or not 1 <= n <= 12000 for at, n in arrivals)):
         raise ValueError("invalid arrival sequence")
+    sent = 0
+    extra = 0
+    for at, size in arrivals:
+        extra = max(extra, at - first - sent / 24)
+        sent += size
+    if not math.isclose(gap, extra, abs_tol=1e-6):
+        raise ValueError("extra buffer differs from the arrival trace")
     load = report["load_ms"] if cold else 0
+    stage = take.get("initial")
+    stages = ("fill_ms", "acoustic_ms", "wave_ms")
+    if stage and (not 0 < stage["codes"] <= take["tokens"]
+                  or not all(0 <= stage[k] <= first for k in stages)
+                  or sum(stage[k] for k in stages) > first + 1e-6):
+        raise ValueError("invalid first block timing")
+    playback = {}
+    if not 0 <= take["energy_sample"] - 24 * take["onset_ms"] < 480:
+        raise ValueError("energy crossing outside the active window")
+    for hold in (0, 80):
+        onset, dry = playout(arrivals, take["energy_sample"], hold)
+        playback[f"onset_{hold}_ms"] = onset + load
+        playback[f"dry_{hold}_ms"] = dry
     cpu = take["cpu_ticks"]
     seconds = samples / 24000
     return {
         "mode": report["mode"], "block": block, "round": take["round"], "line": take["line"],
         "load_ms": report["load_ms"], "first_ms": first + load,
         "active_ms": take["active_ms"] + load, "prebuffer_ms": gap,
-        "playable_ms": first + load + gap + take["onset_ms"],
+        "playable_ms": first + load + gap + take["onset_ms"], **playback,
         "wall_ms": wall + load, "rtf": wall / 1000 / seconds, "seconds": seconds,
         "cpu_s_per_s": None if cpu is None else cpu / hz / seconds,
         "peak_mib": report["peak_rss_mib"], "samples": samples, "pieces": len(take["chunks"]),
         "wave_ms": take.get("wave_ms") or None,
+        **{f"initial_{k}": stage[k] if stage else None for k in ("codes", *stages)},
         **{k: take[k] for k in ("tokens", "prefill_ms", "step_ms", "condition_ms", "decoder_ms",
                                 "tokens_sha256", "wav_sha256")},
     }
@@ -144,12 +189,16 @@ def summarize(rows):
     for mode, group in grouped.items():
         stats = {}
         for k in ("first_ms", "active_ms", "playable_ms", "prebuffer_ms", "wall_ms",
+                  "onset_0_ms", "dry_0_ms", "onset_80_ms", "dry_80_ms",
+                  "initial_codes", "initial_fill_ms", "initial_acoustic_ms", "initial_wave_ms",
                   "rtf", "cpu_s_per_s", "load_ms", "peak_mib", "step_ms", "decoder_ms", "wave_ms"):
             vals = [r[k] for r in group if r[k] is not None]
             if vals:
                 stats[k] = [round(rank(vals, p), 4) for p in (50, 95, 100)]
         stats.update(n=len(group), gaps=sum(r["prebuffer_ms"] > 0 for r in group),
                      gaps_after_80_ms=sum(r["prebuffer_ms"] > 80 for r in group),
+                     underruns_0=sum(r["dry_0_ms"] > 0 for r in group),
+                     underruns_80=sum(r["dry_80_ms"] > 0 for r in group),
                      over_4800_ms=sum(r["first_ms"] > 4800 for r in group),
                      aggregate_rtf=round(sum(r["rtf"] * r["seconds"] for r in group) /
                                          sum(r["seconds"] for r in group), 5),

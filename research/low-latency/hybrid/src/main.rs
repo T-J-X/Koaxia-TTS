@@ -69,6 +69,15 @@ struct Stats {
     condition_ms: f64,
     decoder_ms: f64,
     wave_ms: f64,
+    initial: Option<FirstBlock>,
+}
+
+#[derive(Serialize)]
+struct FirstBlock {
+    codes: usize,
+    fill_ms: f64,
+    acoustic_ms: f64,
+    wave_ms: f64,
 }
 
 fn folder(name: &str) -> Result<PathBuf> {
@@ -189,6 +198,22 @@ fn prebuffer(arrivals: &[(f64, usize)]) -> f64 {
     wait
 }
 
+// Return the window and the exact sample where accumulated energy first
+// passes that window's threshold. A packet gap can fall inside the window.
+fn activity(pcm: &[i16]) -> Option<(usize, usize)> {
+    for (index, window) in pcm.chunks(480).enumerate() {
+        let target = window.len() as f64 * 32767.0_f64.powi(2) * 10.0_f64.powf(-4.5);
+        let mut sum = 0.0;
+        for (offset, &sample) in window.iter().enumerate() {
+            sum += f64::from(sample).powi(2);
+            if sum > target {
+                return Some((index, 480 * index + offset));
+            }
+        }
+    }
+    None
+}
+
 fn take(w: &Worker<Stats>, text: &str, index: usize, round: usize, output: &Path) -> Result<serde_json::Value> {
     let mut pcm = Vec::new();
     let mut arrivals = Vec::new();
@@ -207,13 +232,7 @@ fn take(w: &Worker<Stats>, text: &str, index: usize, round: usize, output: &Path
     let wall = ms(start.elapsed());
     let cpu = before.and_then(|a| cpu_ticks()?.checked_sub(a));
     let first = arrivals.first().ok_or("no PCM")?.0;
-    let active = pcm
-        .chunks(480)
-        .position(|c| {
-            c.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>()
-                > c.len() as f64 * 32767.0_f64.powi(2) * 10.0_f64.powf(-4.5)
-        })
-        .ok_or("silent take")?;
+    let (active, crossing) = activity(&pcm).ok_or("silent take")?;
     let mut samples = 0;
     let audible = arrivals
         .iter()
@@ -241,7 +260,9 @@ fn take(w: &Worker<Stats>, text: &str, index: usize, round: usize, output: &Path
         "tokens":stats.tokens.iter().map(Vec::len).sum::<usize>(), "sentences":stats.tokens.len(),
         "text_ms":stats.text_ms, "prefill_ms":stats.prefill_ms, "condition_ms":stats.condition_ms,
         "step_ms":percentile(&stats.step_ms,50), "step_p95_ms":percentile(&stats.step_ms,95),
-        "decoder_ms":stats.decoder_ms, "wave_ms":stats.wave_ms, "first_ms":first, "active_ms":audible, "onset_ms":20*active,
+        "decoder_ms":stats.decoder_ms, "wave_ms":stats.wave_ms, "initial":stats.initial,
+        "first_ms":first, "active_ms":audible, "onset_ms":20*active,
+        "energy_sample":crossing,
         "prebuffer_ms":prebuffer(&arrivals), "cpu_ticks":cpu, "wall_ms":wall, "samples":pcm.len(), "seconds":seconds,
         "rtf":wall/(seconds*1000.0), "chunks":stats.chunks,"arrivals":arrivals,
     }))
@@ -365,6 +386,17 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn energy_threshold_can_be_crossed_after_a_packet_boundary() {
+        let mut audio = vec![0; 480];
+        assert_eq!(activity(&audio), None);
+        audio[240..].fill(1500);
+        assert_eq!(activity(&audio), Some((0, 247)));
+        audio.fill(0);
+        audio.push(i16::MIN);
+        assert_eq!(activity(&audio), Some((1, 480)));
+    }
+
     #[test]
     fn delays_are_relative_to_playback_and_count_each_gap_once() {
         assert_eq!(prebuffer(&[(100., 2400), (200., 1200), (230., 2400)]), 0.);

@@ -70,11 +70,14 @@ a periodic Rust task on the same cores.
    64 tokens, with up to four more at end of sentence. This bounds memory
    while allowing several seconds of predicted speech to be in flight.
    Drop the receiver before joining the producer on error or cancellation.
-4. Begin with the requested token count plus four of lookahead. Keep twelve past
-   tokens for acoustic attention. Draw noise in absolute frame order so that
-   an overlap sees the same noise twice. Hold three latent frames and mix
-   three predicted frames before the next upsampling call. Feed eight
-   earlier immutable latent frames to the vocoder for context. Resample
+4. Begin with the requested token count, four extra tokens to fill the
+   vocoder's right context and four more for acoustic lookahead. For
+   `--first 12` this means predicting 20 tokens before the first call,
+   or fewer if the sentence ends. Keep twelve past tokens for acoustic
+   attention. Draw noise in absolute frame order so that an overlap sees
+   the same noise twice. Preserve eleven immutable latent frames on **each**
+   side of the waveform boundary. Blend three as-yet uncommitted predictions
+   beyond that right margin. Resample
    continuously to 24 kHz, counting each output sample once. This changes
    the waveform compared with a whole sentence. The optional
    [CPU waveform graph](wave/README.md) lifts 1-D convolution to a single
@@ -90,7 +93,8 @@ The fixed schedule grows a window by half, rounding up, to a 64-token
 ceiling. The adaptive schedule projects the next cost from decoder time on
 the first block and actual inter-block time thereafter. Carry at least 80%
 of the previous estimate, add a 25% margin, and reserve 100 ms of playout
-lead. Grow if that fits, otherwise hold or halve, down to eight tokens.
+lead. Grow if that fits, otherwise hold or repeatedly halve, down to eight
+tokens. If even eight will miss the deadline, the worker still tries eight.
 The fixed and adaptive paths both see the same semantic sequence. Changing
 window boundaries can change a waveform even with identical tokens.
 
@@ -119,10 +123,12 @@ cd research/low-latency
 python prepare.py "$KAFKA_SOVITS_MODEL" "$SPEECH_GRAPHS"
 cargo build --locked --release -p speech-hybrid
 cargo test --locked --release --workspace
-cargo test --locked --release -p speech-hybrid -- --ignored
+cargo test --locked --release -p speech-hybrid -- --ignored --test-threads=1 --nocapture
 python -m pytest -q test_measure.py wave/test_crop.py contention/test_contention.py
 python wave/build.py "$S/trimmed" --trim
+python wave/context.py --trim "$S/trimmed"
 export SPEECH_GRAPHS="$S/trimmed"
+cargo test --locked --release -p speech-hybrid -- real_window_vocoding --ignored --nocapture
 ```
 
 Set `BIN` to `target/release/speech-hybrid`, or the corresponding file under
@@ -133,7 +139,7 @@ full runs in one sitting.
 
 ```sh
 taskset -c 0,2,4 python measure.py "$S/warm" --bin "$BIN" --threads 3 \
-  --quant int8 --first 12 --modes sentence chunks pipeline staged adaptive --blocks 2 --rounds 20
+  --quant int8 --first 12 --modes sentence chunks split serial pipeline staged adaptive --blocks 2 --rounds 20
 taskset -c 0,2,4 python measure.py "$S/cold" --bin "$BIN" --threads 3 \
   --quant int8 --first 12 --modes sentence chunks pipeline staged adaptive --cold --blocks 20
 ```
@@ -145,6 +151,13 @@ provenance or authenticate the speaker embedding. Start with the pinned
 [source files](../../tools/fetch_sovits_weights.py), keep the export log,
 and run the parity gate with the original split before enabling the optional
 waveform rewrite. That rewrite can change floating-point rounding.
+
+The Rust test `real_window_vocoding` reassembles the actual latent frames
+the streaming worker commits, after the joins. It compares the raw 32 kHz
+waveform from four windows with a single call on that same sequence. It
+also checks both stay within unit peak, so scaling would leave them alone.
+This isolates vocoder context. A full sentence supplies more future
+information to the acoustic model and can still produce a different take.
 
 Each warm process discards a complete six-line pass, then cycles through the
 same six different lengths. A cold process speaks only the designated line.
@@ -239,6 +252,17 @@ in force until the game-side link has been measured on the target system.
   **Playable onset** adds the extra buffer and leading quiet audio to first PCM.
   It is a retrospective lower bound for uninterrupted playback. It requires
   knowledge of later arrivals and cannot guarantee live performance.
+- **Callback replay** [estimate] starts a 10 ms receiver either immediately
+  or 80 ms after the first packet. It uses a packet only if it has arrived
+  by that tick. A short callback fills the remainder with silence and
+  resumes on the next tick without losing samples. The two `onset_*`
+  fields time the sample where energy first crosses the threshold in
+  the first active window. A gap within that window counts if it precedes
+  the crossing.
+  `dry_*` counts inserted silence in milliseconds before the final sample.
+  `underruns_*` counts affected takes. These simulations use observed
+  packet arrivals with a perfect clock and no device or driver latency.
+  They allow a full line to queue at the receiver.
 - **End to end** ends when the consumer receives completion. Cold first and
   completion times add engine load. The Rust measurements exclude process
   creation. Piper starts its isolated child in load time. **RTF** divides
@@ -251,6 +275,12 @@ in force until the game-side link has been measured on the target system.
 - **Decoder time** sums the acoustic and waveform calls. In `staged` these
   can overlap. `wave_ms` isolates the waveform call and peak scaling. The
   release control reports its existing combined decoder time.
+- **First block** in the split worker has three sequential intervals.
+  `initial_fill_ms` starts after phonemization and ends once the first
+  semantic codes and text conditioning are available. It includes prefill.
+  `initial_acoustic_ms` times latent prediction and joining. `initial_wave_ms`
+  times the first waveform call and peak scaling. The remaining time to
+  first PCM includes admission, text processing, handoffs and resampling.
 - Sample counts and token hashes must agree for matched V2 Pro runs. The
   existing forced chunk control uses local rounding and waveform overlap,
   so lengths can differ. It must still match tokens. The new streaming

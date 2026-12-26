@@ -62,7 +62,13 @@ def pcm_metrics(chunks, arrivals):
     for start in range(0, total, window):
         within = min(total - start, window)
         values = struct.unpack_from(f"<{within}h", pcm, 2*start)
-        if sum(x*x for x in values) > within * 32767**2 * 10**-4.5:
+        target = within * 32767**2 * 10**-4.5
+        if sum(x*x for x in values) > target:
+            energy = 0
+            for offset, x in enumerate(values):
+                energy += x*x
+                if energy > target:
+                    break
             break
     else:
         raise ValueError("silent reply")
@@ -73,6 +79,7 @@ def pcm_metrics(chunks, arrivals):
             active = at
             break
     return pcm, dict(first_ms=first, active_ms=active, prebuffer_ms=wait, onset_ms=start//24,
+                     energy_sample=start+offset,
                      samples=total, chunks=counts, arrivals=list(zip(arrivals, counts, strict=True)))
 
 

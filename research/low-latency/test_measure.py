@@ -12,7 +12,7 @@ import pytest
 import soundfile as sf
 
 from blind import build, match, settings
-from measure import LINES, SUITES, parity, rank, row, summarize, text_sha
+from measure import LINES, SUITES, parity, playout, rank, row, summarize, text_sha
 from piper_bench import pcm_metrics
 from prepare import outside_checkout
 from score import contrasts, edits, end_movement, joins, pitch_span
@@ -71,6 +71,9 @@ def test_pcm_timing_spans_frame_splits_and_uses_latest_deficit():
     cold = row(report, take, 0, True, 100)
     assert cold["first_ms"] == 210 and cold["playable_ms"] == 270 and cold["wall_ms"] == 290
     assert cold["rtf"] == warm["rtf"]
+    assert times["energy_sample"] == 487
+    assert cold["onset_0_ms"] == pytest.approx(240 + 7/24) and cold["dry_0_ms"] == 40
+    assert warm["onset_80_ms"] == pytest.approx(110 + 7/24) and warm["dry_80_ms"] == 0
     control = dict(warm, mode="sentence")
     assert parity([control, warm])["test"]["samples"] == 0
     staged = parity([dict(control, mode="pipeline"), dict(warm, mode="staged", wav_sha256="different")])
@@ -84,10 +87,49 @@ def test_pcm_timing_spans_frame_splits_and_uses_latest_deficit():
     assert summarize([warm, cold])["test"]["aggregate_rtf"] == 1.5
     with pytest.raises(ValueError, match="arrival sequence"):
         row(report, dict(take, arrivals=[(10, 200), (9, 1240)]), 0, False, 100)
+    with pytest.raises(ValueError, match="arrival trace"):
+        row(report, dict(take, prebuffer_ms=0), 0, False, 100)
+    first = dict(codes=1, fill_ms=5, acoustic_ms=2, wave_ms=2)
+    observed = row(report, dict(take, initial=first), 0, True, 100)
+    assert observed["initial_codes"] == 1 and observed["initial_fill_ms"] == 5
+    with pytest.raises(ValueError, match="first block"):
+        row(report, dict(take, initial=dict(first, wave_ms=4)), 0, True, 100)
     with pytest.raises(ValueError):
         row(report, dict(take, samples=1439), 0, False, 100)
     with pytest.raises(ValueError):
         pcm_metrics([bytes(240)], [0])
+
+
+def test_callback_replay_matches_a_sample_queue():
+    # Include exact tick boundaries, partial frames and a gap shorter than
+    # one interrupt. The source onset may be on either side of an underrun.
+    rng = random.Random(1234)
+    for _ in range(60):
+        times = sorted([100] + [rng.randrange(100, 550) for _ in range(12)])
+        trace = [(when, rng.randrange(1, 1000)) for when in times]
+        for hold in (0, 80):
+            queue = played = 0
+            at = 100 + hold
+            remaining = trace.copy()
+            times = []
+            while queue or remaining:
+                while remaining and remaining[0][0] <= at:
+                    queue += remaining.pop(0)[1]
+                available = min(queue, 240)
+                times.extend(at + i / 24 for i in range(available))
+                queue -= available
+                played += 240 if remaining else available
+                at += 10
+            for onset in range(0, len(times), 137):
+                assert playout(trace, onset, hold) == pytest.approx(
+                    (times[onset], (played - len(times)) / 24))
+    assert playout([(0, 239), (9.99, 1)], 0, 0) == (0, 1/24)
+    assert playout([(5, 240), (15, 8)], 0, 0) == (5, 0)
+    _, times = pcm_metrics([bytes(480), struct.pack("<240h", *([1500]*240))], [10, 510])
+    assert times["onset_ms"] == 0 and times["energy_sample"] == 247
+    assert playout(times["arrivals"], times["energy_sample"], 0) == pytest.approx((510 + 7/24, 490))
+    with pytest.raises(ValueError):
+        playout([(0, 12)], 20, 0)
 
 
 def test_refuses_output_in_checkout_even_via_symlink(tmp_path):

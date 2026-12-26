@@ -5,13 +5,13 @@ import pytest
 
 onnx = pytest.importorskip("onnx")
 ort = pytest.importorskip("onnxruntime")
-from crop import add_trims
+from crop import add_trims, support
 
 h = onnx.helper
 FLOAT = onnx.TensorProto.FLOAT
 
 
-def example():
+def example(pre=False):
     # Each stage uses the same upsampling geometry as V2 Pro. A single
     # sparse convolution reaches the edges of its longest residual path.
     nodes = []
@@ -28,6 +28,8 @@ def example():
                      pads=[0, pad, 0, pad])
 
     x = "signal"
+    if pre:
+        x = conv("pre", x, [1, 0, 0, 1, 0, 0, 1], 3)
     for i, (rate, pad) in enumerate(((10, 3), (8, 4), (2, 3), (2, 0), (2, 0))):
         up = conv(f"up_{i}", x, [0.5 + j * 0.01 for j in range(rate + 2 * pad)], pad, rate)
         wide = conv(f"wide_{i}", up, [0.3] + [0.0] * 119 + [0.6], 60)
@@ -77,3 +79,25 @@ def test_rejects_a_different_transposed_convolution_phase():
     stride.ints[1] += 1
     with pytest.raises(ValueError, match="phase"):
         add_trims(model)
+
+
+def test_preconvolution_needs_three_more_frames_on_each_side():
+    assert support(example().graph)[1] == 8
+    model = example(pre=True)
+    assert support(model.graph)[1] == 11
+    # Only the farthest required inputs are nonzero. Touch both ends of
+    # the kept signal, and prove dropping either input changes the result.
+    engine = session(model)
+    x = np.zeros((1, 1, 1, 40), dtype=np.float32)
+    first, end = 14, 26
+    x[..., [first - 11, end + 10]] = 1.0
+
+    def window(left, right):
+        z = np.ascontiguousarray(x[..., first - left:end + right])
+        y, = engine.run(None, {"signal": z})
+        return y[..., 640 * left:640 * (left + end - first)]
+
+    reference = window(first, x.shape[-1] - end)
+    np.testing.assert_allclose(window(11, 11), reference, atol=1e-8, rtol=1e-6)
+    assert np.any(window(10, 11) != reference)
+    assert np.any(window(11, 10) != reference)

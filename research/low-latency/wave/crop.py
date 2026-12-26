@@ -6,7 +6,7 @@ import onnx
 from onnx import helper
 
 
-def margins(graph):
+def support(graph):
     """Context in samples at each intermediate resolution.
 
     For stride s, kernel s + 2p and padding p, transposed convolution
@@ -14,6 +14,9 @@ def margins(graph):
     Around a stride-aligned interval, r output positions need ceil((r+p)/s)
     input positions on each side. Parallel residual paths need the maximum.
     """
+    if any(node.op_type not in {"Conv", "ConvTranspose", "Div", "LeakyRelu", "Add", "Constant",
+                                 "Tanh", "Cast", "Unsqueeze", "Squeeze"} for node in graph.node):
+        raise ValueError("compute receptive fields on the full original or lifted graph")
     needed = {"audio": 0}
     after_stage = {}
     for node in reversed(graph.node):
@@ -28,7 +31,7 @@ def margins(graph):
             dilation = attrs["dilations"][-1]
             stride = attrs["strides"][-1]
             pad = pads[-1]
-            if pads != [0, pad, 0, pad] or stride <= 0:
+            if pads not in ([pad, pad], [0, pad, 0, pad]) or stride <= 0:
                 raise ValueError("expected symmetric width padding")
             if node.op_type == "Conv":
                 if stride != 1 or (kernel - 1) * dilation != 2 * pad:
@@ -42,7 +45,11 @@ def margins(graph):
             needed[source] = max(radius, needed.get(source, 0))
     if list(reversed(after_stage.values())) != [15, 55, 46, 32, 3]:
         raise ValueError("unexpected V2 Pro receptive fields")
-    return after_stage
+    return after_stage, needed[graph.input[0].name]
+
+
+def margins(graph):
+    return support(graph)[0]
 
 
 def add_trims(model):

@@ -18,7 +18,7 @@ use kafka_sovits::{
 use koaxia_stream::{Output, Phrases, SAMPLE_RATE};
 
 use crate::{
-    Mode, Result, Stats,
+    FirstBlock, Mode, Result, Stats,
     acoustic::{Block, Decoder, Sentence, Vocoder},
     check, ms,
     semantic::Semantic,
@@ -140,9 +140,11 @@ impl Hybrid {
         let Self { producer, vocoder } = self;
         let mut resample = Resampler::new(32000, SAMPLE_RATE);
         let mut wave_ms = 0.0;
+        let mut first_wave = None;
         let mut chunks = Vec::new();
         let mut emit = |block| -> Result<Option<(usize, Instant)>> {
             let (samples, duration, ready) = vocoder.render(block, &mut resample, &stop, out)?;
+            first_wave.get_or_insert(ms(duration));
             wave_ms += ms(duration);
             chunks.push(samples);
             Ok(Some((samples, ready)))
@@ -178,6 +180,9 @@ impl Hybrid {
         };
         stats.wave_ms = wave_ms;
         stats.decoder_ms += wave_ms;
+        if let Some(ref mut first) = stats.initial {
+            first.wave_ms = first_wave.ok_or("first waveform missing")?;
+        }
         stats.chunks = chunks;
         Ok(stats)
     }
@@ -192,6 +197,9 @@ impl Stats {
     }
 
     fn append(&mut self, piece: Self) {
+        if self.initial.is_none() {
+            self.initial = piece.initial;
+        }
         self.tokens.extend(piece.tokens);
         self.chunks.extend(piece.chunks);
         self.text_ms += piece.text_ms;
@@ -293,7 +301,7 @@ impl<'a, 'b> Blocks<'a, 'b> {
             submit,
             stats,
             tokens: Vec::new(),
-            next: first + crate::acoustic::FUTURE,
+            next: first + crate::acoustic::PREROLL + crate::acoustic::FUTURE,
             size: first,
             first_pcm: None,
             emitted: 0,
@@ -322,7 +330,18 @@ impl<'a, 'b> Blocks<'a, 'b> {
     fn flush(&mut self, decoder: &mut Decoder, line: &mut Sentence, last: bool) -> Result<()> {
         let begin = Instant::now();
         let block = line.predict(decoder, &self.tokens, last, self.stop)?;
-        self.stats.decoder_ms += ms(begin.elapsed());
+        let acoustic_ms = ms(begin.elapsed());
+        self.stats.decoder_ms += acoustic_ms;
+        if self.stats.initial.is_none() {
+            // The initial wait includes prompt prefill, text projections and
+            // the first tokens. These can overlap, so time the interval once.
+            self.stats.initial = Some(FirstBlock {
+                codes: self.tokens.len(),
+                fill_ms: ms(begin - self.last),
+                acoustic_ms,
+                wave_ms: 0.0,
+            });
+        }
         let result = (self.submit)(block)?;
         if last {
             return Ok(());
@@ -357,16 +376,17 @@ fn next_size(size: usize, budget: Option<(f64, f64)>) -> usize {
     let Some((lead, cost)) = budget else {
         return limit;
     };
-    // Three choices reduce boundary changes from small timing fluctuations.
-    // Under pressure keep the old size, or halve it when that too is unsafe.
+    // Discrete choices reduce boundary changes from small fluctuations.
+    // Halve repeatedly until the estimate fits or reach the minimum.
     let affordable = (lead - 0.1) / (cost * 1.25).max(1e-6);
     if affordable >= limit as f64 {
-        limit
-    } else if affordable >= size as f64 {
-        size
-    } else {
-        size.div_ceil(2).clamp(8, limit)
+        return limit;
     }
+    let mut next = size;
+    while next > 8 && affordable < next as f64 {
+        next = next.div_ceil(2).max(8);
+    }
+    next
 }
 
 // A wire byte limit alone does not bound the quadratic attention graphs.
@@ -429,10 +449,12 @@ mod tests {
     fn growth_backs_off_before_the_buffer_runs_out() {
         assert_eq!(next_size(20, None), 30);
         assert_eq!(next_size(60, None), 64);
-        assert_eq!(next_size(32, Some((-0.1, 0.1))), 16);
+        assert_eq!(next_size(32, Some((-0.1, 0.1))), 8);
         assert_eq!(next_size(12, Some((0.2, 0.1))), 8);
         assert_eq!(next_size(12, Some((0.48, 0.02))), 12);
         assert_eq!(next_size(20, Some((0.6, 0.02))), 20);
         assert_eq!(next_size(20, Some((8.0, 0.01))), 30);
+        assert_eq!(next_size(64, Some((0.35, 0.02))), 8);
+        assert_eq!(next_size(64, Some((0.58, 0.02))), 16);
     }
 }

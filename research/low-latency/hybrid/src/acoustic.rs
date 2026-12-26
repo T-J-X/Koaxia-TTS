@@ -27,8 +27,16 @@ const CHANNELS: usize = 192;
 const STRIDE: usize = 640;
 const HISTORY: usize = 12; // semantic tokens retained for acoustic attention
 pub const FUTURE: usize = 4;
-const DELAY: usize = 3; // latent frames held behind the acoustic cursor
-const PAST: usize = 8; // latent frames before the next waveform sample
+// The first residual stack needs 60 positions and all later layers
+// together need another 15. Across the first upsampler and pre-convolution
+// that is ceil((60 + 15 + 3) / 10) + 3 input frames on *each* side.
+// See wave/crop.py. A short right margin makes an artificial end of speech
+// inside the committed waveform, even with a continuous resampler.
+const RADIUS: usize = 11;
+// At speed 0.95, predict four extra tokens (8 or 9 frames) once per
+// sentence. Together with the old three-frame delay this funds the
+// right margin without shortening the first packet.
+pub const PREROLL: usize = 4;
 const MIX: usize = 3; // previous prediction ahead of the acoustic cursor
 
 /// An absolute clock avoids accumulating a rounding error at every block.
@@ -303,11 +311,11 @@ impl Joins {
     fn join(&mut self, x: &[f32], begin: usize, end: usize, last: bool) -> Result<Block> {
         let frames = x.len() / CHANNELS;
         let old = self.past.len() / CHANNELS;
-        if begin >= end || end > frames || (!last && (end - begin <= DELAY || frames - end < MIX)) {
+        if begin >= end || end > frames || (!last && (end - begin <= RADIUS || frames - end < MIX)) {
             return Err("invalid latent interval".into());
         }
         let n = old + end - begin;
-        let keep = n.min(PAST + DELAY);
+        let keep = n.min(2 * RADIUS);
         let mut z = Vec::with_capacity(CHANNELS * n);
         let mut past = Vec::with_capacity(CHANNELS * keep);
         let mut preview = Vec::with_capacity(CHANNELS * MIX);
@@ -331,8 +339,8 @@ impl Joins {
         Ok(Block {
             z,
             last,
-            skip: old.saturating_sub(DELAY),
-            hold: if last { 0 } else { DELAY },
+            skip: old.saturating_sub(RADIUS),
+            hold: if last { 0 } else { RADIUS },
         })
     }
 }
@@ -355,6 +363,79 @@ mod tests {
     }
 
     #[test]
+    fn both_sides_of_a_join_see_the_same_latents_even_when_predictions_change() {
+        let mut joins = Joins::default();
+        let mut previous: Option<Block> = None;
+        for (i, (begin, end, last)) in [(0, 26, false), (14, 32, false), (25, 33, true)]
+            .into_iter()
+            .enumerate()
+        {
+            let data = (0..CHANNELS * 40)
+                .map(|x| x as f32 + i as f32 * 10000.0)
+                .collect::<Vec<_>>();
+            let next = joins.join(&data, begin, end, last).unwrap();
+            if let Some(old) = previous {
+                assert_eq!((old.hold, next.skip), (11, 11));
+                let before = old.z.chunks_exact(old.z.len() / CHANNELS);
+                let after = next.z.chunks_exact(next.z.len() / CHANNELS);
+                for (a, b) in before.zip(after) {
+                    assert_eq!(&a[a.len() - 22..], &b[..22]);
+                }
+            }
+            previous = Some(next);
+        }
+        assert_eq!(previous.unwrap().hold, 0);
+    }
+
+    #[test]
+    #[ignore = "requires verified public export, fixtures and split graphs"]
+    fn real_window_vocoding_matches_one_call_on_the_same_committed_features() -> Result<()> {
+        use kafka_sovits::{SovitsConfig, Voice};
+        let model = crate::folder("KAFKA_SOVITS_MODEL")?;
+        let cfg = SovitsConfig::load(&model)?;
+        let voice = Voice::read(&model.join("voice.json"))?;
+        voice.check(&cfg)?;
+        let fixtures = crate::folder("KAFKA_SOVITS_FIXTURES")?;
+        let fixture: serde_json::Value = serde_json::from_slice(&std::fs::read(fixtures.join("lines.json"))?)?;
+        let ids: Vec<i64> = serde_json::from_value(fixture["lines"][0]["ids"].clone())?;
+        let codes: Vec<i64> = serde_json::from_value(fixture["lines"][0]["semantic"].clone())?;
+        assert_eq!(codes.len(), 95);
+        let (mut decoder, mut vocoder) =
+            Decoder::load(&crate::folder("SPEECH_GRAPHS")?, &voice.ge, cfg.noise_scale, 1, 1)?;
+        let mut sentence = decoder.begin(&ids, 1234)?;
+        let mut rows = vec![Vec::new(); CHANNELS];
+        let mut packets = Vec::new();
+        for count in [20, 38, 65, codes.len()] {
+            let block = sentence.predict(&mut decoder, &codes[..count], count == codes.len(), &Stop::default())?;
+            let width = block.z.len() / CHANNELS;
+            for (row, channel) in rows.iter_mut().zip(block.z.chunks_exact(width)) {
+                row.extend_from_slice(&channel[block.skip..width - block.hold]);
+            }
+            packets.extend(vocoder.waveform(block)?);
+        }
+        // The acoustic predictions deliberately differ from full-sentence
+        // inference. This comparison isolates only the vocoder boundary.
+        let whole = vocoder.waveform(Block {
+            z: rows.concat(),
+            skip: 0,
+            hold: 0,
+            last: true,
+        })?;
+        assert_eq!(packets.len(), frame(codes.len()) * STRIDE);
+        assert_eq!(whole.len(), packets.len());
+        // The verified decoder ends with tanh. No per-piece attenuation
+        // should change either side of the real comparison.
+        assert!(whole.iter().chain(&packets).all(|x| x.abs() <= 1.0));
+        let drift = whole
+            .iter()
+            .zip(packets)
+            .fold(0.0_f32, |m, (x, y)| m.max((x - y).abs()));
+        eprintln!("maximum waveform difference on committed features {drift}");
+        assert!(drift < 5e-3);
+        Ok(())
+    }
+
+    #[test]
     fn every_frame_survives_once_even_at_the_shortest_tail() {
         for length in 11..=320 {
             let mut joins = Joins::default();
@@ -362,8 +443,9 @@ mod tests {
             let mut pos = 0;
             while sent < length {
                 let from = sent.saturating_sub(HISTORY);
-                let last = length < sent + 9 + FUTURE;
-                let upto = if last { length } else { sent + 9 };
+                let count = if sent == 0 { 9 + PREROLL } else { 9 };
+                let last = length < sent + count + FUTURE;
+                let upto = if last { length } else { sent + count };
                 let stop = if last { length } else { upto + FUTURE };
                 let data = (0..CHANNELS)
                     .flat_map(|c| (frame(from)..frame(stop)).map(move |i| (c * 1000 + i) as f32))

@@ -117,6 +117,12 @@ produce the correct new count. No graph stores context between invocations.
 
 ### Isolating the crop [measured]
 
+These timings retain the earlier 8-left / 3-right window geometry for
+reproducibility. Both arms used the same finite input block. That isolates
+the cost of discarding unused output. The following [join check](#context-on-each-side-of-a-waveform-join)
+found that this input context was too short for parity with a whole sentence.
+Measure the 11-left / 11-right schedule separately.
+
 Same CPU model, software and day as above. Each worker used one thread
 pinned to CPU 4. The shared cloud host also ran speech recognition on CPUs
 0 and 2 during part of the test. This is a separate set of 20 alternating
@@ -142,9 +148,74 @@ crop probes had maximum error 2.93e-7 or less. The trimmed graph SHA-256 was
 `3443ecd22406ac5b42dda54acf07dd6b233c6827c6818d1a114da6c4f0c49dca`.
 
 Run `python -m pytest -q wave/test_crop.py` with the export dependencies.
-The six tests use a small graph generated in memory. They check short tails,
+The tests use a small graph generated in memory. They check short tails,
 repeated sizes, a mismatched transposed convolution and that removing one
 position of required context at each stage changes the retained signal.
+
+## Context on each side of a waveform join
+
+Cropping avoids computing discarded output. It cannot supply a missing latent
+input. On the full V2 Pro graph the first residual stage needs a 15-position
+margin for all subsequent layers. Its widest branch adds another 60 positions
+(three width-11 pairs with dilations 1, 3 and 5 on the first convolution of
+each pair). Undoing the stride-10, pad-3 transposed convolution gives
+`ceil((15 + 60 + 3) / 10) = 8`. The initial width-7 convolution adds **three
+more**. Retain 11 latent frames on each side unless the actual utterance
+starts or ends sooner. At 20 ms per frame, this spans 220 ms on each side.
+
+Run from `research/low-latency` with `SPEECH_GRAPHS` set to the original
+split. The optional argument checks the internally cropped graph too.
+
+```sh
+python wave/context.py --trim "$S/trimmed"
+python -m pytest -q wave/test_crop.py
+```
+
+The probe computes the radius from the graph, then renders the public
+95-token fixture with its original seed and noise once through the acoustic
+model. It takes all input windows from that same latent tensor. It compares
+the concatenated 32 kHz samples to a whole render of the same waveform graph
+at seven fixed joins. Jump error measures the difference between the two
+sample-to-sample changes across a join. The 0.005 sample tolerance checks
+numerical parity only. The test excludes changes from semantic prediction,
+acoustic attention, scheduling, resampling, transport and playback.
+
+A separate synthetic test puts impulses only at the two most distant input
+positions that can affect a kept interval. Removing one frame of context
+at either end must change the result. The test also checks that removing
+the initial convolution changes the calculated radius from 11 to 8.
+
+### Windowed output against the whole signal [measured]
+
+Linux CPU, ONNX Runtime 1.32.0, FP32, one thread, 26 December 2026. Both graphs
+used the same 190 public latent frames. The emitted pieces ended at frames
+16, 33, 57, 82, 114, 145, 172 and 190. The baseline for each row was the
+whole signal from that graph. Relative RMS divides the error RMS by the RMS
+of that whole signal.
+
+| Graph | Left / right | Max sample error | Relative RMS | Max jump error | Jumps ≥ 0.005 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original | 8 / 3 | 0.37859 | 0.07582 | 0.04842 | 4/7 |
+| Lifted and cropped | 8 / 3 | 0.37859 | 0.07582 | 0.04842 | 4/7 |
+| Original | 11 / 11 | 4.73e-6 | 8.47e-7 | 2.01e-7 | 0/7 |
+| Lifted and cropped | 11 / 11 | 1.79e-6 | 5.42e-7 | 8.20e-8 | 0/7 |
+
+The short context alone caused large waveform differences on this fixture.
+Full context stayed within sample tolerance on both graphs. A live acoustic
+model may still predict different latents when it sees only part of a line.
+
+The separate Rust `real_window_vocoding` test used the 95-token public
+fixture at speed 0.95 with the hybrid's actual latent joins and seed 1234.
+The maximum sample error against the reassembled feature sequence was
+1.82e-6 on the original graph and 2.02e-6 on the cropped graph [measured].
+Neither result required peak attenuation.
+
+[Code] The streaming converter in `app/lux/src/dsp.rs` settles 32 kHz input
+in steps of four and emits three 24 kHz samples per step. For `f` complete
+latent frames before a non-final boundary, it publishes
+`3 * floor((640*f - 9) / 4) = 480*f - 9` samples. The corresponding waveform
+join therefore falls nine samples into the next output piece. This explains
+the index offset independently of the size of any waveform discontinuity.
 
 ## Checks
 
