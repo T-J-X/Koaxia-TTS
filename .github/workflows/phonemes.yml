@@ -1,0 +1,93 @@
+name: phoneme helper
+
+on:
+  pull_request:
+    paths:
+      - "phonemes/**"
+      - "server/kafkatts/phonemize_stdio.py"
+      - "rustfmt.toml"
+      - ".github/workflows/phonemes.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phonemes:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: phonemes
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup component add clippy rustfmt
+      - run: cargo fmt --all -- --check
+      - run: cmake -S native -B target/native -DCMAKE_BUILD_TYPE=Release
+      - name: Build the pinned espeak-ng and its English data
+        run: cmake --build target/native --config Release
+      - run: cargo clippy --release --all-targets --locked -- -D warnings
+      - run: cargo build --release --locked
+      - name: Ask the executable every Piper test line and check both pipes
+        run: cargo test --release --locked
+
+      # Only the independent reference check below needs Python.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: "python -m pip install --only-binary=:all: -r tools/requirements.txt"
+      - name: Check every answer of the platform's Piper 1.9.0 wheel
+        run: python -I tools/make_pairs.py
+
+      # With no build type passed to Ninja, CMake's Windows-MSVC default
+      # is Debug. The wheel contains stack checks for TranslateClause.
+      # Keep our static CRT, release Rust and the normal build above.
+      - name: Try Piper's MSVC runtime checks in a separate eSpeak build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC not found' }
+          & (Join-Path $vs 'Common7\Tools\Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $archive = @(Get-ChildItem -LiteralPath target/native -File -Filter 'espeak-ng-*.tar.gz')
+          if ($archive.Count -ne 1) { throw 'Expected the pinned source archive' }
+          cmake -S native -B target/native-piper -G Ninja '-DCMAKE_C_COMPILER=cl' '-DCMAKE_BUILD_TYPE=Debug' `
+            '-DCMAKE_C_FLAGS:STRING=' '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON' "-DESPEAK_ARCHIVE=$($archive[0].FullName)"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not configure the diagnostic build' }
+          $commands = Get-Content -Raw target/native-piper/compile_commands.json | ConvertFrom-Json
+          $translate = @($commands | Where-Object { [IO.Path]::GetFileName($_.file) -eq 'translate.c' })
+          if ($translate.Count -ne 1) { throw 'Expected the eSpeak translation unit' }
+          $flags = $translate[0].command
+          if ($flags -notmatch '(?:^|\s)[/-]RTC1(?:\s|$)' -or $flags -notmatch '(?:^|\s)[/-]MT(?:\s|$)') {
+            throw 'Expected MSVC runtime checks and the static release CRT'
+          }
+          cmake --build target/native-piper --target espeak-ng
+          if ($LASTEXITCODE -ne 0) { throw 'Could not build the diagnostic library' }
+          cmake -E copy_directory target/native/share/espeak-ng-data target/native-piper/share/espeak-ng-data
+          if ($LASTEXITCODE -ne 0) { throw 'Could not copy the verified English data' }
+          $env:KOAXIA_PHONEMES_NATIVE = (Resolve-Path -LiteralPath target/native-piper).Path
+          cargo build --release --locked --target-dir target/piper
+          if ($LASTEXITCODE -ne 0) { throw 'Could not link the diagnostic helper' }
+          Copy-Item -LiteralPath target/native-piper/share/espeak-ng-data -Destination target/piper/release -Recurse
+          $normal = 'target/release/koaxia-phonemes.exe'
+          $alternate = 'target/piper/release/koaxia-phonemes.exe'
+          foreach ($exe in $normal, $alternate) {
+            $imports = & dumpbin.exe /nologo /dependents $exe
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect $exe" }
+            $imports
+            if ($imports -match '\b(?:ucrtbased|(?:vcruntime|msvcp|msvcr)\d+(?:_\d+)?d)\.dll\b') {
+              throw "Debug CRT import in $exe"
+            }
+          }
+          python -I tools/make_pairs.py --diagnostic-helper $alternate --baseline-helper $normal

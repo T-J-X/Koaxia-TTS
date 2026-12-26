@@ -2,6 +2,7 @@
 
     python phonemes/tools/make_pairs.py            # check: every answer in the file is what piper-tts gives
     python phonemes/tools/make_pairs.py --write    # after a text was added or changed: fill in the answers
+    python phonemes/tools/make_pairs.py --diagnostic-helper <exe>  # also compare the alternate build
 
 `phonemes/tests/data/pairs.jsonl` holds one JSON object a line: a made-up `text`, its `kind`, and what piper-tts
 1.9.0 answers for it. `phonemes` comes from `server/kafkatts/phonemize_stdio.py`, started as the kit starts it
@@ -9,7 +10,8 @@
 makes, `EspeakPhonemizer().phonemize("en-us", text)`, kept one string a sentence instead of joined. A text that
 piper-tts refuses has `error` with its reason instead; the helper has to refuse it too, in its own words.
 
-To add a line, append `{"kind": "...", "text": "..."}` and run with `--write`. Only made-up text belongs here:
+The signed pairs are from Linux. The Windows wheel has one different answer in piper-windows.jsonl.
+To add a line, append `{"kind": "...", "text": "..."}` and run with `--write` on Linux. Only made-up text belongs here:
 no line that a real person wrote, no name of a real person, no address.
 
 Needs `pip install -r phonemes/tools/requirements.txt` (piper-tts 1.9.0, nothing newer or older). It is a
@@ -20,14 +22,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import statistics
 import subprocess
 import sys
+import time
 import unicodedata
 from importlib import metadata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PAIRS = ROOT / "phonemes" / "tests" / "data" / "pairs.jsonl"
+WINDOWS_PAIR = PAIRS.with_name("piper-windows.jsonl")
+WINDOWS_ROW = 767
 REFERENCE = ROOT / "server" / "kafkatts" / "phonemize_stdio.py"
 PIPER_TTS = "1.9.0"
 
@@ -65,6 +71,73 @@ def read_rows(path: Path) -> list[dict]:
         repeated = sorted({text for text in texts if texts.count(text) > 1})
         raise SystemExit(f"{path.name}: the same text twice: {json.dumps(repeated)}")
     return rows
+
+
+def windows_rows(rows: list[dict]) -> list[dict]:
+    """Require the Windows wheel's exact answer at its one known departure from the signed pairs."""
+    variants = read_rows(WINDOWS_PAIR)
+    index = WINDOWS_ROW - 1
+    if len(variants) != 1 or len(rows) <= index:
+        raise SystemExit("Expected one Windows Piper variant and its matching signed row")
+    variant, original = variants[0], rows[index]
+    if (variant["kind"] != original["kind"] or variant["text"] != original["text"]
+            or variant["sentences"] != [variant["phonemes"]] or variant["phonemes"] == original["phonemes"]):
+        raise SystemExit(f"Unexpected Windows Piper variant for {PAIRS.name}:{WINDOWS_ROW}")
+    return rows[:index] + [variant] + rows[index + 1:]
+
+
+def run_helper(helper: Path, rows: list[dict]) -> list[bytes]:
+    """Measure the whole corpus, including process start, and detect changes between runs."""
+    exe = helper.resolve(strict=True)
+    requests = b"".join((json.dumps({"id": i, "text": row["text"]}) + "\n").encode("ascii")
+                        for i, row in enumerate(rows, 1))
+    output = None
+    elapsed = []
+    for _ in range(3):
+        start = time.perf_counter()
+        result = subprocess.run([exe], input=requests, stdout=subprocess.PIPE, check=True, timeout=120)
+        elapsed.append(time.perf_counter() - start)
+        if output is not None and output != result.stdout:
+            raise SystemExit(f"{helper} answers changed between runs")
+        output = result.stdout
+    assert output is not None
+    print(f"{helper} is {exe.stat().st_size} bytes. Median of three runs over {len(rows)} rows "
+          f"was {statistics.median(elapsed):.3f} seconds including startup.")
+    lines = output.split(b"\n")
+    if len(lines) != len(rows) + 1 or lines[-1] or b"\r" in output:
+        raise SystemExit("Diagnostic helper did not give one LF-terminated answer per line")
+    return lines[:-1]
+
+
+def diagnostic(helper: Path, rows: list[dict], wheel: list[dict] | None = None) -> None:
+    """Compare the normal build to signed pairs or the alternate to this run's wheel."""
+    lines = run_helper(helper, rows)
+    expected_rows = rows if wheel is None else wheel
+    different = []
+    for i, (line, original, actual) in enumerate(zip(lines, rows, expected_rows, strict=True), 1):
+        answer = json.loads(line)
+        if "error" in actual:
+            if (isinstance(answer, dict) and set(answer) == {"id", "error"} and answer["id"] == i
+                    and isinstance(answer["error"], str) and answer["error"]):
+                continue
+        else:
+            expected = {"id": i, "phonemes": actual["phonemes"], "sentences": actual["sentences"]}
+            if answer == expected:
+                continue
+            # Only this diagnostic may report the unchanged signed answer instead of
+            # the Windows wheel's. Both mandatory checks above it have one oracle each.
+            if i == WINDOWS_ROW and actual != original and answer == {
+                "id": i, "phonemes": original["phonemes"], "sentences": original["sentences"]
+            }:
+                print(f"::warning::Windows wheel parity still open at {PAIRS.name}:{i}. "
+                      "The diagnostic helper gave the signed Linux answer.")
+                print(f"helper: {json.dumps(answer)}\n wheel: {json.dumps(expected)}")
+                different.append(i)
+                continue
+        raise SystemExit(f"Unexpected answer from {helper} at row {i}: {json.dumps(answer)}\n"
+                         f"expected: {json.dumps(actual)}")
+    reference = "signed pairs" if wheel is None else "wheel"
+    print(f"{helper} matches the {reference} on {len(rows) - len(different)} of {len(rows)} rows")
 
 
 class Reference:
@@ -127,7 +200,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--write", action="store_true", help="write the answers into the file")
     parser.add_argument("--pairs", type=Path, default=PAIRS, help="the file (default: %(default)s)")
+    parser.add_argument("--diagnostic-helper", type=Path, help="compare an alternate executable to the wheel")
+    parser.add_argument("--baseline-helper", type=Path, help="time and recheck the normal executable as well")
     args = parser.parse_args()
+    windows = sys.platform == "win32" and args.pairs.resolve() == PAIRS.resolve()
+    if args.write and windows:
+        parser.error("The signed pairs are generated on Linux. Use --pairs for a separate Windows capture.")
+    if args.write and args.diagnostic_helper:
+        parser.error("Check the diagnostic helper without --write")
+    if args.baseline_helper and not args.diagnostic_helper:
+        parser.error("--baseline-helper needs --diagnostic-helper")
 
     installed = metadata.version("piper-tts")
     if installed != PIPER_TTS:
@@ -147,8 +229,9 @@ def main() -> int:
         print(f"wrote {len(made)} pairs ({summary}; piper-tts refuses {refused})")
         return 0
 
+    expected = windows_rows(rows) if windows else rows
     wrong = 0
-    for row, now in zip(rows, made):
+    for row, now in zip(expected, made, strict=True):
         # The reason of a refusal is piper-tts's own wording and may change with Python: only that it refuses counts.
         same = ("error" in row and "error" in now) if "error" in now or "error" in row else row == now
         if not same:
@@ -158,6 +241,13 @@ def main() -> int:
         print(f"{wrong} of {len(made)} pairs are not what piper-tts {PIPER_TTS} answers here", file=sys.stderr)
         return 1
     print(f"{len(made)} pairs are what piper-tts {PIPER_TTS} answers here ({summary}; it refuses {refused})")
+    if windows:
+        print(f"Windows Piper has one different pronunciation from the signed Linux pairs at row {WINDOWS_ROW}. "
+              "Parity with the standard helper is still open.")
+    if args.baseline_helper:
+        diagnostic(args.baseline_helper, rows)
+    if args.diagnostic_helper:
+        diagnostic(args.diagnostic_helper, rows, made)
     return 0
 
 
