@@ -56,8 +56,9 @@ impl SovitsConfig {
             serde_json::from_str(&text).map_err(|e| Error::Format(format!("sovits-onnx.json: {e}")))?;
         if !(FORMAT - 1..=FORMAT).contains(&cfg.format) {
             return Err(Error::Format(format!(
-                "sovits-onnx.json has format {} and this build reads {FORMAT}: export the model again",
-                cfg.format
+                "sovits-onnx.json has format {} and this build reads {} and {FORMAT}: export the model again",
+                cfg.format,
+                FORMAT - 1
             )));
         }
         let sizes = [
@@ -97,6 +98,12 @@ impl SovitsConfig {
         } else {
             &DECODER
         }
+    }
+
+    /// The exact decoder files to load and include in the phrase cache's identity.
+    pub fn decoder_files(&self, fp16: bool) -> Vec<String> {
+        let end = if fp16 { "_fp16.onnx" } else { ".onnx" };
+        self.decoder().iter().map(|graph| format!("{graph}{end}")).collect()
     }
 }
 
@@ -193,6 +200,11 @@ pub(crate) mod tests {
         assert_eq!(onnx_status(&dir).missing, ["t2s.onnx"]);
         std::fs::write(dir.join("t2s.onnx"), b"").unwrap();
         let cfg = SovitsConfig::load(&dir).unwrap();
+        assert_eq!(cfg.decoder_files(false), ["vits_latent.onnx", "vits_sound.onnx"]);
+        assert_eq!(
+            cfg.decoder_files(true),
+            ["vits_latent_fp16.onnx", "vits_sound_fp16.onnx"]
+        );
         assert_eq!((cfg.gin_channels, cfg.eos(), cfg.noise_scale), (1024, 1024, 0.5));
         // The format before has the decoder in one graph, and goes on speaking.
         std::fs::write(
@@ -203,6 +215,9 @@ pub(crate) mod tests {
         assert_eq!(onnx_status(&dir).missing, ["vits.onnx"]);
         std::fs::write(dir.join("vits.onnx"), b"").unwrap();
         assert!(onnx_status(&dir).ready && decoder_of(&dir) == ["vits"]);
+        let old = SovitsConfig::load(&dir).unwrap();
+        assert_eq!(old.decoder_files(false), ["vits.onnx"]);
+        assert_eq!(old.decoder_files(true), ["vits_fp16.onnx"]);
         // Another layout, and sizes that make no model.
         for (from, to) in [
             ("\"format\":3", "\"format\":1"),

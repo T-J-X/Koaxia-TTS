@@ -2,32 +2,29 @@
 //!
 //! It comes as two graphs. `vits_latent.onnx` makes the sentence's frames, 20 ms each, out of all its tokens and
 //! phonemes. `vits_sound.onnx` makes the sound of a frame out of it and the [`LEAD`] frames on either side. Both are told
-//! where a sentence ends inside longer inputs, and what comes after its end changes nothing. So a graphics card gets
-//! them at lengths that come again ([`ROOMS`], [`WINDOW`]), because DirectML builds its program anew for any other.
+//! where a sentence ends inside longer inputs. With [`EngineOptions::padded_decoder`] a graphics card gets them at
+//! lengths that come again ([`ROOMS`], [`WINDOW`]), because DirectML builds its program anew for any other.
 //!
 //! A long sentence can be heard while its tokens are still being made ([`Early`]): its pieces join as frames, before
-//! there is any sound, so the sound has no joints.
+//! there is any sound. This changes the take and is opt-in.
 //!
 //! A folder of format 2 has the decoder in one graph, `vits.onnx`: a sentence goes through it whole and as it is.
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use kafka_lux::engine::session_with;
+use kafka_lux::engine::{output, session_with};
 use kafka_lux::noise::{TorchRng, torch_randn};
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::{Tensor, TensorRef};
 
 use crate::config::SovitsConfig;
-use crate::engine::f32_out;
 use crate::{Device, EngineOptions, Error, Result, Stop};
 
 /// The tokens and phonemes a graphics card gets a sentence in: the first that hold it. One that no room holds goes as it
 /// is. People take under 3 tokens for a phoneme.
 pub(crate) const ROOMS: [(usize, usize); 3] = [(128, 128), (256, 128), (512, 256)];
-/// How many of them stay ready: each holds the graph's weights once more.
-const KEPT: usize = 3;
 /// The frames a graphics card makes the sound of in one go, with those that are only there for the ones beside them.
 const WINDOW: usize = 128;
 /// The sound of a frame comes from this many frames before it, the frame itself, and this many after it.
@@ -193,41 +190,16 @@ enum Graphs {
     /// Format 2.
     One(Session),
     Two {
-        frames: Rooms,
+        // One copy of the weights. DirectML may rebuild when a sentence needs a different room, but keeping
+        // a session per room would also keep a full set of weights per room on the card beside the game.
+        frames: Session,
         sound: Session,
     },
 }
 
-/// The frames' graph at the lengths used so far, the last one first. Without lengths it takes any.
-struct Rooms {
-    file: PathBuf,
-    env: Environment,
-    device: Device,
-    threads: usize,
-    open: Vec<(Option<[usize; 3]>, Session)>,
-}
-
-impl Rooms {
-    fn at(&mut self, lengths: Option<[usize; 3]>) -> Result<&mut Session> {
-        let there = self.open.iter().position(|(l, _)| *l == lengths);
-        let room = match there {
-            Some(i) => self.open.remove(i),
-            None => {
-                self.open.truncate(KEPT - 1);
-                let sizes = lengths.map(|[t, n, l]| [("T", t as i64), ("N", n as i64), ("L", l as i64)]);
-                let sizes = sizes.as_ref().map_or(&[][..], |s| &s[..]);
-                let session = session_with(&self.env, &self.file, self.device, self.threads, sizes)?;
-                (lengths, session)
-            }
-        };
-        self.open.insert(0, room);
-        Ok(&mut self.open[0].1)
-    }
-}
-
 fn check_numbers(audio: &[f32]) -> Result<()> {
     if audio.iter().any(|s| !s.is_finite()) {
-        return Err(Error::Runtime("the decoder gave samples that are not numbers".into()));
+        return Err(Error::Runtime("the decoder gave values that are not numbers".into()));
     }
     Ok(())
 }
@@ -236,9 +208,16 @@ fn fits_not(graph: &str) -> Error {
     Error::Format(format!("{graph} does not fit sovits-onnx.json: export the model again"))
 }
 
+/// Check every axis before interpreting channel-major data or cutting a window into samples.
+fn check_shape(graph: &str, shape: &[i64], channels: usize, width: usize) -> Result<()> {
+    if shape != [1, channels as i64, width as i64] {
+        return Err(fits_not(graph));
+    }
+    Ok(())
+}
+
 impl Decoder {
-    /// The decoder of a folder on one device. A graphics card gets lengths that come again, the processor every
-    /// sentence as it is; [`EngineOptions::fixed_cache`] asks for one of the two.
+    /// The decoder of a folder on one device. Format 2 always gets the sentence's own lengths.
     pub(crate) fn load(
         folder: &Path,
         env: &Environment,
@@ -246,30 +225,26 @@ impl Decoder {
         opts: &EngineOptions,
         cfg: &SovitsConfig,
     ) -> Result<Self> {
-        let end = if opts.fp16 { "_fp16.onnx" } else { ".onnx" };
-        let file = |graph: &str| folder.join(format!("{graph}{end}"));
-        let fixed = opts.fixed_cache.unwrap_or(device != Device::Cpu);
-        let open = |graph: &str, sizes: &[(&str, i64)]| session_with(env, &file(graph), device, opts.threads, sizes);
-        let graphs = match cfg.decoder() {
+        let files = cfg.decoder_files(opts.fp16);
+        let fixed = opts.padded_decoder && files.len() == 2;
+        let open =
+            |graph: &str, sizes: &[(&str, i64)]| session_with(env, &folder.join(graph), device, opts.threads, sizes);
+        let graphs = match files.as_slice() {
             [frames, sound] => {
                 let window = [("F", WINDOW as i64)];
-                let mut frames = Rooms {
-                    file: file(frames),
-                    env: env.clone(),
-                    device,
-                    threads: opts.threads,
-                    open: Vec::new(),
-                };
-                // Now, and not in the middle of a line: whether this device can run it at all.
-                frames.at(if fixed { room_for(1, 1, 1.0) } else { None })?;
                 Graphs::Two {
-                    frames,
+                    frames: open(frames, &[])?,
                     sound: open(sound, if fixed { &window } else { &[] })?,
                 }
             }
-            whole => Graphs::One(open(whole[0], &[])?),
+            [whole] => Graphs::One(open(whole, &[])?),
+            _ => return Err(Error::Format("unknown decoder layout".into())),
         };
         Ok(Decoder { graphs, fixed })
+    }
+
+    pub(crate) fn padded(&self) -> bool {
+        self.fixed
     }
 
     /// Whether a sentence can be heard before it is whole ([`Early`]).
@@ -277,40 +252,31 @@ impl Decoder {
         matches!(self.graphs, Graphs::Two { .. })
     }
 
-    /// Makes the rooms ready that most sentences take, so that the first of them does not wait for it. A device that
-    /// gets every sentence as it is has none.
-    pub(crate) fn warm(&mut self, speed: f32) -> Result<()> {
-        if let (true, Graphs::Two { frames, .. }) = (self.fixed, &mut self.graphs) {
-            // The last one opened is the first that is found, and the first room is the usual one.
-            for &(tokens, phones) in ROOMS[..2].iter().rev() {
-                frames.at(room_for(tokens, phones, speed))?;
-            }
-        }
-        Ok(())
-    }
-
-    /// A whole sentence, with the noise that `torch.manual_seed(seed)` would draw: what upstream makes of it. Samples
-    /// past full scale are scaled back, as `TTS.audio_postprocess` does.
-    pub(crate) fn whole(&mut self, said: &Sentence, tokens: &[i64], stop: &Stop) -> Result<Vec<f32>> {
+    /// A whole sentence, with the noise that `torch.manual_seed(seed)` would draw. With masked padding and a
+    /// callback, completed windows go out immediately and only the last is returned. Every window has the
+    /// context of the whole sentence. The caller can collect the identical samples without a callback.
+    pub(crate) fn whole(
+        &mut self,
+        said: &Sentence,
+        tokens: &[i64],
+        stop: &Stop,
+        emit: Option<&mut dyn FnMut(Vec<f32>)>,
+    ) -> Result<Vec<f32>> {
+        stop.check()?;
         said.check(tokens.len())?;
         let (channels, count) = (said.cfg.inter_channels, frames_for(tokens.len(), said.speed));
         let n = channels * count;
         let mut noise = torch_randn(said.seed, n.max(16)); // PyTorch draws fewer than 16 another way
         noise.truncate(n);
-        let mut audio = match &mut self.graphs {
-            Graphs::One(graph) => in_one_graph(graph, said, tokens, &noise, count)?,
+        match &mut self.graphs {
+            Graphs::One(graph) => in_one_graph(graph, said, tokens, &noise, count),
             Graphs::Two { .. } => {
                 let step = 2.0 * tokens.len() as f64 / count as f64;
                 let grid = Grid::new(0..count, step, 0..tokens.len());
                 let frames = self.frames(said, tokens, &grid, &Frames::from_graph(&noise, channels, count))?;
-                self.sound(said, &frames, 0..count, stop)?
+                self.sound_windows(said, &frames, 0..count, stop, emit)
             }
-        };
-        let peak = audio.iter().fold(0f32, |m, &s| m.max(s.abs()));
-        if peak > 1.0 {
-            audio.iter_mut().for_each(|s| *s /= peak);
         }
-        Ok(audio)
     }
 }
 
@@ -329,14 +295,21 @@ fn in_one_graph(
         "noise" => TensorRef::from_array_view(([1, said.cfg.inter_channels, frames], noise))?,
         "noise_scale" => Tensor::from_array(((), vec![said.cfg.noise_scale]))?,
     ])?;
-    let audio = f32_out(&outputs, "audio")?.1;
-    check_numbers(&audio)?;
+    let (shape, audio) = output(&outputs, "audio")?;
+    check_shape("vits.onnx", shape, 1, frames * said.cfg.hop_length)?;
+    check_numbers(audio)?;
+    // Keep the original post-processing for older exports.
+    let mut audio = audio.to_vec();
+    let peak = audio.iter().fold(0f32, |m, &s| m.max(s.abs()));
+    if peak > 1.0 {
+        audio.iter_mut().for_each(|s| *s /= peak);
+    }
     Ok(audio)
 }
 
 impl Halves for Decoder {
     fn frames(&mut self, said: &Sentence, tokens: &[i64], grid: &Grid, noise: &Frames) -> Result<Frames> {
-        let Graphs::Two { frames: rooms, .. } = &mut self.graphs else {
+        let Graphs::Two { frames, .. } = &mut self.graphs else {
             return Err(fits_not("vits.onnx"));
         };
         let real = [tokens.len(), said.phones.len(), grid.len()];
@@ -354,7 +327,7 @@ impl Halves for Decoder {
         let mut part = grid.part.clone();
         part.resize(l, 0.0);
         let channels = said.cfg.inter_channels;
-        let outputs = rooms.at(lengths)?.run(ort::inputs![
+        let outputs = frames.run(ort::inputs![
             "codes" => Tensor::from_array(([1, t], fill(tokens, t)))?,
             "phones" => Tensor::from_array(([1, n], fill(said.phones, n)))?,
             "ge" => TensorRef::from_array_view(([1, said.ge.len(), 1], said.ge))?,
@@ -367,17 +340,32 @@ impl Halves for Decoder {
             "right" => Tensor::from_array(([l], fill(&grid.right, l)))?,
             "part" => Tensor::from_array(([1, 1, l], part))?,
         ])?;
-        let made = f32_out(&outputs, "latent")?.1;
-        if made.len() != channels * l {
-            return Err(fits_not("vits_latent.onnx"));
-        }
-        Ok(Frames::from_graph(&made, channels, real[2]))
+        let (shape, made) = output(&outputs, "latent")?;
+        check_shape("vits_latent.onnx", shape, channels, l)?;
+        let frames = Frames::from_graph(made, channels, real[2]);
+        check_numbers(&frames.values)?;
+        Ok(frames)
     }
 
     fn sound(&mut self, said: &Sentence, frames: &Frames, wanted: Range<usize>, stop: &Stop) -> Result<Vec<f32>> {
+        self.sound_windows(said, frames, wanted, stop, None)
+    }
+}
+
+impl Decoder {
+    fn sound_windows(
+        &mut self,
+        said: &Sentence,
+        frames: &Frames,
+        wanted: Range<usize>,
+        stop: &Stop,
+        mut emit: Option<&mut dyn FnMut(Vec<f32>)>,
+    ) -> Result<Vec<f32>> {
         let Graphs::Two { sound, .. } = &mut self.graphs else {
             return Err(fits_not("vits.onnx"));
         };
+        let each = said.cfg.hop_length;
+        let end = wanted.end;
         let mut audio = Vec::new();
         for (read, new) in windows(wanted, frames.count(), self.fixed.then_some(WINDOW)) {
             stop.check()?;
@@ -387,16 +375,30 @@ impl Halves for Decoder {
                 "ge" => TensorRef::from_array_view(([1, said.ge.len(), 1], said.ge))?,
                 "frames_real" => Tensor::from_array(([1, 1, wide], ones(read.len(), wide)))?,
             ])?;
-            let made = f32_out(&outputs, "audio")?.1;
-            if made.is_empty() || !made.len().is_multiple_of(wide) {
-                return Err(fits_not("vits_sound.onnx"));
+            let (shape, made) = output(&outputs, "audio")?;
+            check_shape("vits_sound.onnx", shape, 1, wide * each)?;
+            let samples = &made[(new.start - read.start) * each..(new.end - read.start) * each];
+            stop.check()?;
+            // Format 3 ends in tanh times a binary mask. No later window can require rescaling this one.
+            // Refuse a broken graph before handing the window to the player.
+            check_window(samples)?;
+            if new.end < end
+                && let Some(send) = &mut emit
+            {
+                send(samples.to_vec());
+            } else {
+                audio.extend_from_slice(samples);
             }
-            let each = made.len() / wide;
-            audio.extend_from_slice(&made[(new.start - read.start) * each..(new.end - read.start) * each]);
         }
-        check_numbers(&audio)?;
         Ok(audio)
     }
+}
+
+fn check_window(samples: &[f32]) -> Result<()> {
+    if samples.iter().any(|s| !(-1.0..=1.0).contains(s)) {
+        return Err(Error::Runtime("the sound graph gave invalid samples".into()));
+    }
+    Ok(())
 }
 
 /// How the sound of `wanted` is made out of `all` frames: which to read each time, no more than `most`, and which of
@@ -456,15 +458,18 @@ impl<'a> Early<'a> {
         if made.len() < upto + AHEAD {
             return Ok(None);
         }
+        stop.check()?;
         self.settle(decoder, &made[..upto + AHEAD], Some(upto))?;
         let settled = self.frames.count().saturating_sub(BLEND + LEAD).max(self.heard);
         let sound = decoder.sound(&self.said, &self.frames, self.heard..settled, stop)?;
+        stop.check()?;
         self.heard = settled;
         Ok(Some(sound))
     }
 
     /// The last piece, of a sentence that ends with its `made` tokens.
     pub(crate) fn rest(mut self, decoder: &mut impl Halves, made: &[i64], stop: &Stop) -> Result<Vec<f32>> {
+        stop.check()?;
         self.settle(decoder, made, None)?;
         decoder.sound(&self.said, &self.frames, self.heard..self.frames.count(), stop)
     }
@@ -575,6 +580,40 @@ mod tests {
         assert_eq!((frames.count(), frames.frame(1)), (3, &[2.0, 5.0][..]));
         assert_eq!(frames.for_graph(0..3, 4), [1.0, 2.0, 3.0, 0.0, 4.0, 5.0, 6.0, 0.0]);
         assert_eq!(frames.for_graph(1..3, 2), [2.0, 3.0, 5.0, 6.0]);
+    }
+
+    #[test]
+    fn a_graph_with_transposed_channels_or_a_different_hop_is_refused() {
+        assert!(check_shape("latent", &[1, 192, 321], 192, 321).is_ok());
+        for shape in [&[1, 321, 192][..], &[192, 321], &[1, 1, 192 * 321]] {
+            assert!(check_shape("latent", shape, 192, 321).is_err());
+        }
+        assert!(check_shape("audio", &[1, 1, 128 * 320], 1, 128 * 640).is_err());
+        assert!(check_numbers(&[0.0, f32::INFINITY]).is_err());
+        assert!(check_numbers(&[f32::NAN, 0.0]).is_err());
+        assert!(check_window(&[-1.0, 0.0, 1.0]).is_ok());
+        for invalid in [f32::NAN, f32::INFINITY, 1.0001, -1.01] {
+            assert!(check_window(&[0.0, invalid]).is_err());
+        }
+    }
+
+    #[test]
+    fn cancellation_before_a_piece_skips_its_graph_calls() {
+        let cfg = v2pro();
+        let said = Sentence {
+            cfg: &cfg,
+            ge: &[0.0],
+            phones: &[1],
+            speed: 0.95,
+            seed: 10,
+        };
+        let stop = Stop::new();
+        stop.stop();
+        let (mut decoder, mut early) = (Follow::default(), Early::new(said));
+        let tokens = [7; FIRST + AHEAD];
+        assert!(matches!(early.next(&mut decoder, &tokens, &stop), Err(Error::Stopped)));
+        assert!(matches!(early.rest(&mut decoder, &tokens, &stop), Err(Error::Stopped)));
+        assert!(decoder.tokens.is_empty());
     }
 
     #[test]

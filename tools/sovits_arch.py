@@ -480,7 +480,8 @@ class Generator(nn.Module):
         self.conv_post = nn.Conv1d(c, 1, 7, padding=3, bias=False)
 
     def forward(self, x, voice, real=None):
-        x = only(self.conv_pre(x) + self.cond(voice), real)
+        # The first convolution, too, looks across the edge of the sentence.
+        x = only(self.conv_pre(only(x, real)) + self.cond(voice), real)
         for i, up in enumerate(self.ups):
             if real is not None:
                 real = real.repeat_interleave(up.stride[0], dim=2)
