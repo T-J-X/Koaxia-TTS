@@ -166,6 +166,7 @@ struct Pending {
     files: Changes,
     registration: Registration,
     certificate: String,
+    user_files: Vec<(PathBuf, Vec<u8>)>,
     /// Nonempty after a player file is saved for later. Do not remove the
     /// recovery folder on success when it contains these files.
     saved: bool,
@@ -194,6 +195,7 @@ impl Pending {
             files: Changes::default(),
             registration,
             certificate: String::new(),
+            user_files: Vec::new(),
             saved: false,
         })
     }
@@ -206,17 +208,40 @@ impl Pending {
             .map_err(|error| format!("Could not replace {name} ({error})."))
     }
 
+    /// A quit flag left behind blocks the SAPI test. Keep the player's
+    /// previous choice, and the previous restart history, for rollback.
+    fn clear_startup_state(&mut self, user: &str) {
+        const MAX: u64 = 64 * 1024;
+        for dir in steps::data_dirs(user) {
+            for name in [crate::paths::QUIT_FLAG, crate::paths::RESTARTS_FILE] {
+                let path = dir.join(name);
+                // read_user_file returns a suffix. Never restore a prefix
+                // or suffix of an unexpected file over the real thing.
+                if let Some(bytes) = sys::read_user_file(&path, MAX + 1)
+                    && bytes.len() <= MAX as usize
+                    && matches!(sys::remove_user_file(&path), Ok(true))
+                {
+                    self.user_files.push((path, bytes));
+                }
+            }
+        }
+    }
+
     fn cancel(&mut self, course: &mut Course) -> R<()> {
         com::stop_task(VOICE_TEST_TASK);
         steps::remove_kit_tasks(" (restoring the previous installation)");
         let stop = steps::stop_all();
         let restored = self.files.restore();
         let registration = self.registration.restore();
+        let mut user_files = Ok(());
+        for (path, bytes) in &self.user_files {
+            user_files = user_files.and(sys::write_user_file(path, bytes));
+        }
         // The general recovery routine must not install an unsigned exe over
         // a registration that just went back to the previous version.
         course.began = false;
-        e(restored.and(registration).and(stop))?;
         sign::remove_new_certificate(&self.certificate);
+        e(restored.and(registration).and(user_files).and(stop))?;
         self.registration.discard();
         e(sys::remove_tree(&self.stage))
     }
@@ -416,7 +441,7 @@ fn apply(
         "Port",
         u32::from(o.port),
     ))?;
-    steps::clear_quit_flag_and_tries(&plan.user);
+    pending.clear_startup_state(&plan.user);
     e(steps::register_server_task(
         &plan.user,
         &exe.display().to_string(),

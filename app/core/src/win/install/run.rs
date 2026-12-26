@@ -1283,14 +1283,23 @@ fn finish(o: &InstallOptions, course: &mut Course, plan: &Plan, ready: Ready) ->
     console::step(6, 7, "VERIFYING WOW SAPI REGISTRATION, SIGNATURE & LAUNCHING THE APP");
     let sid = steps::user_sid(user);
     let wine_key = sid.as_ref().map(|s| format!(r"{s}\Software\Wine"));
-    if let Some(wk) = &wine_key
+    if !native
+        && let Some(wk) = &wine_key
         && wine_key_exists(wk)
     {
         backup_and_remove_wine_key(wk);
     }
     let mut facts = crate::win::checks::facts();
     facts.wine_key = wine_key.as_ref().is_some_and(|wk| wine_key_exists(wk));
-    let checks = crate::checks::evaluate(&facts);
+    let mut checks = crate::checks::evaluate(&facts);
+    // Windows SAPI itself is available with this key present. Only the
+    // game's list is affected. Defer that one check and fix until the
+    // signed native voice has spoken and all required writes succeeded.
+    let pending_wine = sid.as_deref().filter(|_| native && facts.wine_key);
+    if pending_wine.is_some() {
+        checks.retain(|c| c.label != crate::checks::WINE);
+        console::line("Checking WoW's voice list setting after the Windows voice test.");
+    }
     for c in &checks {
         let (tone, label) = match c.level {
             crate::checks::Level::Ok => (Tone::Green, "OK      "),
@@ -1332,10 +1341,25 @@ fn finish(o: &InstallOptions, course: &mut Course, plan: &Plan, ready: Ready) ->
             }
         }
     }
-    // The final version is the last required write.
+    // The final version is the last required file write.
     let _ = sys::flush_disk(&dir);
     if native {
         e(sys::write_file(&dir.join(native::STAMP), plan.version_text.as_bytes()))?;
+        if let Some(sid) = pending_wine
+            && wine_key.as_ref().is_some_and(|wk| wine_key_exists(wk))
+        {
+            // The last fallible step. Never delete an unrelated registry
+            // tree or overwrite an earlier recovery file during an update.
+            let kept = sys::set_aside_wine(sid).map_err(|why| {
+                format!(r"WoW cannot list Windows voices with HKEY_CURRENT_USER\Software\Wine present. Could not preserve that key under a new name ({why}).")
+            })?;
+            console::say(
+                Tone::Yellow,
+                &format!(
+                    r"WoW can now list voices. Your Wine settings are kept in HKEY_CURRENT_USER\Software\{kept}. Rename that key to Wine to restore them."
+                ),
+            );
+        }
     } else {
         e(sys::copy_file(
             &kit.join("kit-version.txt"),

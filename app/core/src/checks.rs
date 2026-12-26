@@ -191,7 +191,7 @@ const REGISTERED: &str = "64-bit SAPI registered (WoW)";
 const ENGINE: &str = "Rust COM engine (kafka_sapi.dll)";
 const SIGNED: &str = "Authenticode signature valid";
 const TRUSTED: &str = "Per-PC signing cert trusted";
-const WINE: &str = "WoW allowed to list voices";
+pub(crate) const WINE: &str = "WoW allowed to list voices";
 
 /// The row that names the voice, before or without its check.
 pub fn voice_list_label(voice_name: &str) -> String {

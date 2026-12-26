@@ -98,7 +98,7 @@ pub fn profile_dir(user: &str) -> Option<PathBuf> {
 }
 
 /// The server's state folders the installer may clean: this account's and the player's `%LOCALAPPDATA%\KafkaTTS`.
-fn data_dirs(user: &str) -> Vec<PathBuf> {
+pub(super) fn data_dirs(user: &str) -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Ok(mine) = sys::known_folder(&FOLDERID_LocalAppData) {
         v.push(PathBuf::from(mine).join("KafkaTTS"));
