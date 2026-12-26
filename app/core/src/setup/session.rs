@@ -84,6 +84,8 @@ pub struct Session {
     deaf: bool,
     /// An earlier try changed this PC and did not finish.
     unfinished: bool,
+    /// An earlier try closed the app and left it to this window to open again.
+    owes_app: bool,
 }
 
 impl Session {
@@ -96,6 +98,7 @@ impl Session {
             cancelling: false,
             deaf: false,
             unfinished: false,
+            owes_app: false,
         }
     }
 
@@ -104,6 +107,7 @@ impl Session {
         let changed = earlier.follower.last().is_some_and(|r| r.changed);
         Session {
             unfinished: earlier.unfinished || changed,
+            owes_app: earlier.reopens(),
             ..Session::asking(run, now_ms)
         }
     }
@@ -167,6 +171,12 @@ impl Session {
         self.cancelling && !self.deaf && !self.is_over()
     }
 
+    /// The app was open when an install of this window closed it, and the installer left it to the window to open again
+    /// (`Report::reopen`). A try after that one finds the app closed, so what the earlier one owed still counts.
+    pub fn reopens(&self) -> bool {
+        self.owes_app || self.follower.last().is_some_and(|r| r.reopen)
+    }
+
     /// Nothing more comes of it.
     pub fn is_over(&self) -> bool {
         self.ended().is_some() || matches!(self.phase, Phase::Declined | Phase::NotStarted(_) | Phase::Gone(_))
@@ -198,7 +208,12 @@ impl Session {
     }
 
     pub fn view(&mut self, now_ms: u64) -> View {
-        let mut view = self.this_try(now_ms);
+        self.view_for(now_ms, false)
+    }
+
+    /// Both installers report the same numbered steps and exit codes. Only the words and timing differ.
+    pub fn view_for(&mut self, now_ms: u64, native: bool) -> View {
+        let mut view = self.this_try(now_ms, native);
         if self.unfinished {
             if view.more == UNCHANGED {
                 view.more = UNFINISHED;
@@ -214,7 +229,7 @@ impl Session {
     }
 
     /// The view, as if there had been no earlier try.
-    fn this_try(&mut self, now_ms: u64) -> View {
+    fn this_try(&mut self, now_ms: u64, native: bool) -> View {
         let cancelling = self.cancelling;
         // (`heard`: the installer would hear it)
         let cancel_words = |heard: bool| match (cancelling, heard) {
@@ -222,9 +237,13 @@ impl Session {
             (true, false) => "Setup cannot cancel this install. It goes on.",
             (false, _) => "",
         };
-        let percent = self.follower.percent(now_ms);
+        let bar = if native {
+            self.follower.last().map(|r| native_bar(r, now_ms))
+        } else {
+            let percent = self.follower.percent(now_ms);
+            self.follower.last().map(|r| bar(r, percent, now_ms))
+        };
         let last = self.follower.last();
-        let bar = last.map(|r| bar(r, percent, now_ms));
         let plain = |screen, title, line: &str| View {
             screen,
             title,
@@ -258,6 +277,8 @@ impl Session {
                         can_cancel: r.can_cancel() && !self.deaf && !self.cancelling,
                         more: if !r.changed && self.cancelling {
                             cancel_words(r.can_cancel() && !self.deaf)
+                        } else if native && r.step == Step::Test {
+                            "If no speakers are available, Windows can check speech silently."
                         } else if r.step == Step::Test {
                             "This takes 1 to 8 minutes the first time. Then she speaks: turn your speakers up."
                         } else {
@@ -266,7 +287,7 @@ impl Session {
                         ..plain(Screen::Installing, "Installing Koaxia TTS", "")
                     },
                     State::Cancelled => cancelled(&plain),
-                    State::Stopped if r.full_kit => full_kit(&plain),
+                    State::Stopped if r.full_kit => full_kit(&plain, native),
                     State::Stopped => View {
                         more: if r.changed {
                             "Try again carries on with the same choices."
@@ -276,7 +297,11 @@ impl Session {
                         can_retry: true,
                         ..plain(
                             Screen::Stopped,
-                            r.step.failed(),
+                            if native {
+                                r.step.native_failed()
+                            } else {
+                                r.step.failed()
+                            },
                             r.why
                                 .as_deref()
                                 .unwrap_or("The installer did not say why. Its log may."),
@@ -284,7 +309,7 @@ impl Session {
                     },
                     State::Done => View {
                         notes: r.notes.iter().map(|n| n.text()).collect(),
-                        ..done(&plain)
+                        ..done(&plain, native)
                     },
                 }
             };
@@ -313,16 +338,20 @@ impl Session {
                 bar: Some(Bar {
                     percent: 0.0,
                     step: Step::Check.number(),
-                    doing: Step::Check.doing(false),
+                    doing: if native {
+                        Step::Check.native_doing()
+                    } else {
+                        Step::Check.doing(false)
+                    },
                     seconds: None,
                 }),
                 can_cancel: !self.cancelling,
                 more: cancel_words(!self.deaf),
                 ..plain(Screen::Installing, "Installing Koaxia TTS", "")
             },
-            Phase::Gone(Some(EXIT_OK)) => done(&plain),
+            Phase::Gone(Some(EXIT_OK)) => done(&plain, native),
             Phase::Gone(Some(EXIT_CANCELLED)) => cancelled(&plain),
-            Phase::Gone(Some(EXIT_FULL_KIT)) => full_kit(&plain),
+            Phase::Gone(Some(EXIT_FULL_KIT)) => full_kit(&plain, native),
             // Another installer holds the PC: this one did not begin
             Phase::Gone(Some(EXIT_BUSY)) => View {
                 more: UNCHANGED,
@@ -378,13 +407,27 @@ fn bar(r: &Reading, percent: f64, now_ms: u64) -> Bar {
     }
 }
 
+/// Count completed stages and show elapsed time. Alpha's download and model timings do not apply.
+fn native_bar(r: &Reading, now_ms: u64) -> Bar {
+    Bar {
+        percent: 100.0 * f64::from(r.step.number() - 1) / Step::ALL.len() as f64,
+        step: r.step.number(),
+        doing: r.step.native_doing(),
+        seconds: Some(r.seconds(now_ms) as u64),
+    }
+}
+
 type Plain<'a> = &'a dyn Fn(Screen, &'static str, &str) -> View;
 
-fn done(plain: Plain<'_>) -> View {
+fn done(plain: Plain<'_>, native: bool) -> View {
     plain(
         Screen::Done,
         "Koaxia TTS is installed",
-        "Start World of Warcraft, type /sp and pick Spoken Players Kafka.",
+        if native {
+            "Open Test Kafka Voice on the desktop. In World of Warcraft, type /sp and pick Spoken Players Kafka."
+        } else {
+            "Start World of Warcraft, type /sp and pick Spoken Players Kafka."
+        },
     )
 }
 
@@ -396,20 +439,56 @@ fn cancelled(plain: Plain<'_>) -> View {
 }
 
 /// Trying again would end the same way: whoever got this kit gets the full one.
-fn full_kit(plain: Plain<'_>) -> View {
+fn full_kit(plain: Plain<'_>, native: bool) -> View {
     View {
         more: UNCHANGED,
         ..plain(
             Screen::Stopped,
             "This PC needs the full download",
-            "This small update can't keep the Python that is on this PC. Open Koaxia TTS and press Download update.",
+            if native {
+                "Download and extract the full Beta kit, then run Install.cmd."
+            } else {
+                "This small update can't keep the Python that is on this PC. Open Koaxia TTS and press Download update."
+            },
         )
     }
 }
 
-/// Whether an update that worked needs no reading: the window makes way for the app.
+/// Whether an install that worked needs no reading: the window makes way for the app.
 pub fn nothing_to_read(view: &View) -> bool {
     view.screen == Screen::Done && view.notes.is_empty()
+}
+
+/// What the window does when the install is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// It goes. `open_app`: the app first, in front, where this window was.
+    Leave { open_app: bool },
+    /// The player had closed it, and there is something to read: it shows again.
+    ComeBack,
+    /// It stays as it is, until the player closes it.
+    Stay,
+}
+
+/// The end of an install, so that one window is in front and not two: the app's when there is nothing to read, else
+/// this one. `code`: how it ended ([`Session::exit_code`]). `update`: the app started this window for its own update.
+/// `closed`: the player closed the window while it installed. `reopen`: the app is this window's to open again
+/// ([`Session::reopens`]).
+pub fn at_the_end(view: &View, code: i32, update: bool, closed: bool, reopen: bool) -> End {
+    // get-kafka.ps1 downloads the full kit next, and opens that one's window (nothing was changed, the app still runs)
+    if code == EXIT_FULL_KIT && !update {
+        return End::Leave { open_app: false };
+    }
+    let to_read = view.screen == Screen::Stopped || !view.notes.is_empty();
+    if nothing_to_read(view) && (update || reopen) {
+        End::Leave { open_app: reopen }
+    } else if closed && to_read {
+        End::ComeBack
+    } else if closed {
+        End::Leave { open_app: reopen }
+    } else {
+        End::Stay
+    }
 }
 
 #[cfg(test)]
@@ -430,6 +509,59 @@ mod tests {
         s.read(&file);
         let _ = std::fs::remove_dir_all(&dir);
         s
+    }
+
+    #[test]
+    fn native_steps_use_the_same_progress_and_recovery_without_alpha_timings() {
+        for fast in [false, true] {
+            let mut report = Report::new(RUN, fast, T0);
+            for (step, words) in Step::ALL.into_iter().zip([
+                "disk space",
+                "Copying",
+                "runtime",
+                "Scheduling",
+                "Registering",
+                "Checking",
+                "speech",
+            ]) {
+                report.step(step, T0);
+                let mut s = after(&report, "native-work");
+                let v = s.view_for(T0 + 15_000, true);
+                let b = v.bar.unwrap();
+                assert_eq!(b.step, step.number());
+                assert!(b.doing.contains(words), "{b:?}");
+                assert_eq!(b.seconds, Some(15));
+                assert!(!v.more.contains("minutes"));
+                assert_eq!(b.percent, s.view_for(T0 + 600_000, true).bar.unwrap().percent);
+                let mut stopped = Report::new(RUN, fast, T0);
+                stopped.step(step, T0);
+                stopped.stopped("Check the log.", false);
+                let mut s = after(&stopped, "native-stop");
+                let v = s.view_for(T0, true);
+                assert!(!v.title.contains("Python"));
+                assert_eq!(v.line, "Check the log.");
+                assert!(v.can_retry && v.has_log);
+            }
+        }
+    }
+
+    #[test]
+    fn native_full_kit_and_done_keep_the_updater_exit_codes() {
+        let mut report = Report::new(RUN, true, T0);
+        report.stopped("", true);
+        let mut from_file = after(&report, "native-full");
+        let mut from_exit = Session::watching(RUN, T0);
+        from_exit.gone(Some(EXIT_FULL_KIT));
+        for s in [&mut from_file, &mut from_exit] {
+            let v = s.view_for(T0, true);
+            assert!(v.line.contains("full Beta kit") && !v.can_retry);
+            assert_eq!(s.exit_code(), EXIT_FULL_KIT);
+        }
+        let mut done = Session::watching(RUN, T0);
+        done.gone(Some(EXIT_OK));
+        let v = done.view_for(T0, true);
+        assert!(v.line.contains("Test Kafka Voice") && v.line.contains("/sp"));
+        assert!(nothing_to_read(&v));
     }
 
     #[test]
@@ -613,6 +745,80 @@ mod tests {
         let v = after(&r, "notes").view(T0);
         assert_eq!((v.screen, v.notes.len()), (Screen::Done, 2));
         assert!(!nothing_to_read(&v));
+    }
+
+    #[test]
+    fn at_the_end_one_window_is_in_front() {
+        let mut r = Report::new(RUN, true, T0);
+        r.done(&[]);
+        let done = after(&r, "end-done").view(T0);
+        r.done(&[Note::Restart]);
+        let notes = after(&r, "end-notes").view(T0);
+        let mut r = Report::new(RUN, true, T0);
+        r.stopped("no room", false);
+        let stopped = after(&r, "end-stopped").view(T0);
+        let mut r = Report::new(RUN, true, T0);
+        r.cancelled();
+        let cancelled = after(&r, "end-cancelled").view(T0);
+        let (update, own, shown, closed) = (true, false, false, true);
+        // An update from the app makes way: for the app when that was open, else for nothing
+        assert_eq!(
+            at_the_end(&done, EXIT_OK, update, shown, true),
+            End::Leave { open_app: true }
+        );
+        assert_eq!(
+            at_the_end(&done, EXIT_OK, update, shown, false),
+            End::Leave { open_app: false }
+        );
+        // From the pasted line over an app that was open: the same. A first install keeps its Done screen
+        assert_eq!(
+            at_the_end(&done, EXIT_OK, own, shown, true),
+            End::Leave { open_app: true }
+        );
+        assert_eq!(at_the_end(&done, EXIT_OK, own, shown, false), End::Stay);
+        // Something to read stays in front, alone: the app opens when the player closes it (`Session::reopens`)
+        for view in [&notes, &stopped] {
+            for by in [update, own] {
+                assert_eq!(at_the_end(view, EXIT_FAILED, by, shown, true), End::Stay);
+                assert_eq!(at_the_end(view, EXIT_FAILED, by, closed, true), End::ComeBack);
+            }
+        }
+        // Closed while it installed, and nothing to read: it goes for good
+        assert_eq!(
+            at_the_end(&done, EXIT_OK, own, closed, false),
+            End::Leave { open_app: false }
+        );
+        assert_eq!(
+            at_the_end(&cancelled, EXIT_CANCELLED, own, closed, false),
+            End::Leave { open_app: false }
+        );
+        assert_eq!(at_the_end(&cancelled, EXIT_CANCELLED, own, shown, false), End::Stay);
+        // The full kit comes next, in a window of its own
+        assert_eq!(
+            at_the_end(&stopped, EXIT_FULL_KIT, own, shown, false),
+            End::Leave { open_app: false }
+        );
+        assert_eq!(at_the_end(&stopped, EXIT_FULL_KIT, update, shown, false), End::Stay);
+    }
+
+    #[test]
+    fn the_app_an_install_closed_is_the_windows_to_open_again() {
+        let mut r = Report::new(RUN, false, T0);
+        assert!(!after(&r, "reopen-no").reopens());
+        r.changes();
+        r.reopen();
+        r.stopped("no internet", false);
+        let stopped = after(&r, "reopen-stopped");
+        assert!(stopped.reopens());
+        // Try again finds the app closed: what the first try owed still counts, however the next one ends
+        let mut again = Session::again("def67890", T0, &stopped);
+        assert!(again.reopens());
+        again.answered(Ok(false));
+        assert!(Session::again("ghi67890", T0, &again).reopens());
+        // Another install's file says nothing
+        let mut other = Session::watching("zzz99999", T0);
+        other.follower.take(&r.json_text(T0));
+        assert!(!other.reopens());
     }
 
     #[test]

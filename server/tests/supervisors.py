@@ -212,21 +212,28 @@ class RustSupervisor(Running):
         except OSError:
             return ""
 
+    def _worker_start(self) -> tuple[list[str], int]:
+        """Read what the Rust supervisor gave the current child, independent of the model name in the log."""
+        import psutil
+        pid = self.worker_pid
+        if not pid:
+            raise AssertionError("expected a live voice worker")
+        argv = psutil.Process(pid).cmdline()
+        # Worker::start appends these four arguments after the model's own options.
+        if len(argv) < 4 or argv[-4] != "--port" or argv[-2:] != ["--parent-pid", str(self.proc.pid)]:
+            raise AssertionError(f"worker {pid} does not have this supervisor's launch arguments")
+        port = int(argv[-3])
+        if not 1 <= port <= 65535:
+            raise AssertionError(f"worker {pid} has no listening port")
+        return argv[:-4], port
+
     @property
     def worker_port(self) -> int:
-        pid = self.worker_pid
-        found = re.findall(r"started the Qwen3-TTS worker \(pid (\d+), port (\d+)\)", self.log_text())
-        ports = [int(port) for p, port in found if int(p) == pid]
-        return ports[-1] if ports else 0
+        return self._worker_start()[1]
 
     def worker_argv(self) -> list[str]:
-        """The running worker's command line, without the --port and --parent-pid each start adds (the argv the
-        Python one keeps)."""
-        import psutil
-        argv = psutil.Process(self.worker_pid).cmdline()
-        if len(argv) >= 4 and argv[-4] == "--port" and argv[-2] == "--parent-pid":
-            argv = argv[:-4]
-        return argv
+        """The model arguments, without the port and parent PID added on each start."""
+        return self._worker_start()[0]
 
     def stop(self) -> None:
         # Quit in the app leaves the marker: the supervisor ends its worker and Piper and exits.

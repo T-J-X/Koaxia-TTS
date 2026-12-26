@@ -7,6 +7,12 @@
 
 </div>
 
+**Have the Beta kit?** Follow the [Beta setup instructions](install/native/README.txt).
+Close WoW and run `Install.cmd` from the extracted kit. Beta includes GPT-SoVITS v2 Pro
+and a Piper backup. Both can run on the processor without an NVIDIA card.
+
+The setup steps, samples, screenshots and hardware requirements below describe the **Alpha kit**.
+
 ```powershell
 irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
 ```
@@ -49,6 +55,8 @@ irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
 <sub>The app's own window, as <code>tools/shot_app.js</code> draws it with the preview's sample figures.</sub>
 
 ## Set it up
+
+For Beta, use the [instructions in the full kit](install/native/README.txt). The steps and sizes here are for Alpha.
 
 <picture>
   <source media="(max-width: 820px)" srcset="docs/design/readme/steps-narrow.svg" />
@@ -102,7 +110,7 @@ A line is never left unsaid:
 <details>
 <summary><strong>Your own voice</strong></summary>
 
-A GPT-SoVITS v2 Pro voice you trained, exported to ONNX, goes in `%USERPROFILE%\Koaxia voices\<name>\`. It shows on the **Models** tab as "Your voice" and speaks English, on the graphics card when it can and on the processor when it cannot. No such voice comes with the kit. How to export one: [docs/R6_SOVITS_ONNX.md](docs/R6_SOVITS_ONNX.md). A voice engine of your own: [docs/ADD_AN_ENGINE.md](docs/ADD_AN_ENGINE.md).
+A GPT-SoVITS v2 Pro voice you trained, exported to ONNX, goes in `%USERPROFILE%\Koaxia voices\<name>\`. It shows on the **Models** tab as "Your voice" and speaks English, on the graphics card when it can and on the processor when it cannot. No such voice comes with the Alpha kit. How to export one: [docs/R6_SOVITS_ONNX.md](docs/R6_SOVITS_ONNX.md). A voice engine of your own: [docs/ADD_AN_ENGINE.md](docs/ADD_AN_ENGINE.md).
 
 </details>
 
@@ -132,7 +140,7 @@ Speech is made on your PC. There is no account, and no chat leaves the PC. The n
 </details>
 
 <details>
-<summary><strong>What is in the kit today</strong></summary>
+<summary><strong>What is in the Alpha kit</strong></summary>
 
 Alpha 0.13.8. The voice bridge (`kafka_sapi.dll`), the app and its TTS server (`Koaxia TTS.exe`) are Rust. Her voice (Qwen3-TTS), LuxTTS and Piper still run in a Python worker that the installer sets up and the server starts and stops. The installer signs the bridge, the app and its scripts with a certificate made on your PC, then deletes the key.
 

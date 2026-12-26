@@ -26,7 +26,8 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent
 LINES = TOOLS.parent / "app" / "sovits" / "tests" / "data" / "lines.txt"
 # What speaking needs of an export. Not the graphs that encode a clip.
-VOICE = ("sovits-onnx.json", "voice.json", "t2s_int8.onnx", "vits.onnx", "t2s_start_fp16.onnx", "t2s_step_fp16.onnx", "vits_fp16.onnx")
+VOICE = ("sovits-onnx.json", "voice.json", "t2s_int8.onnx", "vits_latent.onnx", "vits_sound.onnx",
+         "t2s_start_fp16.onnx", "t2s_step_fp16.onnx", "vits_latent_fp16.onnx", "vits_sound_fp16.onnx")
 RUNTIMES = {
     "directml": ("onnxruntime.dll", "DirectML.dll"),
     "cuda": ("onnxruntime.dll", "onnxruntime_providers_shared.dll", "onnxruntime_providers_cuda.dll"),

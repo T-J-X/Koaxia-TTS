@@ -125,7 +125,7 @@ fn why_not_the_card(health: Option<&Value>) -> Option<&'static str> {
         Some("the card is too slow for it")
     } else if has(&["slower than the processor"]) {
         Some("the processor is faster")
-    } else if has(&["test line", "not numbers"]) {
+    } else if has(&["test line", "not numbers", "invalid samples"]) {
         Some("the card spoke it wrong")
     } else if has(&["out of memory", "not enough memory", "8007000e"]) {
         Some("the card has too little free memory")
@@ -845,6 +845,7 @@ mod tests {
             ),
             ("the GPT gave values that are not numbers", "the card spoke it wrong"),
             ("it said the test line without a sound", "the card spoke it wrong"),
+            ("the sound graph gave invalid samples", "the card spoke it wrong"),
         ] {
             let h = sovits("ready", " (CPU)", json!(format!("DirectML: ONNX Runtime: {said}")));
             assert!(card(&h).1.ends_with(why), "{said}");

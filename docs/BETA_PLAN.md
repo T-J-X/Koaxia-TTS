@@ -73,11 +73,11 @@ Koaxia TTS.exe --install / --update    the installer
 
 ### For the owner
 
-**Answered on 23 December: D2, D3, D4 and D6, each as recommended** (`docs/PHASE2_DECISIONS.md`). Open: D1 and D5.
+**Answered on 23 December: D2, D3, D4 and D6, each as recommended** (`docs/PHASE2_DECISIONS.md`). D1 was settled on 24 December. D5 remains open.
 
 | # | Question | Recommendation |
 | :-- | :-- | :-- |
-| D1 | **Which voice do players get?** The public SoVITS model copying Kafka's clip, or the voice you trained? Yours means publishing your trained files for anyone to download, for good. | Not yet. Build with the public one, use yours on your own PC, compare them by ear, and decide before phase 3 ends. |
+| D1 | Which voice do players get? | The public SoVITS model copying Kafka's clip. The trained voice stays private. |
 | D2 | May Qwen3-TTS, LuxTTS and voice engines added by hand leave with the Beta? This replaces two earlier decisions (LuxTTS and Qwen 0.6B stay usable; engines added by hand stay). | Yes, because they need Python. An engine's files stay where they are, but it stops speaking. Your own SoVITS comes in as a voice folder instead. The last Alpha keeps everything. |
 | D3 | May the update to the Beta delete Python, PyTorch and the kit's Qwen model once the new voice has spoken? This replaces two earlier decisions (an update keeps the models, and a working Python). | Yes: that is most of the 13 GB. Going back then means the 7.8 GB download again. Voices you downloaded in the Models tab stay until you delete them. |
 | D4 | May the kit carry a small helper under the GPL-3.0 licence, with its source beside each kit? It keeps the backup voice the one players know. | Yes. Today's kit already carries the same GPL code inside a Python package. |
@@ -125,7 +125,7 @@ Six chats, never more than two building at once. Each gets its brief when it sta
 
 - **Can start first:** B1, as soon as the owner says go; and the version rule (B5.1), which belongs in the next Alpha.
 - **B3** fills any free place once D4 is answered and PR #83 has landed.
-- **Before gate B:** the owner's Rust server and pipe check on 0.13.6 has passed, because only the Rust server can start
+- **Before gate B:** check the Rust server and pipe on 0.13.8, because only the Rust server can start
   the new voice.
 - **Before the installer work (B5.7 on):** #118 and #116 are in, the owner has tried the Rust installer, and players
   have used the Rust server for a while (D6).
@@ -219,6 +219,15 @@ The contract, field by field, is in `docs/skills/kafka-voice-worker/SKILL.md`. I
 - **Proof:** the same phoneme numbers as today's Piper on several hundred lines. The sound cannot match bit for bit,
   because the model draws its own noise, so the owner listens.
 
+**Backup rate conversion.** [measured] 26 December 2026, shared Linux x86-64 host, AMD EPYC 9V74, two logical CPUs,
+Rust 1.101.0 release, ONNX Runtime 1.32.0 CPU FP32, two threads. A standalone test took the first sentence in
+rescue mode from each of the six lines in `app/sovits/tests/data/lines.txt` at normal speed. For each model output
+it alternated the original and cached 22,050 to 24,000 Hz filters twice, reversing the order on half the takes.
+After warm-up, 20 takes per line gave median / p95 conversion times of 10.93 / 23.08 ms before and 0.57 / 1.49 ms
+after. The median paired saving was 10.31 ms. Two runs of the original differed by 0.33 ms in the median.
+Including warm-up, all 9,722,626 samples matched bit for bit in both float and 16-bit PCM. Inference still took
+95% of the original time to the first frame. Windows rescue timing and the owner's listening check remain open.
+
 ### B4. The app, the words and the tools
 
 - **Say which device speaks, and why.** No API change: `backend` becomes "GPT-SoVITS v2 Pro (DirectML)" or "(CPU)", and
@@ -256,6 +265,18 @@ The contract, field by field, is in `docs/skills/kafka-voice-worker/SKILL.md`. I
   `kit.json` or `SHA256SUMS.txt` on the release; in the kit `app\Koaxia TTS.exe`, `install\install.ps1`,
   `kit-version.txt`, `kit-manifest.txt` with the right sizes and `bridge\dist\kafka_sapi.dll`. It starts the new exe
   with `--install --kit <folder> --no-questions`, plus `--check` or `--fast-update`. Those keep their meaning.
+- **Upgrading from Alpha 0.13.6 or 0.13.7.** Both default to PowerShell. On 26 December 2026 the old and current
+  raw URLs served identical copies of `main/get-kafka.ps1`. Check both again at release. Players who selected
+  `InstallerEngine=rust` can see the Beta offer but their installed updater accepts download links only under
+  `True-Kafka-TTS`. It rejects links under `Koaxia-TTS` before fetching the files, so a redirect cannot fix it.
+  Alpha 0.13.8 and the current Rust updater accept the new name. Once the Beta is published, anyone stuck on an
+  older updater can run the current [README](../README.md) command in Windows PowerShell. If the player chose
+  Stable, enter `$env:KAFKA_UPDATE_CHANNEL = 'alpha'` first in that window. The other option is to extract the
+  full Beta kit and run `Install.cmd`. Keep the existing installation in place for either route.
+- **Checking the routes.** Run `bash tools/tests/native_upgrade_routes.sh` on Linux with all three release tags.
+  It tests each pinned core and the current commit against a local release listing, including both repository
+  names, the channel choice and the production URL checks. The Windows lifecycle test uses a loopback override
+  in the old updater to check the archive and install handoff. It cannot establish which GitHub links work.
 - **The installer:** no Python step, no stop without an NVIDIA card, the disk space the new kit needs, and `Install.cmd`
   starts the exe. It ends by speaking a line. `python.rs` also holds helpers that other steps use, so move those out
   first.

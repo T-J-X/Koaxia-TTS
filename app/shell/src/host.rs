@@ -87,6 +87,11 @@ impl ServerSource {
             .unwrap_or_default();
         match self {
             ServerSource::Installed => {
+                // Check the installed layout before reading Alpha's command, venv or engine.
+                #[cfg(windows)]
+                if kafka_app_core::win::settings::native_server() {
+                    return launch::native_plan(Path::new(&app_exe));
+                }
                 let (settings, start_command) = sys::installed_settings();
                 // The ServerEngine switch (R1): `rust` starts this exe with --server first.
                 launch::plan_with_engine(
@@ -278,6 +283,7 @@ mod sys {
 
     use kafka_app_core::launch::{self, ServerSettings};
     pub use kafka_app_core::win::CREATE_NO_WINDOW;
+    pub use kafka_app_core::win::front::game_in_front;
     pub use kafka_app_core::win::job::Job;
     use kafka_app_core::win::settings;
 
@@ -365,6 +371,9 @@ mod sys {
 
     pub struct Job;
 
+    pub fn game_in_front() -> bool {
+        false
+    }
     pub fn installed_port() -> Option<u16> {
         None
     }
@@ -452,7 +461,7 @@ fn watch_instance<R: Runtime>(app: &AppHandle<R>, instance: kafka_app_core::win:
                     }
                     Ok(AppSignal::Show) => {
                         log("showing the window (the app was started again)");
-                        show_main(&app);
+                        show_window(&app, false);
                     }
                     Err(e) => {
                         // The app keeps its name for the rest of its life even so.
@@ -510,7 +519,7 @@ pub fn setup<R: Runtime>(
             let made = make_main(&handle);
             life.end_making();
             match made {
-                Ok(()) => show_main(&handle),
+                Ok(()) => show_window(&handle, false),
                 Err(e) => window_failed(&handle, &e),
             }
         }
@@ -747,11 +756,32 @@ pub fn visibility<R: Runtime>(app: &AppHandle<R>) -> &'static str {
 /// Started in the tray, the window is made the first time it is shown; that is done off the main thread,
 /// because making a window from an event handler on it would wait on itself.
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
+    show_window(app, true);
+}
+
+/// A click in the tray asks for the window directly. A start of the exe can be an installer's handoff to either
+/// a new app or one already in the tray. The game can have come to the front while WebView2 was starting.
+fn show_window<R: Runtime>(app: &AppHandle<R>, clicked: bool) {
     if app.state::<HostState>().life.ending() {
         return;
     }
+    let main = app.get_webview_window(MAIN);
+    if !clicked && sys::game_in_front() {
+        if tray::exists(app) {
+            log("World of Warcraft is in front: leaving the app in the tray");
+            return;
+        }
+        // With no tray icon there must still be a way back to the app.
+        #[cfg(windows)]
+        if let Some(w) = &main {
+            if let Ok(hwnd) = w.hwnd() {
+                kafka_app_core::win::front::show_behind(hwnd.0 as isize);
+            }
+            return;
+        }
+    }
     tray::hide_menu(app);
-    let Some(w) = app.get_webview_window(MAIN) else {
+    let Some(w) = main else {
         // One make at a time: a second click (or a second start of the app) while one is under way is answered
         // by that make, which shows the window when it is done.
         if !app.state::<HostState>().life.begin_making() {
@@ -764,7 +794,7 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
             match made {
                 Ok(()) => {
                     log("the window was made");
-                    show_main(&app);
+                    show_window(&app, clicked);
                 }
                 Err(e) => window_failed(&app, &e),
             }
@@ -898,8 +928,8 @@ fn start_one_of<R: Runtime>(
 }
 
 /// Waits, on a thread of its own, for the server this app started as its `run`th to end. One that ended by itself
-/// leaves its exit code in the log; when it is the Rust supervisor and it failed right after its start, the Python one
-/// is started in its place at once (`launch::gives_way`), so that a PC it cannot run on still has a voice.
+/// leaves its exit code in the log. On Alpha a Python supervisor can take over when the Rust one
+/// failed right after its start (`launch::gives_way`).
 fn watch_server<R: Runtime>(app: &AppHandle<R>, mut server: Child, rust: bool, run: u64) {
     let app = app.clone();
     let started = Instant::now();
@@ -930,10 +960,13 @@ fn watch_server<R: Runtime>(app: &AppHandle<R>, mut server: Child, rust: bool, r
             log("another server answers: it is left running");
             return;
         }
+        let ways = state.life.source.ways();
+        let python: Vec<_> = ways.into_iter().filter(|way| !way.is_rust_supervisor()).collect();
+        if python.is_empty() {
+            return; // The native kit keeps its backoff. The watchdog will retry.
+        }
         // The load that ended with it is no failed one, which the next would wait two minutes for
         let _ = paths::clear_load_tries(&paths::data_dir());
-        let ways = state.life.source.ways();
-        let python = ways.into_iter().filter(|way| !way.is_rust_supervisor()).collect();
         start_one_of(&app, &state, "the Rust one failed, so the Python one", python, true);
     });
 }
@@ -1120,6 +1153,7 @@ fn quit_now<R: Runtime>(app: &AppHandle<R>) {
     }
     log("quit: stopping the server, the model worker and Piper");
     crate::commands::voice::stop_current();
+    crate::commands::update::stop_for_quit();
     tray::remove(app);
     for label in [MAIN, tray::MENU] {
         if let Some(w) = app.get_webview_window(label) {
@@ -1161,27 +1195,12 @@ fn close_leaving_server<R: Runtime>(app: &AppHandle<R>, why: &str) {
 
 // ---- The kit's own tools ----------------------------------------------------------------------------------
 
-/// Runs one of the kit's `.cmd` tools (`Test Kafka Voice.cmd`, `Kafka Doctor.cmd`) in its own console, from
-/// the install folder (or its `install` folder, in a kit unpacked as it is in git).
-pub fn run_kit_cmd(install_dir: &Path, name: &str) {
-    // One launcher with the Health tab's tools: the same folders, the same way of starting a .cmd.
-    use kafka_app_core::tools;
-    let found = tools::kit_file_candidates(install_dir, name)
-        .into_iter()
-        .find(|p| p.is_file());
-    let Some(cmd) = found else {
-        log(&format!("{name} is not in {}", install_dir.display()));
-        return;
-    };
-    let launch = tools::Launch {
-        dir: cmd.parent().map(Path::to_path_buf),
-        program: cmd,
-        args: Vec::new(),
-        console: true,
-        quote_args: false,
-    };
-    if let Err(e) = crate::commands::health::start(&launch) {
-        log(&format!("{name}: {e}"));
+/// Start a tray tool just as the Health tab does, even while the main window is closed.
+pub fn run_kit_tool(install_dir: &Path, tool: kafka_app_core::tools::Tool) {
+    if let Err(why) = crate::commands::health::launch_tool(install_dir, tool) {
+        log(&why);
+        #[cfg(windows)]
+        std::thread::spawn(move || kafka_app_core::win::notify::warn_box(tool.title(), &why));
     }
 }
 

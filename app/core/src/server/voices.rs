@@ -21,6 +21,21 @@ const VOICE: &str = "voice.json";
 /// `kafka_sovits::onnx_status`.
 pub type VoiceCheck = fn(&Path) -> bool;
 
+/// The installed voice uses the same export as the player's own voices. It keeps the plain id even
+/// while its files are missing, so the card can explain how to repair the kit.
+pub(super) fn public_voice(folder: &Path) -> ModelSpec {
+    ModelSpec {
+        badge: "INCLUDED".into(),
+        tagline: "Included with Koaxia TTS. Runs on your graphics card or processor.".into(),
+        repo: PUBLIC_REPO.into(),
+        required_files: vec![CONFIG.into(), VOICE.into()],
+        ..ModelSpec::own_voice(folder, SOVITS)
+    }
+}
+
+/// A local identifier for the Models page, like the personal voices' names under `voices/`.
+pub(super) const PUBLIC_REPO: &str = "kit/sovits-v2pro";
+
 /// Finds the player's own voices.
 #[derive(Debug, Clone)]
 pub struct OwnVoices {
@@ -46,6 +61,13 @@ impl OwnVoices {
             check: |_| false,
             stub: None,
         }
+    }
+
+    /// The plain id belongs to the included voice in a kit without Python. A test hook must never
+    /// replace it or exempt its folder from the voice check.
+    pub(super) fn without_stub(mut self) -> Self {
+        self.stub = None;
+        self
     }
 
     #[cfg(test)]
@@ -77,7 +99,7 @@ impl OwnVoices {
         .collect()
     }
 
-    /// Whether this build can speak with `spec`, a voice of [`Self::specs`]. Reads the voice's files.
+    /// Reads the files of an included or personal voice to check this build can speak with it.
     pub fn is_whole(&self, spec: &ModelSpec) -> bool {
         let Some(folder) = &spec.engine else {
             return false;
@@ -114,6 +136,25 @@ mod tests {
         for file in files {
             std::fs::write(root.join(name).join(file), "{}").unwrap();
         }
+    }
+
+    #[test]
+    fn native_reserves_the_plain_id_and_checks_the_kit_even_with_a_test_hook() {
+        let dir = folder("native-stub");
+        let public = dir.join("voices").join(SOVITS);
+        voice(&dir.join("voices"), SOVITS, &[CONFIG, VOICE]);
+        let mut voices = OwnVoices::in_folder(&dir.join(FOLDER), |_| false);
+        voices.stub = Some(public.clone());
+        let alpha = ModelManager::new(&dir.join("state"), None, None).with_voices(voices.clone());
+        let stub = alpha.resolve_spec_by_id(SOVITS).unwrap();
+        assert!(alpha.check_activatable(&stub).0);
+        let native = ModelManager::native(&dir.join("state"), &public, voices.clone()).with_voices(voices);
+        assert_eq!(native.listed().len(), 1);
+        let included = native.resolve_spec_by_id(" SOVITS-V2PRO ").unwrap();
+        assert_eq!(included.badge, "INCLUDED");
+        assert_eq!(native.resolve_path(&stub), None);
+        assert!(!native.check_activatable(&included).0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

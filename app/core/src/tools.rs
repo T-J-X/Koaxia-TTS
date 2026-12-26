@@ -3,6 +3,8 @@
 //! (`install/helper-ui.ps1`, the `Tool*Btn` and `LexiconBtn` handlers), from the install folder. This module
 //! says what to run; the shell runs it.
 
+pub mod diagnostics;
+
 use std::path::{Path, PathBuf};
 
 use crate::install::folder::same_dir;
@@ -25,6 +27,26 @@ impl Tool {
             "logs" => Tool::Logs,
             "simulate" => Tool::Simulate,
             _ => return None,
+        })
+    }
+
+    /// A native kit uses its own executable. Explorer still opens the logs folder.
+    pub fn native_arg(self) -> Option<&'static str> {
+        match self {
+            Tool::Doctor => Some("--doctor"),
+            Tool::Console => Some("--test-voice"),
+            Tool::Simulate => Some("--simulate-wow"),
+            Tool::Logs => None,
+        }
+    }
+
+    pub fn native_launch(self, exe: &Path) -> Option<Launch> {
+        Some(Launch {
+            program: exe.to_path_buf(),
+            args: vec![self.native_arg()?.to_string()],
+            dir: exe.parent().map(Path::to_path_buf),
+            console: false,
+            quote_args: false,
         })
     }
 

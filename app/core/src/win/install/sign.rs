@@ -145,6 +145,17 @@ pub fn remove_certificates() -> usize {
 /// [`remove_certificates`], all but the one with this thumbprint.
 pub fn remove_certificates_but(keep: &str) -> usize {
     remove_leftover_keys();
+    remove_matching(|thumbprint| thumbprint != keep)
+}
+
+/// A failed install must not remove trust from the earlier signed voice.
+pub(super) fn remove_new_certificate(added: &str) {
+    if !added.is_empty() {
+        remove_matching(|thumbprint| thumbprint == added);
+    }
+}
+
+fn remove_matching(remove: impl Fn(&str) -> bool) -> usize {
     let mut removed = 0;
     for (name, machine) in [("Root", true), ("TrustedPublisher", true), ("My", false), ("My", true)] {
         let Ok(store) = open_store(name, machine) else { continue };
@@ -158,7 +169,7 @@ pub fn remove_certificates_but(keep: &str) -> usize {
                 if c.is_null() {
                     break;
                 }
-                if is_ours(&subject_of(c)) && thumbprint(c) != keep {
+                if is_ours(&subject_of(c)) && remove(&thumbprint(c)) {
                     ours.push(Cert(CertDuplicateCertificateContext(Some(c))));
                 }
                 prev = c;
@@ -265,25 +276,43 @@ pub fn sign_and_trust(targets: &[&Path]) -> io::Result<String> {
         NCryptFinalizeKey(key.key, NCRYPT_FLAGS(0)).map_err(|e| err("finishing the signing key", e))?;
     }
     let cert = self_signed(&key, &container)?;
+    let thumb = thumbprint(cert.0);
+    if thumb.len() != 40 {
+        return Err(io::Error::other(
+            "Windows could not identify the new signing certificate.",
+        ));
+    }
     let result = trust_and_sign(&cert, targets);
     drop(key); // the private key goes whatever happened
-    let thumb = result?;
+    // A failure can follow the first store insertion or the first signed
+    // file. The installer has no thumbprint yet. Undo only this new trust.
+    if let Err(error) = result.and_then(|()| verify_targets(targets, &thumb)) {
+        remove_new_certificate(&thumb);
+        return Err(error);
+    }
+    Ok(thumb)
+}
+
+fn verify_targets(targets: &[&Path], thumb: &str) -> io::Result<()> {
     for t in targets {
         let mut facts = crate::win::checks::signature(t);
         let from = Instant::now();
-        while !facts.trust.valid() && from.elapsed() < NOTICED {
+        let ours = |facts: &crate::checks::SignatureFacts| {
+            facts.trust.valid() && facts.signer.as_ref().is_some_and(|signer| signer.thumbprint == thumb)
+        };
+        while !ours(&facts) && from.elapsed() < NOTICED {
             std::thread::sleep(Duration::from_millis(50));
             facts = crate::win::checks::signature(t);
         }
-        if !facts.trust.valid() {
+        if !ours(&facts) {
             let (status, msg) = facts.trust.status();
             return Err(io::Error::other(format!(
-                "{} is signed but not trusted here: {status} {msg}",
+                "{} could not be verified with the new certificate ({status} {msg})",
                 t.display()
             )));
         }
     }
-    Ok(thumb)
+    Ok(())
 }
 
 fn self_signed(key: &Key, container: &str) -> io::Result<Cert> {
@@ -421,7 +450,7 @@ fn day_before(t: SYSTEMTIME) -> SYSTEMTIME {
     s
 }
 
-fn trust_and_sign(cert: &Cert, targets: &[&Path]) -> io::Result<String> {
+fn trust_and_sign(cert: &Cert, targets: &[&Path]) -> io::Result<()> {
     // SAFETY: the context is valid while `cert` lives; its encoded bytes are copied into each store.
     let encoded = unsafe { std::slice::from_raw_parts((*cert.0).pbCertEncoded, (*cert.0).cbCertEncoded as usize) };
     for name in ["Root", "TrustedPublisher"] {
@@ -436,7 +465,7 @@ fn trust_and_sign(cert: &Cert, targets: &[&Path]) -> io::Result<String> {
     for t in targets {
         sign_file(cert, t)?;
     }
-    Ok(thumbprint(cert.0))
+    Ok(())
 }
 
 fn sign_file(cert: &Cert, path: &Path) -> io::Result<()> {
@@ -588,6 +617,25 @@ mod tests {
                 assert_eq!(signer.thumbprint, thumb);
                 // The next install signs its files while the last one's are still in use, and still valid
                 let valid = |t: &Path| crate::win::checks::signature(t).trust.valid();
+                // An interrupted upgrade can sign its first target
+                // before it discovers the missing second one.
+                let snapshot = || {
+                    let entries = std::cell::RefCell::new(Vec::new());
+                    remove_matching(|hash| {
+                        entries.borrow_mut().push(hash.to_owned());
+                        false
+                    });
+                    let mut result = entries.into_inner();
+                    result.sort();
+                    result
+                };
+                let before = snapshot();
+                let interrupted = dir.join("interrupted.exe");
+                std::fs::copy(&next, &interrupted).unwrap();
+                assert!(sign_and_trust(&[&interrupted, &dir.join("missing.exe")]).is_err());
+                assert!(signed(&interrupted));
+                assert!(valid(&target));
+                assert_eq!(snapshot(), before, "a failed signing changed machine trust");
                 let second = sign_and_trust(&[&next]).unwrap();
                 assert!(second != thumb && valid(&target) && valid(&next));
                 assert!(remove_certificates_but(&second) >= 2);

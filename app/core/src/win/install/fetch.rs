@@ -24,7 +24,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use super::{console, procs, python, run, steps, sys};
+use super::{console, procs, run, setup, steps, sys};
 use crate::install::fetch::{self, Asset, HashSource, Hashes, Plan, Unpacked};
 use crate::install::names::{APP_EXE, PIPER_VOICE, SETTINGS_KEY, UPDATE_DIR, UPDATE_LOG};
 use crate::install::options::{
@@ -95,7 +95,7 @@ pub fn start(channel: Channel) -> io::Result<()> {
         EXIT_OK => Ok(()),
         EXIT_BUSY => Err(io::Error::other("another update is already downloading on this PC")),
         EXIT_CANCELLED => Err(io::Error::other("the update was stopped")),
-        EXIT_NO_FOLDER => Err(python::no_safe_folder()),
+        EXIT_NO_FOLDER => Err(setup::no_safe_folder()),
         code => {
             // The updater wrote why; if it could not even do that, its exit code is all there is
             let why = crate::kit_progress::read_progress(&progress_file())
@@ -165,7 +165,7 @@ pub fn main(o: &UpdateOptions) -> i32 {
     sys::files_belong_to_administrators();
     let root = root();
     // Nothing may be downloaded into any other folder
-    if !run::is_admin() || !sys::admin_data_folder(&python::kit_data()) || !sys::admin_data_folder(&root) {
+    if !run::is_admin() || !sys::admin_data_folder(&setup::kit_data()) || !sys::admin_data_folder(&root) {
         return EXIT_NO_FOLDER;
     }
     let Some(_lock) = lock(&root) else {
@@ -257,7 +257,7 @@ fn hud(root: &Path, data: &Value) {
 /// what it printed.
 fn run_quietly(exe: &Path, args: &[&str], stop: &Stop) -> io::Result<(i32, String)> {
     let job = Job::kill_on_close()?;
-    let mut cmd = python::hardened(exe);
+    let mut cmd = setup::hardened(exe);
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::null());
     let (mut child, _) = job.spawn(&mut cmd, CREATE_NO_WINDOW)?;
     let out = child.stdout.take();
@@ -919,7 +919,7 @@ pub fn forget() {
 /// Everything the updater keeps, with the uninstall. Only from the installer's own folder: a user could have made one by its
 /// name first, as a link to somewhere else.
 pub fn remove_all() {
-    if sys::admin_data_folder(&python::kit_data()) {
+    if sys::admin_data_folder(&setup::kit_data()) {
         forget();
         let _ = sys::remove_tree(&root());
     }

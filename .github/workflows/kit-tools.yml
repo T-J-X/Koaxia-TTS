@@ -6,9 +6,9 @@ name: kit tools
 on:
   push:
     branches: [main]
-    paths: ["tools/**", ".gitignore", "get-kafka.ps1", ".github/workflows/kit.yml", ".github/workflows/kit-tools.yml"]
+    paths: ["tools/**", ".gitignore", "get-kafka.ps1", "install/kafka_tray.py", "install/native/**", "install/tests/native_*", "app/core/src/lib.rs", "app/core/src/version.rs", "app/core/src/update.rs", "app/core/src/install/options.rs", "app/core/src/install/fetch.rs", ".github/workflows/kit.yml", ".github/workflows/kit-tools.yml"]
   pull_request:
-    paths: ["tools/**", ".gitignore", "get-kafka.ps1", ".github/workflows/kit.yml", ".github/workflows/kit-tools.yml"]
+    paths: ["tools/**", ".gitignore", "get-kafka.ps1", "install/kafka_tray.py", "install/native/**", "install/tests/native_*", "app/core/src/lib.rs", "app/core/src/version.rs", "app/core/src/update.rs", "app/core/src/install/options.rs", "app/core/src/install/fetch.rs", ".github/workflows/kit.yml", ".github/workflows/kit-tools.yml"]
   workflow_dispatch:
 
 # A newer push to a pull request ends the run of the commit it replaces. On main every run is a group of its own, so
@@ -33,6 +33,19 @@ jobs:
       - name: The pinned sources still match kit v3 (PyPI, the PyTorch index, Hugging Face, Python)
         run: python tools/kit.py check-remote
 
+  native-updater:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check full Beta download URLs in each tagged Alpha and the candidate
+        run: bash tools/tests/native_upgrade_routes.sh
+
   joiner-windows:
     runs-on: windows-latest
     steps:
@@ -47,3 +60,12 @@ jobs:
         shell: powershell
         timeout-minutes: 15
         run: ./tools/tests/get_kafka_test.ps1 -Python python
+      - name: Start a native trial through the Windows 5.1 and cmd entry points
+        shell: powershell
+        run: ./install/tests/native_bootstrap_checks.ps1
+      - name: Check the archive and speech assertions without installing
+        shell: powershell
+        run: ./install/tests/native_lifecycle_checks.ps1
+      - name: Check the SAPI clock, first PCM and temporary log handling
+        shell: powershell
+        run: ./install/tests/native_speech_checks.ps1

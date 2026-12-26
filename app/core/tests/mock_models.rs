@@ -233,20 +233,21 @@ fn own_voice(list: &Value, server: &Value, ready: &Value) -> Value {
             "free_vram": to(models::vram_freed(&answer(&json!({"ok": true})), status.sovits)),
             "system_stats": stats(server, health)})
     };
+    let personal_card = |installed: bool, active: bool| {
+        let spec = ModelSpec::own_voice(Path::new("My Kafka"), "sovits-v2pro:0a1b2c3d4e5f");
+        json!({"id": spec.id, "name": spec.label(), "badge": spec.badge, "tagline": spec.tagline,
+            "repo": spec.repo, "backend": spec.backend, "size_gb": spec.size_gb, "vram_gb": spec.vram_gb,
+            "speed_hint": spec.speed_hint, "installed": installed, "active": active, "downloading": false,
+            "download_pct": 0, "download_status": "",
+            "download_error": if installed { "" } else { VOICE_NOT_WHOLE }, "can_delete": false})
+    };
     let with_mine = |installed: bool, active: bool| {
         let mut l = list.clone();
         let rows = l.as_array_mut().unwrap();
         for m in rows.iter_mut().filter(|_| active) {
             m["active"] = json!(false);
         }
-        let spec = ModelSpec::own_voice(Path::new("My Kafka"), "sovits-v2pro:0a1b2c3d4e5f");
-        rows.push(
-            json!({"id": spec.id, "name": spec.label(), "badge": spec.badge, "tagline": spec.tagline,
-            "repo": spec.repo, "backend": spec.backend, "size_gb": spec.size_gb, "vram_gb": spec.vram_gb,
-            "speed_hint": spec.speed_hint, "installed": installed, "active": active, "downloading": false,
-            "download_pct": 0, "download_status": "",
-            "download_error": if installed { "" } else { VOICE_NOT_WHOLE }, "can_delete": false}),
-        );
+        rows.push(personal_card(installed, active));
         l
     };
     let with = |installed: bool, active: bool, health: &Value| {
@@ -288,7 +289,7 @@ fn own_voice(list: &Value, server: &Value, ready: &Value) -> Value {
         hint: models::own_voice_hint(Some(list), true),
         ..models::models_panel_in(Some(list), "ready")
     };
-    json!({
+    let mut scenes = json!({
         "offered": with(true, false, ready),
         "incomplete": with(false, false, ready),
         "card": picked("ready", "sovits-v2pro (DirectML)", Value::Null),
@@ -298,7 +299,45 @@ fn own_voice(list: &Value, server: &Value, ready: &Value) -> Value {
         "backup": waiting("error", json!("the voice's files cannot be read; starting it again in 40 s"), 0),
         "offline": scene(models::models_offline(Some(&with_mine(true, true))), None),
         "python": scene(python, Some(ready)),
-    })
+        "native-cold": scene(models::models_offline(None), None),
+    });
+
+    // The included voice, on its own or alongside a personal export. The worker reports the same
+    // device and reason as it does with a personal export.
+    for (preview, source) in [
+        ("native-only", "card"),
+        ("native-card", "card"),
+        ("native-personal", "card"),
+        ("native-processor", "processor"),
+        ("native-loading", "loading"),
+        ("native-resting", "resting"),
+        ("native-backup", "backup"),
+        ("native-repair", "backup"),
+        ("native-offline", "offline"),
+    ] {
+        let personal = preview == "native-personal";
+        let broken = preview == "native-repair";
+        let mut list = json!([{
+            "id":"sovits-v2pro", "name":"GPT-SoVITS v2 Pro", "badge":"INCLUDED",
+            "tagline":"Included with Koaxia TTS. Runs on your graphics card or processor.",
+            "repo":"kit/sovits-v2pro", "backend":"sovits-v2pro", "installed":!broken, "active":!personal,
+            "download_error": if broken { "The included voice is missing or incompatible. Reinstall Koaxia TTS to restore it." } else { "" }
+        }]);
+        if preview != "native-only" {
+            list.as_array_mut().unwrap().push(personal_card(true, personal));
+        }
+        let mut health = scenes[source]["health"].clone();
+        scenes[preview] = if health.is_null() {
+            scene(models::models_offline(Some(&list)), None)
+        } else {
+            if !personal {
+                health["model_id"] = json!("sovits-v2pro");
+            }
+            let panel = models::models_panel_in(Some(&list), health["state"].as_str().unwrap());
+            scene(panel, Some(&health))
+        };
+    }
+    scenes
 }
 
 #[test]

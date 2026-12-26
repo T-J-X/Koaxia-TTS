@@ -341,10 +341,13 @@ function showProgress(p) {
   $('update-banner').classList.add('is-downloading');
   bar.style.setProperty('--p', `${percent.toFixed(1)}%`);
   bar.setAttribute('aria-valuenow', String(Math.round(percent)));
-  const parts = [p.label];
-  if (p.bytes) parts.push(amount(p.bytes));
-  parts.push(whole);
-  $('update-step').textContent = waits ? '' : parts.join(' \u00b7 ');
+  const step = $('update-step');
+  if (waits) step.textContent = '';
+  else {
+    const numbers = document.createElement('span');
+    numbers.textContent = p.bytes ? `${amount(p.bytes)} \u00b7 ${whole}` : whole;
+    step.replaceChildren(`${p.label} \u00b7 `, numbers);
+  }
   // A screen reader hears each stage once, not every percent (those are the bar's and the pill's).
   const now = p.stage === 2 || waits ? '' : p.label;
   if ($('update-stage').textContent !== now) $('update-stage').textContent = now;

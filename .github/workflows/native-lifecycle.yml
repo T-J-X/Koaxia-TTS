@@ -1,0 +1,93 @@
+name: Test the native Beta kit on Windows
+
+# Called only from the manual kit dry run, with its checked, full release artifact.
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  native-lifecycle:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: powershell
+    env:
+      BETA_VERSION: ${{ inputs.version }}
+      DRY_RUN: ${{ github.event.inputs.dry_run }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - name: Require the full Beta trial from this run
+        run: |
+          if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or $env:DRY_RUN -ne 'true' -or
+              $env:BETA_VERSION -cnotmatch '^v0\.[1-9][0-9]{0,3}00\.(0|[1-9][0-9]{0,5})$') {
+            throw 'The Windows lifecycle test needs a manual Beta dry run.'
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Get the original Alpha 0.13.6 updater
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 1456cf595cb7c8548489ee787d10381e9ebb2267 # kit-v0.13.6
+          path: alpha-source
+          persist-credentials: false
+      - name: Build the local release server and the old updater in isolation
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'lifecycle-tools'
+          New-Item -ItemType Directory -Path $tools | Out-Null
+          rustc --edition=2024 -D warnings --test install\tests\native_release.rs -o "$tools\release-tests.exe"
+          if ($LASTEXITCODE) { throw 'Could not build release fixture tests.' }
+          & "$tools\release-tests.exe"
+          if ($LASTEXITCODE) { throw 'Release fixture tests failed.' }
+          rustc --edition=2024 -D warnings install\tests\native_release.rs -o "$tools\release.exe"
+          if ($LASTEXITCODE) { throw 'Could not build the release fixture.' }
+          # A console entry point to the tagged core. Only this old updater gets the loopback test hook.
+          Copy-Item -LiteralPath install\tests\native_alpha_updater.rs -Destination alpha-source\app\core\src\bin\
+          cargo build --locked --manifest-path alpha-source\app\Cargo.toml -p kafka_app_core --features test-hooks --bin native_alpha_updater --target-dir "$tools\build"
+          if ($LASTEXITCODE) { throw 'Could not build the pinned Alpha updater.' }
+          Copy-Item -LiteralPath "$tools\build\debug\native_alpha_updater.exe" -Destination "$tools\alpha.exe"
+          # Only the copy is used below. Keep this drive free for the old updater's own space check.
+          Remove-Item -LiteralPath "$tools\build" -Recurse -Force
+      - name: Extract the four Alpha launchers as data for the upgrade trial
+        run: |
+          # Alpha 0.13.6 through 0.13.8 use the same tools/kit.py archive.
+          # Keep it out of the Beta artifact and never run any of its files.
+          $system = [Environment]::SystemDirectory
+          $archive = Join-Path $env:RUNNER_TEMP 'alpha-python.tar.gz'
+          $target = Join-Path $env:RUNNER_TEMP 'lifecycle-tools\alpha-launchers'
+          $url = 'https://github.com/astral-sh/python-build-standalone/releases/download/20261201/' +
+              'cpython-3.12.16%2B20261201-x86_64-pc-windows-msvc-install_only.tar.gz'
+          $sha = '67d952ecde2c1e0b8d1ccc2912944e44399a7b6d67e5d23184d63c8ae6e8f4fa'
+          & "$system\curl.exe" --fail --location --retry 3 --proto '=https' --proto-redir '=https' --silent --show-error --output $archive $url
+          if ($LASTEXITCODE) { throw 'Could not get the pinned Alpha archive.' }
+          if ((Get-Item -LiteralPath $archive).Length -ne 47528372 -or
+              (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $sha) {
+              throw 'Alpha archive size or SHA-256 did not match.'
+          }
+          New-Item -ItemType Directory -Path $target | Out-Null
+          $entries = 'python/python.exe', 'python/pythonw.exe',
+              'python/Lib/venv/scripts/nt/python.exe', 'python/Lib/venv/scripts/nt/pythonw.exe'
+          & "$system\tar.exe" -xf $archive -C $target @entries
+          if ($LASTEXITCODE) { throw 'Could not extract the four Alpha launchers.' }
+          Remove-Item -LiteralPath $archive
+      - name: Get the full kit directly from the current run
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: KafkaTTS_${{ inputs.version }}-dry-run
+          path: ${{ runner.temp }}/lifecycle-release
+      - name: Get the checked small archive separately from the same run
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: KafkaTTS_${{ inputs.version }}-check-small
+          path: ${{ runner.temp }}/lifecycle-small
+      - name: Install, speak, repair, update both ways and uninstall without Python
+        timeout-minutes: 50
+        run: ./install/tests/native_lifecycle.ps1

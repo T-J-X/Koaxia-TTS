@@ -1,4 +1,4 @@
-//! The model worker (`kafka_server.py --worker`, the Python process that holds the model on the GPU): started,
+//! The model worker (`--voice-worker`, or `kafka_server.py --worker` for an Alpha model): started,
 //! watched, started again when it stops, parked to free all its memory, swapped on a model pick. A port of
 //! `Worker` in supervisor.py.
 //!
@@ -18,8 +18,22 @@ use super::frames::{KEY_ENV, KEY_HEADER};
 use super::log::Log;
 use super::proc::{self, Spawner};
 use super::pyjson::Json;
+use super::relay::{Line, Socket};
 use super::timings::Timings;
 use crate::launch::VOICE_WORKER_ARG;
+
+/// Only the Alpha interpreter can be a venv launcher. A stray pyvenv.cfg
+/// above an installed exe must never be allowed to redirect that exe.
+fn worker_program(
+    argv: Vec<String>,
+    interpreter: impl FnOnce(Vec<String>) -> (Vec<String>, Option<String>),
+) -> (Vec<String>, Option<String>) {
+    if argv.get(1).is_some_and(|arg| arg == VOICE_WORKER_ARG) {
+        (argv, None)
+    } else {
+        interpreter(argv)
+    }
+}
 
 /// A key nobody can guess: 128 random bits, as hex.
 pub fn fresh_key() -> std::io::Result<String> {
@@ -32,15 +46,21 @@ pub fn fresh_key() -> std::io::Result<String> {
 }
 
 /// The header line that carries `key`, or nothing without one.
-fn key_line(key: Option<&str>) -> String {
+pub(super) fn key_line(key: Option<&str>) -> String {
     key.map_or(String::new(), |k| format!("{KEY_HEADER}: {k}\r\n"))
 }
 
 /// A connection to the worker's port. With a key (pipe mode) the program there must also run as this user before
 /// anything is sent to it: the port was free for a moment before the worker took it, and another account's program may
 /// have been quicker.
-fn connect(port: u16, key: Option<&str>, timeout: Duration) -> std::io::Result<TcpStream> {
+pub(super) fn connect(
+    port: u16,
+    key: Option<&str>,
+    timeout: Duration,
+    connected: impl FnOnce(),
+) -> std::io::Result<TcpStream> {
     let stream = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), timeout)?;
+    connected();
     #[cfg(windows)]
     if key.is_some() {
         crate::win::owner::peer_is_mine(&stream).map_err(|why| {
@@ -64,7 +84,7 @@ fn call(
     body: Option<&[u8]>,
     timeout: Duration,
 ) -> Option<(u16, Vec<u8>)> {
-    let mut s = connect(port, key, timeout).ok()?;
+    let mut s = connect(port, key, timeout, || {}).ok()?;
     s.set_read_timeout(Some(timeout)).ok()?;
     s.set_write_timeout(Some(timeout)).ok()?;
     let mut req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept-Encoding: identity\r\n");
@@ -115,6 +135,8 @@ struct State {
     argv: Vec<String>,
     proc: Option<Child>,
     port: u16,
+    /// One checked, idle connection for this worker's next line, never shared between requests.
+    socket: Option<Socket>,
     started_at: Instant,
     answered_at: Instant,
     /// Its last /health.
@@ -147,6 +169,24 @@ struct State {
     tries_before: Option<Vec<u8>>,
     /// How often another model was picked: a record from before the last time is never written back.
     picks: u64,
+}
+
+impl State {
+    /// Between taking the old child out and starting the new one the start count is still the old one.
+    fn current(&self, starts: u64) -> bool {
+        self.proc.is_some() && self.starts == starts
+    }
+
+    /// A line answered at once was not made for this line (it was said before, or has no words).
+    fn first_sound_after(&mut self, took: Duration) {
+        if took < Duration::from_millis(50) {
+            return;
+        }
+        if self.first_sounds.len() == 8 {
+            self.first_sounds.pop_front();
+        }
+        self.first_sounds.push_back(took);
+    }
 }
 
 pub struct Worker {
@@ -185,6 +225,7 @@ impl Worker {
                 argv,
                 proc: None,
                 port: 0,
+                socket: None,
                 started_at: now,
                 answered_at: now,
                 snapshot: None,
@@ -227,7 +268,33 @@ impl Worker {
         let port = self
             .live_port()
             .ok_or_else(|| std::io::Error::other("the worker is not running"))?;
-        connect(port, self.key.as_deref(), timeout)
+        connect(port, self.key.as_deref(), timeout, || {})
+    }
+
+    /// Take the one idle link, if any. Concurrent lines (including a cache hit during synthesis) have their
+    /// own sockets, so a cancellation stops exactly one line. No network calls under the state lock.
+    pub(super) fn request_line(&self, body: &[u8], by: Instant) -> std::io::Result<Line> {
+        let (port, starts, native, socket) = {
+            let mut st = self.lock();
+            if st.port == 0 || !st.proc.as_mut().is_some_and(running) {
+                return Err(std::io::Error::other("the worker is not running"));
+            }
+            let native = st.argv.get(1).is_some_and(|a| a == VOICE_WORKER_ARG);
+            (st.port, st.starts, native, st.socket.take())
+        };
+        Line::request(port, self.key.as_deref(), starts, native, socket, body, by)
+    }
+
+    /// The old process can finish speaking while a model switch or a restart is in progress.
+    pub(super) fn keep_socket(&self, socket: Socket) {
+        let mut st = self.lock();
+        if st.current(socket.starts) && st.socket.is_none() {
+            st.socket = Some(socket);
+        }
+    }
+
+    pub(super) fn line_current(&self, starts: u64) -> bool {
+        self.lock().current(starts)
     }
 
     /// One call to the running worker, with its key.
@@ -303,21 +370,30 @@ impl Worker {
         self.lock().woken = None;
     }
 
-    /// A line had its first sound after `took`, or none until then. One that comes at once was not made for this line
-    /// (it was said before, or has no words), so it tells nothing.
+    /// A line had its first sound after `took`, or none until then.
     pub fn first_sound_after(&self, took: Duration) {
-        if took < Duration::from_millis(50) {
-            return;
-        }
-        let mut st = self.lock();
-        if st.first_sounds.len() == 8 {
-            st.first_sounds.pop_front();
-        }
-        st.first_sounds.push_back(took);
+        self.lock().first_sound_after(took);
     }
 
     pub fn line_was_slow(&self, slow: bool) {
+        self.line_was_slow_locked(&mut self.lock(), slow);
+    }
+
+    /// Check the worker and update both records together, so a timeout cannot end a replacement.
+    /// A line that timed out while waiting for a load counts for timing but not towards a restart.
+    pub(super) fn record_first_sound(&self, starts: u64, took: Duration, slow: Option<bool>) -> bool {
         let mut st = self.lock();
+        if !st.current(starts) {
+            return false;
+        }
+        st.first_sound_after(took);
+        if let Some(slow) = slow {
+            self.line_was_slow_locked(&mut st, slow);
+        }
+        true
+    }
+
+    fn line_was_slow_locked(&self, st: &mut State, slow: bool) {
         st.slow_lines = if slow { st.slow_lines + 1 } else { 0 };
         if st.slow_lines >= self.t.slow_lines_to_restart {
             self.log.error(&format!(
@@ -348,8 +424,7 @@ impl Worker {
             "--parent-pid".into(),
             std::process::id().to_string(),
         ]);
-        // On Windows, past the venv's launcher: one worker process in Task Manager, not two.
-        let (argv, venv) = proc::direct_python(argv);
+        let (argv, venv) = worker_program(argv, proc::direct_python);
         st.tries_before = self.restarts_file.as_ref().and_then(|f| std::fs::read(f).ok());
         let mut cmd = proc::command(&argv, venv.as_deref());
         if let Some(dir) = &self.cwd {
@@ -377,7 +452,7 @@ impl Worker {
                 }
                 let now = Instant::now();
                 self.log.info(&format!(
-                    "started the Qwen3-TTS worker (pid {}, port {port})",
+                    "started the primary voice worker (pid {}, port {port})",
                     child.id()
                 ));
                 st.proc = Some(child);
@@ -464,6 +539,7 @@ impl Worker {
             st.next_start = None;
             (st.woken, st.load_took) = (None, None);
             st.first_sounds.clear();
+            st.socket = None;
             let child = st.proc.take();
             // With the old worker out of the state, the watch would start the new one on its next tick, while
             // the old one may still hold its VRAM (ending a CUDA process can take seconds): held off until it
@@ -505,6 +581,7 @@ impl Worker {
             let was_ready = st.ever_ready;
             st.snapshot = None;
             st.parked = true;
+            st.socket = None;
             st.woken = None;
             st.slow_lines = 0;
             (st.proc.take(), was_ready, (st.tries_before.clone(), st.picks))
@@ -515,7 +592,7 @@ impl Worker {
         }
         let pid = child.id();
         self.log.info(&format!(
-            "ending the Qwen3-TTS worker (pid {pid}) to free all of its memory ({why}); the next line starts it again"
+            "ending the primary voice worker (pid {pid}) to free all of its memory ({why}); the next line starts it again"
         ));
         self.end_on_purpose(child, was_ready, before);
         Some(pid)
@@ -543,7 +620,8 @@ impl Worker {
             st.last_error = None;
             st.last_cause = None;
         }
-        self.log.info(&format!("starting the Qwen3-TTS worker again: {why}"));
+        self.log
+            .info(&format!("starting the primary voice worker again: {why}"));
         self.wake_up();
         true
     }
@@ -552,6 +630,7 @@ impl Worker {
         let child = {
             let mut st = self.lock();
             st.stopping = true;
+            st.socket = None;
             st.proc.take()
         };
         self.wake_up();
@@ -628,6 +707,7 @@ impl Worker {
                     st.last_error = Some(error);
                     st.woken = None;
                     st.proc = None;
+                    st.socket = None;
                     st.snapshot = None;
                     st.next_start = Some(now + wait);
                     return;
@@ -766,6 +846,15 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_voice_worker_cannot_be_redirected_by_a_venv() {
+        let native = vec![r"D:\Kit\Koaxia TTS.exe".to_string(), VOICE_WORKER_ARG.to_string()];
+        let script = vec!["pythonw.exe".into(), "kafka_server.py".into(), "--worker".into()];
+        let interpreter = |_: Vec<String>| (vec!["base.exe".to_string()], Some("pythonw.exe".to_string()));
+        assert_eq!(worker_program(native.clone(), interpreter), (native, None));
+        assert_eq!(worker_program(script, interpreter), interpreter(Vec::new()));
+    }
 
     fn python() -> String {
         std::env::var("PYTHON").unwrap_or_else(|_| {
@@ -1040,6 +1129,36 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])
         w.line_came(); // a line just came
         assert_eq!(w.park("idle", Some(new_pid)), None);
         assert!(!w.parked());
+        w.stop();
+    }
+
+    #[test]
+    fn a_late_line_cannot_change_the_replacement_workers_timing_or_end_it() {
+        let w = worker(vec!["unused".into()], None, Timings::default());
+        w.peek(|s| {
+            s.proc = Some(sleeper());
+            s.starts = 1;
+        });
+        let old = w.starts();
+        assert!(w.line_current(old));
+        w.replace_argv(w.argv(), true);
+        let took = Duration::from_secs(1);
+        assert!(!w.line_current(old));
+        assert!(!w.record_first_sound(old, took, Some(false)));
+        w.peek(|s| {
+            s.starts += 1;
+            s.proc = Some(sleeper());
+            s.slow_lines = 2;
+        });
+        assert!(!w.line_current(old));
+        assert!(!w.record_first_sound(old, took, Some(true)));
+        assert!(!w.record_first_sound(old, took, Some(false)));
+        assert!(w.peek(|s| s.first_sounds.is_empty() && s.slow_lines == 2 && s.proc.as_mut().is_some_and(running)));
+        let current = w.starts();
+        assert!(w.record_first_sound(current, took, None));
+        assert!(w.peek(|s| s.first_sounds.len() == 1 && s.slow_lines == 2));
+        assert!(w.record_first_sound(current, took, Some(false)));
+        assert!(w.peek(|s| s.first_sounds.len() == 2 && s.slow_lines == 0));
         w.stop();
     }
 

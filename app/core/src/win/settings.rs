@@ -55,8 +55,8 @@ pub fn voice_name(token_key: &str) -> String {
 // ---- The host's settings (C2) ---------------------------------------------------------------------------
 
 /// The port the install chose, when it is a port: `HKLM\SOFTWARE\KafkaTTS\Port`, else the voice token's `ServerPort`,
-/// which every install writes and the bridge goes by. (Neither installer writes `Port`: after a reinstall with
-/// `-Port`, which server.log advises when Windows has reserved the usual one, WoW spoke and the app said offline.)
+/// which every install writes and the bridge goes by. Native setup also
+/// writes the machine setting. Earlier kits wrote the voice token alone.
 pub fn installed_port() -> Option<u16> {
     read_dword(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "Port")
         .or_else(|| {
@@ -78,13 +78,29 @@ pub fn installed_dir() -> Option<std::path::PathBuf> {
         .map(Into::into)
 }
 
+/// True only for the installed exe in a kit without the Python supervisor.
+pub fn native_server() -> bool {
+    native_server_exe().is_some()
+}
+
+pub(crate) fn native_server_exe() -> Option<std::path::PathBuf> {
+    let app = std::env::current_exe().ok()?;
+    launch::native_install(&app, &installed_dir()?).then_some(app)
+}
+
+/// A native kit writes just the port. Only Alpha needs the interpreter,
+/// working directory and the voice token's launch command too.
+pub(crate) fn server_args() -> Option<String> {
+    read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "ServerArgs").filter(|v| !v.is_empty())
+}
+
 /// How the install says to start the server (`ServerPythonw`, `ServerArgs`, `ServerDir` under
 /// `HKLM\SOFTWARE\KafkaTTS`, written by `install.ps1`), and the voice token's `StartCommand`.
 pub fn installed_server() -> (ServerSettings, Option<String>) {
     let get = |name: &str| read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, name).filter(|v| !v.is_empty());
     let settings = ServerSettings {
         pythonw: get("ServerPythonw"),
-        args: get("ServerArgs"),
+        args: server_args(),
         dir: get("ServerDir"),
     };
     let start = read_string(
@@ -95,19 +111,28 @@ pub fn installed_server() -> (ServerSettings, Option<String>) {
     (settings, start)
 }
 
-/// Which supervisor runs (`ServerEngine` under `HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; the Rust one unless it
-/// says `python`).
+/// A native server always runs in the exe. Only an Alpha install looks at
+/// `ServerEngine` under `HKCU`, then `HKLM\SOFTWARE\KafkaTTS`.
 pub fn server_engine() -> launch::Engine {
-    launch::engine(
-        read_string(HKEY_CURRENT_USER, SETTINGS_KEY, launch::SERVER_ENGINE_VALUE).as_deref(),
-        read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, launch::SERVER_ENGINE_VALUE).as_deref(),
-    )
+    engine_for(native_server(), |key| {
+        read_string(key, SETTINGS_KEY, launch::SERVER_ENGINE_VALUE)
+    })
 }
 
-/// Which installer runs updates (`InstallerEngine` under `HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; PowerShell unless it
+fn engine_for(native: bool, read: impl Fn(HKEY) -> Option<String>) -> launch::Engine {
+    if native {
+        return launch::Engine::Rust;
+    }
+    launch::engine(read(HKEY_CURRENT_USER).as_deref(), read(HKEY_LOCAL_MACHINE).as_deref())
+}
+
+/// Native installs always use the installed Rust updater. Alpha follows the setting (`InstallerEngine` under `HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; PowerShell unless it
 /// says `rust`).
 pub fn installer_engine() -> crate::install::options::Engine {
     use crate::install::names::ENGINE_VALUE;
+    if native_server() {
+        return crate::install::options::Engine::Rust;
+    }
     crate::install::options::Engine::from_values(
         read_string(HKEY_CURRENT_USER, SETTINGS_KEY, ENGINE_VALUE).as_deref(),
         read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, ENGINE_VALUE).as_deref(),
@@ -115,7 +140,7 @@ pub fn installer_engine() -> crate::install::options::Engine {
 }
 
 /// How the bridge and the app reach the server (`Transport` under `HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; the pipe
-/// unless it says `http` or `ServerEngine` says `python`).
+/// unless it says `http` or an Alpha install uses the Python supervisor).
 pub fn transport() -> launch::Transport {
     launch::transport(
         read_string(HKEY_CURRENT_USER, SETTINGS_KEY, launch::TRANSPORT_VALUE).as_deref(),
@@ -361,6 +386,17 @@ mod tests {
         unsafe { ok(RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key.as_str()))).unwrap() };
         assert!(!key_exists(HKEY_CURRENT_USER, &key));
         assert!(!value_exists(HKEY_CURRENT_USER, &key, "PlayerName"));
+    }
+
+    #[test]
+    fn a_native_server_ignores_the_old_engine_without_reading_it() {
+        let native = engine_for(true, |_| panic!("read ServerEngine"));
+        assert_eq!(native, launch::Engine::Rust);
+        assert_eq!(launch::transport(None, None, native), launch::Transport::Pipe);
+        assert_eq!(launch::transport(Some("http"), None, native), launch::Transport::Http);
+        let alpha = engine_for(false, |_| Some("python".into()));
+        assert_eq!(alpha, launch::Engine::Python);
+        assert_eq!(launch::transport(Some("pipe"), None, alpha), launch::Transport::Http);
     }
 
     #[test]

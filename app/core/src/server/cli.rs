@@ -3,9 +3,8 @@
 //! (`worker_command`, `replace_worker_model_args`, `replace_worker_voice_args` in supervisor.py). Which program the
 //! worker is follows its model: see [`Programs`].
 //!
-//! With `--server` alone the install's own command is used (`ServerPythonw` and `ServerArgs` under
-//! `HKLM\SOFTWARE\KafkaTTS`, the values `install.ps1` writes for the Python server), so the switch from the
-//! Python supervisor to this one needs no new settings.
+//! With `--server` alone an Alpha install uses its `ServerPythonw` and `ServerArgs`.
+//! For a native install only a port is configurable. Both voices live beside the exe.
 
 use std::path::{Path, PathBuf};
 
@@ -58,12 +57,18 @@ const WITH_VALUE: &[&str] = &[
 ];
 const FLAGS: &[&str] = &["--stub", "--stub-fail", "--worker", "--no-stream", "--verbose"];
 
+/// The file whose folder the worker runs in.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Server {
+    Script { python: Option<String>, script: PathBuf },
+    Native(PathBuf),
+}
+
 /// What the supervisor needs from its command line. `raw` is the server's own arguments (without
 /// `--python` and the script), from which the worker's are made.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Args {
-    pub python: Option<String>,
-    pub script: PathBuf,
+    pub server: Server,
     pub raw: Vec<String>,
     pub checkpoint: Option<String>,
     pub stub: bool,
@@ -80,13 +85,56 @@ pub struct Args {
 }
 
 impl Args {
-    /// The folder the worker runs in: the script's.
+    /// An Alpha server runs its workers by the script. A native one runs them by the exe.
     pub fn server_dir(&self) -> PathBuf {
-        self.script
-            .parent()
+        let file = match &self.server {
+            Server::Script { script, .. } => script,
+            Server::Native(exe) => exe,
+        };
+        file.parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."))
     }
+}
+
+/// The installed native server accepts only a port. Read a saved command as a
+/// whole, so a leftover Alpha command can supply neither paths nor options.
+pub fn native(exe: PathBuf, argv: &[String], saved: Option<&str>, installed_port: Option<u16>) -> Result<Args, String> {
+    fn port(args: &[String]) -> Option<u16> {
+        let value = match args {
+            [name, value] if name == "--port" => value.as_str(),
+            [one] => one.strip_prefix("--port=")?,
+            _ => return None,
+        };
+        value.parse::<u16>().ok().filter(|p| *p != 0)
+    }
+    let port = if argv.is_empty() {
+        saved
+            .and_then(|line| port(&split_command_line(line)))
+            .or(installed_port.filter(|p| *p != 0))
+            .unwrap_or(DEFAULT_PORT)
+    } else {
+        port(argv).ok_or("expected --port and a port from 1 to 65535")?
+    };
+    let root = exe
+        .parent()
+        .filter(|_| exe.is_absolute())
+        .ok_or("missing installed exe path")?;
+    Ok(Args {
+        piper: Some(root.join("piper").join(crate::install::names::PIPER_VOICE)),
+        lexicon: root.join("server").join(crate::paths::LEXICON),
+        server: Server::Native(exe),
+        raw: Vec::new(),
+        checkpoint: None,
+        stub: false,
+        host: "127.0.0.1".into(),
+        port,
+        log: None,
+        verbose: false,
+        consistency: None,
+        seed: None,
+        idle_unload_minutes: None,
+    })
 }
 
 /// Reads the options as argparse does for these (`--name value` or `--name=value`); an error is argparse's
@@ -267,8 +315,7 @@ pub fn parse(args: &[String], env_port: Option<&str>) -> Result<Args, String> {
             .unwrap_or_else(|| PathBuf::from("lexicon.txt"))
     });
     Ok(Args {
-        python,
-        script,
+        server: Server::Script { python, script },
         raw,
         checkpoint,
         stub,
@@ -342,28 +389,31 @@ fn drop_options(argv: &[String], names: &[&str]) -> Vec<String> {
     out
 }
 
-/// The programs that can speak for the server: the Python worker, and this exe itself for the model that is ported.
+/// An Alpha install can switch between workers. A native install can only run this exe,
+/// including when the user changes the active voice and the worker is restarted.
 #[derive(Debug, Clone)]
-pub struct Programs {
-    pub python: String,
-    /// `kafka_server.py`.
-    pub script: String,
-    /// This exe, which `--voice-worker` starts as the voice worker.
-    pub own: String,
+pub enum Programs {
+    Alpha {
+        python: String,
+        script: String,
+        own: String,
+    },
+    Native(String),
 }
 
 impl Programs {
     /// The command line's start for `backend`, up to the argument that makes it a worker.
     fn worker(&self, backend: &str) -> Vec<String> {
-        if backend == SOVITS {
-            vec![self.own.clone(), VOICE_WORKER_ARG.into()]
-        } else {
-            vec![self.python.clone(), self.script.clone(), PYTHON_WORKER_ARG.into()]
+        match self {
+            Self::Alpha { python, script, .. } if backend != SOVITS => {
+                vec![python.clone(), script.clone(), PYTHON_WORKER_ARG.into()]
+            }
+            Self::Alpha { own, .. } | Self::Native(own) => vec![own.clone(), VOICE_WORKER_ARG.into()],
         }
     }
 }
 
-/// `worker_command`: the Python worker's command line, this server's own options without those that are the
+/// `worker_command`: the worker's command line, this server's own options without those that are the
 /// supervisor's.
 pub fn worker_command(argv: &[String], programs: &Programs) -> Vec<String> {
     let kept = drop_options(argv, &["--piper", "--port", "--log", "--parent-pid", "--host"]);
@@ -499,11 +549,56 @@ mod tests {
     }
 
     fn programs() -> Programs {
-        Programs {
+        Programs::Alpha {
             python: "pythonw.exe".into(),
             script: "kafka_server.py".into(),
             own: "Koaxia TTS.exe".into(),
         }
+    }
+
+    #[test]
+    fn native_server_reads_only_the_port_and_keeps_both_voices_beside_the_exe() {
+        let root = std::env::temp_dir().join("Koaxia TTS 音");
+        let exe = root.join(crate::install::names::APP_EXE);
+        let read = |argv: &[&str], saved, fallback| native(exe.clone(), &s(argv), saved, fallback);
+        let a = read(&[], None, None).unwrap();
+        assert_eq!(a.server, Server::Native(exe.clone()));
+        assert_eq!(a.server_dir(), root);
+        assert_eq!(a.piper, Some(root.join("piper").join("en_US-kafka-medium.onnx")));
+        assert_eq!(a.lexicon, root.join("server").join("lexicon.txt"));
+        assert_eq!(a.host, "127.0.0.1");
+        assert_eq!(a.port, 41729);
+        assert_eq!(read(&[], Some("--port 46812"), Some(5555)).unwrap().port, 46812);
+        assert_eq!(read(&["--port=41730"], Some("--port 1"), None).unwrap().port, 41730);
+        let alpha = r#""D:\Old kit\server\kafka_server.py" --checkpoint models --port 1 --piper stale"#;
+        for stale in [alpha, "--port 0", "--port 5 --backend qwen", "--port 65536", "--stub"] {
+            let old = read(&[], Some(stale), Some(51111)).unwrap();
+            assert_eq!(old.port, 51111);
+            assert!(old.raw.is_empty());
+            assert!(!old.stub);
+            assert_eq!(old.piper, a.piper);
+            assert!(read(&[stale], None, None).is_err());
+        }
+        assert!(read(&["--python", "python.exe"], None, None).is_err());
+        assert!(read(&["--port", "0"], None, None).is_err());
+        assert!(read(&["--port", "1", "--host", "localhost"], None, None).is_err());
+        assert!(native("relative.exe".into(), &[], None, None).is_err());
+    }
+
+    #[test]
+    fn a_native_voice_change_stays_in_the_exe() {
+        let own = r"D:\Koaxia TTS\Koaxia TTS.exe";
+        let installed = Programs::Native(own.into());
+        let start = worker_command(&[], &installed);
+        assert_eq!(start, [own, VOICE_WORKER_ARG]);
+        let first = replace_worker_model_args(&start, "installed", SOVITS, &installed);
+        let picked = replace_worker_model_args(&first, "own", SOVITS, &installed);
+        assert_eq!(
+            picked,
+            [own, VOICE_WORKER_ARG, "--checkpoint", "own", "--backend", SOVITS]
+        );
+        let stale = replace_worker_model_args(&picked, "old", "qwen", &installed);
+        assert_eq!(&stale[..2], [own, VOICE_WORKER_ARG]);
     }
 
     #[test]
@@ -657,8 +752,13 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(a.python.as_deref(), Some("py.exe"));
-        assert_eq!(a.script, PathBuf::from("srv/kafka_server.py"));
+        assert_eq!(
+            a.server,
+            Server::Script {
+                python: Some("py.exe".into()),
+                script: PathBuf::from("srv/kafka_server.py"),
+            }
+        );
         assert_eq!(a.raw, s(&["--stub", "--port", "0", "--seed", "9"]));
         assert_eq!((a.port, a.seed, a.stub), (0, Some(9), true));
         assert_eq!(a.lexicon, PathBuf::from("srv/lexicon.txt"));

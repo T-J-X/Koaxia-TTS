@@ -13,7 +13,7 @@ use windows::Win32::UI::Shell::{
 
 use super::console::{self, Tone};
 use super::sys::InUse;
-use super::{com, procs, python, sys};
+use super::{com, procs, python, setup, sys};
 use crate::install::folder::{self, FolderFacts};
 use crate::install::names::*;
 use crate::install::ours::{self, Kit, Theirs};
@@ -98,7 +98,7 @@ pub fn profile_dir(user: &str) -> Option<PathBuf> {
 }
 
 /// The server's state folders the installer may clean: this account's and the player's `%LOCALAPPDATA%\KafkaTTS`.
-fn data_dirs(user: &str) -> Vec<PathBuf> {
+pub(super) fn data_dirs(user: &str) -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Ok(mine) = sys::known_folder(&FOLDERID_LocalAppData) {
         v.push(PathBuf::from(mine).join("KafkaTTS"));
@@ -679,6 +679,16 @@ fn lock_unfinished(full: &str) -> bool {
 /// is every file with a second name elsewhere; and engines added by hand are turned off. Nothing else in it is deleted before this
 /// has run. An error leaves the [`locking`] value: the next run starts again.
 pub fn protect_install_folder(full: &str) -> io::Result<(Protected, sys::Held)> {
+    protect(full, false)
+}
+
+/// A native upgrade may never clear an existing runtime to fix permissions.
+/// Check again after acquiring the directory, before changing any ACLs.
+pub fn protect_native_folder(full: &str) -> io::Result<(Protected, sys::Held)> {
+    protect(full, true)
+}
+
+fn protect(full: &str, native: bool) -> io::Result<(Protected, sys::Held)> {
     let refuse = || match install_folder_problem(full) {
         Some(problem) => Err(io::Error::other(format!("{full} {problem}"))),
         None => Ok(()),
@@ -707,6 +717,11 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, sys::Held)> 
             (false, true) => Protected::Already,
         };
         return Ok((what, pin));
+    }
+    if native && std::fs::read_dir(p)?.next().is_some() {
+        return Err(io::Error::other(
+            "The existing folder is not protected. Choose an empty folder under Program Files.",
+        ));
     }
     crate::win::settings::write_dword(sys::HKLM, SETTINGS_KEY, &locking(full), 1)?;
     sys::flush_key(SETTINGS_KEY);
@@ -1304,7 +1319,7 @@ fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
     let args: Vec<&str> = [src.as_str(), dst.as_str()].into_iter().chain(how.split(' ')).collect();
     let mut code = 0;
     for _ in 0..2 {
-        code = python::capture(&sys::system32("robocopy.exe"), &args).0;
+        code = setup::capture(&sys::system32("robocopy.exe"), &args).0;
         if !(0..8).contains(&code) {
             return Err(io::Error::other(format!(
                 "robocopy stopped (exit code {code}): is the disk full?"

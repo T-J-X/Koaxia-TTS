@@ -10,7 +10,7 @@ use std::time::Duration;
 use super::cli::{self, Args};
 use super::log::{self, Log};
 use super::models::ModelManager;
-use super::piper::Piper;
+use super::piper::{Piper, Program};
 use super::proc::Spawner;
 use super::settings;
 use super::supervisor::Supervisor;
@@ -21,7 +21,7 @@ use super::worker::{self, Worker};
 use crate::PRODUCT_NAME;
 use crate::launch::{PLACE_TAKEN, Transport};
 
-/// The transport the server is to serve (R2): the `Transport` setting (the pipe only with `ServerEngine` rust),
+/// The transport the server is to serve (R2): the `Transport` setting (the pipe only with a Rust supervisor),
 /// or in a test build `KAFKA_TTS_TEST_TRANSPORT`; and the pipe's name, `KAFKA_TTS_TEST_PIPE` in a test build.
 fn transport() -> (Transport, String) {
     #[cfg(windows)]
@@ -62,8 +62,7 @@ pub fn default_log_path() -> PathBuf {
     base.join("KafkaTTS").join("server.log")
 }
 
-/// The interpreter and arguments the install wrote for the Python server (`ServerPythonw`, `ServerArgs`), used
-/// when `--server` comes alone.
+/// The command an Alpha install wrote for the Python server (`ServerPythonw`, `ServerArgs`).
 fn installed_command() -> Option<(String, Vec<String>)> {
     #[cfg(windows)]
     {
@@ -84,9 +83,44 @@ fn default_python() -> String {
     }
 }
 
+#[cfg(any(windows, all(debug_assertions, feature = "test-hooks")))]
+fn native_options(argv: &[String]) -> Option<Result<Args, String>> {
+    // The stand-in supervisor exercises the installed layout without reading or
+    // writing this PC's registry. Even a release build with test hooks excludes it.
+    #[cfg(all(debug_assertions, feature = "test-hooks"))]
+    if let Some(root) = super::hooks::test_env("KAFKA_TTS_TEST_INSTALL") {
+        let Ok(exe) = std::env::current_exe() else {
+            return Some(Err("cannot locate the test server".into()));
+        };
+        if !crate::launch::native_install(&exe, Path::new(&root)) {
+            return Some(Err("expected the test server in a native install".into()));
+        }
+        let saved = super::hooks::test_env(crate::launch::TEST_ARGS_ENV);
+        return Some(cli::native(exe, argv, saved.as_deref(), None));
+    }
+    #[cfg(windows)]
+    if let Some(exe) = crate::win::settings::native_server_exe() {
+        use crate::win::settings::{installed_port, server_args};
+        return Some(cli::native(exe, argv, server_args().as_deref(), installed_port()));
+    }
+    None
+}
+
 /// Runs the supervisor until it is stopped. Returns the process's exit code: 0, or 2 for a bad option or a
 /// port that cannot be had (as the Python server). `check` says whether a voice of the player's own can be spoken with.
 pub fn main(argv: Vec<String>, check: VoiceCheck) -> i32 {
+    #[cfg(any(windows, all(debug_assertions, feature = "test-hooks")))]
+    if let Some(options) = native_options(&argv) {
+        return match options {
+            Ok(args) => run(&args, check),
+            Err(reason) => {
+                let text = format!("{PRODUCT_NAME} --server: {reason}");
+                eprintln!("{text}");
+                log::note_startup_failure(&default_log_path(), &text);
+                2
+            }
+        };
+    }
     let mut argv = argv;
     let mut python_from_install = None;
     if argv.is_empty() {
@@ -103,7 +137,7 @@ pub fn main(argv: Vec<String>, check: VoiceCheck) -> i32 {
         }
     }
     let port_env = std::env::var(cli::PORT_ENV).ok();
-    let args = match cli::parse(&argv, port_env.as_deref()) {
+    let mut args = match cli::parse(&argv, port_env.as_deref()) {
         Ok(a) => a,
         Err(e) => {
             let text = format!("kafka_server.py: error: {e}");
@@ -112,15 +146,48 @@ pub fn main(argv: Vec<String>, check: VoiceCheck) -> i32 {
             return 2;
         }
     };
-    let python = args
-        .python
-        .clone()
-        .or(python_from_install)
-        .unwrap_or_else(default_python);
-    run(&args, &python, check)
+    if let cli::Server::Script { python, .. } = &mut args.server
+        && python.is_none()
+    {
+        *python = python_from_install;
+    }
+    run(&args, check)
 }
 
-fn run(args: &Args, python: &str, check: VoiceCheck) -> i32 {
+/// Choose the catalog and both child programs together. Only an Alpha server
+/// looks in server/engines or has a Python command it could start.
+fn voices(args: &Args, state_dir: &Path, log: Arc<Log>, own: OwnVoices) -> (ModelManager, cli::Programs, Program) {
+    let dir = args.server_dir();
+    match &args.server {
+        cli::Server::Native(exe) => {
+            log.info("This kit leaves server/engines untouched. It uses the installed voice and your own voices.");
+            (
+                ModelManager::native(state_dir, &dir.join("voices").join(cli::SOVITS), own),
+                cli::Programs::Native(exe.display().to_string()),
+                Program::Native(exe.clone()),
+            )
+        }
+        cli::Server::Script { python, script } => {
+            let python = python.clone().unwrap_or_else(default_python);
+            let bundled = args.checkpoint.as_ref().map(PathBuf::from).filter(|p| p.is_dir());
+            (
+                ModelManager::new(state_dir, bundled.as_deref(), None)
+                    .with_engines(&dir.join("engines"), log)
+                    .with_voices(own),
+                cli::Programs::Alpha {
+                    python: python.clone(),
+                    script: script.display().to_string(),
+                    own: std::env::current_exe()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default(),
+                },
+                Program::Python(python),
+            )
+        }
+    }
+}
+
+fn run(args: &Args, check: VoiceCheck) -> i32 {
     let log_path = args.log.clone().unwrap_or_else(default_log_path);
     log::note_panics(&log_path);
     #[cfg(windows)]
@@ -144,21 +211,9 @@ fn run(args: &Args, python: &str, check: VoiceCheck) -> i32 {
     let seed = args.seed.unwrap_or(saved.seed);
     // The supervisor loads no model: with nothing chosen, automatic, so the worker picks by its own model.
     let idle = args.idle_unload_minutes.or(saved.idle_unload_minutes);
-    let bundled = args.checkpoint.as_ref().map(PathBuf::from).filter(|p| p.is_dir());
-    let models = Arc::new(
-        ModelManager::new(&state_dir, bundled.as_deref(), None)
-            .with_engines(&args.server_dir().join("engines"), log.clone())
-            .with_voices(OwnVoices::of_this_user(check)),
-    );
+    let (models, programs, backup) = voices(args, &state_dir, log.clone(), OwnVoices::of_this_user(check));
+    let models = Arc::new(models);
     let worker_log = log_path.with_file_name("qwen.log");
-    let programs = cli::Programs {
-        python: python.to_string(),
-        script: args.script.display().to_string(),
-        // Without a path the start fails, which the worker's watch says in /health.
-        own: std::env::current_exe()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default(),
-    };
     let mut command = cli::worker_command(&args.raw, &programs);
     command.extend(["--log".into(), worker_log.display().to_string()]);
     if args.consistency.is_none() {
@@ -208,7 +263,7 @@ fn run(args: &Args, python: &str, check: VoiceCheck) -> i32 {
     let worker = Arc::new(worker.with_key(key));
     let piper = Arc::new(Piper::new(
         args.piper.clone(),
-        python.to_string(),
+        backup,
         server_dir,
         Some(log_path.with_file_name("piper_console.log")),
         log.clone(),
@@ -309,7 +364,7 @@ fn run(args: &Args, python: &str, check: VoiceCheck) -> i32 {
     let handler = sup.clone();
     let handle: super::http::Handler = Arc::new(move |conn: &mut super::http::Conn| handler.handle(conn));
     #[cfg(windows)]
-    let pipe_thread = pipe.and_then(|pipe| {
+    let pipe_thread = if let Some(pipe) = pipe {
         // R2: every route over the pipe, only GET /health over TCP (the Setup Guide's)
         sup.set_pipe_only(true);
         log.info(&format!(
@@ -321,13 +376,24 @@ fn run(args: &Args, python: &str, check: VoiceCheck) -> i32 {
             }
         ));
         let h = handle.clone();
-        std::thread::Builder::new()
-            .name("kafkatts-pipe".into())
-            .spawn(move || crate::win::pipe::serve(pipe, h))
-            .ok()
-    });
-    sup.start();
-    watch(sup.clone(), flag);
+        match super::proc::start_thread("kafkatts-pipe", move || crate::win::pipe::serve(pipe, h)) {
+            Ok(thread) => Some(thread),
+            Err(e) => {
+                log.error(&format!("cannot serve the voice pipe: {e}"));
+                return 2;
+            }
+        }
+    } else {
+        None
+    };
+    // The pipe, primary worker and Quit watch cannot recover by polling. A
+    // partial startup would leave a process answering health but unable to serve.
+    if let Err(e) = sup.start().and_then(|()| watch(sup.clone(), flag)) {
+        log.error(&format!("cannot start the voice server: {e}"));
+        sup.worker.stop();
+        sup.piper.stop();
+        return 2;
+    }
     if let Some(listener) = listener {
         super::http::serve(listener, handle, Arc::new(AtomicBool::new(false)));
     }
@@ -361,29 +427,87 @@ fn without_port(e: &std::io::Error, held: bool, mine: bool, transport: Transport
 /// server's processes; should this one be missed, it sees the marker and ends itself (its worker and Piper with it).
 /// And a Piper that ended, or did not load, is started again when it is due: with the app closed nobody asks
 /// `/health`, and the first line to need Piper would find it down.
-fn watch(sup: Arc<Supervisor>, flag: PathBuf) {
-    let _ = std::thread::Builder::new()
-        .name("kafkatts-watch".into())
-        .spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_secs(1));
-                sup.restart_piper_if_needed();
-                if flag.is_file() {
-                    sup.log.info(&format!(
-                        "{PRODUCT_NAME} was quit ({}): the server stops",
-                        flag.display()
-                    ));
-                    sup.worker.stop();
-                    sup.piper.stop();
-                    std::process::exit(0);
-                }
+fn watch(sup: Arc<Supervisor>, flag: PathBuf) -> std::io::Result<()> {
+    super::proc::start_thread("kafkatts-watch", move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            sup.restart_piper_if_needed();
+            if flag.is_file() {
+                sup.log.info(&format!(
+                    "{PRODUCT_NAME} was quit ({}): the server stops",
+                    flag.display()
+                ));
+                sup.worker.stop();
+                sup.piper.stop();
+                std::process::exit(0);
             }
-        });
+        }
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_native_install_uses_the_installed_voice_and_the_same_exe_for_both_workers() {
+        let root = std::env::temp_dir().join(format!("Koaxia launch 音 {}", std::process::id()));
+        let exe = root.join(crate::install::names::APP_EXE);
+        let public = root.join("voices").join(cli::SOVITS);
+        let engines = root.join("server").join("engines");
+        let state = root.join("state");
+        let log = state.join("server.log");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir_all(&engines).unwrap();
+        std::fs::write(engines.join("old.py"), b"leave alone").unwrap();
+        std::fs::create_dir_all(&public).unwrap();
+        for file in ["voice.json", "sovits-onnx.json"] {
+            std::fs::write(public.join(file), "{}").unwrap();
+        }
+        let args = cli::native(exe.clone(), &[], None, None).unwrap();
+        let own = OwnVoices::in_folder(&root.join("own"), |_| true);
+        let (models, programs, backup) = voices(&args, &state, Arc::new(Log::open(&log, false)), own);
+        let (checkpoint, backend) = models.active_checkpoint_and_backend();
+        assert_eq!(checkpoint, public.to_string_lossy());
+        assert_eq!(backend, cli::SOVITS);
+        let start = cli::worker_command(&args.raw, &programs);
+        let cmd = cli::replace_worker_model_args(&start, &checkpoint, &backend, &programs);
+        assert_eq!(
+            cmd,
+            [
+                exe.to_str().unwrap(),
+                "--voice-worker",
+                "--checkpoint",
+                &checkpoint,
+                "--backend",
+                cli::SOVITS,
+            ]
+        );
+        assert!(matches!(backup, Program::Native(path) if path == exe));
+        assert_eq!(std::fs::read(engines.join("old.py")).unwrap(), b"leave alone");
+        assert!(std::fs::read_to_string(log).unwrap().contains("server/engines"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_explicit_script_keeps_the_alpha_workers() {
+        let root = std::env::temp_dir().join(format!("Koaxia alpha {}", std::process::id()));
+        let script = root.join("server").join(crate::launch::SERVER_SCRIPT);
+        let argv = [
+            "--python".into(),
+            "py.exe".into(),
+            script.display().to_string(),
+            "--stub".into(),
+        ];
+        let args = cli::parse(&argv, None).unwrap();
+        let (_, programs, backup) = voices(&args, &root, Arc::new(Log::none()), OwnVoices::none());
+        assert_eq!(
+            cli::worker_command(&args.raw, &programs),
+            ["py.exe", script.to_str().unwrap(), "--worker", "--stub"]
+        );
+        assert!(matches!(backup, Program::Python(python) if python == "py.exe"));
+    }
 
     #[test]
     fn a_port_that_is_not_to_be_had_is_explained_by_who_has_it() {

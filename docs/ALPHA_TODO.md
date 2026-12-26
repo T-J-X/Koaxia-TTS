@@ -1,11 +1,11 @@
 # Koaxia TTS: what is left (Alpha)
 
-As of 2026-12-24, with everything for Alpha 0.13.8 in the phase branch. The owner's dated decisions in
+Alpha 0.13.8 shipped from `main` at 0e51302 on 24 December 2026. The owner's dated decisions in
 `PHASE2_DECISIONS.md` win over this file.
 
 ## Start here
 
-- **Where things are.** `main` is the last release. Work for the next one goes into the phase branch by PR. The
+- **Where things are.** Open a PR against `main`. The owner signs the squash on their PC (see `TASKS.md`). The
   one-line installer reads `get-kafka.ps1`, its download screen and its art straight from `main`, so a push there
   reaches players at once. Everything else reaches them with a kit.
 - **Rules, layout and commands** are in `AGENTS.md`, reviews in `SKILLS.md`, versions and releasing in
@@ -22,6 +22,29 @@ As of 2026-12-24, with everything for Alpha 0.13.8 in the phase branch. The owne
   - `install\tests\migration_checks.ps1 -Exe "<path>\Koaxia TTS.exe"`: the move from `Program Files\KafkaTTS`
     (administrator). Both take `-Engine ps` or `-Engine rust`.
   - `bridge\tests\sapi_smoke.ps1 -Dll <kafka_sapi.dll>`: Windows speaking through the voice (administrator).
+
+## Alpha 0.14.0 candidate
+
+Keep 0.13.8 available until the owner approves an upgrade. The next Alpha retains the Python
+engines, the existing switch defaults and the normal SoVITS decoder. The Models controls can
+change speed and sentence pause without a restart. Padded decoding and earlier playback remain
+trials. The worker keeps a verified connection while it is healthy. The shared memory comparison
+still runs only in tests.
+
+For a new candidate, run section 10 on the exact commit and check these details.
+
+- In WoW, try a new short line, a long line, a skipped line and another short line without
+  changing focus. Check the selected voice and device, cache hits, the first sound and any gap.
+- Use the same text, voice, seed and precision for each decoder comparison in
+  [SOVITS_COMPARE.md](SOVITS_COMPARE.md). Keep the takes private. Listen for missed endings,
+  syllable changes and seams. Check speed, pause and the recipe reset on the next line.
+- Repeat a real Alpha upgrade and a clean reinstall, including a stopped signing step and
+  foreground handoff. Check the released interpreter and wheel pins against current advisories
+  and record the disposition of each match before approving the kit.
+
+A green Windows app run proves the tested installer routes and worker protocol on that runner.
+Measure game playback, first sound and peak graphics memory separately. Gate B still needs
+the owner to hear the chosen voice in the game.
 
 ## 1. Alpha 0.13.8: what is in it
 
@@ -53,23 +76,25 @@ new for Beta 0.1.0 lies unused.
 - **The update bar** says how far a download is from its first moment on (#142).
 - **A Beta reads as one** (#151): this app will offer `kit-v0.100.0` as "Beta 0.1.0" (`VERSIONING.md`).
 
+For the kit after it:
+
+- **An update from the app shows no console window, and ends with one window in front: the app's** (#174), with either
+  installer. A download that stops says why in the app's banner. `get-kafka.ps1` did not change (`R3_INSTALLER.md`).
+
 The owner left the decision to publish it to the Manager on 24 December ("all I want is rust build"). It needs every check
 green on the exact commit released. What Alpha 0.13.7 brought is in this file's history (e6047cc) and in the pull requests
 #115 and #117 to #123.
 
 ## 2. Next: the full Rust build
 
-Three settings under `SOFTWARE\KafkaTTS` choose what runs. An audit of 0.13.4 found none of the three ready to change.
-Each one needs its findings fixed, green Windows CI with all three on, the owner's live check and the owner's OK.
+Settings under `SOFTWARE\KafkaTTS` are read from HKCU first, then HKLM. Alpha 0.13.8 changed the
+first two defaults (9fe0069). Saved choices still apply. See `server/tests/switch_vectors.txt`.
 
-| Setting | Default | The Rust value | What is in the way |
+| Setting | Default | Other choice | What to check |
 | :-- | :-- | :-- | :-- |
-| `ServerEngine` | `python` | `rust` | Never tried on a real PC with WoW: the owner's check in section 10, on 0.13.8. The audit's findings are fixed since 0.13.6 |
-| `Transport` | `http` | `pipe` | The same. Only from 0.13.6 on: the bridge up to 0.13.4 has no pipe, and with 0.13.5 a Rust server that cannot run leaves only the backup voice |
-| `InstallerEngine` | `ps` | `rust` | Since 0.13.7 it keeps what is not the kit's, as `ps` does. Since 0.13.8 it has a window of its own (`R3_INSTALLER.md`). Never tried on a real PC: the same check |
-
-When all three run well on the owner's PC with WoW, they go on for everyone in the Alpha after it, `get-kafka.ps1` on
-`main` with them.
+| `ServerEngine` | `rust` | `python` | Try the Rust server with WoW and follow up on player reports (B2.12) |
+| `Transport` | `pipe` | `http` | The pipe needs the Rust server. Python always uses HTTP |
+| `InstallerEngine` | `ps` | `rust` | Test the installer window and both update paths before the owner approves any change to this default |
 
 **SoVITS is Beta 0.1.0** (owner, 23 December): GPT-SoVITS v2 Pro inside the app, with no Python and no second server.
 `BETA_PLAN.md` and `BETA_TASKS.md` say what is built, in which order, and what the owner is asked. The Python server still
@@ -108,7 +133,7 @@ rest is in this file's history before 2026-12-22.
 
 ## 10. Checks for a release
 
-### Automated: green on the phase branch first
+### Automated: green on the exact release commit
 
 - `app`: the Rust tests and lints on Linux and Windows, every screen without an error, the exe starting, speaking and
   quitting cleanly, a clean reinstall and the move from the old folder with both installers, and the server tests
@@ -117,13 +142,49 @@ rest is in this file's history before 2026-12-22.
 - `ui screens`: the PowerShell screens. `kit tools`: the kit builder, the joiner, the one-liner.
 - `sovits`: the voice in the exe held to PyTorch; the small update over the published kit by the pasted line with all three
   switches on, the voice worker and a voice of the player's own from that install; a PC without Microsoft's C++ runtime.
-  It starts only for its own paths: where they did not start it on the commit released, run it by hand there.
+  Run `sovits` and `lux` manually on that commit. Check the bridge on the PR before the signed squash.
 - `hygiene`, on every PR: who made each commit, no trailers, no personal paths.
 
 ### The owner's live checks
 
 Only the owner can run these: they need a Windows PC with an RTX card and WoW. They run on the published Alpha, and
 what they find goes into the next one.
+
+**The kit after Alpha 0.13.8: no console window, and one window in front (#174).** Only a real desktop shows this. Each
+needs an update to be on offer: with the newest version installed, do them when the next kit is out, or switch the channel
+button to the other channel if that offers one. First with the normal settings, then again after the line of "The Rust
+build" below has switched `InstallerEngine` to `rust`.
+
+- [ ] A. Open Koaxia TTS and click **Download update**. No black or blue PowerShell window opens at any time. With the
+  normal settings you see the small download window, then Windows asks, then the installer's window. With the Rust
+  installer Windows asks at once, the app's banner shows the download, then the installer's window opens.
+- [ ] B. Note where the Windows question ("Do you want to allow this app to make changes?") comes up: in front, or
+  flashing orange in the taskbar. With the normal settings it now comes from a program without a window, so say which.
+- [ ] C. Leave it alone until it is done. The installer's window closes by itself and Koaxia TTS is in front, alone: no
+  second window behind it or over it, and nothing left in the taskbar but the app. You can type in the app at once
+  (click nothing first: press Tab, and a button in the app gets the outline).
+- [ ] C2. With two monitors: put Koaxia TTS on the second one before you start. Say where the installer's window opened,
+  and where the app came back.
+- [ ] D. Once more with something to read: if the end shows a note (amber), or the install stops, the installer's window
+  stays in front alone and no window of the app is open behind it. Click **Close**, or **Open Koaxia TTS**: the app opens
+  in front and the installer's window is gone.
+- [ ] E. Once more with WoW: start the update with WoW closed. As soon as the installer's window shows its steps, start
+  WoW and stay in it for two minutes. Nothing opens over the game and it keeps the keyboard: Koaxia TTS is by the clock.
+  (With the normal settings the installer's window is still there behind the game: close it, and the app opens.)
+- [ ] F. The pasted line (the install line from the Guide, in PowerShell, `y` when it asks to install again), with the
+  app open: its own PowerShell window stays, as you opened it. At the end the installer's window goes and the app is in
+  front; the PowerShell window is behind it.
+- [ ] G. A stop in the download: pull the network cable (or switch Wi-Fi off) right after **Download update**. The app's
+  banner says why it stopped, with **Try again**. No console window was shown. With the app in the tray, a balloon by the
+  clock says "Update stopped".
+- [ ] H. Stopping it yourself (normal settings): click **Download update**, and while the small download window shows the
+  download, close that window. Within a few seconds the app's banner says "The download window was closed. What it has
+  is kept for the next try." and Task Manager shows no `powershell.exe` or `curl.exe` left from it. **Try again** carries
+  on where it stopped. Once more, and this time choose **Quit** from the K by the clock during the download: nothing of
+  it is left running, and Windows asks nothing later.
+- [ ] I. Closing the installer instead of installing (normal settings): let the download finish, click Yes when Windows
+  asks, and close the installer's window on its first screen. The app's banner says "Update not installed" with
+  "Installation was cancelled before starting." and offers it again.
 
 **On Alpha 0.13.8, with the normal settings or the Rust ones**
 
@@ -177,24 +238,30 @@ what they find goes into the next one.
 **The Rust build, on Alpha 0.13.8: about fifteen minutes.** Do this first. The starter pack (`R6_SOVITS_ONNX.md`) has made
 your own voice before that, or comes later: then leave out step 5.
 
-- [ ] 1. Close WoW. Click Start, type PowerShell, press Enter, and paste this. It switches the three settings on and gets
-  the update:
+- [ ] 1. Close WoW. Check the three settings above in both registry locations. If you previously selected
+  Python or HTTP, record those overrides and temporarily select Rust and the pipe for this check. With defaults,
+  only the installer needs changing. Record the previous HKCU installer value, including whether it was absent.
+  In Windows PowerShell 5.1, run each line separately and stop on an error.
 
   ```powershell
-  'ServerEngine=rust','Transport=pipe','InstallerEngine=rust' | ForEach-Object { $n, $v = $_ -split '='; reg add HKCU\SOFTWARE\KafkaTTS /v $n /d $v /f }; irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
+  reg add HKCU\SOFTWARE\KafkaTTS /v InstallerEngine /t REG_SZ /d rust /f
+  irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
   ```
 
 - [ ] 2. The installer opens in its own new window. Click **Update**, and **Yes** when Windows asks about Koaxia TTS. It
-  says that the publisher is unknown: that is right, the app is not signed. At the end the app opens.
+  says that the publisher is unknown: that is right, the app is not signed. At the end the installer's window goes and the app is in front. (If the app was
+  not open when you began, the window stays: click **Open Koaxia TTS**.)
 - [ ] 3. The app's icon by the clock has no dot after a minute or two: her voice is ready.
 - [ ] 4. Start WoW and let her read some lines.
 - [ ] 5. Models tab: your own voice is a card. Click **Use model**, wait until it says Active, and let WoW read some lines
   again. The Health tab says whether she runs on the graphics card.
-- [ ] 6. If something is wrong, open the Health tab and send what **Kafka Doctor** writes. To go back, paste this, then
-  quit Koaxia TTS from its icon and open it again:
+- [ ] 6. If something is wrong, save the **Kafka Doctor** report from Health. After the check, restore only
+  the settings you changed and quit from the tray and reopen the app. If `InstallerEngine` was
+  absent under HKCU before the check, remove just that temporary override to inherit the machine setting
+  or default again.
 
   ```powershell
-  'ServerEngine=python','Transport=http','InstallerEngine=ps' | ForEach-Object { $n, $v = $_ -split '='; reg add HKCU\SOFTWARE\KafkaTTS /v $n /d $v /f }
+  reg delete HKCU\SOFTWARE\KafkaTTS /v InstallerEngine /f
   ```
 
 **Once, when it suits**

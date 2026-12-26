@@ -1,0 +1,35 @@
+name: Public V2 Pro export
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/public-voice.yml"
+      - "refs/kafka_ref_short.*"
+      - "tools/prepare_native_kit.sh"
+      - "tools/native_kit.py"
+      - "tools/export_sovits_onnx.py"
+      - "tools/fetch_sovits_weights.py"
+      - "tools/sovits_arch.py"
+      - "tools/kit.py"
+      - "tools/kit-inputs/native-reference.sha256"
+      - "tools/kit-inputs/sovits-v2pro.sha256"
+
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  public-voice:
+    # Exercise the kit's complete public export on another CPU. There is no install or upload.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Compare the public graphs to PyTorch and check every file against the kit inventory
+        run: bash tools/prepare_native_kit.sh --check-voice "$RUNNER_TEMP/public-inputs"

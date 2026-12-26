@@ -11,9 +11,13 @@
 //! This module holds what needs no Windows (names, the command line, the rules and decisions, the update's
 //! download plan), tested on Linux; [`crate::win::install`] reads the facts and does the work.
 
+pub mod alpha;
 pub mod fetch;
 pub mod folder;
 pub mod names;
+pub mod native;
+pub mod old_scripts;
 pub mod options;
 pub mod ours;
+pub mod replace;
 pub mod rules;

@@ -36,13 +36,15 @@ async function hostRestart() {
 }
 log.trayRestart = hostRestart;
 
+const native = params.get('own')?.startsWith('native-') || false;
 const APP_INFO = {
+  native,
   name: 'Koaxia TTS',
   author: 'TJX',
   github: 'https://github.com/T-J-X/Koaxia-TTS',
   app_version: '0.1.0',
-  kit_tag: 'kit-v0.13.4',
-  kit_version: 'Alpha 0.13.4',
+  kit_tag: native ? 'kit-v0.100.0' : 'kit-v0.13.4',
+  kit_version: native ? 'Beta 0.1.0' : 'Alpha 0.13.4',
   port: 41729,
   data_dir: '%LOCALAPPDATA%\\KafkaTTS',
 };
@@ -159,8 +161,26 @@ async function refuseOutsideKit(id) {
 // ?own=offered|incomplete: a voice of the player's own among the cards; ?own=card|processor: it is picked, and where it
 // runs; ?own=loading|resting|backup|offline: it is picked and another voice speaks (the last with ?state=offline);
 // ?own=python: there is one, and the server that runs cannot speak with it
-const ownVoice = params.get('own');
+// ?own=native-card|native-processor|native-personal and the other native-* scenes start with the included voice.
+let ownVoice = params.get('own');
 const own = async (which = ownVoice) => (which ? (await modelsData).own_voice[which] : null);
+
+// server/tuning.rs in hundredths of the pace and tenths of a second. This file survives a model switch.
+let speed = 95;
+let pause = 3;
+function voiceTuning({ change }) {
+  if (log.tuningError) throw new Error(log.tuningError);
+  switch (change) {
+    case null: case undefined: break;
+    case 'slower': speed = Math.max(70, speed - 5); break;
+    case 'faster': speed = Math.min(130, speed + 5); break;
+    case 'shorter': pause = Math.max(0, pause - 1); break;
+    case 'longer': pause = Math.min(10, pause + 1); break;
+    case 'recipe': speed = 95; pause = 3; break;
+    default: throw new Error('Unknown voice adjustment');
+  }
+  return { speed: speed / 100, pause: pause / 10, speed_range: [0.7, 1.3], pause_range: [0, 1], recipe: speed === 95 && pause === 3 };
+}
 
 const hfMock = { repo: null, cancelled: false, reads: 0, panel: null };   // what a preview's clicks changed
 
@@ -229,7 +249,7 @@ function cleanName(raw) {
 
 const ANSWERS = {
   ...setupAnswers,   // the installer's window (installer.html)
-  app_info: () => APP_INFO,
+  app_info: () => ({ ...APP_INFO }),
   async health({ who }) {
     const data = await healthData;
     const s = (await own()) || data.states[state];
@@ -331,17 +351,18 @@ const ANSWERS = {
       return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: true };
     }
     if (mode === 'ready' || mode === 'unfinished') {   // unfinished: the exe's installer stopped part way
-      const tag = 'kit-v0.13.5';
+      const tag = native ? 'kit-v0.100.1' : 'kit-v0.13.5';
+      const next = native ? 'Beta 0.1.1' : 'Alpha 0.13.5';
       const half = mode === 'unfinished';
       const offer = half ? `unfinished ${tag}` : tag;
       const show = manual || dismissed !== offer;
       const banner = {
         state: 'ready',
-        title: `${half ? 'Install not finished' : 'Update ready'}  ·  Alpha 0.13.5`,
+        title: `${half ? 'Install not finished' : 'Update ready'}  ·  ${next}`,
         desc: half ? 'The last install stopped part way. Download update finishes it.'
           : `You have ${APP_INFO.kit_version}. A fast update from the ${ch} channel keeps your voice model and settings.`,
       };
-      return { channel: ch, banner: show ? banner : null, available: tag, offer, tooltip: 'Update ready: Alpha 0.13.5 (click to see it)', installed: half ? '' : APP_INFO.kit_version, failed: false };
+      return { channel: ch, banner: show ? banner : null, available: tag, offer, tooltip: `Update ready: ${next} (click to see it)`, installed: half ? '' : APP_INFO.kit_version, failed: false };
     }
     const banner = { state: 'current', title: `Up to date  ·  ${APP_INFO.kit_version}`, desc: `Nothing newer is ready on the ${ch} channel.` };
     return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: false };
@@ -398,6 +419,12 @@ const ANSWERS = {
   // The cards stay as a Use or a Remove left them (the server's list after it), as the server's would.
   models_panel: async () => opened(hfMock.panel || ((await own()) || (await models())).models_panel),
   async model_use({ id }) {
+    if (ownVoice?.startsWith('native-')) {
+      const card = (await own()).models_panel.cards.find((c) => c.id === id);
+      if (!card?.enabled) throw new Error('This voice is unavailable');
+      ownVoice = id === 'sovits-v2pro' ? 'native-card' : 'native-personal';
+      return { ok: true, panel: (await own()).models_panel, note: null };
+    }
     await refuseOutsideKit(id);
     const mine = id.startsWith('sovits-v2pro:') && await own('card');
     const answer = mine ? { ok: true, panel: mine.models_panel, note: null } : pick((await models()).model_use, id);
@@ -412,6 +439,7 @@ const ANSWERS = {
     return { ...answer, panel: opened(answer.panel) };
   },
   voice_settings: async () => ((await own()) || (await models())).voice_settings,
+  voice_tuning: voiceTuning,
   set_stability: async ({ preset }) => pick((await models()).set_stability, preset),
   set_idle_unload: async ({ minutes }) => pick((await models()).set_idle_unload, String(minutes)),
   free_vram: async () => ((await own()) || (await models())).free_vram,

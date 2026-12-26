@@ -10,9 +10,9 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/process_vectors.txt", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "tools/kit.py", "tools/kit-inputs/**", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/installer-ui.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/process_vectors.txt", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/handoff_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "tools/kit.py", "tools/kit-inputs/**", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "phonemes/**", "tools/build_phonemes.ps1", "tools/native_kit.py", "tools/native_notices.py", "tools/tests/native_backup.*", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/process_vectors.txt", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "tools/kit.py", "tools/kit-inputs/**", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/installer-ui.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/process_vectors.txt", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/handoff_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "tools/kit.py", "tools/kit-inputs/**", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "phonemes/**", "tools/build_phonemes.ps1", "tools/native_kit.py", "tools/native_notices.py", "tools/tests/native_backup.*", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -223,6 +223,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Check the MSVC player build with the native kit reader
+        run: python tools/native_kit.py check-app --app "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe"
       - name: Lifecycle against a stub server (test build; one app, show and exit events, Quit, the job)
         shell: pwsh
         run: ./app/shell/tests/lifecycle/lifecycle.ps1 -Exe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
@@ -231,6 +233,24 @@ jobs:
         run: ./install/tests/setup_window_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Python python
       - name: ONNX Runtime and DirectML, as the kit has them
         run: python tools/kit.py runtime --out "$env:RUNNER_TEMP\runtime"
+      - name: Native backup voice with the installed model, helper and an empty PATH
+        shell: powershell
+        run: |
+          ./tools/build_phonemes.ps1 -Out "$env:RUNNER_TEMP\phonemes"
+          ./tools/tests/native_backup.ps1 -App "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" `
+            -Phonemes "$env:RUNNER_TEMP\phonemes" -Runtime "$env:RUNNER_TEMP\runtime"
+      - name: Include the matching helper source and third-party licences
+        shell: powershell
+        run: |
+          rustup component add rust-docs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/native_kit.py bundle-helper --helper "$env:RUNNER_TEMP\phonemes" --out "$env:RUNNER_TEMP\helper-bundle"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: koaxia-phonemes-msvc-review
+          path: ${{ runner.temp }}/helper-bundle/
+          if-no-files-found: error
+          retention-days: 3
       - name: Clean reinstall over a simulated 0.12.2 install, with the exe players get (Windows PowerShell 5.1)
         shell: powershell
         run: ./install/tests/reinstall_checks.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python -Runtime "$env:RUNNER_TEMP\runtime"
@@ -280,6 +300,28 @@ jobs:
       - name: Pipe mode end to end (the DLL the kit ships and the exe players get, over the real pipe, by the real settings)
         shell: powershell
         run: ./bridge/tests/sapi_pipe.ps1 -Dll bridge/dist/kafka_sapi.dll -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python
+      # The reset-only primary reuses the server test dependencies installed above.
+      - name: Native backup rescue beside a fresh model load (100 lines)
+        id: backup_rescue
+        shell: powershell
+        run: |
+          ./tools/tests/native_backup.ps1 -Latency -App "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" `
+            -Phonemes "$env:RUNNER_TEMP\phonemes" -Runtime "$env:RUNNER_TEMP\runtime"
+      # Keep the measurement available on a missed rescue target. The failed gate still fails the job.
+      - name: Compare backup CPU scheduling and seeded PCM in the test build
+        if: ${{ !cancelled() && (steps.backup_rescue.outcome == 'success' || steps.backup_rescue.outcome == 'failure') }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $venv = Join-Path $env:RUNNER_TEMP 'backup-scheduling'
+          python -I -m venv $venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = Join-Path $venv 'Scripts\python.exe'
+          & $python -I -m pip install --only-binary=:all: --no-compile --disable-pip-version-check --timeout 15 --retries 1 onnx==1.24.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $python -I -B tools/tests/native_backup.py --scheduling --app 'app\target\release\true_kafka_tts.exe' `
+            --phonemes "$env:RUNNER_TEMP\phonemes" --runtime "$env:RUNNER_TEMP\runtime"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         with:
           name: true-kafka-tts-exe

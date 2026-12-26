@@ -1,0 +1,1569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Koaxia TTS by TJX - Setup Guide</title>
+<link rel="icon" href="assets/kafka_app.ico">
+<script>document.documentElement.className = 'js';</script>
+<style>
+  /* The app's faces: Sora for headings, Geist for text, Geist Mono for commands, paths and numbers. OFL. */
+  @font-face { font-family: 'Sora'; src: url("assets/fonts/Sora-SemiBold.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Geist'; src: url("assets/fonts/Geist-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Geist'; src: url("assets/fonts/Geist-Medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Geist'; src: url("assets/fonts/Geist-SemiBold.woff2") format("woff2"); font-weight: 600 700; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Geist Mono'; src: url("assets/fonts/GeistMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Geist Mono'; src: url("assets/fonts/GeistMono-Medium.woff2") format("woff2"); font-weight: 500 700; font-style: normal; font-display: swap; }
+
+  /* ---- TOKENS: the app's (app/ui/css/kit.css) ---- */
+  :root {
+    --void: #080A1A;
+    --white: #FFFFFF;
+    --text: #EEF0FF;
+    --muted: #ADB3D9;
+    --faint: #8C93C2;
+    --cyan: #4FB2FF;      /* information and focus */
+    --blue: #3D7BFF;
+    --violet: #8B5CF6;    /* ambient light only, never text */
+    --violet-hi: #A98BFF;
+    --magenta: #F0509F;   /* Kafka's voice level and the logo's K only */
+    --green: #4FD8A0;
+    --amber: #FFB84D;
+    --red: #FF5C77;
+    --red-soft: #FF8FA3;
+
+    --r-1: 6px;
+    --r-2: 12px;
+    --r-3: 16px;
+    --r-4: 20px;
+    --r-pill: 999px;
+    --s-1: 4px;
+    --s-2: 8px;
+    --s-3: 12px;
+    --s-4: 16px;
+    --s-5: 24px;
+    --s-6: 32px;
+    --s-7: 56px;
+
+    --fill-a: rgba(14, 16, 40, 0.62);
+    --fill-b: rgba(10, 12, 32, 0.66);
+    --hair: rgba(173, 179, 217, 0.16);
+    --well-bg: rgba(5, 6, 15, 0.6);
+
+    --display: "Sora", "Geist", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    --sans: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --mono: "Geist Mono", "Cascadia Code", Consolas, monospace;
+    --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+    --ring: 0 0 0 3px var(--void), 0 0 0 5px var(--cyan);   /* the focus ring, also round pill shapes */
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { background: var(--void); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  @supports not selector(::-webkit-scrollbar) {
+    html { scrollbar-color: rgba(139, 168, 224, 0.42) var(--void); scrollbar-width: thin; }
+  }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: var(--void); }
+  ::-webkit-scrollbar-thumb { background: rgba(139, 168, 224, 0.36); border-radius: 999px; border: 2px solid var(--void); }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(79, 178, 255, 0.67); }
+  ::selection { background: rgba(82, 112, 250, 0.6); color: #fff; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--void);
+    color: var(--text);
+    font: 400 15px/1.6 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3, p, ol, dl, dd { margin: 0; }
+  h1, h2, h3 { text-wrap: balance; }
+  ol { padding: 0; list-style: none; }
+  a { color: var(--cyan); text-decoration-color: rgba(79, 178, 255, 0.45); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  a:hover { text-decoration-color: currentColor; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  strong { color: var(--white); font-weight: 600; }
+  img { -webkit-user-drag: none; user-select: none; }
+  [hidden] { display: none !important; }
+
+  :focus { outline: none; }
+  :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+    overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+  }
+  .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+  .skip {
+    position: absolute; left: var(--s-4); top: var(--s-3); z-index: 20;
+    padding: 10px 18px; border-radius: var(--r-pill);
+    background: #101430; box-shadow: inset 0 0 0 1px var(--cyan); color: var(--white);
+    font: 600 14px/1.2 var(--sans); text-decoration: none;
+    transform: translateY(-200%);
+  }
+  .skip:focus { transform: none; }
+  [id] { scroll-margin-top: 72px; }
+  .chapter { scroll-margin-top: 0; }
+
+  /* ---- BACKDROP: the open scene's empty plate, far out of focus, under the app's edge light ---- */
+  .ambient { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; background: var(--void); }
+  .ambient-art {
+    position: absolute; inset: -80px;
+    background: 72% 20% / cover no-repeat;
+    filter: blur(52px) saturate(1.3);
+    opacity: 0;
+  }
+  .ambient-art.is-on { opacity: 0.5; }
+  .fx-on .ambient-art { transition: opacity 0.5s ease; }
+  .ambient-tint {
+    position: absolute; inset: 0;
+    background:
+      linear-gradient(90deg, rgba(169, 123, 202, 0.215) 0px, rgba(168, 124, 202, 0.158) 20px, rgba(168, 124, 202, 0.099) 46px, rgba(169, 124, 202, 0.047) 80px,
+        rgba(170, 123, 201, 0.016) 120px, rgba(173, 121, 199, 0.003) 170px, rgba(176, 119, 197, 0) 230px),
+      linear-gradient(270deg, rgba(153, 133, 211, 0.217) 0px, rgba(151, 134, 212, 0.160) 20px, rgba(148, 136, 214, 0.100) 46px, rgba(145, 138, 216, 0.048) 80px,
+        rgba(142, 140, 217, 0.017) 120px, rgba(139, 141, 219, 0.003) 170px, rgba(136, 144, 221, 0) 230px),
+      linear-gradient(180deg, rgba(161, 128, 206, 0.215) 0px, rgba(159, 129, 207, 0.158) 20px, rgba(158, 130, 208, 0.099) 46px, rgba(157, 131, 209, 0.047) 80px,
+        rgba(156, 131, 209, 0.016) 120px, rgba(156, 131, 209, 0.003) 170px, rgba(156, 131, 209, 0) 230px),
+      linear-gradient(0deg, rgba(161, 128, 206, 0.215) 0px, rgba(159, 129, 207, 0.158) 20px, rgba(158, 130, 208, 0.099) 46px, rgba(157, 131, 209, 0.047) 80px,
+        rgba(156, 131, 209, 0.016) 120px, rgba(156, 131, 209, 0.003) 170px, rgba(156, 131, 209, 0) 230px),
+      radial-gradient(900px 620px at 0 0, rgba(240, 80, 159, 0.10), transparent 68%),
+      radial-gradient(900px 620px at 100% 0, rgba(79, 178, 255, 0.12), transparent 68%),
+      radial-gradient(1200px 640px at 50% 112%, rgba(120, 100, 250, 0.26), transparent 66%),
+      linear-gradient(180deg, rgba(8, 10, 26, 0.36), rgba(8, 10, 26, 0.62));
+  }
+
+  .wrap { position: relative; z-index: 1; max-width: 1248px; margin: 0 auto; padding: 0 var(--s-5); }
+  .anchor { display: block; height: 0; }
+  .mono { font-family: var(--mono); }
+
+  /* ---- GLASS: the app's smoked panel. The backdrop is already out of focus, so there is no second blur, and the
+     glass buttons on a panel bend and lift what is behind them. ---- */
+  .card {
+    position: relative; min-width: 0;
+    padding: 20px 22px;
+    border: 1px solid transparent;
+    border-radius: var(--r-3);
+    background: linear-gradient(180deg, var(--fill-a), var(--fill-b)) padding-box;
+    box-shadow: 0 18px 40px -22px rgba(2, 4, 14, 0.8);
+  }
+  /* The edge: light at the top, fading down; a ring of its own, so it never shows through the fill. */
+  .card::before {
+    content: ""; position: absolute; inset: -1px; padding: 1px; border-radius: inherit; pointer-events: none;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0.12) 90px, rgba(255, 255, 255, 0.08));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  }
+  h3 { color: var(--white); font: 600 20px/1.3 var(--display); letter-spacing: -0.015em; }
+  .card h3 { font-size: 17px; letter-spacing: -0.01em; }
+
+  /* ---- LIQUID GLASS BUTTONS (app/ui/css/kit.css, without its lens script): a light blur, saturation and lift of
+     what is behind, a curved sheen, a two-tone rim. Primary is violet to blue, ghost is clear, quiet is bare
+     words. --tb is the dark base that keeps white text readable over the brightest backdrop. ---- */
+  .btn {
+    position: relative; isolation: isolate;
+    display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
+    height: 38px; padding: 0 16px;
+    border: 0; border-radius: var(--r-pill);
+    background: transparent;
+    font: 600 14px/1 var(--sans); letter-spacing: -0.01em;
+    text-decoration: none; white-space: nowrap;
+    transition: transform 0.2s var(--ease), filter 0.2s var(--ease), background-color 0.14s var(--ease), color 0.14s var(--ease);
+  }
+  .btn:focus-visible, .tab:focus-visible { outline: none; box-shadow: var(--ring); }
+  .btn .ic { width: 15px; height: 15px; }
+  .btn-sm { height: 34px; padding: 0 14px; font-size: 13.5px; }
+  .btn-primary, .btn-ghost {
+    --ta: 0.08; --tb: 0.4;
+    color: #FFFFFF;
+    text-shadow: 0 0 1px rgba(4, 4, 22, 0.95), 0 1px 2px rgba(0, 0, 10, 0.7), 0 0 10px rgba(0, 0, 20, 0.45);
+    background:
+      radial-gradient(90% 60% at 50% -10%, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 70%),
+      linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.08) 46%, rgba(255, 255, 255, 0.015) 52%, rgba(255, 255, 255, 0.04) 100%),
+      radial-gradient(70% 55% at 50% 118%, rgba(180, 215, 255, 0.34), rgba(180, 215, 255, 0) 70%),
+      linear-gradient(120deg, rgb(150 96 255 / var(--ta)), rgb(82 112 250 / var(--ta))),
+      rgb(10 12 32 / var(--tb));
+    -webkit-backdrop-filter: blur(2.2px) saturate(1.8) brightness(1.04);
+    backdrop-filter: blur(2.2px) saturate(1.8) brightness(1.04);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.85),
+      inset 1.5px 1.5px 1px -1px rgba(255, 255, 255, 0.9),
+      inset -1.5px -1.5px 1px -1px rgba(255, 255, 255, 0.5),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+      inset 0 0 14px rgba(255, 255, 255, 0.08),
+      inset 0 -8px 14px -10px rgba(170, 210, 255, 0.55),
+      0 1px 1px rgba(0, 0, 0, 0.3), 0 14px 28px -14px rgba(0, 0, 0, 0.75);
+  }
+  .btn-primary {
+    --ta: 0.5; --tb: 0.3;
+    height: 42px; padding: 0 22px; font-size: 15px;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      inset 1.5px 1.5px 1px -1px rgba(255, 255, 255, 0.95),
+      inset -1.5px -1.5px 1px -1px rgba(255, 255, 255, 0.55),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.2),
+      inset 0 0 16px rgba(255, 255, 255, 0.08),
+      inset 0 -8px 14px -10px rgba(170, 210, 255, 0.6),
+      0 1px 1px rgba(0, 0, 0, 0.3), 0 10px 26px -10px rgba(110, 96, 255, 0.65), 0 16px 30px -16px rgba(0, 0, 0, 0.7);
+  }
+  .btn-primary::before, .btn-ghost::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.3px; pointer-events: none; z-index: 1;
+    background: conic-gradient(from 210deg at 50% 50%, #fff, rgba(255, 180, 230, 0.55) 10%, rgba(255, 255, 255, 0.06) 26%,
+      rgba(150, 200, 255, 0.85) 48%, rgba(120, 170, 255, 0.35) 56%, rgba(255, 255, 255, 0.05) 72%, rgba(255, 190, 235, 0.4) 88%, #fff);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    opacity: 0.9; transition: opacity 0.2s var(--ease);
+  }
+  .btn-ghost::before { opacity: 0.7; }
+  .btn-primary:hover, .btn-ghost:hover { filter: brightness(1.1) saturate(1.1); }
+  .btn-primary:hover::before, .btn-ghost:hover::before { opacity: 1; }
+  .btn-primary:active, .btn-ghost:active { filter: brightness(1.16); transform: scale(0.97); }
+  .btn-primary:focus-visible, .btn-ghost:focus-visible { box-shadow: var(--ring), inset 0 0 0 1px rgba(255, 255, 255, 0.3); }
+  .btn-quiet { padding: 0 12px; color: var(--text); }
+  .btn-quiet:hover { color: #FFFFFF; background-color: rgba(173, 179, 217, 0.12); }
+  .btn-quiet:active { background-color: rgba(173, 179, 217, 0.07); }
+  .ic { display: block; flex: none; width: 16px; height: 16px; fill: currentColor; }
+
+  code {
+    font-family: var(--mono); font-size: 0.92em;
+    padding: 1px 5px; border-radius: var(--r-1);
+    background: rgba(150, 160, 255, 0.11);
+    color: var(--white);
+    overflow-wrap: anywhere;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  }
+  /* ---- THE STAGE: the first screen. The scene behind, Kafka on the right with her threads, the words on a scrim
+     that lies under her. Its height follows the width as well as the window, so she never grows under the words. ---- */
+  .stage {
+    position: relative; isolation: isolate; z-index: 1;
+    display: flex; min-height: 560px;
+    min-height: clamp(560px, min(100vh - 56px, 61vw), 880px);     /* the chapter bar closes the first screen */
+    min-height: clamp(560px, min(100svh - 56px, 61vw), 880px);
+    background: radial-gradient(700px 420px at 82% 30%, rgba(139, 92, 246, 0.16), transparent 70%), #0A0816;
+    overflow: hidden;
+    overflow: clip;
+  }
+  /* The stage's lower edge: one still hairline. */
+  .stage::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; z-index: 5; pointer-events: none;
+    background: rgba(173, 179, 217, 0.22);
+  }
+  .stage-art { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+  /* A scene is a stack of drawings on the same 1920x1080 picture, back to front: the empty plate with the scrim,
+     the edge light, the threads behind her, Kafka through her mask, the threads in front of her. The two still
+     pictures are drawings of their own, so the lights that move never make the browser paint them again. */
+  .scene { position: absolute; inset: 0; opacity: 0; }
+  .scene.is-prev { opacity: 1; z-index: 1; }
+  .scene.is-active { opacity: 1; z-index: 2; }
+  .fx-on .scene.is-active { transition: opacity 0.35s ease; }
+  .scene svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+  .scene .plate, .scene .her { will-change: transform; }
+  .scene path { fill: none; stroke-linecap: butt; stroke-linejoin: round; }
+  .scene .light { stroke-linecap: round; }
+  .fx-on .scene .light { animation: thread-run var(--t) linear infinite; }
+  @keyframes thread-run { from { stroke-dashoffset: var(--a); } to { stroke-dashoffset: var(--b); } }
+
+  /* The neon edge light: magenta left, blue right, violet along the bottom. Under her, like the scrim. */
+  .edge {
+    position: absolute; inset: 0; border-radius: inherit;
+    /* (gradients, as in the app: Chromium drops inset shadows this wide at 200% display scaling) */
+    background:
+      linear-gradient(90deg, rgba(160, 118, 213, 0.413) 0px, rgba(159, 118, 213, 0.330) 14px, rgba(159, 119, 213, 0.245) 30px, rgba(159, 119, 212, 0.158) 50px,
+        rgba(160, 119, 210, 0.085) 74px, rgba(162, 119, 208, 0.037) 102px, rgba(166, 119, 205, 0.011) 136px, rgba(171, 118, 201, 0.002) 176px,
+        rgba(177, 117, 197, 0) 226px),
+      linear-gradient(270deg, rgba(147, 126, 220, 0.417) 0px, rgba(145, 127, 221, 0.334) 14px, rgba(143, 128, 222, 0.248) 30px, rgba(141, 130, 223, 0.160) 50px,
+        rgba(139, 132, 223, 0.086) 74px, rgba(137, 135, 223, 0.037) 102px, rgba(135, 138, 223, 0.011) 136px, rgba(133, 141, 224, 0.002) 176px,
+        rgba(130, 145, 225, 0) 226px),
+      linear-gradient(180deg, rgba(155, 123, 216, 0.408) 0px, rgba(153, 123, 216, 0.324) 14px, rgba(152, 124, 217, 0.239) 30px, rgba(151, 125, 216, 0.153) 50px,
+        rgba(150, 126, 216, 0.082) 74px, rgba(151, 128, 215, 0.035) 102px, rgba(152, 129, 213, 0.011) 136px, rgba(153, 130, 212, 0.002) 176px,
+        rgba(154, 131, 211, 0) 226px),
+      linear-gradient(0deg, rgba(153, 121, 217, 0.422) 0px, rgba(151, 122, 218, 0.339) 14px, rgba(150, 123, 218, 0.253) 30px, rgba(148, 123, 219, 0.164) 50px,
+        rgba(148, 124, 218, 0.088) 74px, rgba(148, 126, 217, 0.038) 102px, rgba(150, 127, 216, 0.011) 136px, rgba(151, 129, 214, 0.002) 176px,
+        rgba(153, 130, 212, 0) 226px),
+      radial-gradient(260px 200px at 0 0, rgba(240, 80, 159, 0.2), transparent 70%),
+      radial-gradient(300px 260px at 0 100%, rgba(110, 100, 255, 0.16), transparent 70%),
+      radial-gradient(200px 130px at 100% 0, rgba(79, 178, 255, 0.14), transparent 70%),
+      radial-gradient(320px 260px at 100% 100%, rgba(110, 100, 255, 0.22), transparent 70%);
+  }
+
+  .logo { display: inline-flex; align-items: center; gap: 9px; height: 48px; padding: 0 13px 0 9px; border-radius: var(--r-pill);
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02) 45%), rgba(10, 12, 32, 0.55);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 26px -14px rgba(0, 0, 0, 0.7);
+  }
+  .logo-name { display: inline-flex; align-items: center; gap: 7px; }
+  .logo-name img { display: block; height: 36px; width: auto; }
+  /* The mark's orbits turn inside its own file, so with motion off its still picture stands in. */
+  .logo-still { display: none !important; }
+  .js body:not(.fx-on) .logo-still { display: block !important; }
+  .js body:not(.fx-on) .logo-live { display: none; }
+  .logo-tts { margin-left: -2px; color: rgba(201, 204, 242, 0.9); font: 600 9.5px/1 var(--sans); letter-spacing: 0.2em; transform: translateY(2.5px); }
+  .holo {
+    position: relative; isolation: isolate; overflow: hidden;
+    display: inline-flex; align-items: center; height: 20px; padding: 0 9px; border-radius: 10px;
+    color: #140A26; font: 600 12px/1 var(--sans);
+    background: linear-gradient(115deg, #FF8AD0, #C7A6FF 14%, #7CC4FF 28%, #7FF5E4 42%, #FFE3A8 52%, #FF9AD6 64%, #A98BFF 78%, #7CC4FF 90%, #FF8AD0) 12% 50% / 300% 100%;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), inset 0 -1px 0 rgba(60, 20, 90, 0.25), 0 0 12px rgba(169, 139, 255, 0.35);
+  }
+  .holo::before {
+    content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; mix-blend-mode: soft-light;
+    background: repeating-linear-gradient(115deg, rgba(255, 255, 255, 0) 0 2px, rgba(255, 255, 255, 0.55) 2px 3px, rgba(60, 20, 120, 0.25) 3px 4px);
+  }
+
+  .stage-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; width: 46%; min-width: min(100%, 440px); }
+  .scene-picker { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .scene-label { order: 2; color: var(--muted); font-size: 13.5px; white-space: nowrap; }
+  .scene-dots { display: flex; align-items: center; margin-left: -4px; }
+  .scene-dot { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--r-pill); background: transparent; }
+  .scene-dot::before {
+    content: ""; width: 7px; height: 7px; border-radius: var(--r-pill);
+    background: rgba(173, 179, 217, 0.62);
+    transition: width 0.2s var(--ease), background-color 0.2s ease;
+  }
+  .scene-dot:hover::before { background: #FFFFFF; box-shadow: 0 0 8px rgba(150, 190, 255, 0.85); }
+  .scene-dot[aria-pressed="true"]::before { width: 18px; background: var(--cyan); box-shadow: 0 0 8px rgba(79, 178, 255, 0.6); }
+  .scene-dot:disabled { cursor: not-allowed; opacity: 0.4; }
+  .stage-foot .btn-quiet { height: 28px; margin-left: -4px; padding: 0 10px; color: var(--muted); font-weight: 500; font-size: 13.5px; }
+  .stage-foot .btn-quiet:hover { color: #FFFFFF; }
+
+  /* ---- BY TJX: the app's signature, bottom right over the art, with its glitch burst (0.26 s every 3.77 s) ---- */
+  .tjx-badge {
+    position: absolute; right: max(20px, calc(50% - 604px)); bottom: 14px; z-index: 4;
+    display: flex; align-items: center; gap: 10px; padding: 2px 4px; border-radius: var(--r-2);
+    text-decoration: none;
+  }
+  /* a soft shade with no edge, for the scenes where the signature lies on something white */
+  .tjx-badge::before { content: ""; position: absolute; inset: -16px -14px -16px -26px; z-index: -1; pointer-events: none; background: radial-gradient(closest-side, rgba(10, 8, 22, 0.62), rgba(10, 8, 22, 0.42) 55%, rgba(10, 8, 22, 0)); }
+  .tjx-badge .by { color: #FFFFFF; font: italic 600 15px/1 var(--display); transform: skewX(-10deg); text-shadow: 0 0 2px rgba(4, 5, 14, 0.95), 0 0 5px rgba(4, 5, 14, 0.85), 0 0 9px rgba(4, 5, 14, 0.7), 0 2px 14px rgba(0, 0, 0, 0.92); }
+  .tjx { position: relative; display: block; width: 100px; height: 40px; transition: filter 0.14s var(--ease); }
+  .tjx-badge:hover .tjx { filter: drop-shadow(0 0 7px rgba(150, 190, 255, 0.85)); }
+  .tjx img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  .tjx-cyan, .tjx-mag { z-index: 1; opacity: 0; }
+  .tjx-base { z-index: 2; filter: drop-shadow(0 0 8px rgba(124, 107, 255, 0.72)); }
+  .tjx-tear { z-index: 3; opacity: 0; }
+  .tjx.is-pulsing img { animation: 0.26s steps(1, end) 1; }
+  .tjx.is-pulsing .tjx-base { animation-name: tjx-base; }
+  .tjx.is-pulsing .tjx-cyan { animation-name: tjx-cyan; }
+  .tjx.is-pulsing .tjx-mag { animation-name: tjx-mag; }
+  .tjx.is-pulsing .tjx-tear { animation-name: tjx-tear; }
+  @keyframes tjx-base {
+    0% { transform: translateX(-2px) skewX(-4deg); }
+    25% { transform: translateX(3px) skewX(3deg); }
+    50% { transform: translateX(-1px); }
+    75%, 100% { transform: none; }
+  }
+  @keyframes tjx-cyan {
+    0% { opacity: 0.92; transform: translate(-8px, -1px) skewX(-5deg); clip-path: inset(7.4% 0 51.9% 0); }
+    25% { opacity: 0.88; transform: translate(7px, 1px) skewX(4deg); clip-path: inset(44.4% 0 14.8% 0); }
+    50% { opacity: 0.65; transform: translateX(-5px); clip-path: inset(22.2% 0 22.2% 0); }
+    75%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
+  }
+  @keyframes tjx-mag {
+    0% { opacity: 0.92; transform: translate(8px, 1px) skewX(4deg); clip-path: inset(51.9% 0 3.7% 0); }
+    25% { opacity: 0.88; transform: translate(-7px, -1px) skewX(-4deg); clip-path: inset(11.1% 0 44.4% 0); }
+    50% { opacity: 0.65; transform: translateX(5px); clip-path: inset(29.6% 0 22.2% 0); }
+    75%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
+  }
+  @keyframes tjx-tear {
+    0% { opacity: 0.85; transform: translateX(10px); clip-path: inset(33.3% 0 46.3% 0); }
+    25% { opacity: 0.78; transform: translateX(-9px); clip-path: inset(66.7% 0 14.8% 0); }
+    50%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
+  }
+  .stage-off .stage .light, .band.is-off .light { animation-play-state: paused !important; }   /* scrolled away: the lights wait */
+
+  /* Without the script there is no drawing: the whole picture stands in, under a shade for the words, and what
+     only the script can work (the scene and motion switches and the copy buttons) is away. */
+  html:not(.js) .stage-foot, html:not(.js) [data-copy] { display: none; }
+  html:not(.js) .stage-art { background: linear-gradient(90deg, #0A0816 30%, rgba(10, 8, 22, 0) 62%), url("assets/kafka_hero_penthouse.jpg") right top / cover no-repeat; }
+
+  .stage-in {
+    position: relative; z-index: 3;
+    display: flex; flex-direction: column;
+    width: 100%; max-width: 1248px; margin: 0 auto;
+    padding: 22px var(--s-5) 16px;
+  }
+  .stage-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; max-width: 56%; }
+  /* The status chip, as in the app's top bar: a state dot, what it is bright, what follows muted. It leads to the guide to the tray icon. */
+  .chip {
+    display: inline-flex; align-items: center; gap: 9px; min-width: 0; max-width: 100%;
+    height: 36px; padding: 0 15px 0 13px; border-radius: var(--r-pill);
+    background: rgba(10, 12, 32, 0.55);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    color: var(--muted); font: 500 13.5px/1 var(--sans); text-decoration: none; white-space: nowrap;
+    transition: box-shadow 0.14s var(--ease), background-color 0.14s var(--ease);
+  }
+  .chip:hover { background: rgba(150, 160, 255, 0.13); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.16); }
+  .chip-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink, var(--muted)); box-shadow: 0 0 8px var(--ink, transparent); }
+  .chip[data-state="blue"] { --ink: #7CC4FF; }
+  .chip[data-state="amber"] { --ink: var(--amber); }
+  .chip[data-state="red"] { --ink: var(--red-soft); }
+  .chip-state { color: var(--white); font-weight: 600; }
+  .chip-more { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+  .stage-text { width: 46%; max-width: 600px; min-width: 0; margin: auto 0; padding: 28px 0 24px; }
+  .nw { white-space: nowrap; }
+  @media (max-width: 479.98px) { .nw { white-space: normal; } }
+  .eyebrow { color: var(--muted); font: 500 15px/1.2 var(--sans); }
+  .title {
+    margin-top: 14px; color: var(--white);
+    font: 600 34px/1.06 var(--display); font-size: clamp(34px, 3.95vw, 58px);
+    letter-spacing: -0.025em; text-shadow: 0 2px 24px rgba(4, 6, 14, 0.6);
+  }
+  .lede { max-width: 500px; margin-top: 16px; color: var(--text); font-size: 17px; line-height: 1.5; text-wrap: pretty; }
+
+  /* The in-game command in a dark glass well, and the one primary button of the first screen. */
+  .install {
+    display: flex; align-items: center; gap: 14px;
+    margin-top: 26px; padding: 12px 12px 12px 18px; border-radius: 18px;
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.01) 40%), rgba(5, 6, 15, 0.66);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 18px 40px -20px rgba(0, 0, 0, 0.8);
+  }
+  .install-line { display: flex; flex: 1; min-width: 0; gap: 10px; font: 400 13.5px/1.55 var(--mono); }
+  .install-ps { flex: none; color: var(--faint); -webkit-user-select: none; user-select: none; }
+  .install code { flex: 1; min-width: 0; padding: 0; border-radius: 0; background: none; font-size: inherit; -webkit-user-select: all; user-select: all; }
+  .install .btn-primary { flex: none; min-width: 104px; }
+  .install-note { margin-top: 12px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+  .hero-links { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 14px; font-size: 14px; }
+  .hero-links a { display: inline-flex; align-items: center; gap: 7px; color: var(--text); text-decoration-color: rgba(173, 179, 217, 0.4); }
+  .hero-links a:hover { color: #FFFFFF; }
+  .hero-links .ic { width: 14px; height: 14px; }
+
+  /* ---- CHAPTER BAR: slim glass that stays at the top once the stage has gone ---- */
+  .chapbar {
+    position: -webkit-sticky; position: sticky; top: 0; z-index: 10;
+    background: rgba(8, 10, 26, 0.78);
+    -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5);
+    box-shadow: inset 0 -1px 0 rgba(173, 179, 217, 0.16);
+  }
+  .chapbar-in { display: flex; align-items: center; gap: var(--s-2); max-width: 1248px; height: 56px; margin: 0 auto; padding: 0 var(--s-5); }
+  .chaps { display: flex; flex: 1; gap: 4px; min-width: 0; margin: 0 -12px; padding: 4px 0; overflow-x: auto; scrollbar-width: none; }
+  .chaps::-webkit-scrollbar { display: none; }
+  .chap-link {
+    display: inline-flex; flex: none; align-items: center; gap: 9px; height: 40px; padding: 0 14px; border-radius: var(--r-pill);
+    color: var(--muted); font: 500 14.5px/1 var(--sans); text-decoration: none; white-space: nowrap;
+    transition: color 0.14s var(--ease), background-color 0.14s var(--ease);
+  }
+  .chap-link .n { color: var(--faint); font: 500 12.5px/1 var(--mono); }
+  .chap-link:hover { color: var(--white); background-color: rgba(150, 160, 255, 0.08); }
+  .chap-link[aria-current="true"] {
+    color: var(--white);
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03)), rgba(79, 120, 255, 0.16);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 0 14px rgba(99, 120, 255, 0.3);
+  }
+  .chap-link[aria-current="true"] .n { color: #7CC4FF; }
+  .chap-link:focus-visible { outline: none; box-shadow: var(--ring); }
+  .chapbar .btn-quiet { flex: none; height: 38px; color: var(--muted); font-weight: 500; }
+  .chapbar .btn-quiet:hover { color: #FFFFFF; }
+
+  /* ---- CHAPTERS: each opens with a band of its own scene, then pictures; words are captions ---- */
+  main { display: block; padding-bottom: var(--s-7); }
+  .chapter { padding-top: 72px; scroll-margin-top: 0; }
+  .chapter:focus { outline: none; }
+  .band {
+    position: relative; isolation: isolate; display: flex; align-items: flex-end;
+    min-height: 260px; min-height: clamp(260px, 27vw, 340px);
+    border-radius: var(--r-4);
+    background: radial-gradient(600px 300px at 82% 30%, rgba(139, 92, 246, 0.16), transparent 70%), #0A0816;
+    box-shadow: 0 26px 60px -22px rgba(1, 3, 10, 0.9);
+    overflow: hidden; overflow: clip;
+  }
+  .band::after {
+    content: ""; position: absolute; inset: 0; z-index: 5; pointer-events: none; border-radius: inherit;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 0 0 1px rgba(173, 179, 217, 0.14);
+  }
+  .band-art { position: absolute; inset: 0; z-index: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+  html:not(.js) .band-art { background: linear-gradient(90deg, #0A0816 34%, rgba(10, 8, 22, 0) 66%), var(--art) right top / cover no-repeat; }
+  .band-text { position: relative; z-index: 3; width: 50%; min-width: 0; padding: 30px 0 30px 36px; }
+  .chap-num { display: block; color: #7CC4FF; font: 500 14px/1 var(--mono); }
+  .band h2 {
+    margin-top: 12px; color: var(--white);
+    font: 600 30px/1.1 var(--display); font-size: clamp(30px, 3.3vw, 46px); letter-spacing: -0.025em;
+    text-shadow: 0 2px 18px rgba(4, 6, 14, 0.7);
+  }
+  .chap-lede { max-width: 440px; margin-top: 10px; color: var(--text); font-size: 16.5px; line-height: 1.45; text-wrap: pretty; }
+  .block { margin-top: var(--s-7); }
+  .block-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 18px; }
+  .block-head p { color: var(--muted); font-size: 14.5px; }
+  .caption { color: var(--muted); font-size: 14.5px; line-height: 1.5; }
+
+  /* What eases in, once, as it scrolls into view (only with motion on; the script marks it). */
+  .fx-on .reveal { opacity: 0; transform: translateY(12px); }
+  .fx-on .reveal.is-in { opacity: 1; transform: none; transition: opacity 0.25s ease, transform 0.25s var(--ease); }
+
+  /* ---- STEPS: the app's round markers joined by a line; one short line each ---- */
+  .steps { display: grid; }
+  .step { position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 14px; padding-bottom: 22px; }
+  .step:last-child { padding-bottom: 0; }
+  .step:not(:last-child)::before {
+    content: ""; position: absolute; left: 16.5px; top: 39px; bottom: 5px; width: 1px;
+    background: linear-gradient(180deg, rgba(79, 178, 255, 0.5), rgba(173, 179, 217, 0.22));
+  }
+  .step-num {
+    grid-row: 1 / span 3; display: grid; place-items: center;
+    width: 34px; height: 34px; border-radius: 50%;
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.02)), rgba(79, 120, 255, 0.16);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 14px rgba(99, 120, 255, 0.22);
+    color: var(--white); font: 600 15px/1 var(--display);
+  }
+  .step h3 { grid-column: 2; margin: 0 0 4px; padding-top: 5px; font-size: 18px; }
+  .step p { grid-column: 2; color: var(--text); font-size: 15px; line-height: 1.5; }
+  .step .caption { margin-top: 6px; font-size: 13.5px; }
+  .pills { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .copy-pill .btn-text { font: 500 13.5px/1 var(--mono); letter-spacing: 0; }
+
+  /* ---- COMMANDS: a dark well with a copy pill ---- */
+  .cmd {
+    display: flex; align-items: center; gap: var(--s-2) var(--s-4);
+    margin-top: var(--s-3); padding: 9px 10px 9px 18px; min-height: 54px;
+    border-radius: var(--r-3);
+    background: rgba(5, 6, 15, 0.72);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16), inset 0 2px 8px rgba(0, 0, 0, 0.35);
+  }
+  .q-body .cmd { padding-left: 14px; border-radius: var(--r-2); }
+  .cmd-label { flex: none; min-width: 92px; color: var(--muted); font: 500 13.5px/1.5 var(--sans); }
+  .cmd-text {
+    flex: 1; min-width: 0; padding: 0; border-radius: 0; background: none;
+    color: var(--white); font: 400 14px/1.5 var(--mono);
+    overflow-wrap: anywhere; -webkit-user-select: all; user-select: all;
+  }
+  .cmd .btn { flex: none; margin-left: auto; }
+
+  /* The app tabs. Keep all four visible if scripts are disabled. */
+  .picker { display: none; gap: 4px; width: -moz-fit-content; width: fit-content; max-width: 100%; margin-bottom: 20px; padding: 4px; border-radius: 24px;
+    background: rgba(10, 12, 30, 0.66); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16); }
+  .js .picker { display: flex; }
+  .pick {
+    height: 40px; padding: 0 20px; border: 0; border-radius: var(--r-pill);
+    background: transparent; color: var(--muted); font: 500 14.5px/1 var(--sans); white-space: nowrap;
+    transition: color 0.14s var(--ease), background-color 0.14s var(--ease);
+  }
+  .pick:hover { color: var(--text); background-color: rgba(150, 160, 255, 0.08); }
+  .pick[aria-pressed="true"] {
+    color: var(--white);
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03)), rgba(79, 120, 255, 0.16);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 0 14px rgba(99, 120, 255, 0.3);
+  }
+  .pick:focus-visible { outline: none; box-shadow: var(--ring); }
+  .shots { position: relative; }
+  .shot { margin: 0; }
+  .shot + .shot { margin-top: var(--s-7); }
+  .js .shot { display: none; margin-top: 0; }
+  .js .shot.is-on { display: block; }
+  .fx-on .shot.is-on { animation: shot-in 0.3s var(--ease); }
+  @keyframes shot-in { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: none; } }
+  .notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 14px 28px; margin: 26px 10px 0; padding: 0; list-style: none; }
+  .notes li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; color: var(--text); font-size: 15px; line-height: 1.45; }
+  .notes li::before { content: ""; width: 7px; height: 7px; margin-top: 8px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 8px rgba(79, 178, 255, 0.7); }
+  .notes strong { display: block; }
+
+  /* The three tray states and how to test the voice. */
+  .icon-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); align-items: start; }
+  .states { display: grid; gap: 6px; padding: 10px; }
+  .state { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 4px 18px; padding: 12px 14px; border-radius: var(--r-2); }
+  .state img { display: block; width: 64px; height: 64px; }
+  .state strong { display: block; color: var(--white); font: 600 17px/1.35 var(--display); letter-spacing: -0.01em; }
+  .state p { margin-top: 2px; color: var(--muted); font-size: 14.5px; line-height: 1.45; overflow-wrap: anywhere; }
+  .voice-test { display: grid; justify-items: start; align-content: start; gap: 12px; }
+  .voice-test img { width: 72px; height: 72px; }
+  .voice-test p { color: var(--text); font-size: 15px; line-height: 1.55; }
+  .shot h3 { margin-top: 24px; }
+  .notes { margin-top: 12px; }
+  .notes li { align-items: start; }
+  .notes strong { margin-bottom: 4px; }
+  .picker { flex-wrap: wrap; }
+  .pick { min-height: 36px; }
+  /* ---- QUESTIONS: one line to open, a short list inside ---- */
+  .faq { display: grid; gap: var(--s-2); }
+  .faq.two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; }
+  details.q {
+    border-radius: var(--r-3);
+    background: linear-gradient(180deg, var(--fill-a), var(--fill-b));
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  }
+  details.q[open] { box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.18); }
+  .q > summary {
+    display: flex; align-items: center; gap: 14px; min-height: 58px; padding: 12px 20px; border-radius: inherit;
+    color: var(--white); font: 600 16.5px/1.35 var(--display); letter-spacing: -0.01em;
+    cursor: pointer; list-style: none;
+  }
+  .q > summary::-webkit-details-marker { display: none; }
+  .q > summary::after {
+    content: ""; flex: none; width: 9px; height: 9px; margin: -4px 4px 0 auto;
+    border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+    transform: rotate(45deg); transition: transform 0.2s var(--ease);
+  }
+  .q[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
+  .q > summary:hover::after { border-color: #FFFFFF; }
+  .q > summary:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+  .q-body { padding: 0 20px 18px; color: var(--text); font-size: 15px; line-height: 1.5; }
+  .q-body ul, .q-body ol { display: grid; gap: 7px; margin: 0; padding: 0 0 0 20px; }
+  .q-body ol { list-style: decimal; }
+  .q-body li::marker { color: #7CC4FF; }
+  .q-body li { padding-left: 4px; overflow-wrap: anywhere; }
+  .q-body .sample { display: block; width: fit-content; max-width: 100%; margin-top: 6px; padding: 6px 9px; }
+
+  /* ---- LAYOUT BY WIDTH ---- */
+  @media (min-width: 1024px) {
+    /* four steps side by side, the line running from marker to marker */
+    .steps { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 32px; }
+    .step { display: block; padding: 0; }
+    .step:not(:last-child)::before { left: 46px; right: -22px; top: 16.5px; bottom: auto; width: auto; height: 1px; background: linear-gradient(90deg, rgba(79, 178, 255, 0.5), rgba(173, 179, 217, 0.22)); }
+    .step h3 { margin: 14px 0 4px; padding: 0; }
+    .icon-grid { grid-template-columns: minmax(0, 1fr) 330px; gap: var(--s-6); }
+  }
+  @media (max-width: 1199.98px) {
+    .install { flex-wrap: wrap; }
+    .install-line { flex-basis: 100%; }
+    .install .btn-primary { flex: 1 1 100%; }
+  }
+  @media (max-width: 899.98px) {
+    /* the picture on top, nothing over it but the signature; the words below it */
+    .stage { --art-h: clamp(230px, 56vw, 430px); display: block; min-height: 0; padding-top: var(--art-h); }
+    .stage-art { inset: 0 0 auto; height: var(--art-h); }
+    .scene .scrim { display: none; }
+    .stage-in { padding: 16px var(--s-5) 14px; border-top: 1px solid rgba(173, 179, 217, 0.14); }
+    .stage-top, .stage-text, .stage-foot { width: auto; max-width: none; }
+    .stage-text { margin: 0; padding: 20px 0 14px; }
+    .tjx-badge { right: 12px; bottom: auto; top: calc(var(--art-h) - 8px); transform: translateY(-100%); }
+    .band { --art-h: clamp(170px, 42vw, 320px); display: block; min-height: 0; padding-top: var(--art-h); }
+    .band-art { inset: 0 0 auto; height: var(--art-h); border-radius: var(--r-4) var(--r-4) 0 0; }
+    .band-text { width: auto; padding: 20px 22px 22px; border-top: 1px solid rgba(173, 179, 217, 0.14); }
+    .chapter { padding-top: 48px; }
+    .block { margin-top: 40px; }
+    .chapbar .btn-quiet { display: none; }
+  }
+  @media (max-width: 719.98px) {
+    .cmd { flex-wrap: wrap; padding: 12px 14px 14px; }
+    .cmd-label { flex-basis: 100%; }
+    .cmd-text { flex-basis: 100%; }
+    .cmd .btn { margin-left: 0; }
+    .install { padding: 14px; }
+    .state { grid-template-columns: 52px minmax(0, 1fr); }
+    .state img { width: 52px; height: 52px; }
+    .notes { margin: 20px 2px 0; }
+  }
+  @media (max-width: 599.98px) {
+    .wrap, .chapbar-in { padding-left: var(--s-4); padding-right: var(--s-4); }
+    .stage-in { padding: 14px var(--s-4) 12px; }
+    .card { padding: 18px; }
+    .states { padding: 8px; }
+    .stage-foot { justify-content: space-between; }
+    .scene-label { display: none; }
+    .pick { padding: 0 14px; }
+    .q > summary { padding: 12px 16px; font-size: 15.5px; }
+    .q-body { padding: 0 16px 16px; }
+    .chap-link { padding: 0 12px; }
+  }
+
+  /* Reduced motion: the page starts with motion off (see the switch in the script) and, while it is off,
+     nothing eases or slides either. Turning it on is an explicit opt-in for this visit. */
+  @media (prefers-reduced-motion: reduce) {
+    body:not(.fx-on) *, body:not(.fx-on) *::before, body:not(.fx-on) *::after {
+      animation: none !important; transition: none !important;
+    }
+  }
+  @media print {
+    .chapbar, .ambient, .stage-foot, .picker { display: none !important; }
+    .js .shot { display: block; }
+    .reveal { opacity: 1 !important; transform: none !important; }
+  }
+  /* Contrast themes drop shadows and fills: real borders and outlines there. */
+  @media (forced-colors: active) {
+    .card, .cmd, .install, .chip, .step-num, .band, .btn-primary, .btn-ghost, .picker, details.q { border: 1px solid CanvasText; }
+    .card::before, .btn::before, .edge, .ambient { display: none; }
+    .stage-top, .stage-text, .stage-foot, .band-text { background: Canvas; }
+    .stage-text { margin-left: -12px; padding-left: 12px; padding-right: 12px; }
+    .chapbar { background: Canvas; border-bottom: 1px solid CanvasText; }
+    .btn:focus-visible, .pick:focus-visible, .chap-link:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+    .pick[aria-pressed="true"], .chap-link[aria-current="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; }
+    .chap-link[aria-current="true"] .n { color: SelectedItemText; }
+    .scene-dot::before, .chip-dot, .notes li::before { forced-color-adjust: none; background: CanvasText; }
+    .scene-dot[aria-pressed="true"]::before { background: Highlight; }
+    .step:not(:last-child)::before { background: CanvasText; }
+  }
+</style>
+</head>
+<body>
+<div class="ambient" aria-hidden="true">
+  <div class="ambient-art"></div>
+  <div class="ambient-art"></div>
+  <div class="ambient-tint"></div>
+</div>
+<!-- The app's icons (Phosphor, MIT) -->
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-copy" viewBox="0 0 256 256"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></symbol>
+  <symbol id="i-out" viewBox="0 0 256 256"><path d="M224,104a8,8,0,0,1-16,0V59.32l-66.33,66.34a8,8,0,0,1-11.32-11.32L196.68,48H152a8,8,0,0,1,0-16h64a8,8,0,0,1,8,8Zm-40,24a8,8,0,0,0-8,8v72H48V80h72a8,8,0,0,0,0-16H48A16,16,0,0,0,32,80V208a16,16,0,0,0,16,16H176a16,16,0,0,0,16-16V136A8,8,0,0,0,184,128Z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 256 256"><path d="M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 256 256"><path d="M200,32H160a16,16,0,0,0-16,16V208a16,16,0,0,0,16,16h40a16,16,0,0,0,16-16V48A16,16,0,0,0,200,32Zm0,176H160V48h40ZM96,32H56A16,16,0,0,0,40,48V208a16,16,0,0,0,16,16H96a16,16,0,0,0,16-16V48A16,16,0,0,0,96,32Zm0,176H56V48H96Z"/></symbol>
+</svg>
+<a class="skip" href="#guide">Skip to the guide</a>
+<div id="liveRegion" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
+<!-- THE STAGE: the first screen. Kafka and her threads (built by the script), the headline, the in-game command -->
+<header class="stage" id="hero">
+  <div class="stage-art" id="heroArt" aria-hidden="true"></div>
+
+  <div class="stage-in">
+    <div class="stage-top">
+      <div class="logo">
+        <span class="logo-name" role="img" aria-label="KOAXIA TTS">
+          <img class="logo-live" src="assets/koaxia_lockup.svg" alt="">
+          <img class="logo-still" src="assets/koaxia_lockup.png" alt="">
+          <span class="logo-tts">TTS</span>
+        </span>
+        <span class="holo" id="heroChip">Beta</span>
+      </div>
+      <a class="chip" id="chip" href="#status" data-state="">
+        <span class="chip-state" id="chipState">Voice help</span>
+        <span class="chip-more" id="chipMore">What the icon means</span>
+      </a>
+    </div>
+
+    <div class="stage-text">
+      <p class="eyebrow">Setup guide</p>
+      <h1 class="title">Koaxia TTS reads your <span class="nw">World of Warcraft</span> chat aloud.</h1>
+      <p class="lede">Hear party, guild and raid messages in <strong>Kafka’s voice</strong>. Koaxia TTS reads Spoken Players chat right on your PC.</p>
+
+      <div class="install">
+        <span class="install-line">
+          <span class="install-ps">WoW chat</span>
+          <code id="installLine">/sp</code>
+        </span>
+        <button class="btn btn-primary" type="button" data-copy="/sp" aria-describedby="installNote"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy</span></button>
+      </div>
+      <p class="install-note" id="installNote">Type it in chat and pick <strong>Spoken Players Kafka</strong>.</p>
+      <p class="hero-links">
+        <a href="https://github.com/T-J-X/Koaxia-TTS" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-out"/></svg>Koaxia TTS on GitHub</a>
+        <a href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-out"/></svg>Spoken Players on CurseForge</a>
+      </p>
+    </div>
+
+    <div class="stage-foot">
+      <div class="scene-picker" role="group" aria-label="Background scene">
+        <span class="scene-label" id="sceneLabel" aria-hidden="true">Penthouse</span>
+        <div class="scene-dots">
+          <button class="scene-dot" type="button" data-scene="penthouse" aria-pressed="true" aria-label="Scene: penthouse" title="Penthouse"></button>
+          <button class="scene-dot" type="button" data-scene="chair" aria-pressed="false" aria-label="Scene: gaming chair" title="Gaming chair"></button>
+          <button class="scene-dot" type="button" data-scene="walk" aria-pressed="false" aria-label="Scene: rooftop" title="Rooftop"></button>
+          <button class="scene-dot" type="button" data-scene="runway" aria-pressed="false" aria-label="Scene: runway" title="Runway"></button>
+        </div>
+      </div>
+      <button class="btn btn-quiet" id="fxBtn" type="button" aria-pressed="false">Motion: off</button>
+    </div>
+  </div>
+
+  <a class="tjx-badge" href="https://github.com/T-J-X/Koaxia-TTS" target="_blank" rel="noopener" aria-label="By TJX on GitHub">
+    <span class="by">BY</span>
+    <span class="tjx" id="tjx">
+      <img class="tjx-cyan" src="assets/tjx_logo_cyan.png" alt="">
+      <img class="tjx-mag" src="assets/tjx_logo_mag.png" alt="">
+      <img class="tjx-base" src="assets/tjx_logo.png" alt="TJX">
+      <img class="tjx-tear" src="assets/tjx_logo.png" alt="">
+    </span>
+  </a>
+</header>
+
+<!-- CHAPTER BAR -->
+<nav class="chapbar" id="chapters" aria-label="Chapters">
+  <div class="chapbar-in">
+    <div class="chaps">
+      <a class="chap-link" href="#game" data-chap="game"><span class="n" aria-hidden="true">01</span>In the game</a>
+      <a class="chap-link" href="#app" data-chap="app"><span class="n" aria-hidden="true">02</span>The app</a>
+      <a class="chap-link" href="#help" data-chap="help"><span class="n" aria-hidden="true">03</span>When it goes quiet</a>
+      <a class="chap-link" href="#hood" data-chap="hood"><span class="n" aria-hidden="true">04</span>Under the hood</a>
+    </div>
+    <button class="btn btn-quiet" type="button" data-copy="/sp"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy /sp</span></button>
+  </div>
+</nav>
+
+<main id="guide" tabindex="-1">
+<div class="wrap">
+
+  <!-- 01: IN THE GAME -->
+  <section class="chapter" id="game" aria-labelledby="h-game">
+    <span class="anchor" id="wow"></span>
+    <header class="band" data-band="chair" style="--art: url('assets/kafka_hero_lace_finger.jpg')">
+      <div class="band-art" aria-hidden="true"></div>
+      <div class="band-text">
+        <span class="chap-num" aria-hidden="true">01</span>
+        <h2 id="h-game">In the game</h2>
+        <p class="chap-lede">Set up the voice once, then choose which channels to hear.</p>
+      </div>
+    </header>
+
+    <ol class="steps block reveal">
+      <li class="step">
+        <span class="step-num" aria-hidden="true">1</span>
+        <h3>Get Spoken Players</h3>
+        <p>Close WoW. Install <a href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener">Spoken Players - Chat TTS</a> from CurseForge.</p>
+      </li>
+      <li class="step">
+        <span class="step-num" aria-hidden="true">2</span>
+        <h3>Optional Voicepack</h3>
+        <p>Want the <a href="https://spokenplayers.sahnet.ee" target="_blank" rel="noopener">Voicepack</a> too? Install it before Koaxia TTS.</p>
+      </li>
+      <li class="step">
+        <span class="step-num" aria-hidden="true">3</span>
+        <h3>Install Koaxia TTS</h3>
+        <p>Open <code>Install.cmd</code> in the extracted Beta kit. Choose <strong>Install</strong> or <strong>Update</strong> and approve the Windows prompt.</p>
+      </li>
+      <li class="step">
+        <span class="step-num" aria-hidden="true">4</span>
+        <h3>Pick the voice</h3>
+        <p>Start WoW. Type <code>/sp</code> in chat and choose <strong>Spoken Players Kafka</strong>.</p>
+        <div class="pills">
+          <button class="btn btn-ghost btn-sm copy-pill" type="button" data-copy="/sp" aria-label="Copy /sp"><span class="btn-text">/sp</span><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg></button>
+          <button class="btn btn-ghost btn-sm copy-pill" type="button" data-copy="Spoken Players Kafka" aria-label="Copy the voice name, Spoken Players Kafka"><span class="btn-text">Spoken Players Kafka</span><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg></button>
+        </div>
+        <p class="caption">Also under Options &rarr; Accessibility &rarr; Text to Speech.</p>
+      </li>
+    </ol>
+
+    <section class="block reveal" aria-labelledby="h-first">
+      <div class="block-head">
+        <h3 id="h-first">Hear your first line</h3>
+        <p>Open Koaxia TTS and choose Voice. Type a line, then press Enter.</p>
+      </div>
+      <div class="cmd">
+        <code class="cmd-text">Pull in three. Watch the stairs.</code>
+        <button class="btn btn-ghost btn-sm" type="button" data-copy="Pull in three. Watch the stairs."><span class="btn-text">Copy test line</span></button>
+      </div>
+    </section>
+  </section>
+
+  <!-- 02: THE APP -->
+  <section class="chapter" id="app" aria-labelledby="h-app">
+    <header class="band" data-band="mic" style="--art: url('assets/kafka_hero_lace_mic.jpg')">
+      <div class="band-art" aria-hidden="true"></div>
+      <div class="band-text">
+        <span class="chap-num" aria-hidden="true">02</span>
+        <h2 id="h-app">The app</h2>
+        <p class="chap-lede">Open the window from the Start menu or the icon by the clock.</p>
+      </div>
+    </header>
+
+    <div class="block reveal">
+      <div class="picker" role="group" aria-label="Choose a tab to read about">
+        <button class="pick" type="button" data-shot="voice" aria-pressed="true">Voice</button>
+        <button class="pick" type="button" data-shot="wow" aria-pressed="false">WoW</button>
+        <button class="pick" type="button" data-shot="health" aria-pressed="false">Health</button>
+        <button class="pick" type="button" data-shot="models" aria-pressed="false">Models</button>
+      </div>
+      <div class="shots" id="shots">
+        <section class="shot is-on" id="shot-voice" aria-labelledby="tab-voice">
+          <h3 id="tab-voice">Try a line before joining the group</h3>
+          <ul class="notes">
+            <li><span><strong>Send a line</strong>Type your message and press Enter to hear it through the Windows voice.</span></li>
+            <li><span><strong>Repeat or stop</strong>Up brings back the last line. Esc stops speech.</span></li>
+            <li><span><strong>Play greeting</strong>Kafka uses the name you enter in Settings.</span></li>
+            <li><span><strong>Check the counts</strong>Kafka and Piper each have a count of lines spoken.</span></li>
+          </ul>
+        </section>
+        <section class="shot" id="shot-wow" aria-labelledby="tab-wow">
+          <h3 id="tab-wow">Connect Spoken Players</h3>
+          <ul class="notes">
+            <li><span><strong>Check the addon</strong>The WoW tab looks for Spoken Players on this PC.</span></li>
+            <li><span><strong>Open the addon</strong>Paste <code>/sp</code> in game chat and choose Spoken Players Kafka.</span></li>
+            <li><span><strong>Edit lexicon</strong>Teach Kafka how to say guild names and abbreviations.</span></li>
+            <li><span><strong>Restart the game</strong>After a voice install, close WoW completely and open it again.</span></li>
+          </ul>
+        </section>
+        <section class="shot" id="shot-health" aria-labelledby="tab-health">
+          <h3 id="tab-health">Find out what Windows is using</h3>
+          <ul class="notes">
+            <li><span><strong>Which voice is speaking</strong>See whether Kafka runs on the graphics card or the processor and why.</span></li>
+            <li><span><strong>Windows voice health</strong>Six checks cover registration, trust and visibility to the game.</span></li>
+            <li><span><strong>Kafka Doctor</strong>Check the installation and say a test line through Windows.</span></li>
+            <li><span><strong>Simulate WoW</strong>Hear sample raid chat with markers and an item link, without starting the game.</span></li>
+          </ul>
+        </section>
+        <section class="shot" id="shot-models" aria-labelledby="tab-models">
+          <h3 id="tab-models">Choose a voice and set its pace</h3>
+          <ul class="notes">
+            <li><span><strong>Included</strong>GPT-SoVITS v2 Pro is ready to select. Select Use model to switch voices.</span></li>
+            <li><span><strong>Your voice</strong>Each compatible voice folder you add gets a separate row.</span></li>
+            <li><span><strong>Speech speed and pause</strong>Adjust pace and the gap between sentences. Choose Back to the recipe to reset both.</span></li>
+            <li><span><strong>Unload when idle</strong>Choose how long a quiet voice stays loaded. Unload now frees its memory immediately.</span></li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03: WHEN IT GOES QUIET -->
+  <section class="chapter" id="help" aria-labelledby="h-help">
+    <span class="anchor" id="tools"></span>
+    <header class="band" data-band="clinic" style="--art: url('assets/kafka_hero_lace_exam.jpg')">
+      <div class="band-art" aria-hidden="true"></div>
+      <div class="band-text">
+        <span class="chap-num" aria-hidden="true">03</span>
+        <h2 id="h-help">When it goes quiet</h2>
+        <p class="chap-lede">Look at the icon by the clock first.</p>
+      </div>
+    </header>
+
+    <section class="block reveal" id="status" aria-labelledby="statusHeading">
+      <div class="block-head">
+        <h3 id="statusHeading">What its icon tells you</h3>
+        <p>Right-click the Koaxia TTS icon by the clock to open its menu.</p>
+      </div>
+      <div class="icon-grid">
+        <div class="states card">
+          <div class="state">
+            <img src="assets/kafka_ring_green.png" width="64" height="64" alt="">
+            <div><strong>No dot · Kafka is ready</strong><p>The main voice can speak. Open Health to see which device is running it.</p></div>
+          </div>
+          <div class="state">
+            <img src="assets/kafka_ring_amber.png" width="64" height="64" alt="">
+            <div><strong>Amber dot · Piper is speaking</strong><p>The main voice may be loading, resting or recovering. The backup runs on the processor.</p></div>
+          </div>
+          <div class="state">
+            <img src="assets/kafka_ring_red.png" width="64" height="64" alt="">
+            <div><strong>Red dot · The server is offline</strong><p>Open Koaxia TTS and click Start. A Windows backup voice may speak until the server answers.</p></div>
+          </div>
+        </div>
+        <aside class="card voice-test">
+          <img src="assets/kafka_avatar_frame.png" width="72" height="72" alt="">
+          <h3>Try Test voice</h3>
+          <p>Choose it from the tray menu or open <strong>Test Kafka Voice</strong> on the desktop. Listen for the test line and check which voice answered.</p>
+          <p>Type another line to hear it. Press Enter on a blank line to finish.</p>
+        </aside>
+      </div>
+    </section>
+
+    <section class="block reveal" aria-labelledby="h-fix">
+      <div class="block-head">
+        <h3 id="h-fix">What to try</h3>
+      </div>
+      <div class="faq two">
+        <details class="q" open>
+          <summary>I hear nothing in WoW</summary>
+          <div class="q-body"><ol>
+            <li>Close WoW completely, then start it again.</li>
+            <li>In chat, enter <code>/sp</code> and pick <strong>Spoken Players Kafka</strong>. Check the channels you want read aloud.</li>
+            <li>Open <strong>Health</strong> in Koaxia TTS. All six checks should pass.</li>
+            <li>If a check fails, run <strong>Kafka Doctor</strong> from Health or your desktop.</li>
+          </ol></div>
+        </details>
+        <details class="q">
+          <summary>The voice sounds different</summary>
+          <div class="q-body"><ul>
+            <li>An amber dot means Piper is covering while Kafka loads or recovers. Wait for the dot to clear and try again.</li>
+            <li>On Models, check that your usual voice is active. If you see a repair message, reinstall the Beta.</li>
+            <li>If the server is offline, use <strong>Start</strong> in Koaxia TTS.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>Lines start late in raids</summary>
+          <div class="q-body"><ul>
+            <li>Check the device on <strong>Health</strong>. When the graphics card is busy, try lowering <strong>Max Foreground FPS</strong> in WoW.</li>
+            <li>On the processor, close heavy background programs. On Models, increase the idle delay if the voice keeps waking up.</li>
+            <li>Test a short line outside the game, then try again in WoW.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>A name sounds wrong</summary>
+          <div class="q-body"><ul>
+            <li>Choose <strong>WoW → Edit lexicon</strong>. Accept the Windows prompt to save changes.</li>
+            <li>Enter one spelling per line, for example <code>gg = good game</code>. Save the file and try another line.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>A Voicepack update replaced Kafka</summary>
+          <div class="q-body"><ul>
+            <li>Install the Voicepack first. Then run the Koaxia TTS Beta installer again and restart WoW.</li>
+            <li>Select <strong>Spoken Players Kafka</strong> again with <code>/sp</code>.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>The window will not open</summary>
+          <div class="q-body"><ul>
+            <li>Open <strong>Kafka Doctor</strong> from the desktop. It can run without the app window.</li>
+            <li>The window uses the <a href="https://developer.microsoft.com/microsoft-edge/webview2/" target="_blank" rel="noopener">Microsoft Edge WebView2 Runtime</a>. Install or repair it, then reopen the app.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>Kafka Doctor and the logs</summary>
+          <div class="q-body"><ul>
+            <li>The report checks Windows registration, signature trust, the scheduled server task and the voice files. It identifies the speech device and tests a line.</li>
+            <li>Open <code>KafkaDoctor.txt</code> on the desktop. Read it before sharing anything in a <a href="https://github.com/T-J-X/Koaxia-TTS/issues" target="_blank" rel="noopener">public issue</a>.</li>
+            <li>Use <strong>Health → Open logs</strong> for local details. Logs may include chat or paths. Remove private information before sharing.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>Run a check from a terminal</summary>
+          <div class="q-body"><ul>
+            <li>Open Command Prompt in the installed folder as your normal Windows user. Run Kafka Doctor with the command below. These checks play audio.
+              <code class="sample">start &quot;&quot; /wait &quot;Koaxia TTS.exe&quot; --doctor --no-ui</code>
+            </li>
+            <li>Try a line of your own.
+              <code class="sample">start &quot;&quot; /wait &quot;Koaxia TTS.exe&quot; --test-voice --text &quot;Pull in three.&quot; --no-ui</code>
+            </li>
+            <li>Hear sample raid lines.
+              <code class="sample">start &quot;&quot; /wait &quot;Koaxia TTS.exe&quot; --simulate-wow --no-ui</code>
+            </li>
+            <li>With <code>--no-ui</code>, look under <code>%LOCALAPPDATA%\KafkaTTS</code> for <code>KafkaDoctor.txt</code>, <code>last-test.json</code> or <code>simulate-wow.txt</code>.</li>
+          </ul></div>
+        </details>
+      </div>
+    </section>
+  </section>
+
+  <!-- 04: UNDER THE HOOD -->
+  <section class="chapter" id="hood" aria-labelledby="h-hood">
+    <span class="anchor" id="bridge"></span>
+    <header class="band" data-band="runway" style="--art: url('assets/kafka_hero_lace_runway.jpg')">
+      <div class="band-art" aria-hidden="true"></div>
+      <div class="band-text">
+        <span class="chap-num" aria-hidden="true">04</span>
+        <h2 id="h-hood">Under the hood</h2>
+        <p class="chap-lede">How a chat line becomes a voice.</p>
+      </div>
+    </header>
+
+    <section class="block reveal" aria-labelledby="h-path">
+      <div class="block-head">
+        <h3 id="h-path">From your group to your speakers</h3>
+      </div>
+      <ol class="steps">
+        <li class="step">
+          <span class="step-num" aria-hidden="true">1</span>
+          <h3>Spoken Players</h3>
+          <p>Sends the chat channels you pick to Windows speech.</p>
+        </li>
+        <li class="step">
+          <span class="step-num" aria-hidden="true">2</span>
+          <h3>Windows</h3>
+          <p>Passes the line through the signed Kafka voice bridge.</p>
+        </li>
+        <li class="step">
+          <span class="step-num" aria-hidden="true">3</span>
+          <h3>Koaxia TTS</h3>
+          <p>Reads addon markers and sends the line to the local voice.</p>
+        </li>
+        <li class="step">
+          <span class="step-num" aria-hidden="true">4</span>
+          <h3>Kafka or Piper</h3>
+          <p>Makes the sound on this PC and returns it through Windows.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="block reveal" aria-labelledby="h-more">
+      <span class="anchor" id="certs" data-open="q-signed"></span>
+      <div class="block-head"><h3 id="h-more">Your setup</h3></div>
+      <div class="faq two">
+        <details class="q" open>
+          <summary>Which graphics cards work?</summary>
+          <div class="q-body"><ul>
+            <li>The processor can run the voice on its own. You don’t need an NVIDIA card.</li>
+            <li>We tested the voice on an NVIDIA RTX card. AMD and Intel cards still need testing. The app tries DirectML on those cards and switches to the processor if needed.</li>
+            <li>The Health tab explains which device is doing the work. The Models meters show activity across the whole PC.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>What do I need?</summary>
+          <div class="q-body"><ul>
+            <li>Use 64-bit Windows 10 or 11 with World of Warcraft and the Spoken Players addon.</li>
+            <li>The kit includes the English GPT-SoVITS v2 Pro voice and a Piper backup. Both run on this PC.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>What does Setup do?</summary>
+          <div class="q-body"><ol>
+            <li>Check the kit and free disk space.</li>
+            <li>Copy the app and voice files.</li>
+            <li>Set up the runtime and sign the speech bridge.</li>
+            <li>Schedule the local voice server.</li>
+            <li>Register Spoken Players Kafka with Windows.</li>
+            <li>Check that Windows can use the voice.</li>
+            <li>Ask Windows to say a test line.</li>
+          </ol></div>
+        </details>
+        <details class="q">
+          <summary>Setup finished quietly. How can I hear Kafka?</summary>
+          <div class="q-body"><ul>
+            <li>When no speakers are available, an unattended install can check speech in memory. That check makes no sound.</li>
+            <li>Connect headphones or speakers and select them in Windows Sound settings. Open <strong>Test Kafka Voice</strong> on the desktop.</li>
+            <li>If it’s still quiet, open <strong>Health</strong> and run <strong>Kafka Doctor</strong>.</li>
+          </ul></div>
+        </details>
+        <details class="q" id="q-signed">
+          <summary>Why does Windows ask for permission?</summary>
+          <div class="q-body"><ul>
+            <li>The installer registers a 64-bit Windows voice and signs the speech bridge on this computer. WoW checks that signature.</li>
+            <li>Once installed, start Koaxia TTS and its diagnostic tools as your normal user.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>Can I use my own voice?</summary>
+          <div class="q-body"><ul>
+            <li>Save a complete English GPT-SoVITS v2 Pro ONNX export in its own folder. Replace <code>&lt;name&gt;</code> with the name of your voice.
+              <code class="sample">%USERPROFILE%\Koaxia voices\&lt;name&gt;\</code>
+            </li>
+            <li>The folder must include <code>sovits-onnx.json</code> and <code>voice.json</code>.</li>
+            <li>Refresh Models with F5. Your folder appears as <strong>Your voice</strong>. Select <strong>Use model</strong> to switch.</li>
+            <li>The included voice stays available. Earlier hand-added engines stay on disk and cannot run in this kit.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>What happens when I close the window?</summary>
+          <div class="q-body"><ul>
+            <li>Closing the window leaves Koaxia TTS by the clock. If you selected <strong>Start with Windows</strong> in Setup, the app also starts there when you sign in.</li>
+            <li>Choose <strong>Quit</strong> to stop the app and its voice server. Open Koaxia TTS to start it again.</li>
+          </ul></div>
+        </details>
+        <details class="q">
+          <summary>How do I update or repair it?</summary>
+          <div class="q-body"><ul>
+            <li>Open the app and choose <strong>Check for updates</strong>. Close WoW before installing and approve the Windows prompt.</li>
+            <li>Upgrading from Alpha? Keep your existing installation. Extract the full Beta kit and run <code>Install.cmd</code>.</li>
+            <li>For a repair, rerun <code>Install.cmd</code> from the extracted Beta kit. Keep your own exports in your Koaxia voices folder.</li>
+          </ul></div>
+        </details>
+      </div>
+    </section>
+  </section>
+
+  <footer class="foot">
+    <span>Koaxia TTS &middot; Beta &middot; by TJX &middot; GPT-SoVITS v2 Pro and Piper</span>
+    <span><a href="https://github.com/T-J-X/Koaxia-TTS" target="_blank" rel="noopener">https://github.com/T-J-X/Koaxia-TTS</a></span>
+  </footer>
+
+</div>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var doc = document;
+  var body = doc.body;
+  function $(id) { return doc.getElementById(id); }
+  function all(sel, ctx) { return Array.prototype.slice.call((ctx || doc).querySelectorAll(sel)); }
+  function setText(el, value) {
+    value = String(value);
+    if (el && el.textContent !== value) el.textContent = value;
+  }
+  var store = {
+    get: function (key) { try { return window.localStorage.getItem(key); } catch (e) { return null; } },
+    set: function (key, value) { try { window.localStorage.setItem(key, value); } catch (e) { /* private mode: nothing to remember */ } }
+  };
+
+  /* ---- screen reader announcements ---- */
+  var liveRegion = $('liveRegion');
+  var liveFlip = false;
+  function announce(message) {
+    liveFlip = !liveFlip;
+    liveRegion.textContent = message + (liveFlip ? '' : '\u00A0');   // always a change, so a repeat is read again
+  }
+
+  /* ---- the motion switch (remembered; starts off under reduced motion) ---- */
+  var FX_KEY = 'kafka_guide_fx';
+  var motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  var fxBtn = $('fxBtn');
+  var fxOn = false;
+  function prefersReduced() { return !!(motionQuery && motionQuery.matches); }
+  function setFx(on) {
+    fxOn = !!on;
+    body.classList.toggle('fx-on', fxOn);
+    fxBtn.textContent = 'Motion: ' + (fxOn ? 'on' : 'off');
+    fxBtn.setAttribute('aria-pressed', fxOn ? 'true' : 'false');
+  }
+  fxBtn.addEventListener('click', function () {
+    setFx(!fxOn);
+    if (!prefersReduced()) store.set(FX_KEY, fxOn ? 'on' : 'off');
+  });
+  if (motionQuery) {
+    var onMotionChange = function () { setFx(!prefersReduced() && store.get(FX_KEY) !== 'off'); };
+    if (motionQuery.addEventListener) motionQuery.addEventListener('change', onMotionChange);
+    else if (motionQuery.addListener) motionQuery.addListener(onMotionChange);
+  }
+
+  /* ---- Kafka's threads: the app's own layouts (app/ui/heroes/<scene>.json), packed as numbers in art pixels.
+     A thread is [rings, motion, front, ...]. rings: [cx, cy, rx, ry, tilt], one for a ring, the stations of a
+     climbing helix otherwise. motion: seconds for one round, direction, the light's share of the thread, width,
+     where the light rests. front: the stretches in front of her, as pairs of shares of the way round. Then a
+     ring's outline in thousandths of its radius, or a helix's turns and its number of lights. ---- */
+  var THREADS = {
+    penthouse: [[[[1411.1,802.0,283.9,47.9,-4.0]],[14.0,1,0.32,4.4,0.2],[0.0014,0.3431,0.3972,0.4972],[986,1010,1034,1057,1079,1098,1114,1126,1135,1140,1142,1141,1137,1131,1124,1115,1105,1094,1082,1069,1056,1041,1026,1011,995,979,964,949,936,924,914,906,899,893,888,885,882,880,879,879,880,884,890,899,910,925,943,964]],[[[1389.8,551.7,247.5,44.0,7.0]],[18.0,-1,0.26,3.6,0.3],[0.0,0.4986],[1051,1068,1083,1094,1103,1109,1111,1111,1108,1103,1094,1084,1072,1059,1046,1034,1024,1017,1013,1012,1015,1020,1026,1032,1037,1038,1036,1028,1015,997,975,949,923,897,873,854,841,835,836,844,858,878,901,927,954,981,1007,1030]],[[[1189.4,871.4,37.2,10.9,20.1]],[8.0,1,0.5,2.8,0.4],[0.0,0.5028,0.9958,1.0],[]]],
+    chair: [[[[1411,699.9,426.4,70,-6]],[12,1,0.34,4.4,0.2],[0,0.4986],[995,992,992,996,1004,1019,1038,1061,1087,1112,1136,1155,1168,1174,1171,1161,1145,1123,1097,1070,1044,1019,997,978,962,948,936,925,914,904,893,884,875,869,867,869,875,886,900,918,937,955,972,985,994,999,1000,998]],[[[1378,470.8,378,61.3,-2]],[15,-1,0.28,4,0.3],[0.0056,0.1444,0.2611,0.3556,0.3958,0.5556,0.5917,0.6056],[1043,1050,1058,1069,1079,1087,1093,1096,1095,1091,1085,1077,1071,1067,1066,1069,1075,1083,1091,1097,1098,1092,1078,1055,1023,984,940,896,854,818,791,780,780,780,800,829,863,899,935,966,992,1012,1025,1032,1035,1036,1037,1039]],[[[1082,420,39.8,12.1,0.5]],[7,1,0.5,2.8,0.4],[0,0.5,0.9972,1],[]]],
+    walk: [[[[1389,438.7,276.6,45.5,-3]],[14,1,0.32,4.4,0.2],[0.1681,0.4972],[1085,1109,1120,1120,1109,1092,1071,1052,1036,1027,1026,1034,1048,1067,1088,1107,1121,1129,1129,1121,1106,1086,1064,1043,1023,1008,997,990,985,981,975,966,951,930,903,874,843,816,795,783,784,798,825,862,908,957,1006,1050]],[[[1355,299.8,209,36.8,2]],[18,-1,0.26,3.6,0.3],[0.0056,0.5236],[910,943,973,996,1013,1022,1027,1030,1034,1041,1053,1070,1092,1115,1137,1152,1157,1150,1129,1094,1048,994,940,891,852,829,825,841,876,924,981,1039,1092,1133,1157,1162,1146,1112,1065,1010,954,903,863,837,826,832,850,878]],[[[1478,292,38,11,-20]],[9,-1,0.45,2.6,0.4],[0,0.5],[]]],
+    mic: [[[[1353.9,571.9,321.3,52.2,8]],[13,1,0.32,4.4,0.2],[0.0458,0.1278,0.1861,0.3194,0.3264,0.3542,0.4014,0.5486],[793,780,780,780,780,797,841,900,971,1052,1138,1226,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1194,1091,989,893,809,780,780,780,780,780,780,780,803,856,908,953,988,1012,1022,1019,1003,977,943,905,864,826]],[[[1434.7,412,183.2,31.7,-4]],[17,-1,0.26,3.6,0.3],[0.0014,0.0944,0.2111,0.4903],[1053,1111,1164,1211,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1227,1200,1176,1155,1138,1122,1106,1088,1066,1037,999,953,898,836,780,780,780,780,780,780,780,780,780,780,780,780,780,780,852,922,990]],[[[1605,445,70,20,-80]],[9,1,0.45,2.8,0.4],[0,0.5],[]],[[[1191.9,319.2,38.5,9.2,9.6]],[6,-1,0.5,2.6,0.5],[0,0.4958,0.9889,1],[]]],
+    clinic: [[[[1488.9,657.7,310.9,54.5,4]],[14,1,0.32,4.4,0.2],[0.0042,0.1306,0.1917,0.6167],[780,798,828,853,875,894,913,935,963,1003,1054,1117,1191,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1239,1138,1042,959,894,850,827,824,835,856,878,896,906,903,888,861,827,789,780,780,780,780,780,780,780]],[[[1445,480.2,271.4,46.2,-1]],[18,-1,0.26,3.6,0.3],[0,0.1236,0.1861,0.325,0.3958,0.4986],[1014,1022,1030,1039,1047,1055,1062,1067,1070,1069,1066,1059,1049,1038,1026,1013,1003,995,990,989,991,997,1004,1011,1018,1022,1024,1021,1014,1004,991,975,960,945,933,924,918,917,920,927,936,946,957,969,979,989,998,1006]],[[[1290,378,50,15,10]],[9,-1,0.45,2.8,0.4],[0,0.5],[]]],
+    runway: [[[[1397.1,625,298.3,50.7,5],[1403.4,605,298.3,50.7,5],[1407.7,585,293.9,50,5],[1411.1,565,288,49,5],[1413.2,545,283.2,48.1,5],[1417.8,525,278.7,47.4,5],[1422.3,505,274.2,46.6,5],[1424,485,271.8,46.2,5],[1425.1,465,272.9,46.4,5],[1427.4,445,268.9,45.7,4.7],[1429.2,425,256.4,43.6,3.2],[1430.3,405,238.7,40.6,3.2],[1431,385,220.8,37.5,4.4],[1431.1,365,203.9,34.7,4.3],[1431.4,345,188.4,32,4.2],[1432.8,325,178.9,30.4,4.4],[1437.4,305,177.1,30.1,4.9],[1439.6,285,177.4,30.2,5]],[12,1,0.3,4.2,0.35],[0,0.1741,0.3759,0.4292,0.4384,0.5097,0.6611,0.7046,0.7116,0.763,0.7755,0.8338],3,2]]
+  };
+  var TAU = Math.PI * 2;
+  function outlineAt(outline, angle) {
+    if (!outline.length) return 1;
+    var f = ((angle / TAU) % 1) * outline.length;
+    var i = Math.floor(f) % outline.length;
+    var k = f - Math.floor(f);
+    return (outline[i] * (1 - k) + outline[(i + 1) % outline.length] * k) / 1000;
+  }
+  function ringAt(rings, share) {
+    if (rings.length === 1) return rings[0];
+    var f = Math.min(Math.max(share, 0), 1) * (rings.length - 1);
+    var i = Math.min(Math.floor(f), rings.length - 2);
+    return rings[i].map(function (value, q) { return value * (1 - f + i) + rings[i + 1][q] * (f - i); });
+  }
+  /* The points of a thread, with one exactly at every change between behind her and in front of her:
+     [x, y, share of the way round, length so far]. */
+  function threadPoints(thread) {
+    var helix = thread[0].length > 1;
+    var turns = helix ? thread[3] : 1;
+    var count = Math.ceil(150 * turns);
+    var shares = thread[2].slice();
+    for (var i = 0; i <= count; i++) shares.push(i / count);
+    shares.sort(function (a, b) { return a - b; });
+    var length = 0;
+    var last = null;
+    return shares.filter(function (s, n) { return !n || s > shares[n - 1]; }).map(function (share) {
+      var angle = share * TAU * turns;
+      var ring = ringAt(thread[0], share);
+      var reach = helix ? 1 : outlineAt(thread[3], angle);
+      var dx = reach * ring[2] * Math.cos(angle);
+      var dy = reach * ring[3] * Math.sin(angle);
+      var tilt = ring[4] * Math.PI / 180;
+      var x = ring[0] + dx * Math.cos(tilt) - dy * Math.sin(tilt);
+      var y = ring[1] + dx * Math.sin(tilt) + dy * Math.cos(tilt);
+      if (last) length += Math.hypot(x - last[0], y - last[1]);
+      last = [x, y, share, length];
+      return last;
+    });
+  }
+  function isFront(front, share) {
+    for (var i = 0; i < front.length; i += 2) if (front[i] <= share && share < front[i + 1]) return true;
+    return false;
+  }
+  function pathData(points) {
+    return 'M' + points.map(function (p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join('L');
+  }
+  /* One scene's threads as markup: [behind her, in front of her]. Behind her they are thinner and softer. */
+  function threadMarkup(threads, ink) {
+    var back = '';
+    var front = '';
+    threads.forEach(function (thread) {
+      var points = threadPoints(thread);
+      var length = points[points.length - 1][3];
+      var motion = thread[1];
+      var width = motion[3];
+      var lights = thread[0].length > 1 ? thread[4] : 1;
+      var tail = Math.max(70, motion[2] * length * 0.55);
+      // A helix has two ends: its lights run off one and come in at the other.
+      var lap = (length + (lights > 1 ? tail : 0)) / lights;
+      // a crisp head and a tail that fades in three steps: [length, distance behind the head, brightness, colour]
+      var parts = [[14, 0, 1, '#FFFFFF'], [tail * 0.25, 14, 0.62, '#E9DDFF'], [tail * 0.3, 14 + tail * 0.25, 0.32, '#D9CCFF'], [tail * 0.45, 14 + tail * 0.55, 0.13, '#D9CCFF']];
+      function light(d, start, w, strength) {
+        return parts.map(function (part) {
+          var head = motion[4] * lap;
+          var from = start - head + (motion[1] > 0 ? part[0] + part[1] : -part[1]);
+          return '<path class="light" d="' + d + '" stroke="' + part[3] + '" stroke-width="' + w.toFixed(1) + '" opacity="' + (part[2] * strength).toFixed(2) +
+            '" stroke-dasharray="' + part[0].toFixed(1) + ' ' + (lap - part[0]).toFixed(1) + '" stroke-dashoffset="' + from.toFixed(1) +
+            '" style="--t:' + motion[0] / lights + 's;--a:' + from.toFixed(1) + ';--b:' + (from - motion[1] * lap).toFixed(1) + '"/>';
+        }).join('');
+      }
+      var runs = [];
+      for (var i = 1; i < points.length; i++) {
+        var near = isFront(thread[2], (points[i - 1][2] + points[i][2]) / 2);
+        var run = runs[runs.length - 1];
+        if (run && run.near === near) run.points.push(points[i]);
+        else runs.push({ near: near, points: [points[i - 1], points[i]] });
+      }
+      runs.forEach(function (run) {
+        var d = pathData(run.points);
+        var w = run.near ? width : width * 0.7;
+        var glow = run.near ? [[w * 5.5, 0.09], [w * 2.8, 0.22], [w, 1]] : [[w * 3, 0.08], [w, 0.5]];
+        var line = glow.map(function (g) {
+          return '<path d="' + d + '" stroke="url(#' + ink + ')" stroke-width="' + g[0].toFixed(1) + '" opacity="' + g[1] + '"/>';
+        }).join('');
+        if (run.near) front += line + light(d, run.points[0][3], width * 0.9, 1);
+        else back += line;
+      });
+      // Behind her the light runs the whole way round: where it crosses in front, the near one covers it.
+      back += light(pathData(points), 0, width * 0.6, 0.5);
+    });
+    return [back, front];
+  }
+
+  /* ---- scenes: a picture is the empty plate, Kafka cut out of the full one by her mask, and her threads.
+     scrim: where the shade under the words ends, 40 px before her outline at face height (in the app's 1200 px
+     window). The first screen shows one and fades to the next; each chapter's band builds its own when it
+     scrolls near. The studio and the clinic are for the bands only: there she reaches too far across the
+     picture to leave the first screen's words alone. ---- */
+  var SCENES = {
+    penthouse: { label: 'Penthouse',    file: 'kafka_hero_penthouse',   scrim: 699 },
+    chair:     { label: 'Gaming chair', file: 'kafka_hero_lace_finger', scrim: 610 },
+    walk:      { label: 'Rooftop',      file: 'kafka_hero_lace_walk',   scrim: 614 },
+    mic:       { label: 'Studio',       file: 'kafka_hero_lace_mic',    scrim: 708 },
+    clinic:    { label: 'Clinic',       file: 'kafka_hero_lace_exam',   scrim: 807 },
+    runway:    { label: 'Runway',       file: 'kafka_hero_lace_runway', scrim: 835 }
+  };
+  var heroArt = $('heroArt');
+  var sceneLabel = $('sceneLabel');
+  var sceneDots = all('.scene-dot');
+  var ambientLayers = all('.ambient-art');
+  var ambientIndex = 0;
+  var sceneKey = null;
+  var sceneToken = 0;
+  var scenePrevTimer = 0;
+
+  function sceneFile(key, part) { return 'assets/' + SCENES[key].file + part; }
+  function picture(cls, inner) {
+    return '<svg class="' + cls + '" viewBox="0 0 1920 1080" preserveAspectRatio="xMaxYMin slice" focusable="false">' + inner + '</svg>';
+  }
+  /* The shade's falloff: a long ease with no visible edge ([place, strength] in percent). */
+  var EASE = [[0, 100], [8, 94.5], [15, 88.3], [22, 81.5], [29, 74.3], [35, 66.7], [41, 58.9], [46, 50.9], [52, 42.9], [57, 34.8], [63, 26.9], [69, 19.3], [75, 12.1], [83, 5.9], [91, 1.5], [100, 0]];
+  /* uid keeps the drawing's ids apart when the same scene is on the first screen and in a band. */
+  function buildScene(key, uid) {
+    var scene = SCENES[key];
+    var end = scene.scrim * 1.6;
+    var start = Math.min(640, scene.scrim - 140) * 1.6;
+    var image = function (file, more) { return '<image href="' + file + '" width="1920" height="1080" preserveAspectRatio="none"' + (more || '') + '/>'; };
+    var stops = EASE.map(function (e) { return '<stop offset="' + e[0] + '%" stop-color="#0A0816" stop-opacity="' + (e[1] * 0.009).toFixed(3) + '"/>'; }).join('');
+    var ink = 'ink-' + uid;
+    var threads = threadMarkup(THREADS[key], ink);
+    var el = doc.createElement('div');
+    el.className = 'scene';
+    el.setAttribute('data-scene', key);
+    el.innerHTML =
+      picture('plate', '<defs><linearGradient id="shade-' + uid + '" gradientUnits="userSpaceOnUse" x1="' + start + '" x2="' + end + '" y1="0" y2="0">' + stops + '</linearGradient></defs>' +
+        image(sceneFile(key, '_clean.jpg')) + '<rect class="scrim" width="1920" height="1080" fill="url(#shade-' + uid + ')"/>') +
+      '<div class="edge"></div>' +
+      picture('behind', '<defs><linearGradient id="' + ink + '" gradientUnits="userSpaceOnUse" x1="950" x2="1900" y1="0" y2="0">' +
+        '<stop offset="0" stop-color="#FF5FB4"/><stop offset="0.55" stop-color="#B48CFF"/><stop offset="1" stop-color="#4FC3FF"/></linearGradient></defs>' + threads[0]) +
+      picture('her', '<defs><mask id="mask-' + uid + '" maskUnits="userSpaceOnUse" x="0" y="0" width="1920" height="1080">' + image(sceneFile(key, '_mask.png')) + '</mask></defs>' +
+        image(sceneFile(key, '.jpg'), ' mask="url(#mask-' + uid + ')"')) +
+      picture('before', threads[1]);
+    return el;
+  }
+  function loadImage(src) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () { resolve(img); };
+      img.onerror = function () { reject(new Error('scene image missing: ' + src)); };
+      img.src = src;
+    });
+  }
+  function loadFiles(key) {
+    var scene = SCENES[key];
+    if (!scene.files) {
+      scene.files = Promise.all(['_clean.jpg', '_mask.png', '.jpg'].map(function (part) { return loadImage(sceneFile(key, part)); })).then(function (images) {
+        scene.images = images;   // kept, so the pictures stay decoded for the drawing
+      });
+    }
+    return scene.files;
+  }
+  function loadScene(key) {
+    var scene = SCENES[key];
+    if (!scene.ready) scene.ready = loadFiles(key).then(function () { scene.el = buildScene(key, key); return scene.el; });
+    return scene.ready;
+  }
+
+  function markScene(key) {
+    sceneDots.forEach(function (dot) {
+      dot.setAttribute('aria-pressed', dot.getAttribute('data-scene') === key ? 'true' : 'false');
+    });
+    setText(sceneLabel, SCENES[key].label);
+  }
+
+  function setAmbient(src) {
+    var next = ambientLayers[ambientIndex = 1 - ambientIndex];
+    var prev = ambientLayers[1 - ambientIndex];
+    next.style.backgroundImage = 'url("' + src + '")';
+    next.classList.add('is-on');
+    prev.classList.remove('is-on');
+  }
+
+  function showScene(key) {
+    if (!SCENES[key]) return;
+    var token = ++sceneToken;
+    markScene(key);
+    loadScene(key).then(function (el) {
+      if (token !== sceneToken || key === sceneKey) return;
+      var prev = sceneKey && SCENES[sceneKey].el;
+      // Only the open scene and the one it fades over are in the page: nothing hidden is drawn or moved.
+      Object.keys(SCENES).forEach(function (k) {
+        var other = SCENES[k].el;
+        if (other && other !== el && other !== prev && other.parentNode) heroArt.removeChild(other);
+      });
+      if (prev) { prev.classList.remove('is-active'); prev.classList.add('is-prev'); }
+      el.classList.remove('is-prev', 'is-active');
+      heroArt.appendChild(el);
+      void el.offsetWidth;   // the fade starts from the scene's first, invisible frame
+      el.classList.add('is-active');
+      sceneKey = key;
+      window.clearTimeout(scenePrevTimer);
+      if (prev) scenePrevTimer = window.setTimeout(function () { prev.classList.remove('is-prev'); if (prev.parentNode) heroArt.removeChild(prev); }, 400);
+      setAmbient(sceneFile(key, '_clean.jpg'));
+    }, function () {
+      // The picture is not in this install: keep the scene that is showing.
+      sceneDots.forEach(function (dot) { if (dot.getAttribute('data-scene') === key) dot.disabled = true; });
+      if (token === sceneToken && sceneKey) markScene(sceneKey);
+    });
+  }
+
+  sceneDots.forEach(function (dot) {
+    dot.addEventListener('click', function () { showScene(dot.getAttribute('data-scene')); });
+  });
+
+  /* ---- chapter bands: each builds its scene when it scrolls near, and its lights wait while it is away ---- */
+  var watch = window.IntersectionObserver ? function (items, options, seen) {
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) { seen(entry.target, entry.isIntersecting, observer); });
+    }, options);
+    items.forEach(function (item) { observer.observe(item); });
+  } : null;
+  function fillBand(band) {
+    if (band.getAttribute('data-built')) return;
+    band.setAttribute('data-built', 'yes');
+    var key = band.getAttribute('data-band');
+    loadFiles(key).then(function () {
+      var el = buildScene(key, 'band-' + key);
+      band.querySelector('.band-art').appendChild(el);
+      void el.offsetWidth;
+      el.classList.add('is-active');
+    }, function () { /* the picture is not in this install: the band stays plain */ });
+  }
+  var bands = all('.band');
+  if (watch) {
+    bands.forEach(function (band) { band.classList.add('is-off'); });
+    watch(bands, { rootMargin: '240px 0px' }, function (band, near) {
+      if (near) fillBand(band);
+      band.classList.toggle('is-off', !near);
+    });
+  } else {
+    bands.forEach(fillBand);
+  }
+
+  /* ---- the chapter bar: the chapter being read is marked; old links (#wow, #certs ...) open what they point at ---- */
+  var chapLinks = all('.chap-link');
+  var chapters = chapLinks.map(function (link) { return $(link.getAttribute('data-chap')); });
+  var chapTrack = doc.querySelector('.chaps');
+  var chapNow = -2;
+  var spyFrame = 0;
+  function spy() {
+    spyFrame = 0;
+    var current = -1;
+    var line = window.innerHeight * 0.4;
+    chapters.forEach(function (chapter, i) { if (chapter.getBoundingClientRect().top <= line) current = i; });
+    if (current === chapNow) return;
+    chapNow = current;
+    chapLinks.forEach(function (link, i) {
+      if (i === current) link.setAttribute('aria-current', 'true'); else link.removeAttribute('aria-current');
+    });
+    if (current >= 0) chapTrack.scrollLeft = Math.max(0, chapLinks[current].offsetLeft - 16);
+  }
+  function spySoon() { if (!spyFrame) spyFrame = window.requestAnimationFrame(spy); }
+  window.addEventListener('scroll', spySoon, { passive: true });
+  window.addEventListener('resize', spySoon);
+  function hashTarget() {
+    var id = String(window.location.hash || '').replace(/^#/, '');
+    return id ? $(id) : null;
+  }
+  function openForHash() {
+    var target = hashTarget();
+    var opens = target && target.getAttribute('data-open');
+    if (opens && $(opens)) $(opens).open = true;
+    if (target && target.tagName === 'DETAILS') target.open = true;
+  }
+  window.addEventListener('hashchange', openForHash);
+
+  /* ---- the app's four tabs ---- */
+  var picks = all('.pick');
+  var shots = all('.shot');
+  function showShot(name) {
+    picks.forEach(function (pick) { pick.setAttribute('aria-pressed', pick.getAttribute('data-shot') === name ? 'true' : 'false'); });
+    shots.forEach(function (shot) { shot.classList.toggle('is-on', shot.id === 'shot-' + name); });
+  }
+  picks.forEach(function (pick) {
+    pick.addEventListener('click', function () { showShot(pick.getAttribute('data-shot')); });
+  });
+
+  if (watch) {
+    watch(all('.reveal'), { rootMargin: '0px 0px -6% 0px', threshold: 0.04 }, function (el, inView, observer) {
+      if (!inView) return;
+      el.classList.add('is-in');
+      observer.unobserve(el);
+    });
+  } else {
+    all('.reveal').forEach(function (el) { el.classList.add('is-in'); });
+  }
+
+  /* ---- copy buttons: clipboard API, then a hidden textarea ---- */
+  function legacyCopy(text) {
+    var area = doc.createElement('textarea');
+    var previous = doc.activeElement;
+    var ok = false;
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.setAttribute('aria-hidden', 'true');
+    area.tabIndex = -1;
+    area.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;';
+    body.appendChild(area);
+    try {
+      area.focus({ preventScroll: true });
+      area.select();
+      area.setSelectionRange(0, text.length);
+      ok = doc.execCommand('copy');
+    } catch (e) { ok = false; }
+    body.removeChild(area);
+    if (previous && previous.focus) { try { previous.focus({ preventScroll: true }); } catch (e) { previous.focus(); } }
+    return ok;
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      var attempt;
+      try { attempt = navigator.clipboard.writeText(text); } catch (e) { attempt = null; }
+      if (attempt && attempt.then) {
+        return attempt.then(function () { return true; }, function () { return legacyCopy(text); });
+      }
+    }
+    return Promise.resolve(legacyCopy(text));
+  }
+  all('[data-copy]').forEach(function (btn) {
+    var word = btn.querySelector('.btn-text');
+    var label = word.textContent;
+    var timer = 0;
+    btn.addEventListener('click', function () {
+      copyText(btn.getAttribute('data-copy')).then(function (ok) {
+        if (!btn.style.minWidth) btn.style.minWidth = btn.offsetWidth + 'px';
+        word.textContent = ok ? 'Copied' : 'Press Ctrl+C';
+        announce(ok ? 'Copied' : 'Copy failed. Select the text and press Control C.');
+        window.clearTimeout(timer);
+        timer = window.setTimeout(function () { word.textContent = label; }, 1500);
+      });
+    });
+  });
+
+  /* ---- the TJX mark's glitch: a 0.26 s burst every 3.77 s, as in the app ---- */
+  var tjx = $('tjx');
+  var stageVisible = true;
+  window.setInterval(function () {
+    if (!fxOn || doc.hidden || !stageVisible) return;
+    tjx.classList.add('is-pulsing');
+    window.setTimeout(function () { tjx.classList.remove('is-pulsing'); }, 300);
+  }, 3770);
+
+  /* ---- the stage rests while it is scrolled away, and everything rests while the page is hidden ---- */
+  if (watch) {
+    watch([$('hero')], {}, function (el, inView) {
+      stageVisible = inView;
+      body.classList.toggle('stage-off', !inView);
+    });
+  }
+  doc.addEventListener('visibilitychange', function () {
+    body.classList.toggle('is-hidden', doc.hidden);
+  });
+
+  /* ---- start ---- */
+  setFx(!prefersReduced() && store.get(FX_KEY) !== 'off');
+  showScene('penthouse');
+  spy();
+  openForHash();
+  if (hashTarget()) window.addEventListener('load', function () { var target = hashTarget(); if (target) target.scrollIntoView(); });
+})();
+</script>
+</body>
+</html>

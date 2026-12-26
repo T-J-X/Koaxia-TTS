@@ -1,2 +1,2 @@
-# The test pairs are compared character for character: the same line ends on every checkout.
-tests/data/pairs.jsonl text eol=lf
+# Match the checked-out helper source and reference pairs on Windows and on the kit host.
+* text=auto eol=lf

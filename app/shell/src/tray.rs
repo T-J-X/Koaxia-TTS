@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kafka_app_core::health::StateColour;
+use kafka_app_core::tools::Tool;
 use kafka_app_core::tray::{self as tray_core, Area, MenuItem, TrayItem};
 use serde::Serialize;
 use tauri::image::Image;
@@ -428,7 +429,7 @@ pub fn action<R: Runtime>(app: &AppHandle<R>, item: TrayItem) {
     let install_dir = app.state::<HostState>().install_dir.clone();
     match item {
         TrayItem::Open => host::show_main(app),
-        TrayItem::TestVoice => host::run_kit_cmd(&install_dir, "Test Kafka Voice.cmd"),
+        TrayItem::TestVoice => host::run_kit_tool(&install_dir, Tool::Console),
         TrayItem::Server => {
             let app = app.clone();
             std::thread::spawn(move || {
@@ -440,7 +441,7 @@ pub fn action<R: Runtime>(app: &AppHandle<R>, item: TrayItem) {
             std::thread::spawn(move || host::free_vram(&app));
         }
         TrayItem::CheckUpdates => host::check_updates(app),
-        TrayItem::Doctor => host::run_kit_cmd(&install_dir, "Kafka Doctor.cmd"),
+        TrayItem::Doctor => host::run_kit_tool(&install_dir, Tool::Doctor),
         TrayItem::Logs => host::open_logs_folder(),
         TrayItem::Quit => {
             host::request_quit(app, false, false);

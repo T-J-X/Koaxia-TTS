@@ -149,9 +149,10 @@ The pipe also closes a security gap for good, which is the real reason to do it:
 
 ### The ring, asked again (2026-12-24, task T3)
 
-A shared-memory ring for the sound (`KafkaShm`: `shm.rs`, never compiled, wired into nothing) came from the owner's
-PC on the branch `wip/speed-pipelines`. Its own first lines say which link it is for: the server to its voice
-worker, in place of the request and the connection of each line (`Supervisor::relay` to `Service::speak`).
+[code] A shared-memory ring for the sound (`KafkaShm`, `shm.rs`) came from the owner's PC on the branch
+`wip/speed-pipelines`. It targets the server to voice worker link (`Supervisor::relay` to `Service::speak`).
+The Windows benchmark in #176 compares the prototype with the two paths already in #172. Only that
+benchmark uses the prototype.
 
 **The gate, written before anything was measured.** The ring is finished only if that link, as it is on `main`,
 costs a line more than one of these. Below all three, T3 is closed and the ring is not merged.
@@ -177,6 +178,106 @@ costs a line more than one of these. Below all three, T3 is closed and the ring 
   one reader over plain memory in one process, woken as an event wakes. A real ring is never faster than that.
 - Where: a Linux container, the release profile, both ends over a real port of 127.0.0.1, turn by turn. The owner's PC
   is where a number counts (`docs/TASKS.md`), so the result also says how many times under the gate it is.
+
+### Keeping the checked worker socket (2026-12-26)
+
+[as reported] On 24 and 25 December 2026 the Windows runners for [#172][old-link] and [#174][win-link]
+reported worst first-sound p95 values of 15.137 ms and 21.107 ms. Every logged line over 10 ms spent over
+10 ms between connecting and finishing the Windows peer check (34 lines on #172 and 111 on #174, including
+warm-ups). The same gate passed at 2.731 ms on [#176][win-ring]. The one-call TCP table experiment at
+`5298502` still saw individual lines over 20 ms. Those intervals include time off the CPU. The logs cannot
+pin the delay on one Windows call.
+
+[code] The supervisor now keeps one idle socket for a keyed Rust voice worker. Each **new connection**
+must still pass the Windows owner check before any key or text is written. Every request still goes through
+the worker's guard and key check. The private link uses HTTP/1.1 with `X-Kafka-Relay: 1` and ends a line
+at the zero-length PCM frame. A complete, clean answer can return its socket for reuse for less than 15 s.
+The worker gives the next request 30 s to start. A concurrent line gets its own connection. If the reader
+has already seen EOF or an error, the next line starts on a fresh socket. A close during a send follows
+the usual pre-audio fallback. No request is replayed. A cancellation or worker change retires the affected
+link. The public API, Python workers, fallback deadlines, PCM format and ring benchmark stay as they were.
+
+[code] At normal speed, samples go directly to PCM conversion. The first frame can leave before the rest of a
+long sentence is converted. The writer takes ownership of each batch of frames. A queue of four lets a slow
+disk finish saving phrases after a line ends. When full, the extra phrase stays in the memory cache only.
+
+[measured] On 26 December 2026, Linux x86-64, AMD EPYC 9V74, one logical CPU, Rust 1.101.0 release
+profile, real loopback and a scripted voice in the same process. No model, GPU or audio playback. The
+five unpaced shapes from `link_overhead` used 900 distinct uncached lines per run. A scratch comparison
+alternated the two builds, adding a third pass in the last eight pairs with a fresh socket on every line
+to measure the connection cost after idle. The table gives the median of each run's percentiles.
+
+| Worker link | Runs | First sound p50 | First sound p95 |
+| :-- | --: | --: | --: |
+| Before (`24daaa2`) | 10 | 0.562 ms | 1.834 ms |
+| Checked socket reused | 10 | 0.383 ms | 0.925 ms |
+| New socket every time, same new code | 8 | 0.568 ms | 1.378 ms |
+
+Both percentiles improved in eight of the ten pairs. The fresh-connection median was close to the old
+one. On Windows the first request and the first after a long pause still pay for the owner check.
+
+[measured] The full `link_overhead` runs included paced pieces. Both reused the socket for 1,109 of 1,110
+measured lines. **Neither run passed the gate.** The limits apply to the worst workload in each column.
+
+| Linux CPU affinity | Overall first p95 | Worst first p95 | Worst piece p99 | Worst CPU per second of speech |
+| :-- | --: | --: | --: | --: |
+| One logical CPU | 1.551 ms | 12.456 ms | 21.847 ms | 6.500 ms |
+| Two logical CPUs | 2.402 ms | 18.499 ms | 92.756 ms | 12.375 ms |
+
+Other jobs ran on the host. The container recorded throttling in the first run and very little in the
+second. On two CPUs the same 15 s whole-line workload went from 20.227 ms to 1.334 ms first-sound p95
+between rounds. All measured lines over 10 ms in that run used an existing socket. The source of the
+remaining delay is unresolved. Repeat on the owner's PC with chunks enabled before closing T3.
+From `app/`, run
+`cargo test --release -p kafka_app_core --locked --lib link_overhead -- --ignored --nocapture`.
+
+[measured] On 26 December two hosted Windows x64 MSVC jobs ran the same release-profile check
+with a scripted voice, 1,110 measured lines on each transport. Both checked worker links stayed within
+all three limits. Each cell under a limit gives the worst shape for that measure. The line and piece
+columns can describe different shapes.
+
+| Windows check | Overall first p95 | First p95 (10 ms) | Piece p99 (20 ms) | CPU ms per second of speech (10 ms) |
+| :-- | --: | --: | --: | --: |
+| [Alpha 9e49780](https://github.com/T-J-X/Koaxia-TTS/actions/runs/51882755671/job/160405745348) | 0.714 | 1.514 | 1.910 | 4.688 |
+| [Beta 1ef0660](https://github.com/T-J-X/Koaxia-TTS/actions/runs/51883498617/job/160408156069) | 0.659 | 0.744 | 10.401 | 3.711 |
+
+[code] The shared memory comparison in `app/core/src/win/shm.rs` compiles only into Windows unit tests.
+It uses two threads of one process. The writer accepts each line once, waits at most ten seconds for
+space without progress and gives up its right to write when it ends the line. Cancellation stops delivery
+even of samples already waiting. The reader checks the final write position after observing the line's
+state. A missing sample now fails the comparison instead of dropping the observation and timing another
+line. Both earlier Windows runs reported zero retried lines. This does not settle the time to speech in game.
+
+**Recommendation.** Keep the checked warm socket for the worker and the existing pipe for the bridge.
+Keep shared memory in the benchmark. The first-sound timing ends when the supervisor gets PCM bytes.
+Time to audible speech also includes synthesis, the bridge and playback.
+
+- [as reported] On 25 December 2026 the [Windows worker benchmark][win-link] put the ring's worst
+  first-sound p95 at 0.524 ms and piece p99 at 0.854 ms, against 21.107 ms and 2.674 ms for fresh TCP.
+  The ring's scripted writer bypasses HTTP, guard, text and cache handling.
+  [code] `ShmHost::begin` borrows the host exclusively for a whole line. A cache hit would wait behind synthesis.
+  `write_samples` and `ShmCall::next` copy PCM into and out of the mapping. The wrap and cancel test in
+  `shm.rs` runs alongside checks for a stale wake, a stalled reader, a split read and write, a forgotten
+  request and a cancelled request that has yet to be read.
+  A real two-process transport would still need its own lifecycle and failure tests.
+- [as reported] The [bridge test][win-bridge] averaged 0.027 ms for a kept pipe and 0.945 ms for fresh
+  TCP over 500 short replies the same day. It measures another hop. A second pipe would need a comparison
+  with warm TCP on the worker link.
+- [code] The relay reader queues up to four 64 KiB chunks. Its [bounded channel][channel]
+  waits when full. `frames::Writer` still has an unbounded queue. [measured] In three Linux debug trials
+  with a keyed stub, a client stopped reading a 2,924-character reply at stub speed 5,000. Worker RSS rose
+  by about 5.4 MiB and fell back on disconnect. A concurrent cache hit returned identical PCM each time.
+  Profile the writer queue under real playback before adding buffers or blocking the synthesis thread.
+- For scheduling, compare `sovits-say --threads` at 1, 2 and the default with the game running.
+  [ONNX Runtime's thread pools][ort-pools] can set their own CPU affinity and spin between calls. Check
+  actual thread placement when profiling.
+
+[old-link]: https://github.com/T-J-X/Koaxia-TTS/actions/runs/51643785433/job/159632646547
+[win-link]: https://github.com/T-J-X/Koaxia-TTS/actions/runs/51863420109/job/160343446492
+[win-ring]: https://github.com/T-J-X/Koaxia-TTS/actions/runs/51647121650/job/159643729569
+[win-bridge]: https://github.com/T-J-X/Koaxia-TTS/actions/runs/51863420093/job/160343479398
+[channel]: https://doc.rust-lang.org/std/sync/mpsc/fn.sync_channel.html
+[ort-pools]: https://onnxruntime.ai/docs/performance/tune-performance/threading.html
 
 ## 4. Where latency really goes
 

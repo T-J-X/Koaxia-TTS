@@ -1,7 +1,5 @@
-//! Kafka's Piper voice, which speaks whenever the model worker cannot: run in a process of its own
-//! (`python -m kafkatts.piper_proc`, which is supervisor.py's `PiperFallback` unchanged), because Piper and
-//! espeak-ng are GPL-3.0 and never linked into the exe. Lines go over its stdin as JSON, frames come back on its
-//! stdout (the protocol is in `server/kafkatts/piper_proc.py`).
+//! The backup process speaks whenever the model worker cannot. Both programs use the same protocol
+//! (server/kafkatts/piper_proc.py and [`super::backup`]). The GPL phonemizer is never linked into the app.
 
 use std::io::{self, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -10,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
+use super::frames::MAX_FRAME_SAMPLES;
 use super::log::Log;
 use super::proc::{self, Spawner};
 use super::pyjson::Json;
@@ -52,17 +51,15 @@ impl Running {
 struct Deadline(Option<mpsc::Sender<()>>);
 
 impl Deadline {
-    fn new(child: &Arc<Mutex<Child>>, limit: Duration) -> Deadline {
+    fn new(child: &Arc<Mutex<Child>>, limit: Duration) -> io::Result<Deadline> {
         let (tx, rx) = mpsc::channel::<()>();
         let child = child.clone();
-        let _ = std::thread::Builder::new()
-            .name("kafkatts-piper-deadline".into())
-            .spawn(move || {
-                if let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(limit) {
-                    let _ = child.lock().unwrap_or_else(|e| e.into_inner()).kill();
-                }
-            });
-        Deadline(Some(tx))
+        proc::start_thread("kafkatts-piper-deadline", move || {
+            if let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(limit) {
+                let _ = child.lock().unwrap_or_else(|e| e.into_inner()).kill();
+            }
+        })?;
+        Ok(Deadline(Some(tx)))
     }
 }
 
@@ -90,9 +87,34 @@ struct State {
     ready_at: Option<Instant>,
 }
 
+/// The program and fixed arguments for the kit's backup voice. Only the interpreter needs
+/// the venv launcher adjustment. Neither path goes through a shell.
+pub enum Program {
+    Python(String),
+    Native(PathBuf),
+}
+
+impl Program {
+    fn command(&self, model: &std::path::Path) -> std::process::Command {
+        let mut cmd = match self {
+            Self::Python(python) => {
+                let (argv, venv) = proc::direct_python(vec![python.clone(), "-m".into(), "kafkatts.piper_proc".into()]);
+                proc::command(&argv, venv.as_deref())
+            }
+            Self::Native(exe) => {
+                let mut cmd = std::process::Command::new(exe);
+                cmd.arg(crate::launch::BACKUP_VOICE_ARG);
+                cmd
+            }
+        };
+        cmd.arg("--piper").arg(model);
+        cmd
+    }
+}
+
 pub struct Piper {
     model: Option<PathBuf>,
-    python: String,
+    program: Program,
     cwd: PathBuf,
     console: Option<PathBuf>,
     state: Mutex<State>,
@@ -125,10 +147,66 @@ fn read_message(r: &mut impl Read) -> io::Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// Read one reply through its status, even when the caller left. A late cancellation can
+/// cross a successful reply, so compare the child's count with all samples received.
+fn read_reply(
+    stdout: &mut impl Read,
+    stdin: &mut impl Write,
+    id: u64,
+    write: &mut dyn FnMut(&[u8]) -> io::Result<()>,
+    alive: &dyn Fn() -> bool,
+) -> io::Result<Said> {
+    let mut hung_up = false;
+    let mut samples = 0u64;
+    let mut frame = Vec::new();
+    loop {
+        let mut len = [0u8; 4];
+        stdout.read_exact(&mut len)?;
+        let n = u32::from_le_bytes(len);
+        if n == 0 {
+            break;
+        }
+        if !n.is_multiple_of(2) || n as usize > MAX_FRAME_SAMPLES * 2 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid Piper frame length"));
+        }
+        frame.resize(4 + n as usize, 0);
+        frame[..4].copy_from_slice(&len);
+        stdout.read_exact(&mut frame[4..])?;
+        samples += u64::from(n / 2);
+        if !hung_up && (!alive() || write(&frame).is_err()) {
+            hung_up = true;
+            let cancel = Json::obj().with("cancel", id);
+            writeln!(stdin, "{}", cancel.dumps())?;
+            stdin.flush()?;
+        }
+    }
+    let status = read_message(stdout)?;
+    let status = Json::parse(std::str::from_utf8(&status).map_err(io::Error::other)?).map_err(io::Error::other)?;
+    let said = match (
+        status.get("ok"),
+        status.get("samples"),
+        status.get("cancelled"),
+        status.get("error"),
+    ) {
+        (Some(Json::Bool(true)), Some(Json::Int(n)), None, None) if u64::try_from(*n) == Ok(samples) => {
+            Said::Samples(samples)
+        }
+        (Some(Json::Bool(false)), None, Some(Json::Bool(true)), None) => Said::Cancelled,
+        (Some(Json::Bool(false)), None, None, Some(Json::Str(why))) => Said::Failed(why.clone()),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid Piper line status or sample count",
+            ));
+        }
+    };
+    Ok(if hung_up { Said::Cancelled } else { said })
+}
+
 impl Piper {
     pub fn new(
         model: Option<PathBuf>,
-        python: String,
+        program: Program,
         cwd: PathBuf,
         console: Option<PathBuf>,
         log: Arc<Log>,
@@ -141,7 +219,7 @@ impl Piper {
         };
         Piper {
             model,
-            python,
+            program,
             cwd,
             console,
             state: Mutex::new(State {
@@ -231,6 +309,17 @@ impl Piper {
         (state.name, state.error) = (name, error);
     }
 
+    /// The initial load and every retry use the same backoff, even if no thread could be started.
+    pub(super) fn load_in_background(self: &Arc<Self>) {
+        if self.model.is_none() {
+            return;
+        }
+        let piper = self.clone();
+        if let Err(e) = proc::start_thread("kafkatts-piper", move || piper.load()) {
+            self.load_failed(format!("could not start the Piper loading thread: {e}"));
+        }
+    }
+
     /// Starts the process and waits for it to say it is ready, which it says only after its warm-up line
     /// (so the first real line never queues behind the warm-up).
     pub fn load(&self) {
@@ -238,57 +327,53 @@ impl Piper {
             return;
         };
         self.loading.store(true, Ordering::SeqCst);
-        if !self.stopping() {
-            self.load_now(model);
+        if !self.stopping()
+            && let Err(e) = self.load_now(model)
+        {
+            self.load_failed(e);
+            return;
         }
         self.loading.store(false, Ordering::SeqCst);
     }
 
-    fn load_now(&self, model: &std::path::Path) {
+    fn load_failed(&self, why: String) {
+        if !self.stopping() {
+            let (first, max) = self.restart;
+            let mut state = self.lock_state();
+            let wait = first.saturating_mul(1 << state.failures.min(16)).min(max);
+            state.failures += 1;
+            state.retry_at = Some(Instant::now() + wait);
+            (state.name, state.error) = ("error", Some(why.clone()));
+            drop(state);
+            self.log.error(&format!(
+                "the Piper fallback voice did not load: {why}; trying again in {} s",
+                wait.as_secs_f64()
+            ));
+        }
+        // needs_restart reserved this turn before spawning the thread.
+        self.loading.store(false, Ordering::SeqCst);
+    }
+
+    fn load_now(&self, model: &std::path::Path) -> Result<(), String> {
         self.set_state("loading", self.error());
         let started = Instant::now();
         let mut slot = self.proc.lock().unwrap_or_else(|e| e.into_inner());
         *slot = None;
-        match self.start(model) {
-            Ok(running) => {
-                *slot = Some(running);
-                let mut state = self.lock_state();
-                (state.name, state.error, state.retry_at) = ("ready", None, None);
-                state.ready_at = Some(Instant::now()); // whether this start came to something shows when it ends
-                drop(state);
-                self.log.info(&format!(
-                    "Piper fallback voice ready in {:.1} s ({})",
-                    started.elapsed().as_secs_f64(),
-                    model.display()
-                ));
-            }
-            Err(_) if self.stopping() => {}
-            Err(e) => {
-                let (first, max) = self.restart;
-                let mut state = self.lock_state();
-                let wait = first.saturating_mul(1 << state.failures.min(16)).min(max);
-                state.failures += 1;
-                state.retry_at = Some(Instant::now() + wait);
-                (state.name, state.error) = ("error", Some(e.clone()));
-                drop(state);
-                self.log.error(&format!(
-                    "the Piper fallback voice did not load: {e}; trying again in {} s",
-                    wait.as_secs_f64()
-                ));
-            }
-        }
+        *slot = Some(self.start(model)?);
+        let mut state = self.lock_state();
+        (state.name, state.error, state.retry_at) = ("ready", None, None);
+        state.ready_at = Some(Instant::now()); // whether this start came to something shows when it ends
+        drop(state);
+        self.log.info(&format!(
+            "Piper fallback voice ready in {:.1} s ({})",
+            started.elapsed().as_secs_f64(),
+            model.display()
+        ));
+        Ok(())
     }
 
     fn start(&self, model: &std::path::Path) -> Result<Running, String> {
-        let argv = vec![
-            self.python.clone(),
-            "-m".to_string(),
-            "kafkatts.piper_proc".to_string(),
-            "--piper".to_string(),
-            model.display().to_string(),
-        ];
-        let (argv, venv) = proc::direct_python(argv);
-        let mut cmd = proc::command(&argv, venv.as_deref());
+        let mut cmd = self.program.command(model);
         cmd.current_dir(&self.cwd).stdin(Stdio::piped()).stdout(Stdio::piped());
         match self.console.as_deref().and_then(proc::console_file) {
             Some(f) => cmd.stderr(Stdio::from(f)),
@@ -297,7 +382,7 @@ impl Piper {
         let (mut child, refused) = self
             .spawner
             .spawn(&mut cmd)
-            .map_err(|e| format!("OSError: could not start {}: {e}", argv[0]))?;
+            .map_err(|e| format!("OSError: could not start {}: {e}", cmd.get_program().to_string_lossy()))?;
         if let Some(e) = refused {
             self.log
                 .error(&format!("could not tie the Piper voice to this process: {e}"));
@@ -316,7 +401,8 @@ impl Piper {
         if self.stopping() {
             return Err("the server stops".into());
         }
-        let deadline = Deadline::new(&running.child, LOAD_LIMIT);
+        let deadline = Deadline::new(&running.child, LOAD_LIMIT)
+            .map_err(|e| format!("could not start the Piper load deadline: {e}"))?;
         let hello = read_message(&mut running.stdout);
         drop(deadline);
         let hello = hello.map_err(|e| {
@@ -349,6 +435,11 @@ impl Piper {
         alive: &dyn Fn() -> bool,
     ) -> Said {
         let mut slot = self.proc.lock().unwrap_or_else(|e| e.into_inner());
+        // Another line may have held the voice until after this caller left.
+        // Recheck here, before asking the child to render its first sentence.
+        if !alive() {
+            return Said::Cancelled;
+        }
         let Some(running) = slot.as_mut() else {
             return Said::Failed("the Piper voice is not running".into());
         };
@@ -362,49 +453,12 @@ impl Piper {
             .with("text", text)
             .with("speed", speed)
             .with("hurry", hurry);
-        let deadline = Deadline::new(&running.child, LINE_LIMIT);
         let outcome = (|| -> io::Result<Said> {
+            let _deadline = Deadline::new(&running.child, LINE_LIMIT)?;
             running.stdin.write_all(format!("{}\n", request.dumps()).as_bytes())?;
             running.stdin.flush()?;
-            let mut hung_up = false;
-            let mut sent: u64 = 0;
-            loop {
-                let mut len = [0u8; 4];
-                running.stdout.read_exact(&mut len)?;
-                let n = u32::from_le_bytes(len);
-                if n == 0 {
-                    break;
-                }
-                if n > MAX_MESSAGE {
-                    return Err(io::Error::other("a frame from Piper is too long"));
-                }
-                let mut frame = Vec::with_capacity(4 + n as usize);
-                frame.extend_from_slice(&len);
-                frame.resize(4 + n as usize, 0);
-                running.stdout.read_exact(&mut frame[4..])?;
-                if hung_up {
-                    continue; // asked to stop: what was already on its way is dropped
-                }
-                if !alive() || write(&frame).is_err() {
-                    hung_up = true;
-                    let cancel = Json::obj().with("cancel", id);
-                    running.stdin.write_all(format!("{}\n", cancel.dumps()).as_bytes())?;
-                    running.stdin.flush()?;
-                    continue;
-                }
-                sent += u64::from(n / 2);
-            }
-            let status = read_message(&mut running.stdout)?;
-            let status = Json::parse(&String::from_utf8_lossy(&status)).map_err(io::Error::other)?;
-            Ok(if hung_up || status.get("cancelled").is_some_and(Json::truthy) {
-                Said::Cancelled
-            } else if status.get("ok").is_some_and(Json::truthy) {
-                Said::Samples(sent)
-            } else {
-                Said::Failed(status.get("error").map(Json::py_str).unwrap_or_default())
-            })
+            read_reply(&mut running.stdout, &mut running.stdin, id, write, alive)
         })();
-        drop(deadline);
         match outcome {
             Ok(said) => said,
             Err(_) if self.stopping() => Said::Failed("the server stops".into()),
@@ -446,6 +500,18 @@ impl Piper {
     }
 }
 
+#[test]
+fn the_native_voice_has_no_interpreter_or_script() {
+    let exe = PathBuf::from("Koaxia TTS.exe");
+    let model = std::path::Path::new("a voice in 日本語.onnx");
+    let cmd = Program::Native(exe.clone()).command(model);
+    assert_eq!(cmd.get_program(), exe);
+    assert_eq!(
+        cmd.get_args().collect::<Vec<_>>(),
+        ["--backup-voice", "--piper", "a voice in 日本語.onnx"]
+    );
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -472,7 +538,7 @@ mod tests {
         };
         let piper = Piper::new(
             Some(dir.join("voice.onnx")),
-            python.display().to_string(),
+            Program::Python(python.display().to_string()),
             dir.clone(),
             None,
             Arc::new(Log::open(&dir.join("server.log"), false)),
@@ -484,6 +550,40 @@ mod tests {
 
     /// The process's hello, and then it waits for lines that do not come.
     const READY: &str = r#"printf '\022\000\000\000{"state": "ready"}'; cat > /dev/null"#;
+
+    #[test]
+    fn a_caller_lost_while_queued_never_starts_a_sentence() {
+        let (piper, dir) = piper(
+            "queued",
+            r#"
+printf '\022\000\000\000{"state": "ready"}'
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> requests
+    printf '\002\000\000\000\001\000\000\000\000\000\027\000\000\000{"ok":true,"samples":1}'
+done"#,
+        );
+        piper.load();
+        assert_eq!(piper.state(), "ready");
+        let gone = || {
+            assert!(piper.proc.try_lock().is_err(), "check after taking the turn");
+            false
+        };
+        assert_eq!(
+            piper.say("gone", 1.0, true, &mut |_| panic!("unexpected sound"), &gone),
+            Said::Cancelled
+        );
+        let requests = dir.join("requests");
+        assert!(!requests.exists());
+        assert_eq!(
+            piper.say("next", 1.0, false, &mut |_| Ok(()), &|| true),
+            Said::Samples(1)
+        );
+        let line = Json::parse(&std::fs::read_to_string(requests).unwrap()).unwrap();
+        assert_eq!(line.get("id").and_then(Json::py_int), Some(1));
+        assert_eq!(line.get("text").and_then(Json::as_str), Some("next"));
+        piper.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_load_that_fails_is_tried_again_and_again() {
@@ -568,6 +668,76 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_loading_thread_releases_the_retry_reservation() {
+        let (piper, dir) = piper_waiting("thread", READY, 60_000);
+        for failures in 1..=2 {
+            proc::REFUSE_THREAD.set(true);
+            piper.load_in_background();
+            assert_eq!(piper.state(), "error");
+            assert_eq!(piper.lock_state().failures, failures);
+            assert!(!piper.needs_restart(), "respect the backoff");
+            piper.lock_state().retry_at = Some(Instant::now());
+            assert!(piper.needs_restart());
+            assert!(!piper.needs_restart(), "one start at a time");
+        }
+        piper.load();
+        assert_eq!(piper.state(), "ready");
+        piper.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn never_load_or_send_a_line_without_a_deadline() {
+        let (piper, dir) = piper_waiting(
+            "deadline",
+            r#"
+printf '\022\000\000\000{"state": "ready"}'
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> requests
+    printf '\000\000\000\000\027\000\000\000{"ok":true,"samples":0}'
+done"#,
+            60_000,
+        );
+        proc::REFUSE_THREAD.set(true);
+        piper.load();
+        assert_eq!(piper.state(), "error");
+        assert!(piper.error().unwrap().contains("thread unavailable"));
+        piper.lock_state().retry_at = Some(Instant::now());
+        assert!(piper.needs_restart());
+        piper.load();
+        assert_eq!(piper.state(), "ready");
+        proc::REFUSE_THREAD.set(true);
+        let said = piper.say("Hello.", 1.0, false, &mut |_| Ok(()), &|| true);
+        assert!(matches!(said, Said::Failed(why) if why.contains("thread unavailable")));
+        assert!(!dir.join("requests").exists());
+        assert!(piper.proc.lock().unwrap().is_none());
+        piper.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_wrong_sample_count_restarts_the_child_before_the_next_line() {
+        let (piper, dir) = piper(
+            "count",
+            r#"
+if [ -f tried ]; then samples=1; else samples=2; : > tried; fi
+printf '\022\000\000\000{"state": "ready"}'
+while IFS= read -r line; do
+    printf '\002\000\000\000\001\000\000\000\000\000\027\000\000\000{"ok":true,"samples":%s}' "$samples"
+done"#,
+        );
+        let say = || piper.say("Hello.", 1.0, false, &mut |_| Ok(()), &|| true);
+        piper.load();
+        assert_eq!(piper.state(), "ready");
+        assert!(matches!(say(), Said::Failed(_)));
+        assert!(piper.needs_restart());
+        piper.load();
+        assert_eq!(say(), Said::Samples(1));
+        piper.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn stop_does_not_wait_for_a_load() {
         let (piper, dir) = piper("stop", "echo x > running; exec sleep 30");
         let loading = piper.clone();
@@ -587,5 +757,86 @@ mod tests {
         let log = std::fs::read_to_string(dir.join("server.log")).unwrap_or_default();
         assert!(!log.contains("ERROR"), "{log}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod protocol {
+    use super::super::frames::{END, frames};
+    use super::*;
+
+    fn reply(samples: &[i16], status: &str) -> Vec<u8> {
+        let mut bytes = frames(samples);
+        bytes.extend(END);
+        bytes.extend((status.len() as u32).to_le_bytes());
+        bytes.extend(status.as_bytes());
+        bytes
+    }
+
+    #[test]
+    fn rejects_a_bad_frame_header_before_reading_or_forwarding_any_payload() {
+        for n in [1u32, 3, MAX_FRAME_SAMPLES as u32 * 2 + 2, u32::MAX] {
+            let err = read_reply(
+                &mut &n.to_le_bytes()[..],
+                &mut io::sink(),
+                1,
+                &mut |_| panic!("unexpected sound"),
+                &|| true,
+            )
+            .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        }
+    }
+
+    #[test]
+    fn success_requires_a_matching_sample_count_including_for_an_empty_line() {
+        for n in [0, 1, MAX_FRAME_SAMPLES, MAX_FRAME_SAMPLES + 1] {
+            let samples = vec![7; n];
+            let mut received = Vec::new();
+            let reply = reply(&samples, &format!(r#"{{"ok":true,"samples":{n}}}"#));
+            let said = read_reply(
+                &mut &reply[..],
+                &mut io::sink(),
+                1,
+                &mut |frame| received.write_all(frame),
+                &|| true,
+            );
+            assert_eq!(said.unwrap(), Said::Samples(n as u64));
+            assert_eq!(received, frames(&samples));
+        }
+        for status in [
+            r#"{"ok":true}"#,
+            r#"{"ok":true,"samples":1}"#,
+            r#"{"ok":true,"samples":-1}"#,
+            r#"{"ok":true,"samples":"0"}"#,
+            r#"{"ok":"false","samples":0}"#,
+            r#"{"ok":true,"samples":0,"cancelled":true}"#,
+        ] {
+            let bytes = reply(&[], status);
+            assert!(read_reply(&mut &bytes[..], &mut io::sink(), 1, &mut |_| Ok(()), &|| true).is_err());
+        }
+    }
+
+    #[test]
+    fn a_late_cancel_drains_the_reply_and_leaves_the_next_one_in_step() {
+        let samples = vec![1; MAX_FRAME_SAMPLES + 1];
+        let success = format!(r#"{{"ok":true,"samples":{}}}"#, samples.len());
+        for status in [r#"{"ok":false,"cancelled":true}"#, &success] {
+            let mut bytes = reply(&samples, status);
+            bytes.extend(reply(&[], r#"{"ok":false,"error":"voice failed"}"#));
+            let mut rx = &bytes[..];
+            let mut tx = Vec::new();
+            let mut write = |_: &[u8]| panic!("unexpected sound");
+            assert_eq!(
+                read_reply(&mut rx, &mut tx, 42, &mut write, &|| false).unwrap(),
+                Said::Cancelled
+            );
+            assert_eq!(tx, b"{\"cancel\": 42}\n");
+            assert_eq!(
+                read_reply(&mut rx, &mut tx, 43, &mut write, &|| true).unwrap(),
+                Said::Failed("voice failed".into())
+            );
+            assert!(rx.is_empty());
+        }
     }
 }
