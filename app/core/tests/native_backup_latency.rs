@@ -1,5 +1,6 @@
 //! B3.4. Run through tools/tests/native_backup.ps1 -Latency, on a staged release.
-//! The existing test primary advertises ready and resets every /speak before audio.
+//! The test primary advertises ready. It resets each request in the 100-line test.
+//! A separate process holds its response open past the normal first-sound limit.
 //! The supervisor, its backup process, helper, model and warm-up are the real ones.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -97,7 +98,7 @@ impl Rig {
         let sup = &rig.supervisor;
         let until = Instant::now() + TIMEOUT;
         while !sup.worker.ready() {
-            assert!(Instant::now() < until, "reset primary did not become ready");
+            assert!(Instant::now() < until, "test primary did not become ready");
             sup.worker.tick();
             thread::sleep(Duration::from_millis(25));
         }
@@ -143,11 +144,12 @@ impl Rig {
             ] {
                 assert!(head.lines().any(|s| s == field), "missing {field}");
             }
-            let sound = read_audio(&mut reader).unwrap();
+            let (sound, signal) = read_audio(&mut reader).unwrap();
             Timing {
                 sent,
                 headers,
                 sound,
+                signal,
                 end: Instant::now(),
             }
         });
@@ -275,6 +277,7 @@ struct Timing {
     sent: Instant,
     headers: Instant,
     sound: Instant,
+    signal: Instant,
     end: Instant,
 }
 
@@ -283,6 +286,7 @@ impl Timing {
         let mut row = json!({
             "headers": (self.headers - self.sent).as_nanos(),
             "sound": (self.sound - self.sent).as_nanos(),
+            "signal": (self.signal - self.sent).as_nanos(),
             "end": (self.end - self.sent).as_nanos(),
         });
         if let Some((start, ready)) = load {
@@ -301,8 +305,11 @@ impl Timing {
     }
 }
 
-fn read_audio(input: &mut impl Read) -> io::Result<Instant> {
+// Preserve the original clock at the first complete nonzero frame. Also check
+// the installer trial's 200 ms of PCM and a sample stronger than 64 counts.
+fn read_audio(input: &mut impl Read) -> io::Result<(Instant, Instant)> {
     let mut first = None;
+    let mut signal = None;
     let mut samples = 0;
     let mut frame = [0; frames::MAX_FRAME_SAMPLES * 2];
     loop {
@@ -316,26 +323,43 @@ fn read_audio(input: &mut impl Read) -> io::Result<Instant> {
             return Err(io::Error::other("bad PCM frame size"));
         }
         input.read_exact(&mut frame[..n])?;
-        if first.is_none() && frame[..n].iter().any(|&b| b != 0) {
-            first = Some(Instant::now());
+        if signal.is_none() {
+            let received = Instant::now();
+            if first.is_none() && frame[..n].iter().any(|&b| b != 0) {
+                first = Some(received);
+            }
+            if frame[..n]
+                .chunks_exact(2)
+                .any(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs() > 64)
+            {
+                signal = Some(received);
+            }
         }
         samples += n / 2;
     }
-    if samples < 2400 || input.read(&mut frame[..1])? != 0 {
+    if samples < 4800 || input.read(&mut frame[..1])? != 0 {
         return Err(io::Error::other("short or trailing PCM"));
     }
-    first.ok_or_else(|| io::Error::other("silent rescue"))
+    first
+        .zip(signal)
+        .ok_or_else(|| io::Error::other("no rescue signal above 64 PCM counts"))
 }
 
 #[test]
 fn accepts_only_complete_non_silent_lines() {
     let quiet = frames::frames(&[0; 2400]);
-    let sound = frames::frames(&[1; 2400]);
+    let sound = frames::frames(&[-65; 2400]);
     let end = frames::END.to_vec();
     assert!(read_audio(&mut [quiet.clone(), sound.clone(), end.clone()].concat().as_slice()).is_ok());
+    let strong = frames::frames(&[i16::MIN; 2400]);
+    let soft = frames::frames(&[64; 2400]);
+    let (first, signal) = read_audio(&mut [soft.clone(), strong, end.clone()].concat().as_slice()).unwrap();
+    assert!(signal >= first);
     for bad in [
-        [quiet, end.clone()].concat(),
-        [sound.clone(), end, vec![1]].concat(),
+        [soft.clone(), soft, end.clone()].concat(),
+        [sound.clone(), end.clone()].concat(),
+        [quiet.clone(), quiet, end.clone()].concat(),
+        [sound.clone(), sound.clone(), end, vec![1]].concat(),
         sound,
         vec![3, 0, 0, 0],
         vec![0xff; 4],
@@ -396,4 +420,30 @@ fn native_backup_latency() {
     let report =
         json!({"cold":cold.as_nanos(),"warm":warm,"idle":idle,"pressure":pressure,"loaded":loaded,"sovits":sovits});
     std::fs::write(rig.root.join("latency.json"), report.to_string()).unwrap();
+}
+
+/// The real 4.8 s wait is separate from the 100 forced resets. No second
+/// model is loaded in this case. Keep the primary and the backup alive until EOF.
+#[test]
+#[ignore = "tools/tests/native_backup.ps1 -Latency stages the release kit"]
+fn native_backup_stall() {
+    if cfg!(debug_assertions) {
+        panic!("use the release profile");
+    }
+    assert_eq!(std::env::var("KAFKA_TTS_FAKE_WORKER").unwrap(), "stalled:20");
+    assert!(std::env::var_os("PATH").unwrap_or_default().is_empty());
+    let (rig, _) = Rig::start();
+    let timing = rig.rescue(LINES.lines().next().unwrap());
+    let budget = Timings::default().first_audio;
+    assert!(
+        timing.headers - timing.sent >= budget,
+        "the primary failed before its deadline"
+    );
+    let health = rig.supervisor.health();
+    let counts = health.get("lines_by_voice").unwrap();
+    assert_eq!(counts.get("qwen").unwrap().py_int(), Some(0));
+    assert_eq!(counts.get("piper").unwrap().py_int(), Some(1));
+    let mut row = timing.record(None);
+    row["budget"] = json!(budget.as_nanos());
+    std::fs::write(rig.root.join("stall.json"), row.to_string()).unwrap();
 }

@@ -150,7 +150,7 @@ def spread(rows, key):
     return f"{statistics.median(values):.1f} / {p95:.1f}"
 
 
-def report(data, runtime):
+def report(data, runtime, stalled):
     # Check nanoseconds before rounding anything for display. No trial is
     # retried, discarded or replaced with a warm-up or idle observation.
     loaded = data["loaded"]
@@ -175,7 +175,8 @@ def report(data, runtime):
         f"The first rescue after ready took {data['warm'][0]['sound']/1e6:.1f} ms to sound.",
         "",
         "Median / p95 in ms. The first sound requires a complete frame with nonzero PCM. "
-        "Full RTT includes the line end and EOF.",
+        "Full RTT includes the line end and EOF. Each reply also needs 200 ms of PCM and at least one "
+        "sample above 64 counts in magnitude.",
         "",
         "| Condition | Lines | Header RTT | First sound | Full RTT | Within 1200 ms |",
         "|---|---:|---:|---:|---:|---:|",
@@ -196,6 +197,9 @@ def report(data, runtime):
         f"{overlap}/100 loads overlapped the wait from backup header to sound "
         f"({spread(loaded, 'overlap')} ms). In {ahead}/100 trials sound arrived by the time the other voice reported ready.",
         "",
+        f"First frame above 64 counts on those same loaded lines, median / p95 {spread(loaded, 'signal')} ms. "
+        f"{sum(r['signal'] <= limit for r in loaded)}/100 reached that signal within 1200 ms.",
+        "",
         f"**{'Pass' if passed else 'Fail'}** with {within}/100 within 1200 ms. "
         "[code] This check requires 95/100 on time and 100/100 verified overlaps.",
         "This measures delivery to a test client. SAPI playback and the owner's listening comparison remain open.",
@@ -206,6 +210,23 @@ def report(data, runtime):
                      f"to load, overlapping {row['overlap']/1e6:.1f} ms from backup header to sound.")
     else:
         lines.append("The competing model in this run was Piper. SoVITS load was untested.")
+    if not (stalled["budget"] == 4_800_000_000 <= stalled["headers"] <= stalled["sound"]
+            <= stalled["signal"] <= stalled["end"]):
+        raise AssertionError("invalid stall timings")
+    room = 6_000_000_000 - stalled["signal"]
+    lines.extend([
+        "",
+        "### Separate full wait for a stalled primary",
+        "",
+        "One fresh supervisor, a warm backup and no competing load. The primary was set to wait 20 s "
+        "after its headers. The same request clock includes the entire primary wait.",
+        f"First line, in ms from send. Budget {stalled['budget']/1e6:.1f}, backup header {stalled['headers']/1e6:.1f}, "
+        f"first nonzero PCM {stalled['sound']/1e6:.1f}, first frame above 64 counts {stalled['signal']/1e6:.1f}, "
+        f"end {stalled['end']/1e6:.1f}. Margin to the bridge's 6 s budget was {room/1e6:+.1f} ms.",
+        "This single diagnostic is outside the 100 reset trials. Investigate any negative margin before release.",
+    ])
+    if room < 0:
+        lines.append("**Missed the six-second budget on the stalled line.**")
     text = "\n".join(lines) + "\n"
     print(text, flush=True)
     if path := os.environ.get("GITHUB_STEP_SUMMARY"):
@@ -227,8 +248,13 @@ def latency(root, sovits):
         env["BACKUP_BENCH_SOVITS"] = str(sovits.resolve(strict=True))
     subprocess.run([test, "--ignored", "--exact", "native_backup_latency", "--nocapture"],
                    cwd=root, env=env, check=True, timeout=900)
+    # A single full wait on the unmodified deadline, in a fresh supervisor.
+    env["KAFKA_TTS_FAKE_WORKER"] = "stalled:20"
+    subprocess.run([test, "--ignored", "--exact", "native_backup_stall", "--nocapture"],
+                   cwd=root, env=env, check=True, timeout=130)
     report(json.loads((root / "latency.json").read_bytes()),
-           root / ("onnxruntime.dll" if os.name == "nt" else "libonnxruntime.so"))
+           root / ("onnxruntime.dll" if os.name == "nt" else "libonnxruntime.so"),
+           json.loads((root / "stall.json").read_bytes()))
 
 
 def seed_test_copy(model):
