@@ -11,9 +11,8 @@ from pathlib import Path
 import numpy as np
 from scipy.io import wavfile
 from scipy.ndimage import gaussian_filter1d
-from sklearn.neural_network import MLPRegressor
 
-from experiment import LINES, fresh
+from experiment import LINES, audio_manifest, fresh
 from teacher import Teacher
 
 
@@ -57,10 +56,34 @@ def phrases(words, count):
                                            b=choose(adj), n=choose(nouns), x=choose(nouns), p=choose(places))
 
 
-def examples(labels, pcm, pitch):
+def training_inputs(unigrams, count):
+    data = unigrams.read_bytes()
+    if hashlib.sha256(data).hexdigest() != WORDS_SHA:
+        raise ValueError("Unrecognized unigram table")
+    words = [row.split("\t")[0] for row in data.decode().splitlines()]
+    words = [word for word in words if re.fullmatch("[a-z]{1,32}", word)]
+    return words, list(phrases(words, count))
+
+
+def text_key(text):
+    """Normalize sentence case, whitespace and punctuation for the overlap check."""
+    return tuple(re.findall("[a-z0-9]+", text.lower()))
+
+
+def missed_edges(labels):
+    """Count word transitions and distinct phone rows lost when using spelling."""
+    boundaries, affected = 0, set()
+    for i, (a, b) in enumerate(zip(labels, labels[1:])):
+        if a.word_id != b.word_id and a.spelling == b.spelling and a.phone != "pau" and b.phone != "pau":
+            boundaries += 1
+            affected.update((i, i + 1))
+    return boundaries, len(affected)
+
+
+def examples(labels, pcm, pitch, *, legacy_word_names=False):
     # The network gets a local phone triplet and its place in the phrase.
     # It receives no teacher audio or alignments during inference.
-    phones, ends, words, stress = zip(*labels)
+    phones, ends, word_ids, stress, names = zip(*labels)
     ids = np.array([PHONES.index(p) for p in phones])
     centers = np.flatnonzero(ids)
     if not len(centers) or ids[0] != 0 or ids[-1] != 0 or not np.isfinite(pitch).all() or not (pitch > 0).any():
@@ -68,7 +91,7 @@ def examples(labels, pcm, pitch):
     one_hot = np.eye(len(PHONES))[ids]
     left, right = centers - 1, centers + 1
     stressed = np.array([p in VOWELS and s for p, s in zip(phones, stress)])
-    words = np.asarray(words)
+    words = np.asarray(names if legacy_word_names else word_ids)
     position = np.arange(len(ids))
     start_pause = np.maximum.accumulate(np.where(ids == 0, position, 0))[centers]
     end_pause = np.minimum.accumulate(np.where(ids == 0, position, len(ids))[::-1])[::-1][centers]
@@ -103,7 +126,29 @@ def examples(labels, pcm, pitch):
     return x.astype("f"), y.astype("f")
 
 
+def collect(teacher, prompts, *, legacy_word_names, wave_out=None):
+    """Collect each utterance once and audit the labels used for this exact fit."""
+    sequences, batch = set(), []
+    samples = affected = transitions = changed = 0
+    for i, text in enumerate(prompts, 1):
+        labels, pcm, pitch = teacher.say(text)
+        samples += len(pcm)
+        boundaries, rows = missed_edges(labels)
+        affected += rows
+        transitions += boundaries
+        changed += int(boundaries > 0)
+        sequences.add(tuple(label.phone for label in labels if label.phone != "pau"))
+        batch.append(examples(labels, pcm, pitch, legacy_word_names=legacy_word_names))
+        if wave_out is not None:
+            wavfile.write(wave_out / f"teacher{i}.wav", 16000, pcm)
+    audit = dict(missed_spelling_boundaries=transitions, affected_phone_rows=affected, affected_prompts=changed)
+    x, y = map(np.concatenate, zip(*batch))
+    return x, y, samples / 16000, sequences, audit
+
+
 def train(x, y, epochs):
+    from sklearn.neural_network import MLPRegressor
+
     # Give timing and voicing enough weight alongside 192 spectral targets.
     mean = y.mean(0)
     scale = y.std(0).clip(.0001)
@@ -157,29 +202,21 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--count", type=int, default=720)
     parser.add_argument("--epochs", type=int, default=60)
+    parser.add_argument("--legacy-word-names", action="store_true",
+                        help="reproduce the original fit that inferred word boundaries from spelling")
     args = parser.parse_args()
     if not 12 <= args.count <= 2000 or not 1 <= args.epochs <= 100:
         parser.error("use 12–2000 utterances and 1–100 epochs")
-    data = args.unigrams.read_bytes()
-    if hashlib.sha256(data).hexdigest() != WORDS_SHA:
-        raise ValueError("Unrecognized unigram table")
-    words = [row.split("\t")[0] for row in data.decode().splitlines()]
-    words = [word for word in words if re.fullmatch("[a-z]{1,32}", word)]
+    words, prompts = training_inputs(args.unigrams, args.count)
     dest = fresh(args.out)
     teacher = Teacher()
-    prompts = list(phrases(words, args.count))
     held_out = LINES.read_text(encoding="utf-8").splitlines()
-    if set(prompts) & set(held_out):
+    normalized = set(map(text_key, prompts))
+    text_overlap = normalized.intersection(map(text_key, held_out))
+    if text_overlap:
         raise ValueError("Training and evaluation text overlap")
-    total = 0
-    batch = []
-    for text in prompts:
-        labels, pcm, pitch = teacher.say(text)
-        total += len(pcm)
-        batch.append(examples(labels, pcm, pitch))
-    x, y = map(np.concatenate, zip(*batch))
-    del batch
-    print(f"Training on {len(x)} phones from {total / 16000:.2f} s", flush=True)
+    x, y, seconds, sequences, train_audit = collect(teacher, prompts, legacy_word_names=args.legacy_word_names)
+    print(f"Training on {len(x)} phones from {seconds:.2f} s", flush=True)
     model = train(x, y, args.epochs)
     out = dest / "student.bin"
     vocab = set()
@@ -200,12 +237,12 @@ def main():
     probe = np.column_stack([x[:64], model.predict(x[:64])])
     (dest / "probe.f32").write_bytes(probe.astype("<f4").tobytes())
 
-    validation = []
-    for i, text in enumerate(held_out, 1):
-        labels, pcm, pitch = teacher.say(text)
-        wavfile.write(dest / f"teacher{i}.wav", 16000, pcm)
-        validation.append(examples(labels, pcm, pitch))
-    test_x, test_y = map(np.concatenate, zip(*validation))
+    test_x, test_y, _, test_sequences, test_audit = collect(
+        teacher, held_out, legacy_word_names=args.legacy_word_names, wave_out=dest)
+    phone_overlap = sequences.intersection(test_sequences)
+    if phone_overlap:
+        raise ValueError("Training and evaluation phone sequences overlap")
+    audio_manifest(dest)
     baseline = np.broadcast_to(y.mean(0), test_y.shape)
     ids = x[:, len(PHONES):2 * len(PHONES)].argmax(1)
     test_ids = test_x[:, len(PHONES):2 * len(PHONES)].argmax(1)
@@ -214,7 +251,11 @@ def main():
         by_phone[test_ids == phone] = y[ids == phone].mean(0)
     tokens = re.findall("[a-z]+(?:'[a-z]+)?", " ".join(held_out).lower())
     info = out.read_bytes()
-    metrics = dict(sentences=args.count, seconds=total / 16000, phones=len(x), epochs=args.epochs,
+    metrics = dict(sentences=args.count, seconds=seconds, phones=len(x), epochs=args.epochs,
+                   legacy_word_names=args.legacy_word_names, unique_prompts=len(set(prompts)),
+                   unique_normalized=len(normalized), normalized_overlap=len(text_overlap),
+                   full_phone_overlap=len(phone_overlap), training_audit=train_audit, evaluation_audit=test_audit,
+                   prompts_sha256=hashlib.sha256("\n".join(prompts).encode("ascii")).hexdigest(),
                    network_bytes=network_bytes, file_bytes=len(info), entries=len(vocab), holdout_phones=len(test_x),
                    holdout_words=len(tokens), missing_words=sum(t not in vocab for t in tokens),
                    student=report(test_y, model.predict(test_x)),

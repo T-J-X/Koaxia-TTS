@@ -27,8 +27,16 @@ const CHANNELS: usize = 192;
 const STRIDE: usize = 640;
 const HISTORY: usize = 12; // semantic tokens retained for acoustic attention
 pub const FUTURE: usize = 4;
-const DELAY: usize = 3; // latent frames held behind the acoustic cursor
-const PAST: usize = 8; // latent frames before the next waveform sample
+// The first residual stack needs 60 positions and all later layers
+// together need another 15. Across the first upsampler and pre-convolution
+// that is ceil((60 + 15 + 3) / 10) + 3 input frames on *each* side.
+// See wave/crop.py. A short right margin makes an artificial end of speech
+// inside the committed waveform, even with a continuous resampler.
+const RADIUS: usize = 11;
+// At speed 0.95, predict four extra tokens (8 or 9 frames) once per
+// sentence. Together with the old three-frame delay this funds the
+// right margin without shortening the first packet.
+pub const PREROLL: usize = 4;
 const MIX: usize = 3; // previous prediction ahead of the acoustic cursor
 
 /// An absolute clock avoids accumulating a rounding error at every block.
@@ -81,9 +89,13 @@ impl Noise {
 pub struct Decoder {
     language: Session,
     acoustic: Session,
-    wave: Session,
     voice: Vec<DynValue>,
     scale: Tensor<f32>,
+}
+
+pub struct Vocoder {
+    wave: Session,
+    voice: DynValue,
 }
 
 fn finite(x: &[f32], expected: usize) -> Result<()> {
@@ -94,11 +106,11 @@ fn finite(x: &[f32], expected: usize) -> Result<()> {
 }
 
 impl Decoder {
-    pub fn load(folder: &Path, ge: &[f32], scale: f32, threads: usize) -> Result<Self> {
+    pub fn load(folder: &Path, ge: &[f32], scale: f32, threads: usize, wave_threads: usize) -> Result<(Self, Vocoder)> {
         let env = runtime(None)?;
         let open = |name: &str| session(&env, &folder.join(name), Device::Cpu, threads);
         // Copy these small outputs so the speaker graph and its arena can go away.
-        let voice = {
+        let mut voice = {
             let mut speaker = open("speaker.onnx")?;
             let input = TensorRef::from_array_view(([1, ge.len(), 1], ge))?;
             let mut voice = Vec::new();
@@ -119,13 +131,21 @@ impl Decoder {
             }
             voice
         };
-        Ok(Self {
-            language: open("language.onnx")?,
-            acoustic: open("acoustic.onnx")?,
-            wave: open("wave.onnx")?,
-            voice,
-            scale: Tensor::from_array(((), vec![scale]))?,
-        })
+        let language = open("language.onnx")?;
+        let acoustic = open("acoustic.onnx")?;
+        let wave = Vocoder {
+            wave: session(&env, &folder.join("wave.onnx"), Device::Cpu, wave_threads)?,
+            voice: voice.pop().ok_or("missing waveform conditioning")?,
+        };
+        Ok((
+            Self {
+                language,
+                acoustic,
+                voice,
+                scale: Tensor::from_array(((), vec![scale]))?,
+            },
+            wave,
+        ))
     }
 
     pub fn begin(&mut self, ids: &[i64], seed: u64) -> Result<Sentence> {
@@ -145,7 +165,6 @@ impl Decoder {
             noise: Noise::new(seed),
             sent: 0,
             joins: Joins::default(),
-            resample: Resampler::new(32000, SAMPLE_RATE),
         })
     }
 
@@ -155,7 +174,7 @@ impl Decoder {
         input.push(TensorRef::from_array_view(([1, codes.len()], codes))?.into());
         input.push(Tensor::from_array(([1, CHANNELS, frames], noise))?.into());
         input.push((&self.scale).into());
-        input.extend(self.voice[..17].iter().chain(text).map(SessionInputValue::from));
+        input.extend(self.voice.iter().chain(text).map(SessionInputValue::from));
         let y = self.acoustic.run(input.as_slice())?;
         let tensor = y.values().next().ok_or("missing latent")?;
         let (dims, x) = tensor.try_extract_tensor::<f32>()?;
@@ -165,15 +184,32 @@ impl Decoder {
         finite(x, CHANNELS * frames)?;
         Ok(x.to_vec())
     }
+}
 
+impl Vocoder {
     fn waveform(&mut self, block: Block) -> Result<Vec<f32>> {
         let n = block.z.len() / CHANNELS;
+        let kept = n
+            .checked_sub(block.skip)
+            .and_then(|n| n.checked_sub(block.hold))
+            .filter(|&n| n > 0)
+            .ok_or("invalid waveform crop")?;
         let input = Tensor::from_array(([1, CHANNELS, n], block.z))?;
-        let y = self.wave.run(ort::inputs![input, &self.voice[17]])?;
+        let (y, expected, first) = match self.wave.inputs() {
+            [_, _] => (self.wave.run(ort::inputs![input, &self.voice])?, n, block.skip),
+            [_, _, extra] if extra.name() == "trim_frames" => {
+                // A build-side rewrite can crop after each upsampling stage
+                // once the discarded context is outside its receptive field.
+                let trim = [block.skip as i64, block.hold as i64];
+                let sizes = TensorRef::from_array_view(([2], &trim[..]))?;
+                (self.wave.run(ort::inputs![input, &self.voice, sizes])?, kept, 0)
+            }
+            _ => return Err("unexpected waveform graph inputs".into()),
+        };
         let tensor = y.values().next().ok_or("missing waveform")?;
         let (_, x) = tensor.try_extract_tensor::<f32>()?;
-        finite(x, n * STRIDE)?;
-        Ok(x[block.skip * STRIDE..(n - block.hold) * STRIDE].to_vec())
+        finite(x, expected * STRIDE)?;
+        Ok(x[first * STRIDE..(first + kept) * STRIDE].to_vec())
     }
 }
 
@@ -183,22 +219,13 @@ pub struct Sentence {
     noise: Noise,
     sent: usize,
     joins: Joins,
-    resample: Resampler,
 }
 
 impl Sentence {
     /// Each window commits all but FUTURE semantic tokens. At EOS the
     /// uncommitted tail is rendered exactly once with the true boundary.
-    pub fn render(
-        &mut self,
-        decoder: &mut Decoder,
-        tokens: &[i64],
-        last: bool,
-        stop: &Stop,
-        out: &Output<'_>,
-    ) -> Result<(usize, Duration)> {
+    pub fn predict(&mut self, decoder: &mut Decoder, tokens: &[i64], last: bool, stop: &Stop) -> Result<Block> {
         check(stop)?;
-        let decode = Instant::now();
         let from = self.sent.saturating_sub(HISTORY);
         let upto = if last {
             tokens.len()
@@ -220,7 +247,25 @@ impl Sentence {
         let block = self
             .joins
             .join(&features, frame(self.sent) - base, frame(upto) - base, last)?;
-        let mut audio = decoder.waveform(block)?;
+        self.sent = upto;
+        Ok(block)
+    }
+}
+
+impl Vocoder {
+    /// The converter belongs to this request, never to the session. Its filter
+    /// history spans blocks, and is reset at the true sentence boundary.
+    pub fn render(
+        &mut self,
+        block: Block,
+        resample: &mut Resampler,
+        stop: &Stop,
+        out: &Output<'_>,
+    ) -> Result<(usize, Duration, Instant)> {
+        check(stop)?;
+        let decode = Instant::now();
+        let last = block.last;
+        let mut audio = self.waveform(block)?;
         check(stop)?;
         // Follow the release decoder's peak scaling for each committed piece.
         let peak = audio.iter().fold(0_f32, |m, v| m.max(v.abs()));
@@ -234,17 +279,23 @@ impl Sentence {
             let pause = (32000.0 * Settings::default().fragment_interval) as usize;
             audio.resize(audio.len() + pause, 0.0);
         }
-        let pcm = self.resample.next(&audio, last);
+        let pcm = resample.next(&audio, last);
+        if last {
+            *resample = Resampler::new(32000, SAMPLE_RATE);
+        }
+        // The first frame can reach the consumer while send_f32 is waiting
+        // on backpressure for the rest of this block.
+        let ready = Instant::now();
         out.send_f32(&pcm)?;
-        self.sent = upto;
-        Ok((pcm.len(), duration))
+        Ok((pcm.len(), duration, ready))
     }
 }
 
-struct Block {
+pub struct Block {
     z: Vec<f32>,
     skip: usize,
     hold: usize,
+    last: bool,
 }
 
 #[derive(Default)]
@@ -260,11 +311,11 @@ impl Joins {
     fn join(&mut self, x: &[f32], begin: usize, end: usize, last: bool) -> Result<Block> {
         let frames = x.len() / CHANNELS;
         let old = self.past.len() / CHANNELS;
-        if begin >= end || end > frames || (!last && (end - begin <= DELAY || frames - end < MIX)) {
+        if begin >= end || end > frames || (!last && (end - begin <= RADIUS || frames - end < MIX)) {
             return Err("invalid latent interval".into());
         }
         let n = old + end - begin;
-        let keep = n.min(PAST + DELAY);
+        let keep = n.min(2 * RADIUS);
         let mut z = Vec::with_capacity(CHANNELS * n);
         let mut past = Vec::with_capacity(CHANNELS * keep);
         let mut preview = Vec::with_capacity(CHANNELS * MIX);
@@ -287,8 +338,9 @@ impl Joins {
         self.preview = preview;
         Ok(Block {
             z,
-            skip: old.saturating_sub(DELAY),
-            hold: if last { 0 } else { DELAY },
+            last,
+            skip: old.saturating_sub(RADIUS),
+            hold: if last { 0 } else { RADIUS },
         })
     }
 }
@@ -311,6 +363,79 @@ mod tests {
     }
 
     #[test]
+    fn both_sides_of_a_join_see_the_same_latents_even_when_predictions_change() {
+        let mut joins = Joins::default();
+        let mut previous: Option<Block> = None;
+        for (i, (begin, end, last)) in [(0, 26, false), (14, 32, false), (25, 33, true)]
+            .into_iter()
+            .enumerate()
+        {
+            let data = (0..CHANNELS * 40)
+                .map(|x| x as f32 + i as f32 * 10000.0)
+                .collect::<Vec<_>>();
+            let next = joins.join(&data, begin, end, last).unwrap();
+            if let Some(old) = previous {
+                assert_eq!((old.hold, next.skip), (11, 11));
+                let before = old.z.chunks_exact(old.z.len() / CHANNELS);
+                let after = next.z.chunks_exact(next.z.len() / CHANNELS);
+                for (a, b) in before.zip(after) {
+                    assert_eq!(&a[a.len() - 22..], &b[..22]);
+                }
+            }
+            previous = Some(next);
+        }
+        assert_eq!(previous.unwrap().hold, 0);
+    }
+
+    #[test]
+    #[ignore = "requires verified public export, fixtures and split graphs"]
+    fn real_window_vocoding_matches_one_call_on_the_same_committed_features() -> Result<()> {
+        use kafka_sovits::{SovitsConfig, Voice};
+        let model = crate::folder("KAFKA_SOVITS_MODEL")?;
+        let cfg = SovitsConfig::load(&model)?;
+        let voice = Voice::read(&model.join("voice.json"))?;
+        voice.check(&cfg)?;
+        let fixtures = crate::folder("KAFKA_SOVITS_FIXTURES")?;
+        let fixture: serde_json::Value = serde_json::from_slice(&std::fs::read(fixtures.join("lines.json"))?)?;
+        let ids: Vec<i64> = serde_json::from_value(fixture["lines"][0]["ids"].clone())?;
+        let codes: Vec<i64> = serde_json::from_value(fixture["lines"][0]["semantic"].clone())?;
+        assert_eq!(codes.len(), 95);
+        let (mut decoder, mut vocoder) =
+            Decoder::load(&crate::folder("SPEECH_GRAPHS")?, &voice.ge, cfg.noise_scale, 1, 1)?;
+        let mut sentence = decoder.begin(&ids, 1234)?;
+        let mut rows = vec![Vec::new(); CHANNELS];
+        let mut packets = Vec::new();
+        for count in [20, 38, 65, codes.len()] {
+            let block = sentence.predict(&mut decoder, &codes[..count], count == codes.len(), &Stop::default())?;
+            let width = block.z.len() / CHANNELS;
+            for (row, channel) in rows.iter_mut().zip(block.z.chunks_exact(width)) {
+                row.extend_from_slice(&channel[block.skip..width - block.hold]);
+            }
+            packets.extend(vocoder.waveform(block)?);
+        }
+        // The acoustic predictions deliberately differ from full-sentence
+        // inference. This comparison isolates only the vocoder boundary.
+        let whole = vocoder.waveform(Block {
+            z: rows.concat(),
+            skip: 0,
+            hold: 0,
+            last: true,
+        })?;
+        assert_eq!(packets.len(), frame(codes.len()) * STRIDE);
+        assert_eq!(whole.len(), packets.len());
+        // The verified decoder ends with tanh. No per-piece attenuation
+        // should change either side of the real comparison.
+        assert!(whole.iter().chain(&packets).all(|x| x.abs() <= 1.0));
+        let drift = whole
+            .iter()
+            .zip(packets)
+            .fold(0.0_f32, |m, (x, y)| m.max((x - y).abs()));
+        eprintln!("maximum waveform difference on committed features {drift}");
+        assert!(drift < 5e-3);
+        Ok(())
+    }
+
+    #[test]
     fn every_frame_survives_once_even_at_the_shortest_tail() {
         for length in 11..=320 {
             let mut joins = Joins::default();
@@ -318,8 +443,9 @@ mod tests {
             let mut pos = 0;
             while sent < length {
                 let from = sent.saturating_sub(HISTORY);
-                let last = length < sent + 9 + FUTURE;
-                let upto = if last { length } else { sent + 9 };
+                let count = if sent == 0 { 9 + PREROLL } else { 9 };
+                let last = length < sent + count + FUTURE;
+                let upto = if last { length } else { sent + count };
                 let stop = if last { length } else { upto + FUTURE };
                 let data = (0..CHANNELS)
                     .flat_map(|c| (frame(from)..frame(stop)).map(move |i| (c * 1000 + i) as f32))

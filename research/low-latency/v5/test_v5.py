@@ -116,7 +116,7 @@ def test_table_is_exact_and_load_is_strict(steps):
     assert profile["original_ms"]["n"] == profile["lookup_ms"]["n"] == 20
 
 
-@pytest.mark.parametrize("mode,first_context", [("prefix", 475), ("short", 128)])
+@pytest.mark.parametrize("mode,first_context", [("prefix", 475), ("short", 128), ("short-int8", 128)])
 def test_prefix_is_incremental_and_the_suffix_is_not_repeated(mode, first_context):
     decoder = V5.__new__(V5)
     decoder.variant = mode
@@ -149,6 +149,34 @@ def test_prefix_is_incremental_and_the_suffix_is_not_repeated(mode, first_contex
     assert seen == [FIRST_TOKENS, 83] and received == [True]
     assert contexts[-1] == (475, 350 - CORE, 475)
     np.testing.assert_allclose(audio, np.repeat(np.arange(350), HOP), rtol=1e-6)
+
+
+def test_combined_variant_dispatches_the_same_token_prefix():
+    decoder = V5.__new__(V5)
+    decoder.variant = "short-int8"
+
+    def chunks(head, receive_rest, encode):
+        yield head.flatten()
+        yield receive_rest().flatten()
+
+    decoder.prefix = chunks
+    head, tail = decoder.decode(list(range(35)), [1], 1234)
+    assert head.tolist() == list(range(FIRST_TOKENS))
+    assert tail.tolist() == list(range(FIRST_TOKENS, 35))
+
+
+def test_arrival_gate_can_pass_while_playback_stalls():
+    pytest.importorskip("onnxruntime")
+    pytest.importorskip("torchaudio")
+    from compare import playback
+
+    rows = [{"first_s": 2.0, "playout_deficit_s": 3.4, "arrivals": [(2.0, 0), (6.0, 28800)]},
+            {"first_s": 4.0, "playout_deficit_s": 0.0, "arrivals": [(4.0, 0)]}]
+    result = playback(rows, 48000)
+    assert result["first_within_4_8"] == 2
+    assert result["continuous_within_4_8"] == 1
+    assert result["continuous_start_median_s"] == pytest.approx(4.7)
+    assert result["first_gaps_s"] == pytest.approx([3.4])
 
 
 def test_measurement_counts_pauses_and_rejects_bad_pcm():
