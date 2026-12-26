@@ -128,6 +128,22 @@ def test_a_checkpoint_gives_back_the_networks(tiny, nets):
     assert nets.version == "v2Pro"
 
 
+def test_the_player_can_read_the_exports_dimensions(nets, monkeypatch):
+    assert tool.engine_config(nets)["hop_length"] == 640
+    with monkeypatch.context() as patch:
+        patch.setitem(nets.sovits.data, "sampling_rate", 32003)
+        with pytest.raises(SystemExit, match="32 kHz"):
+            tool.engine_config(nets)
+    with monkeypatch.context() as patch:
+        patch.setitem(nets.sovits.model, "inter_channels", 65536)
+        with pytest.raises(SystemExit, match="model dimensions"):
+            tool.engine_config(nets)
+    with monkeypatch.context() as patch:
+        patch.setattr(nets.gpt, "heads", 0)
+        with pytest.raises(SystemExit, match="model dimensions"):
+            tool.engine_config(nets)
+
+
 def test_fine_tuned_weights_with_their_settings_object_load(tiny, tmp_path, monkeypatch):
     # GPT-SoVITS saves a trained SoVITS with its settings as utils.HParams objects, and its version over the zip's "PK".
     _, _, sovits = tiny

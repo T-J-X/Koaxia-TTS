@@ -184,6 +184,18 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     if !(0.5..=2.0).contains(&a.settings.speed) {
         return Err("--speed must be between 0.5 and 2".into());
     }
+    if !(0.0..=1.0).contains(&a.settings.sampling.top_p) {
+        return Err("--top-p must be between 0 and 1".into());
+    }
+    if !a.settings.sampling.temperature.is_finite() || a.settings.sampling.temperature <= 0.0 {
+        return Err("--temperature needs a finite positive number".into());
+    }
+    if !(0.0..=5.0).contains(&a.settings.fragment_interval) {
+        return Err("--interval must be between 0 and 5 seconds".into());
+    }
+    if let Some(limit) = a.limit {
+        deadline(limit)?;
+    }
     if a.clips.is_empty() && (!aux.is_empty() || a.ref_text.is_some()) {
         return Err("--aux and --ref-text go with --ref".into());
     }
@@ -193,6 +205,12 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     a.clips.extend(aux);
     keep_private(a.save_voice.as_deref(), a.out.as_deref(), a.json.as_deref())?;
     Ok(a)
+}
+
+fn deadline(limit: Duration) -> Result<Instant, String> {
+    Instant::now()
+        .checked_add(limit)
+        .ok_or_else(|| "--for is too long for this clock".into())
 }
 
 /// A take's length, loudness and pauses: RMS and peak in dBFS, and the silences of 0.2 s or more inside the
@@ -495,7 +513,7 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
     let watch = card.map(CardWatch::start);
 
     let stop = match a.limit {
-        Some(limit) => Stop::at(Instant::now() + limit),
+        Some(limit) => Stop::at(deadline(limit)?),
         None => Stop::new(),
     };
     // The first take of each line, and the ones that count.
@@ -711,7 +729,19 @@ mod tests {
         let a = read("--pad-decoder --early").unwrap();
         assert!(a.early && a.opts.padded_decoder);
         assert!(read("--int8 --fp16").is_err());
-        assert!(read("--speed NaN").is_err());
+        for option in [
+            "--speed NaN",
+            "--interval NaN",
+            "--top-p inf",
+            "--temperature -inf",
+            "--temperature 0",
+            "--interval 6",
+            "--top-p 1.01",
+            "--for 18446744073709551615",
+        ] {
+            assert!(read(option).is_err(), "{option}");
+        }
+        assert!(read("--interval 0 --top-p 1 --temperature 0.8 --for 30").is_ok());
     }
 
     #[test]

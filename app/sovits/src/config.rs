@@ -61,28 +61,35 @@ impl SovitsConfig {
                 FORMAT - 1
             )));
         }
-        let sizes = [
-            cfg.vocab,
-            cfg.layers,
-            cfg.heads,
-            cfg.hidden,
-            cfg.inter_channels,
-            cfg.gin_channels,
-            cfg.max_sec,
-        ];
-        let sound = [
-            cfg.filter_length,
-            cfg.hop_length,
-            cfg.win_length,
-            cfg.sample_rate as usize,
-        ];
-        if cfg.vocab < 2
-            || sizes.iter().chain(&sound).any(|&n| n == 0 || n > 1 << 20)
-            || !cfg.hidden.is_multiple_of(cfg.heads)
-            || cfg.win_length > cfg.filter_length
-            || cfg.hop_length > cfg.filter_length
+        // v2 Pro and Plus both give 640 samples per frame at 32 kHz. Even a small error
+        // in the rate can make the resampler allocate a filter for thousands of phases.
+        if !matches!(cfg.version.as_str(), "v2Pro" | "v2ProPlus")
+            || cfg.sample_rate != 32_000
+            || cfg.hop_length != 640
+            || !(640..=8192).contains(&cfg.filter_length)
+            || cfg.win_length != cfg.filter_length
         {
-            return Err(Error::Format("sovits-onnx.json does not describe a model".into()));
+            return Err(Error::Format(
+                "sovits-onnx.json does not describe v2 Pro or Plus audio at 32 kHz".into(),
+            ));
+        }
+        // Bound the dimensions *before* allocating GPT caches or decoder noise. The cache
+        // has a key and value per layer, each hidden units wide, at every position.
+        if !(2..=4096).contains(&cfg.vocab)
+            || !(1..=64).contains(&cfg.layers)
+            || !(1..=64).contains(&cfg.heads)
+            || !(1..=2048).contains(&cfg.hidden)
+            || !cfg.hidden.is_multiple_of(cfg.heads)
+            || cfg.layers * cfg.hidden > 2 * 24 * 512
+            || !(1..=512).contains(&cfg.inter_channels)
+            || !(1..=4096).contains(&cfg.gin_channels)
+            || !(1..=3600).contains(&cfg.max_sec)
+            || !cfg.noise_scale.is_finite()
+            || cfg.noise_scale < 0.0
+        {
+            return Err(Error::Format(
+                "unsupported model dimensions or noise in sovits-onnx.json".into(),
+            ));
         }
         Ok(cfg)
     }
@@ -171,6 +178,40 @@ pub(crate) mod tests {
     /// The public v2 Pro model's config.
     pub fn v2pro() -> SovitsConfig {
         serde_json::from_str(V2PRO).unwrap()
+    }
+
+    #[test]
+    fn audio_and_cache_dimensions_are_checked_before_loading_either_layout() {
+        let dir = std::env::temp_dir().join(format!("kafka-sovits-sizes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |v: &serde_json::Value| std::fs::write(dir.join("sovits-onnx.json"), v.to_string()).unwrap();
+        for format in [2, 3] {
+            let mut ok = serde_json::json!(v2pro());
+            ok["format"] = format.into();
+            ok["version"] = "v2ProPlus".into();
+            write(&ok);
+            SovitsConfig::load(&dir).unwrap();
+            for (field, value) in [
+                ("sample_rate", 32_003),
+                ("hop_length", 320),
+                ("win_length", 1024),
+                ("filter_length", 65536),
+                ("hidden", 2048),
+                ("layers", 65),
+                ("heads", 0),
+                ("inter_channels", 65536),
+                ("gin_channels", 8192),
+                ("max_sec", 0),
+                ("vocab", 65536),
+                ("noise_scale", -1),
+            ] {
+                let mut bad = ok.clone();
+                bad[field] = value.into();
+                write(&bad);
+                assert!(matches!(SovitsConfig::load(&dir), Err(Error::Format(_))), "{field}");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
