@@ -4,6 +4,9 @@ What Beta 0.1.0 is, and why each task is there: `docs/BETA_PLAN.md`. A task is d
 exact commit, not before. Tick it in the PR that finishes it. **After** names what must have landed first; D1 to D6 are
 the owner's answers (plan, section 4).
 
+[Beta trial checklist](BETA_TRIAL.md) covers the current candidate, the evidence needed from each
+workflow and the separate live sound and upgrade tests.
+
 ## The owner's tasks
 
 - [x] **O1. Say go**, and answer D2 to D6. Done on 23 December, except D5 (the licence). D1 was settled
@@ -185,6 +188,8 @@ their PC, and she speaks in WoW. Other players see nothing new.
   newest kit is refused. A switch leaves the small update file out. A dry run keeps its kit for a few days, so that
   the owner can try it.
   - Done when: a dry run with 0.100.0 is right, and 0.1.0 is refused with the reason.
+  - Offline tests cover both numbers, the full-only files and the notes. The Actions trial needs the
+    Windows phoneme helper and B5.6 native kit checks. See `docs/VERSIONING.md` for the trial.
 - [ ] **B5.4 The public voice in the kit.** *After: B1.8.* Fetched, exported and checked by the kit's build; its folder
   among those whose hashes are compared; licence texts with it. If two exports differ in a byte, export once and pin
   that file. D1 keeps the trained voice private.

@@ -100,6 +100,28 @@ impl Step {
         }
     }
 
+    /// Native installers reuse the seven progress numbers, with different work in the same slots.
+    pub fn native_doing(self) -> &'static str {
+        match self {
+            Step::Check => "Checking the kit and free disk space",
+            Step::Files => "Copying files",
+            Step::Python => "Setting up the runtime and signing the voice",
+            Step::Server => "Scheduling the voice server",
+            Step::Voice => "Registering the Windows voice",
+            Step::App => "Checking the Windows voice",
+            Step::Test => "Testing speech through Windows",
+        }
+    }
+
+    pub fn native_failed(self) -> &'static str {
+        match self {
+            Step::Python => "The runtime or signature check failed",
+            Step::Server => "The voice server could not be scheduled",
+            Step::App => "Windows voice checks failed",
+            _ => self.failed(),
+        }
+    }
+
     /// What failed, when the install stopped in this step.
     pub fn failed(self) -> &'static str {
         match self {

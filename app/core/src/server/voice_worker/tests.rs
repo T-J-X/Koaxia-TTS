@@ -240,6 +240,22 @@ fn a_changed_speed_is_heard_on_the_next_line() {
         "{recipe} {fast}"
     );
     assert_eq!(long(&w), fast); // and from the cache
+    // A quick second write may have the same timestamp and byte count.
+    let path = dir.join(tuning::FILE_NAME);
+    let when = path.metadata().unwrap().modified().unwrap();
+    tuning::save(&dir, Tuning::of(1.05, 0.3)).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    assert_eq!(path.metadata().unwrap().modified().unwrap(), when);
+    let changed = long(&w);
+    assert!(
+        (changed as f64 - recipe as f64 * 0.95 / 1.05).abs() < 2.0,
+        "{recipe} {fast} {changed}"
+    );
     // Back to the recipe: the line said first is good again, and it is no other one.
     tuning::save(&dir, Tuning::RECIPE).unwrap();
     assert_eq!(long(&w), recipe);

@@ -3,11 +3,14 @@
 //! The answers are asked for here and decided there: the installer cleans every value again and looks at the folder with
 //! its own rules, so nothing in this file keeps anything safe. It only spares the player a No.
 
+use std::path::Path;
+
 use serde::Serialize;
 
 use super::progress::is_run;
 use crate::install::folder::{path_root, trim_dir};
 use crate::install::names::INSTALL_DIR_NAME;
+use crate::install::native;
 use crate::install::options::INSTALL_ARG;
 use crate::install::rules::clean_arg;
 
@@ -29,6 +32,34 @@ pub struct SetupOptions {
     pub fast: bool,
     /// An update from the app: the install that runs already. Nothing is asked.
     pub watch: Option<String>,
+}
+
+/// The unpacked kit controls the setup window, even on a first install or an upgrade from Alpha.
+/// This is for display only. The installer checks the kit independently when it starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Alpha { fast: bool },
+    Native { need_gb: Option<u64> },
+}
+
+impl Layout {
+    pub fn is_native(self) -> bool {
+        matches!(self, Self::Native { .. })
+    }
+}
+
+impl SetupOptions {
+    /// Read once from the unpacked folder named by `--kit`.
+    pub fn layout(&self) -> Layout {
+        let kit = Path::new(&self.kit);
+        if kit.join(native::PARTS).try_exists().unwrap_or(true) {
+            Layout::Native {
+                need_gb: native::space_gb(kit, self.fast),
+            }
+        } else {
+            Layout::Alpha { fast: self.fast }
+        }
+    }
 }
 
 /// Reads `--setup ...` (the arguments after the exe's name). `None` when it is something else.
@@ -220,6 +251,25 @@ mod tests {
             out.push(now);
         }
         out
+    }
+
+    #[test]
+    fn the_unpacking_folder_decides_the_window_even_before_setup_or_on_watch() {
+        let kit = std::env::temp_dir().join(format!("koaxia-setup-layout-{}", std::process::id()));
+        std::fs::create_dir(&kit).unwrap();
+        let path = kit.to_str().unwrap();
+        let first = parse(&[SETUP_ARG.into(), "--kit".into(), path.into()])
+            .unwrap()
+            .unwrap();
+        let watch = parse(&watch_args(path, true, RUN)).unwrap().unwrap();
+        assert_eq!(first.layout(), Layout::Alpha { fast: false });
+        assert_eq!(watch.layout(), Layout::Alpha { fast: true });
+        // An unreadable inventory gets no space estimate. It must not show the Alpha instructions.
+        std::fs::write(kit.join(native::PARTS), "incomplete").unwrap();
+        assert_eq!(first.layout(), Layout::Native { need_gb: None });
+        assert_eq!(watch.layout(), first.layout());
+        std::fs::remove_file(kit.join(native::PARTS)).unwrap();
+        std::fs::remove_dir(kit).unwrap();
     }
 
     #[test]

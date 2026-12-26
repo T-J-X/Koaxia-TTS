@@ -116,6 +116,31 @@ fn too_slow(why: String) -> No {
     No::ThisDevice(Error::Runtime(format!("too slow: {why}")))
 }
 
+/// The worker's console must not repeat paths, host names or quoted data from a driver or model.
+fn failure_reason(no: &No) -> &'static str {
+    let (No::ThisWay(error) | No::ThisDevice(error)) = no;
+    match error {
+        Error::CardLost(_) => "graphics card lost",
+        Error::Io(..) => "could not read the model files",
+        Error::Format(_) => "invalid or incompatible model",
+        Error::Phonemizer(_) => "phonemizer failed",
+        Error::NothingToSay => "nothing to say",
+        Error::Stopped => "stopped",
+        Error::Runtime(why) => match why.to_ascii_lowercase().as_str() {
+            "it did not end the test line" => "unfinished test line",
+            "it said the test line without a sound" | "the model said nothing for this line" => "silent test line",
+            s if s.starts_with("too slow: no line in ") => "test line timed out",
+            s if s.starts_with("too slow: ") => "slower than speech",
+            s if s.contains("not numbers") || s.contains("invalid samples") => "invalid output",
+            s if s.contains("8007000e") || s.contains("out of memory") || s.contains("not enough memory") => {
+                "out of memory"
+            }
+            s if s.starts_with("onnx runtime was not found") || s.starts_with("cannot load ") => "runtime unavailable",
+            _ => "ONNX Runtime failed",
+        },
+    }
+}
+
 /// The first way that `attempt` takes. Keep refusals even when a comparison finds no usable processor.
 fn first_good<T>(
     ways: Vec<Way>,
@@ -162,6 +187,36 @@ fn first_good<T>(
         }
     }
     Err(last)
+}
+
+/// Only the initial search can leave us without an engine. In that case there is no
+/// `Picked` to carry the refusals. Report the actual attempts and return the same last error.
+fn initial_pick<T>(
+    ways: Vec<Way>,
+    try_padding: bool,
+    mut attempt: impl FnMut(Way, bool) -> std::result::Result<T, No>,
+    mut diagnostics: impl std::io::Write,
+) -> Result<(T, Way, Vec<Refused>)> {
+    let mut refused = Vec::new();
+    let mut failures = Vec::new();
+    let (chosen, way) = first_good(ways, try_padding, &mut refused, |way, padded| {
+        attempt(way, padded).inspect_err(|no| failures.push((way, padded, failure_reason(no))))
+    })
+    .inspect_err(|_| {
+        for (way, padded, why) in failures {
+            let device = way.device.name();
+            let precision = if way.fp16 {
+                "fp16"
+            } else if way.int8 {
+                "int8"
+            } else {
+                "fp32"
+            };
+            let layout = if padded { "padded" } else { "unpadded" };
+            let _ = writeln!(diagnostics, "GPT-SoVITS: {device} {precision} {layout} failed: {why}");
+        }
+    })?;
+    Ok((chosen, way, refused))
 }
 
 /// Even finite samples can be noise that never ends, or silence.
@@ -237,10 +292,12 @@ pub fn pick(folder: &Path, voice: &Voice, opts: &EngineOptions) -> Result<Picked
         Ok((engine, cost))
     };
     let padding = opts.padded_decoder && crate::SovitsConfig::load(folder)?.format >= 3;
-    let mut refused = Vec::new();
-    let ((engine, cost), way) = first_good(ways(folder, opts.provider), padding, &mut refused, |way, padded| {
-        attempt(way, padded, false)
-    })?;
+    let ((engine, cost), way, refused) = initial_pick(
+        ways(folder, opts.provider),
+        padding,
+        |way, padded| attempt(way, padded, false),
+        std::io::stderr(),
+    )?;
     let mut picked = Picked {
         engine,
         way,
@@ -400,6 +457,81 @@ mod tests {
         fp16: false,
     };
     const FULL: Way = Way { int8: false, ..SMALL };
+
+    #[test]
+    fn a_total_failure_reports_only_the_attempts_and_keeps_the_last_error() {
+        let card = Way {
+            device: Device::DirectMl,
+            fp16: true,
+            int8: false,
+        };
+        let mut log = Vec::new();
+        let last = initial_pick::<()>(
+            vec![card, Way { fp16: false, ..card }, SMALL, FULL],
+            true,
+            |way, padded| {
+                Err(match (way, padded) {
+                    (_, true) => Error::Runtime(r"out of memory loading D:\example\model.onnx".into()).into(),
+                    (w, false) if w == card => Error::CardLost("hostname=example".into()).into(),
+                    (SMALL, false) => check(&said(false, 0.0)).unwrap_err().into(),
+                    (FULL, false) => Error::Format("bad file /example/voice.json".into()).into(),
+                    _ => panic!("a lost card must not be retried"),
+                })
+            },
+            &mut log,
+        )
+        .unwrap_err();
+        assert!(matches!(last, Error::Format(why) if why == "bad file /example/voice.json"));
+        assert_eq!(
+            String::from_utf8(log).unwrap(),
+            concat!(
+                "GPT-SoVITS: DirectML fp16 padded failed: out of memory\n",
+                "GPT-SoVITS: DirectML fp16 unpadded failed: graphics card lost\n",
+                "GPT-SoVITS: CPU int8 unpadded failed: silent test line\n",
+                "GPT-SoVITS: CPU fp32 unpadded failed: invalid or incompatible model\n",
+            )
+        );
+    }
+
+    #[test]
+    fn a_lost_card_was_tried_with_padding_even_without_a_retry() {
+        let card = Way {
+            device: Device::DirectMl,
+            ..FULL
+        };
+        let fail = |_: Way, _: bool| Err::<(), No>(Error::CardLost("device reset".into()).into());
+        let mut log = Vec::new();
+        let result = initial_pick(vec![card], true, fail, &mut log);
+        assert!(matches!(result, Err(Error::CardLost(_))));
+        assert_eq!(log, b"GPT-SoVITS: DirectML fp32 padded failed: graphics card lost\n");
+        // A closed diagnostic stream cannot mask the original error either.
+        let result = initial_pick(vec![card], true, fail, &mut [][..]);
+        assert!(matches!(result, Err(Error::CardLost(_))));
+    }
+
+    #[test]
+    fn no_attempt_or_a_working_fallback_adds_no_diagnostics() {
+        let mut log = Vec::new();
+        let empty = initial_pick::<()>(vec![], false, |_, _| unreachable!(), &mut log);
+        assert!(matches!(empty, Err(Error::Format(why)) if why.contains("no GPT")));
+        let (_, chosen, refused) = initial_pick(
+            vec![SMALL, FULL],
+            false,
+            |way, _| {
+                if way.int8 {
+                    return Err(check(&said(true, 0.3)).unwrap_err().into());
+                }
+                Ok(())
+            },
+            &mut log,
+        )
+        .unwrap();
+        assert_eq!(chosen, FULL);
+        assert_eq!(refused.len(), 1);
+        assert_eq!(refused[0].way, SMALL);
+        assert!(refused[0].why.contains("did not end"));
+        assert!(log.is_empty());
+    }
 
     #[test]
     fn the_processor_retries_full_precision_when_a_test_line_fails() {

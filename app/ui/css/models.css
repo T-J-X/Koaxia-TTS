@@ -21,6 +21,9 @@
 #panel-models > .settings-card { grid-row: 7; }
 #panel-models > .hf-locked { grid-row: 9; }
 #panel-models > .hf-card { grid-row: 10; }
+/* The included voice needs no download controls. Leave its description room to wrap at any scale. */
+#panel-models.is-native .model-desc { white-space: normal; overflow-wrap: anywhere; }
+#panel-models.is-native:not(.is-four, .is-long) .model-card { padding-block: 12px; }
 #panel-models.is-four .model-card { padding-top: 5px; padding-bottom: 5px; }
 /* One more line of controls for SoVITS. Keep all four models, controls and the footer in view. */
 #panel-models.is-four.has-tuning .model-card { padding-block: 4px; }
@@ -81,6 +84,8 @@
 .live-model-name { flex: none; max-width: 65%; }
 .live-gpu { color: var(--text); font-weight: 500; }
 .live-gpu:empty, .live-gpu:empty + .model-dot { display: none; }
+/* Before a device is known the model has the whole line. */
+#panel-models.is-native .live-gpu:empty ~ .live-model-name { max-width: 100%; }
 
 /* The model's state as a dot beside its words (never the colour alone): blue loaded, amber loading,
    grey none or checking, red offline. */

@@ -7,6 +7,7 @@ pub mod fetch;
 pub mod procs;
 pub mod python;
 pub mod run;
+pub mod setup;
 pub mod sign;
 #[cfg(feature = "test-hooks")]
 pub mod step;

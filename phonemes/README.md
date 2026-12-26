@@ -5,8 +5,14 @@ software under the GNU General Public License, version 3 or later (`COPYING`). O
 espeak-ng. It has its own Cargo project, outside `app/`.
 
 This is the standalone helper for B3.1. Its parent process, half-second timeout, restart and
-kill-on-close job belong to B3.3. Packaging and offering the corresponding source with the kit
-belong to B5 and B6.
+kill-on-close job belong to B3.3. The Windows review download keeps the executable and its checked English data under
+`phonemes/`. Beside that directory are `COPYING`, third-party notices, `Source.sha256` and
+`koaxia-phonemes-source.zip`. Extract the ZIP separately and follow `BUILD.txt` to rebuild offline.
+It includes the checked-out helper and tests, pinned espeak-ng source and all crates in the lock file.
+
+The kit build compares every member against its checkout, the pinned archive and a fresh Cargo
+vendor directory. It retains the same source ZIP alongside the trial. Even if the kit job stops,
+the Windows intermediate artifact already carries the source with the program.
 
 ## Build and test
 

@@ -192,16 +192,25 @@ fn releases() -> Result<Value, String> {
     answer
 }
 
-/// Download update. With `InstallerEngine` `rust` (R3) this app starts the installed exe as administrator with
+/// Only the native install carries this manifest beside the app. Old settings, or a Python left from an
+/// earlier kit, do not choose its updater. The check for safe elevation is still `fetch::updater`.
+fn native_install(dir: &std::path::Path) -> bool {
+    dir.join("native-files.sha256").is_file()
+        && dir.join(kafka_app_core::install::names::APP_EXE).is_file()
+        && matches!(dir.join("server/kafka_server.py").try_exists(), Ok(false))
+}
+
+/// Download update. For native kits and with `InstallerEngine` `rust` (R3) this app starts the installed exe as administrator with
 /// `--update` (Windows asks, at the click): that downloads and checks the kit in a folder only administrators can
 /// change, then starts the kit's own installer. No PowerShell, and no window until the installer's. Otherwise (the
 /// default until the owner's live check) Windows PowerShell runs get-kafka.ps1 (the channel and `KAFKA_KIT_PAUSE` set),
 /// without a window of its own: the player sees its download window, then the installer's, and this app's banner, which
 /// also says why it stopped when it did (`ended`). Either installer closes this app before it replaces the files.
 #[tauri::command(async)]
-fn download_update<R: Runtime>(app: AppHandle<R>) -> Result<Started, String> {
+fn download_update<R: Runtime>(app: AppHandle<R>, host: State<'_, HostState>) -> Result<Started, String> {
     let channel = sys::channel();
-    let by_itself = sys::rust_installer() && sys::can_update_itself();
+    let rust = native_install(&host.install_dir) || sys::rust_installer();
+    let by_itself = rust && sys::can_update_itself();
     let mut updater = lock(&UPDATER);
     if let Some(running) = updater.running {
         return Ok(running); // the page follows the one that runs
@@ -224,7 +233,7 @@ fn download_update<R: Runtime>(app: AppHandle<R>) -> Result<Started, String> {
         });
         return Ok(started);
     }
-    if sys::rust_installer() {
+    if rust {
         // get-kafka.ps1 reads InstallerEngine too: the kit's own exe still installs, started from its window
         host::log(
             "download update: this exe is not the installed one, or other programs could change its folder: get-kafka.ps1 gets the kit",
@@ -612,5 +621,29 @@ mod test_hooks {
 
     pub fn releases() -> Option<Result<Value, String>> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::native_install;
+    use std::fs;
+
+    #[test]
+    fn only_the_native_install_can_ignore_the_saved_installer() {
+        let dir = std::env::temp_dir().join(format!("koaxia-update-{}-{}", std::process::id(), super::now_ms()));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("native-files.sha256"), "test").unwrap();
+        assert!(!native_install(&dir));
+        fs::write(dir.join(kafka_app_core::install::names::APP_EXE), "test").unwrap();
+        fs::write(dir.join("pythonw.exe"), "left from an Alpha").unwrap();
+        assert!(native_install(&dir));
+        fs::create_dir(dir.join("server")).unwrap();
+        fs::write(dir.join("server/kafka_server.py"), "test").unwrap();
+        assert!(!native_install(&dir));
+        fs::remove_file(dir.join("native-files.sha256")).unwrap();
+        fs::remove_file(dir.join("server/kafka_server.py")).unwrap();
+        assert!(!native_install(&dir));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

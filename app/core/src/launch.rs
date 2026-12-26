@@ -1,8 +1,9 @@
 //! How the server is started and found: a port of `Start-KafkaServerDirect`, `Get-BasePythonw` and
 //! `Get-KafkaServerProcesses` in `install/common.ps1`, and of `direct_python` in `server/kafkatts/launch.py`.
 //!
-//! The install says how (`install.ps1` writes `ServerPythonw`, `ServerArgs` and `ServerDir` under
-//! `HKLM\SOFTWARE\KafkaTTS`). The server is started on the base interpreter as the venv: a venv's
+//! A kit without the Python server starts only its own exe with `--server` (B5.5).
+//! In an Alpha install, `install.ps1` writes `ServerPythonw`, `ServerArgs` and `ServerDir` under
+//! `HKLM\SOFTWARE\KafkaTTS`. The server is started on the base interpreter as the venv: a venv's
 //! `Scripts\pythonw.exe` is a launcher that starts the base interpreter and waits for it, so started
 //! through it the server is two processes; started on the base one with `__PYVENV_LAUNCHER__` naming the
 //! venv's executable it is one, and runs as the venv. When the install does not say how, the voice's
@@ -10,6 +11,7 @@
 //!
 //! The paths here are Windows paths held as text (the tests run on Linux too): both `\` and `/` separate.
 
+use std::path::Path;
 use std::time::Duration;
 
 /// One app: the mutex a second start finds, the event it sets to show the first app's window, and the
@@ -149,6 +151,34 @@ impl Launch {
             Launch::Task => "task",
         }
     }
+}
+
+/// Only the installed app switches on the absence of the server script. A build in
+/// another folder still takes explicit development commands. An old venv can remain
+/// throughout an update, including after the first successful native launch.
+pub fn native_install(app_exe: &Path, install: &Path) -> bool {
+    let expected = install.join(crate::install::names::APP_EXE);
+    app_exe.is_absolute()
+        && install.is_absolute()
+        && app_exe
+            .to_str()
+            .zip(expected.to_str())
+            .is_some_and(|(app, installed)| crate::install::rules::same_place(installed, app))
+        && matches!(install.join("server").join(SERVER_SCRIPT).try_exists(), Ok(false))
+}
+
+/// The one start for a native install. Even on a quick failure there is no
+/// fallback to an old command, task or interpreter.
+pub fn native_plan(app_exe: &Path) -> Vec<Launch> {
+    let Some(dir) = app_exe.parent().filter(|_| app_exe.is_absolute()) else {
+        return Vec::new();
+    };
+    vec![Launch::Direct {
+        exe: app_exe.display().to_string(),
+        args: SERVER_ARG.into(),
+        dir: dir.display().to_string(),
+        venv: None,
+    }]
 }
 
 /// The ways to start the server, in order (`Start-KafkaServerDirect`): direct when the install says how and
@@ -445,6 +475,41 @@ fn join(dir: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_installed_exe_without_a_server_script_starts_natively() {
+        let root = std::env::temp_dir().join(format!("Koaxia server 音 {}", std::process::id()));
+        let app = root.join(crate::install::names::APP_EXE);
+        let script = root.join("server").join(SERVER_SCRIPT);
+        let scripts = root.join("venv").join("Scripts");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("server")).unwrap();
+        std::fs::write(&app, []).unwrap();
+        std::fs::write(&script, []).unwrap();
+        assert!(!native_install(&app, &root), "even if the old venv is missing");
+
+        std::fs::remove_file(&script).unwrap();
+        assert!(native_install(&app, &root));
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join("pythonw.exe"), []).unwrap();
+        assert!(native_install(&app, &root), "even if the old venv is present");
+        assert!(!native_install(&root.join("true_kafka_tts.exe"), &root));
+        assert!(!native_install(&app, &root.join("other")));
+        assert!(!native_install(
+            &root.join("app").join(crate::install::names::APP_EXE),
+            &root
+        ));
+        assert_eq!(
+            native_plan(&app),
+            [Launch::Direct {
+                exe: app.display().to_string(),
+                args: "--server".into(),
+                dir: root.display().to_string(),
+                venv: None,
+            }]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn the_window_failure_names_webview2_and_where_to_get_it() {

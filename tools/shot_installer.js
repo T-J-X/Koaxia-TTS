@@ -23,6 +23,20 @@ const ROOT = path.resolve(__dirname, '..');
 // name: [the preview's screen, what is done on it before the picture, the buttons it must offer]
 const click = (id) => (page) => page.click(id);
 const SCREENS = {
+  'native-first': ['native-first', null, ['Install', 'Change']],
+  'native-again': ['native-again', null, ['Update', 'Change']],
+  'native-no-space': ['native-no-space', null, ['Change', 'D: 340 GB free', 'E: 52 GB free', 'F: 3 GB free']],
+  'native-check': ['native-check', null, ['Cancel', 'Show log']],
+  'native-files': ['native-files', null, ['Show log']],
+  'native-runtime': ['native-runtime', null, ['Show log']],
+  'native-log': ['native-runtime', click('#show-log'), ['Hide log', 'Open the log file']],
+  'native-server': ['native-server', null, ['Show log']],
+  'native-voice': ['native-voice', null, ['Show log']],
+  'native-checks': ['native-checks', null, ['Show log']],
+  'native-test': ['native-test', null, ['Show log']],
+  'native-stopped': ['native-stopped', null, ['Try again', 'Close', 'Show log']],
+  'native-full-kit': ['native-full-kit', null, ['Close', 'Show log']],
+  'native-done': ['native-done', null, ['Open Koaxia TTS', 'Finish', 'Show log']],
   setup: ['first', null, ['Install', 'Change']],
   'setup-again': ['again', null, ['Update', 'Change']],
   'setup-no-space': ['no-space', null, ['Change', 'Use D: (340 GB free)', 'Use E: (52 GB free)']],
@@ -138,6 +152,18 @@ async function main() {
     const stage = await page.evaluate(() => window.__kafkaHero.probe());
     if (stage.mode !== 'webgl' || !(stage.lit > 0.3 && stage.spread > 0.03)) problems.push(`[${label}] the hero stage is not drawn (${JSON.stringify(stage)})`);
     const now = await page.evaluate(look);
+    if (screen.startsWith('native-')) {
+      const words = await page.locator('body').innerText();
+      expect(label, 'legacy instructions in Beta', !/Python|PyTorch|Qwen|RTX 20-series|1 to 8 minutes/i.test(words));
+      if (now.screen === 'setup') {
+        expect(label, 'missing device guidance', ['without a graphics card', 'NVIDIA RTX', 'AMD', 'Intel', 'processor'].every((part) => words.includes(part)));
+      }
+      if (screen === 'native-no-space') expect(label, 'wrong kit size', words.includes('3 GB') && !(await page.isEnabled('#install')));
+      if (screen === 'native-test') expect(label, 'no explanation of a silent test', words.includes('silently'));
+      if (screen === 'native-done') expect(label, 'no way to hear the voice', words.includes('Test Kafka Voice'));
+      const steps = await page.locator('.step-word').allTextContents();
+      expect(label, 'wrong progress markers', steps.join() === 'Kit,Files,Runtime,Server,Voice,Checks,Test', steps);
+    }
     if (!now.title) problems.push(`[${label}] has no title`);
     for (const b of buttons) if (!now.buttons.includes(b)) problems.push(`[${label}] has no "${b}" button (${now.buttons.join(', ')})`);
     for (const b of now.buttons) if (!buttons.includes(b)) problems.push(`[${label}] shows a "${b}" button it should not`);
@@ -193,6 +219,27 @@ async function main() {
     await asked(page, 'close');
     const opened = (await calls(page)).filter(([name]) => name === 'open').map(([, args]) => args.what);
     expect(label, 'Open Koaxia TTS did not open the app', opened.join() === 'app', opened);
+    await page.context().close();
+  }
+
+  /** Choosing a drive and retrying never changes the native kit or its step names. */
+  async function nativeSetup() {
+    const label = 'native setup';
+    const page = await open(label, 'native-no-space');
+    await page.locator('#drives button').last().click();
+    await page.waitForFunction(() => document.getElementById('folder-path').textContent.startsWith('F:'));
+    expect(label, 'free space is for another drive', await page.textContent('#folder-free') === '3 GB free on F:');
+    await page.click('#install');
+    await asked(page, 'install');
+    const sent = (await calls(page)).find(([name]) => name === 'install');
+    expect(label, 'the selected folder was lost', sent?.[1].dir === 'F:\\Koaxia TTS', sent);
+    await turnTo(page, 'native-runtime', 'installing');
+    expect(label, 'the wrong step was announced', (await page.getAttribute('#bar', 'aria-valuetext')).includes('runtime'));
+    await turnTo(page, 'native-stopped', 'stopped');
+    await page.click('#retry');
+    await page.waitForFunction(() => document.body.dataset.screen === 'permission');
+    await turnTo(page, 'native-test', 'installing');
+    expect(label, 'retry lost the speech check', (await page.textContent('#more')).includes('silently'));
     await page.context().close();
   }
 
@@ -328,7 +375,7 @@ async function main() {
 
   try {
     const work = [
-      ...[wholeWay, closing, firstOpen, wordsOnly, keyboard, stillness].map((check) => [check.name, check]),
+      ...[wholeWay, nativeSetup, closing, firstOpen, wordsOnly, keyboard, stillness].map((check) => [check.name, check]),
       ...opts.screens.map((label) => [label, () => shoot(label)]),
     ];
     const worker = async () => {

@@ -6,13 +6,13 @@
 //! The page asks through `commands/setup.rs`; the words of every screen are core's (`setup/session.rs`).
 
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kafka_app_core::install::options::{EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_OK};
 use kafka_app_core::paths;
-use kafka_app_core::setup::choices::{self, Answers, SetupOptions};
+use kafka_app_core::setup::choices::{self, Answers, Layout, SetupOptions};
 use kafka_app_core::setup::session::{self, End, Session, View};
 use kafka_app_core::win::setup::{self as win, Installer};
 use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
@@ -38,6 +38,7 @@ const DONE_FOR: Duration = Duration::from_secs(4);
 /// The window's state (`tauri::State<Setup>`).
 pub struct Setup {
     pub options: SetupOptions,
+    layout: OnceLock<Layout>,
     /// This exe, the kit's own: what it starts as the installer.
     exe: PathBuf,
     /// What the player chose. `None` in an update, which changes none of it.
@@ -58,6 +59,11 @@ const UP: u8 = 1;
 const GAVE_UP: u8 = 2;
 
 impl Setup {
+    /// Read the kit once, on an async command or installer thread, outside the session lock.
+    pub fn layout(&self) -> Layout {
+        *self.layout.get_or_init(|| self.options.layout())
+    }
+
     /// Whether this is what came of the page: only the first who says so is right.
     fn page_is(&self, now: u8) -> bool {
         let (order, or) = (Ordering::SeqCst, Ordering::SeqCst);
@@ -89,6 +95,7 @@ pub fn main(options: Result<SetupOptions, String>) -> i32 {
         };
     }
     let setup = Setup {
+        layout: OnceLock::new(),
         session: Mutex::new(options.watch.as_deref().map(|run| Session::watching(run, now_ms()))),
         options,
         exe,
@@ -195,7 +202,10 @@ pub fn page_up<R: Runtime>(app: &AppHandle<R>) {
 
 /// The install as it is now. `None` on the Setup screen.
 pub fn view(setup: &Setup) -> Option<View> {
-    lock(&setup.session).as_mut().map(|session| session.view(now_ms()))
+    let native = setup.layout().is_native();
+    lock(&setup.session)
+        .as_mut()
+        .map(|session| session.view_for(now_ms(), native))
 }
 
 /// Install, with the player's answers.
@@ -394,10 +404,15 @@ fn follow<R: Runtime>(app: &AppHandle<R>, own: Option<Installer>) {
 /// front alone with what is to be read. A window the player closed goes for good, or comes back with that.
 fn over<R: Runtime>(app: &AppHandle<R>) {
     let setup = app.state::<Setup>();
+    let native = setup.layout().is_native();
     let (view, code, reopen) = {
         let mut session = lock(&setup.session);
         let Some(session) = session.as_mut() else { return };
-        (session.view(now_ms()), session.exit_code(), session.reopens())
+        (
+            session.view_for(now_ms(), native),
+            session.exit_code(),
+            session.reopens(),
+        )
     };
     host::log(&format!(
         "the install is over: {:?} ({code}){}",

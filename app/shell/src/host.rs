@@ -87,6 +87,11 @@ impl ServerSource {
             .unwrap_or_default();
         match self {
             ServerSource::Installed => {
+                // Check the installed layout before reading Alpha's command, venv or engine.
+                #[cfg(windows)]
+                if kafka_app_core::win::settings::native_server() {
+                    return launch::native_plan(Path::new(&app_exe));
+                }
                 let (settings, start_command) = sys::installed_settings();
                 // The ServerEngine switch (R1): `rust` starts this exe with --server first.
                 launch::plan_with_engine(
@@ -923,8 +928,8 @@ fn start_one_of<R: Runtime>(
 }
 
 /// Waits, on a thread of its own, for the server this app started as its `run`th to end. One that ended by itself
-/// leaves its exit code in the log; when it is the Rust supervisor and it failed right after its start, the Python one
-/// is started in its place at once (`launch::gives_way`), so that a PC it cannot run on still has a voice.
+/// leaves its exit code in the log. On Alpha a Python supervisor can take over when the Rust one
+/// failed right after its start (`launch::gives_way`).
 fn watch_server<R: Runtime>(app: &AppHandle<R>, mut server: Child, rust: bool, run: u64) {
     let app = app.clone();
     let started = Instant::now();
@@ -955,10 +960,13 @@ fn watch_server<R: Runtime>(app: &AppHandle<R>, mut server: Child, rust: bool, r
             log("another server answers: it is left running");
             return;
         }
+        let ways = state.life.source.ways();
+        let python: Vec<_> = ways.into_iter().filter(|way| !way.is_rust_supervisor()).collect();
+        if python.is_empty() {
+            return; // The native kit keeps its backoff. The watchdog will retry.
+        }
         // The load that ended with it is no failed one, which the next would wait two minutes for
         let _ = paths::clear_load_tries(&paths::data_dir());
-        let ways = state.life.source.ways();
-        let python = ways.into_iter().filter(|way| !way.is_rust_supervisor()).collect();
         start_one_of(&app, &state, "the Rust one failed, so the Python one", python, true);
     });
 }
@@ -1187,27 +1195,12 @@ fn close_leaving_server<R: Runtime>(app: &AppHandle<R>, why: &str) {
 
 // ---- The kit's own tools ----------------------------------------------------------------------------------
 
-/// Runs one of the kit's `.cmd` tools (`Test Kafka Voice.cmd`, `Kafka Doctor.cmd`) in its own console, from
-/// the install folder (or its `install` folder, in a kit unpacked as it is in git).
-pub fn run_kit_cmd(install_dir: &Path, name: &str) {
-    // One launcher with the Health tab's tools: the same folders, the same way of starting a .cmd.
-    use kafka_app_core::tools;
-    let found = tools::kit_file_candidates(install_dir, name)
-        .into_iter()
-        .find(|p| p.is_file());
-    let Some(cmd) = found else {
-        log(&format!("{name} is not in {}", install_dir.display()));
-        return;
-    };
-    let launch = tools::Launch {
-        dir: cmd.parent().map(Path::to_path_buf),
-        program: cmd,
-        args: Vec::new(),
-        console: true,
-        quote_args: false,
-    };
-    if let Err(e) = crate::commands::health::start(&launch) {
-        log(&format!("{name}: {e}"));
+/// Start a tray tool just as the Health tab does, even while the main window is closed.
+pub fn run_kit_tool(install_dir: &Path, tool: kafka_app_core::tools::Tool) {
+    if let Err(why) = crate::commands::health::launch_tool(install_dir, tool) {
+        log(&why);
+        #[cfg(windows)]
+        std::thread::spawn(move || kafka_app_core::win::notify::warn_box(tool.title(), &why));
     }
 }
 

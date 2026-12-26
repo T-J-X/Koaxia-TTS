@@ -1,6 +1,7 @@
 //! The Rust engine against the kit's PyTorch LuxTTS, on one line, end to end.
 //!
-//! Needs three things, so it is skipped (with a note) when they are not set:
+//! The backup test needs only the bundled model and `ORT_DYLIB_PATH`.
+//! The LuxTTS comparison needs three things and skips with a note if they are missing:
 //! - `KAFKA_LUX_FIXTURES`: a folder written by `tools/export_luxtts_onnx.py --fixtures` (the line's phonemes,
 //!   tokens, the reference clip's features, the noise and PyTorch's outputs);
 //! - `KAFKA_LUX_ONNX`: the graphs exported in the same run;
@@ -212,4 +213,28 @@ fn streams_as_python_does() {
         .say_streaming(text, &mut phonemizer, 1.0, 0.0, &mut |_| {})
         .unwrap();
     assert_eq!(said.clauses, 1);
+}
+
+/// The bundled backup graph draws its own noise. Check the format and the scale of its
+/// output, without comparing two different takes sample by sample.
+#[test]
+fn backup_speaks_on_the_processor() {
+    use kafka_lux::backup::BackupVoice;
+
+    let Some(lib) = std::env::var_os("ORT_DYLIB_PATH") else {
+        eprintln!("skipped: set ORT_DYLIB_PATH to test the backup voice");
+        return;
+    };
+    let model = repo().join("piper/en_US-kafka-medium.onnx");
+    let mut voice = BackupVoice::load(&model, Path::new(&lib)).unwrap();
+    assert!(voice.say("", 1.0).unwrap().is_empty());
+    // "Keep your voice down." from the standard lines, already phonemised.
+    let sentence = "kˈiːp jʊɹ vˈɔɪs dˈaʊn.";
+    let samples = voice.say(sentence, 1.0).unwrap();
+    let peak = samples.iter().map(|x| x.abs()).fold(0.0, f32::max);
+    let rms = (samples.iter().map(|x| x * x).sum::<f32>() / samples.len() as f32).sqrt();
+    assert!((12_000..96_000).contains(&samples.len()));
+    assert!((0.8..1.3).contains(&peak));
+    assert!((0.02..0.4).contains(&rms));
+    assert!(voice.say(sentence, 2.5).unwrap().len() < samples.len());
 }

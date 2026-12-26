@@ -82,6 +82,29 @@ pub fn create_key(hive: HKEY, path: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// WoW hides Windows voices while this subkey exists. Preserve all
+/// values, children and permissions together, under a fresh sibling name
+/// in the same user's hive. RegRenameKey refuses an existing name.
+pub fn set_aside_wine(sid: &str) -> io::Result<String> {
+    use windows::Win32::System::Registry::HKEY_USERS;
+    let when = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    let backup = format!("Wine-Koaxia-backup-{when}");
+    keep_wine_key(HKEY_USERS, &format!(r"{sid}\Software"), &backup)?;
+    Ok(backup)
+}
+
+fn keep_wine_key(hive: HKEY, parent: &str, backup: &str) -> io::Result<()> {
+    use windows::Win32::System::Registry::{KEY_WRITE, RegRenameKey};
+    let key = open(hive, parent, KEY_WRITE)?;
+    let original = HSTRING::from("Wine");
+    let new = HSTRING::from(backup);
+    // SAFETY: both subkey names and the open parent live through this call.
+    ok(unsafe { RegRenameKey(key.0, &original, &new) })
+}
+
 /// Removes a key and everything under it. A key that is not there is fine.
 pub fn delete_tree(hive: HKEY, path: &str) -> io::Result<()> {
     let (parent, leaf) = path.rsplit_once('\\').unwrap_or(("", path));
@@ -1569,6 +1592,25 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         long_path(&d)
+    }
+
+    #[test]
+    fn keeping_a_registry_tree_together_never_overwrites_a_previous_backup() {
+        use crate::win::settings::{read_string, write_string};
+        use windows::Win32::System::Registry::HKEY_CURRENT_USER as USER;
+        let root = format!(r"Software\Koaxia-Trial-{}", std::process::id());
+        assert!(!key_exists(USER, &root));
+        let leaf = |name: &str| format!(r"{root}\{name}\child");
+        write_string(USER, &leaf("Wine"), "one", "current").unwrap();
+        write_string(USER, &leaf("kept"), "one", "earlier").unwrap();
+        assert!(keep_wine_key(USER, &root, "kept").is_err());
+        let read = |name: &str| read_string(USER, &leaf(name), "one");
+        assert_eq!(read("Wine").as_deref(), Some("current"));
+        keep_wine_key(USER, &root, "second").unwrap();
+        assert_eq!(read("kept").as_deref(), Some("earlier"));
+        assert_eq!(read("second").as_deref(), Some("current"));
+        assert!(!key_exists(USER, &format!(r"{root}\Wine")));
+        delete_tree(USER, &root).unwrap();
     }
 
     #[test]

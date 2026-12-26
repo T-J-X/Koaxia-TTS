@@ -21,13 +21,23 @@ use crate::speech::{SpeakExit, SpeakRequest};
 /// Speaks the line with the named voice (Windows' default voice when none has that name) and returns
 /// once it has been said.
 pub fn speak(request: &SpeakRequest) -> SpeakExit {
+    render(request, false)
+}
+
+/// The unattended install uses the real voice and bridge even on machines with
+/// no playback endpoint. Its child exits successfully only after receiving PCM.
+pub fn render_check(request: &SpeakRequest) -> SpeakExit {
+    render(request, true)
+}
+
+fn render(request: &SpeakRequest, memory: bool) -> SpeakExit {
     // SAFETY: COM is started on this thread for the call and ended after it; every COM object made in
     // `speak_on_this_thread` is released before `CoUninitialize`.
     unsafe {
         if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
             return SpeakExit::Failed;
         }
-        let exit = speak_on_this_thread(request);
+        let exit = speak_on_this_thread(request, memory);
         CoUninitialize();
         exit
     }
@@ -37,20 +47,96 @@ pub fn speak(request: &SpeakRequest) -> SpeakExit {
 ///
 /// COM must be initialised on the calling thread (`speak` does it) and stay so until this returns; every COM
 /// object made here is released before it returns.
-unsafe fn speak_on_this_thread(request: &SpeakRequest) -> SpeakExit {
+unsafe fn speak_on_this_thread(request: &SpeakRequest, memory: bool) -> SpeakExit {
     // SAFETY: plain COM calls on a thread with COM started.
     unsafe {
         let Ok(voice) = CoCreateInstance::<_, ISpVoice>(&SpVoice, None, CLSCTX_ALL) else {
             return SpeakExit::Failed;
         };
         let named = find_voice(&request.voice).is_some_and(|token| voice.SetVoice(&token).is_ok());
+        if memory && !named {
+            return SpeakExit::DefaultVoice;
+        }
+        let output = if memory {
+            let Ok(stream) = memory_output(&voice) else {
+                return SpeakExit::Failed;
+            };
+            Some(stream)
+        } else {
+            None
+        };
         let line = HSTRING::from(request.text.as_str());
         match voice.Speak(&line, SPF_IS_NOT_XML.0 as u32, None) {
+            Ok(()) if output.as_ref().is_some_and(|stream| !has_sound(stream)) => SpeakExit::Failed,
             Ok(()) if named => SpeakExit::Spoken,
             Ok(()) => SpeakExit::DefaultVoice,
             Err(_) => SpeakExit::Failed,
         }
     }
+}
+
+/// # Safety
+///
+/// Call in the COM apartment that owns the voice. SAPI holds the stream while
+/// speaking. The returned backing stream has its own COM reference.
+unsafe fn memory_output(voice: &ISpVoice) -> windows::core::Result<windows::Win32::System::Com::IStream> {
+    use windows::Win32::Media::Audio::{WAVE_FORMAT_PCM, WAVEFORMATEX};
+    use windows::Win32::Media::Speech::{ISpStream, SpStream};
+    use windows::Win32::UI::Shell::SHCreateMemStream;
+    // SPDFID_WaveFormatEx, the format identifier used by the bridge.
+    const FORMAT: windows::core::GUID = windows::core::GUID::from_u128(0xc31adbae_527f_4ff5_a230_f62bb61ff70c);
+    let wave = WAVEFORMATEX {
+        wFormatTag: WAVE_FORMAT_PCM as u16,
+        nChannels: 1,
+        nSamplesPerSec: 24_000,
+        nAvgBytesPerSec: 48_000,
+        nBlockAlign: 2,
+        wBitsPerSample: 16,
+        cbSize: 0,
+    };
+    // SAFETY: COM is active. SetBaseStream copies the format and keeps a
+    // reference to the backing stream. Both parameters live through the call.
+    unsafe {
+        let memory = SHCreateMemStream(None).ok_or_else(windows::core::Error::from_thread)?;
+        let output = CoCreateInstance::<_, ISpStream>(&SpStream, None, CLSCTX_ALL)?;
+        output.SetBaseStream(&memory, &FORMAT, &wave)?;
+        voice.SetOutput(&output, false)?;
+        Ok(memory)
+    }
+}
+
+/// The voice is done. Reject empty, truncated or silent output. Keep the
+/// scratch buffer small and bound this check to a minute of mono speech.
+fn has_sound(stream: &windows::Win32::System::Com::IStream) -> bool {
+    use windows::Win32::System::Com::STREAM_SEEK_SET;
+    let mut bytes = [0u8; 8192];
+    let mut total = 0;
+    let mut nonzero = false;
+    // SAFETY: synchronous IStream calls on the owning thread. Read can write
+    // only the advertised buffer and the live count variable.
+    unsafe {
+        if stream.Seek(0, STREAM_SEEK_SET, None).is_err() {
+            return false;
+        }
+        while total <= 60 * 48_000 {
+            let mut count = 0;
+            if stream
+                .Read(bytes.as_mut_ptr().cast(), bytes.len() as u32, Some(&mut count))
+                .is_err()
+            {
+                return false;
+            }
+            let Some(data) = bytes.get(..count as usize) else {
+                return false;
+            };
+            if data.is_empty() {
+                return nonzero && total >= 1920 && total % 2 == 0;
+            }
+            total += data.len();
+            nonzero |= data.iter().any(|&b| b != 0);
+        }
+    }
+    false
 }
 
 /// The installed SAPI voice whose name (its token's default value) is `name`, ignoring case.

@@ -53,7 +53,7 @@ for item in "READ ME FIRST.txt" install bridge/dist server refs piper outputs; d
   mkdir -p "$STAGE/KafkaTTS/$(dirname "$item")"
   cp -r "$item" "$STAGE/KafkaTTS/$item"
 done
-rm -rf "$STAGE/KafkaTTS/server/tests" "$STAGE/KafkaTTS/install/tests"
+rm -rf "$STAGE/KafkaTTS/server/tests" "$STAGE/KafkaTTS/install/tests" "$STAGE/KafkaTTS/install/native"
 # The folders above are copied as they are on this PC, ignored files too, and kits are public: stop on a voice model
 # or a voice that is not the kit's own (the list in .gitignore and tools/hygiene.py), rather than pack someone's.
 STRAY="$(cd "$STAGE/KafkaTTS" && find -L . -type f \( -iname '*.onnx' -o -iname '*.onnx.data*' -o -iname '*.onnx_data*' \

@@ -4,7 +4,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::SystemTime;
 
 use serde::Deserialize;
 
@@ -111,37 +110,31 @@ pub fn save(state_dir: &Path, tuning: Tuning) -> std::io::Result<()> {
     std::fs::rename(&tmp, &path)
 }
 
-/// The file as the worker reads it: again when it changed, which costs a look at its time before each line.
+/// Read the small pair before trusting a cached line. Two quick presses can
+/// replace the file with another of the same size and timestamp.
 pub struct TuningFile {
-    path: Option<PathBuf>,
-    read: Mutex<(Option<SystemTime>, Tuning)>,
+    dir: Option<PathBuf>,
+    last: Mutex<Tuning>,
 }
 
 impl TuningFile {
     pub fn new(state_dir: Option<&Path>) -> TuningFile {
         TuningFile {
-            path: state_dir.map(|dir| dir.join(FILE_NAME)),
-            read: Mutex::new((None, Tuning::RECIPE)),
+            dir: state_dir.map(Path::to_owned),
+            last: Mutex::new(Tuning::RECIPE),
         }
     }
 
     pub fn get(&self) -> Tuning {
-        let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(path) = &self.path else {
-            return read.1;
+        let Some(dir) = &self.dir else {
+            return Tuning::RECIPE;
         };
-        match std::fs::metadata(path).and_then(|m| m.modified()) {
-            Ok(changed) if read.0 == Some(changed) => {}
-            // One that cannot be read just now is read on the next line.
-            Ok(changed) => {
-                if let Ok(raw) = std::fs::read(path) {
-                    *read = (Some(changed), parse(&raw));
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => *read = (None, Tuning::RECIPE),
-            Err(_) => {}
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        // A missing file restores the recipe. Retry a transient read error next line.
+        if let Ok(current) = read(dir) {
+            *last = current;
         }
-        read.1
+        *last
     }
 }
 
@@ -191,6 +184,32 @@ mod tests {
             Tuning::RECIPE
         );
         assert_eq!(Tuning::of(f64::NAN, f64::INFINITY), Tuning::RECIPE);
+    }
+
+    #[test]
+    fn a_repeated_timestamp_cannot_hide_a_pause_change() {
+        let dir = std::env::temp_dir().join(format!("kafka-pause-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join(FILE_NAME);
+        let worker = TuningFile::new(Some(&dir));
+        let first = change(&dir, Change::Longer).unwrap();
+        assert_eq!(worker.get(), first);
+        let when = path.metadata().unwrap().modified().unwrap();
+        let second = change(&dir, Change::Longer).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+        assert_ne!(first, second);
+        assert_eq!(worker.get(), second);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(worker.get(), second); // a transient read error
+        std::fs::remove_dir(&path).unwrap();
+        assert_eq!(worker.get(), Tuning::RECIPE);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

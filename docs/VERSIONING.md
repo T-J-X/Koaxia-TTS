@@ -84,22 +84,42 @@ The rule:
 
 ## Release flow
 
-Run the workflow from `main`. It refuses to tag a commit whose `.github/workflows` differ from `main`'s:
+Open **Build the full kit** in Actions. For a trial, select **Dry run** and enter the tag number.
+Both Alpha and Beta use the `alpha` channel. The workflow checks every page of published kit releases,
+including pre-releases and legacy single-number tags, before it builds the app. A candidate must be newer
+than all of them. A missing release list stops the build.
 
-```text
-gh workflow run kit.yml -f version=v0.X.Y -f channel=alpha
-```
+| Enter | What the owner sees | Files |
+| --- | --- | --- |
+| `0.14.0` | Koaxia TTS Alpha 0.14.0 | Full kit and small update by default. Clear `small_update` to keep only the full kit. |
+| `0.100.0` | Koaxia TTS Beta 0.1.0 | Full kit only, even if `small_update` is selected. Older updaters need the new voice and runtime. |
+| `0.1.0` | Refused before the build | This already means `kit-v1`. Enter `0.100.0` for Beta 0.1.0. |
 
-- `version` accepts `0.X.Y`, `v0.X.Y` or `kit-v0.X.Y` and must be three numbers. The workflow tags
-  `kit-v0.X.Y` at the start of the build, so a later push to `main` cannot break the publish.
-- `channel=alpha` publishes a GitHub **pre-release** titled "Koaxia TTS Alpha 0.X.Y".
-- Add `-f dry_run=true` to build and check the kit without publishing anything. `model_revision`
-  (default `main`) pins the Qwen3-TTS 1.7B download.
-- The build takes 15 to 20 minutes.
-- Check before you announce it:
-  - The release is a pre-release with the right title.
-  - Every `KafkaTTS_v0.X.Y.zip.NNN` part is attached, along with `Join-Kafka-kit.cmd`, `SHA256SUMS.txt`,
-    `KafkaTTS_update.zip` (+ `.sha256`) and `kit.json`.
-  - The Koaxia TTS update check, on a PC with the previous Alpha, offers "Alpha 0.X.Y".
-- Publish only with the owner's OK for that release, and with the automated checks in `ALPHA_TODO.md` section 10
-  green. Since 0.13.0 the owner runs the live checks on the published Alpha, and what they find goes into the next one.
+`version` takes three numbers, optionally prefixed by `v` or `kit-v`. A trial creates no tag or GitHub release.
+Download `KafkaTTS_v0.X.Y-dry-run` from the run summary within three days. Extract the artifact into an
+empty folder before running `Join-Kafka-kit.cmd`. The notes and checksums are in that folder too.
+`model_revision` (default `main`) selects the Qwen3-TTS download for the Alpha only. A Beta trial requires
+the Windows phoneme helper and the native kit checks. It stops if either is missing.
+
+The Beta job gives the Windows test a second artifact, `KafkaTTS_v0.X.Y-check-small`. It contains
+the small update, its checksum and the corresponding helper source. Only the full trial goes to
+the two Alpha updaters. The small archive exercises an update over an existing native installation.
+It must never be offered to an Alpha installation. The Windows test runs unattended as administrator.
+A person still needs to check the setup window, elevation prompt and audible playback.
+
+To check a candidate offline, put one published tag per line in `published.txt` and run
+`python tools/kit_release.py --published-tags published.txt --version 0.100.0 --dry-run true`.
+This checks the number, label and choice of files without downloading or building anything.
+
+### Publishing an approved kit
+
+Publish only from `main` with the owner's OK for the exact commit and the checks in `ALPHA_TODO.md` section 10
+green. Beta publication stays disabled until gates B through D and the owner's decision. For an approved Alpha,
+leave `dry_run` off. The workflow checks the main commit, tags it before the long build and rechecks the release
+order and tag before upload. A tag at another commit or an existing draft or published release stops publication.
+It uploads to a fresh draft, attaches `kit.json` last and publishes a GitHub pre-release.
+
+Before announcing it, check the title, pre-release mark, all `KafkaTTS_v0.X.Y.zip.NNN` parts,
+`Join-Kafka-kit.cmd`, `SHA256SUMS.txt` and `kit.json`. A small update also needs `KafkaTTS_update.zip`
+and `KafkaTTS_update.zip.sha256`. The owner checks the offer on the previous Alpha and tries the published
+kit. Their findings go into the next release.
