@@ -915,6 +915,32 @@ def checkout_around(folder: Path) -> Path | None:
     return next((f for f in (folder, *folder.parents) if (f / "tools" / "make_kit.sh").is_file()), None)
 
 
+def engine_config(nets: Networks) -> dict:
+    """Fail before writing graphs if the player cannot read this model. See SovitsConfig::load."""
+    data, model, gpt = nets.sovits.data, nets.sovits.model, nets.gpt
+    if data["win_length"] != data["filter_length"]:
+        raise SystemExit("this SoVITS checkpoint's window is not its FFT's length")
+    if (data["sampling_rate"] != 32000 or data["hop_length"] != 640
+            or not 640 <= data["filter_length"] <= 8192):
+        raise SystemExit("v2 Pro and Plus need 32 kHz audio with 640 samples per frame and a supported FFT length")
+    if math.prod(model["upsample_rates"]) != data["hop_length"]:
+        raise SystemExit("this SoVITS checkpoint's generator does not match its hop length")
+    if (context := sound_context(model)) > LEAD:
+        raise SystemExit(f"this SoVITS decoder needs {context} frames on each side, the engine provides {LEAD}")
+    if not (2 <= gpt.vocab <= 4096 and 1 <= len(gpt.layers) <= 64 and 1 <= gpt.heads <= 64
+            and 1 <= gpt.width <= 2048 and gpt.width % gpt.heads == 0 and len(gpt.layers) * gpt.width <= 2 * 24 * 512
+            and 1 <= model["inter_channels"] <= 512 and 1 <= model["gin_channels"] <= 4096
+            and 1 <= gpt.max_sec <= 3600):
+        raise SystemExit("the voice engine does not support these model dimensions")
+    return {
+        "format": 3, "version": nets.version, "sample_rate": data["sampling_rate"],
+        "filter_length": data["filter_length"], "hop_length": data["hop_length"], "win_length": data["win_length"],
+        "vocab": gpt.vocab, "layers": len(gpt.layers), "heads": gpt.heads, "hidden": gpt.width,
+        "inter_channels": model["inter_channels"], "gin_channels": model["gin_channels"], "max_sec": gpt.max_sec,
+        "noise_scale": 0.5,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--gpt-sovits", type=Path, required=True, help="a GPT-SoVITS install or checkout, for its data")
@@ -958,13 +984,8 @@ def main(argv: list[str] | None = None) -> int:
     torch.set_grad_enabled(False)
     weights = args.weights or args.gpt_sovits / "GPT_SoVITS" / "pretrained_models"
     nets = Networks.load(weights, args.gpt or weights / "s1v3.ckpt", args.sovits or weights / "v2Pro" / "s2Gv2Pro.pth")
-    data, model = nets.sovits.data, nets.sovits.model
-    if data["win_length"] != data["filter_length"]:
-        raise SystemExit("this SoVITS checkpoint's window is not its FFT's length")
-    if math.prod(model["upsample_rates"]) != data["hop_length"]:
-        raise SystemExit("this SoVITS checkpoint's generator does not match its hop length")
-    if (context := sound_context(model)) > LEAD:
-        raise SystemExit(f"this SoVITS decoder needs {context} frames on each side, the engine provides {LEAD}")
+    config = engine_config(nets)
+    data = nets.sovits.data
 
     # Everything a wrong path or file could stop, before anything of an earlier export goes.
     text = args.gpt_sovits / "GPT_SoVITS" / "text"
@@ -1015,13 +1036,6 @@ def main(argv: list[str] | None = None) -> int:
     if failed:
         print(f"FAILED, so no {CONFIG} is written and the engine will not load {args.out}: {'; '.join(failed)}")
         return 1
-    config = {
-        "format": 3, "version": nets.version, "sample_rate": data["sampling_rate"],
-        "filter_length": data["filter_length"], "hop_length": data["hop_length"], "win_length": data["win_length"],
-        "vocab": nets.gpt.vocab, "layers": len(nets.gpt.layers), "heads": nets.gpt.heads, "hidden": nets.gpt.width,
-        "inter_channels": model["inter_channels"], "gin_channels": model["gin_channels"], "max_sec": nets.gpt.max_sec,
-        "noise_scale": 0.5,
-    }
     (args.out / CONFIG).write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(f"{CONFIG}: {nets.version}, ready for the engine")
     return 0
