@@ -79,10 +79,22 @@ jobs:
           $env:KOAXIA_PHONEMES_NATIVE = (Resolve-Path -LiteralPath target/native-piper).Path
           cargo build --release --locked --target-dir target/piper
           if ($LASTEXITCODE -ne 0) { throw 'Could not link the diagnostic helper' }
-          Copy-Item -LiteralPath target/native-piper/share/espeak-ng-data -Destination target/piper/release -Recurse
           $normal = 'target/release/koaxia-phonemes.exe'
           $alternate = 'target/piper/release/koaxia-phonemes.exe'
+          # Cargo tests use a temporary install. The two binaries below
+          # run directly and each reads only the data beside its own exe.
+          $pins = @(Get-Content -LiteralPath native/data.sha256 -Encoding ascii)
           foreach ($exe in $normal, $alternate) {
+            $data = Join-Path (Split-Path -Parent $exe) 'espeak-ng-data'
+            if (Test-Path -LiteralPath $data) { throw "Expected a clean data destination for $exe" }
+            Copy-Item -LiteralPath target/native/share/espeak-ng-data -Destination $data -Recurse -ErrorAction Stop
+            if (@(Get-ChildItem -LiteralPath $data -Force).Count -ne $pins.Count) { throw "Wrong data count for $exe" }
+            foreach ($pin in $pins) {
+              $hash, $file = $pin -split '  ', 2
+              if ((Get-FileHash -LiteralPath (Join-Path $data $file) -Algorithm SHA256).Hash -ne $hash) {
+                throw "Incorrect dictionary file for $exe ($file)"
+              }
+            }
             $imports = & dumpbin.exe /nologo /dependents $exe
             if ($LASTEXITCODE -ne 0) { throw "Could not inspect $exe" }
             $imports
