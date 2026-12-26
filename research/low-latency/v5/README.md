@@ -3,7 +3,10 @@
 This Linux experiment compares decoders using the same public reference, six lines,
 phoneme IDs, and sampled semantic tokens. It can show whether waiting for the decoder
 alone would exhaust the server's 4.8 s budget. It excludes text processing, token
-generation, transfer to the game and playback. It does not change the kit.
+generation, transfer to the game and playback. Python, PyTorch and upstream native
+dependencies are for offline measurements only. None ships, starts with the worker
+or serves requests. The player runtime and model inference stay in Rust. This
+experiment changes no kit, installer, runtime default or release.
 
 ## Which V5
 
@@ -59,7 +62,7 @@ and timing boundaries prevent a speed comparison across those runs.
 * **Int8.** Start from `compact` and dynamically quantize only the linear layers
   of the 22 transformer blocks, leaving the conditioning tables, text encoder and
   vocoder in FP32. This can change the take. The conversion uses PyTorch's dynamic
-  quantization API in the pinned CPU build.
+  quantization API in the pinned CPU build. That API raises a deprecation warning.
 * **Prefix.** With Turbo's tables, expose the first 24 semantic tokens to the encoder
   at speed 0.95. Use 640 ms of core features and 120 ms of future context, holding
   back at least another 240 ms of encoder output. Emit 600 ms of audio. When the
@@ -114,7 +117,8 @@ and [model revision](https://huggingface.co/lj1995/GPT-SoVITS/tree/8f8857563c040
 used by R6. Only `assets.py` fetches files. Replay stages checked source in a fresh
 directory, verifies the selected public weights, loads tensors with `weights_only=True`
 and requires strict state dictionaries. For each V5 variant it checks the reference
-tokens by quantizing the public HuBERT features again.
+tokens by quantizing the public HuBERT features again. Choose two available CPU
+IDs on different cores for `taskset`. The example uses the pair on the test host.
 
 ```bash
 V=research/low-latency/v5
@@ -126,14 +130,15 @@ python -I "$V/assets.py" "$S/v5-inputs"
   --bench 1 --json "$S/base.json" --out "$S/base" --lines app/sovits/tests/data/lines.txt
 common=(--assets "$S/v5-inputs" --onnx "$KAFKA_SOVITS_MODEL" --fixtures "$KAFKA_SOVITS_FIXTURES"
         --report "$S/base.json" --threads 2)
-python -I "$V/replay.py" pro    "${common[@]}" --out "$S/pro"
-python -I "$V/replay.py" turbo  "${common[@]}" --out "$S/turbo" --profile
-python -I "$V/replay.py" table  "${common[@]}" --out "$S/table"
-python -I "$V/replay.py" compact "${common[@]}" --out "$S/compact"
-python -I "$V/replay.py" int8   "${common[@]}" --out "$S/int8"
-python -I "$V/replay.py" prefix "${common[@]}" --out "$S/prefix"
-python -I "$V/replay.py" short  "${common[@]}" --out "$S/short"
-python -I "$V/replay.py" dev    "${common[@]}" --out "$S/dev"
+replay=(taskset -c 0,2 python -I "$V/replay.py")
+"${replay[@]}" pro    "${common[@]}" --out "$S/pro"
+"${replay[@]}" turbo  "${common[@]}" --out "$S/turbo" --profile
+"${replay[@]}" dev    "${common[@]}" --out "$S/dev"
+"${replay[@]}" table  "${common[@]}" --out "$S/table"
+"${replay[@]}" compact "${common[@]}" --out "$S/compact"
+"${replay[@]}" int8   "${common[@]}" --out "$S/int8"
+"${replay[@]}" prefix "${common[@]}" --out "$S/prefix"
+"${replay[@]}" short  "${common[@]}" --out "$S/short"
 python -I "$V/compare.py" "$KAFKA_SOVITS_MODEL" "$KAFKA_SOVITS_FIXTURES" "$S/turbo" "$S/table" --exact
 python -I "$V/compare.py" "$KAFKA_SOVITS_MODEL" "$KAFKA_SOVITS_FIXTURES" "$S/pro" "$S/compact" "$S/int8" "$S/prefix" "$S/short" "$S/dev" --rust "$S/base"
 ```
@@ -157,8 +162,14 @@ similarity to the public clip with the exported
 speaker model, after resampling to 16 kHz. v2 Pro uses that same speaker model in
 conditioning. The score is a proxy and may favor v2 Pro. It compares the jumps at
 both ends of a fade to the median absolute sample change in the surrounding 20 ms
-and samples control points away from joins. Use the parent experiment's `score.py`
-on the same folders for recognition and pitch checks.
+and samples control points away from joins. For recognition, pitch and an independent
+speaker comparison, use the parent experiment's pinned recognizer and CAM++
+graph. The local scoring command uses the same order as the folders below.
+
+```bash
+python -I "$V/../score.py" "$ASR" "$S/pro" "$S/turbo" "$S/dev" "$S/table" \
+  "$S/compact" "$S/int8" "$S/prefix" "$S/short" --speaker "$CAMPPLUS" --threads 2
+```
 
 **Not heard.** Blind the whole Turbo, prefix and short-reference takes of lines 3 and
 5 (zero-based). Check whether the first word resembles the rest of the utterance

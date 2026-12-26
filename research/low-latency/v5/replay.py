@@ -166,6 +166,7 @@ def run(args, isolated):
             decoder = (Pro(args.onnx, ref, args.threads) if args.variant == "pro" else
                        V5(weights, args.variant, ref, fixture["ref_ids"]))
         report = {"variant": args.variant, "threads": args.threads, "load_s": perf_counter() - started,
+                  "cpu_affinity": sorted(os.sched_getaffinity(0)),
                   "device": "CPU", "seed": base["seed"], "settings": base["settings"],
                   "resident_after_load_mib": resident_mib(), "sample_rate": decoder.rate, **decoder.info}
     lines = base["lines"]
