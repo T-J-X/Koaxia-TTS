@@ -49,9 +49,9 @@ jobs:
       - name: Check every answer of the platform's Piper 1.9.0 wheel
         run: python -I tools/make_pairs.py
 
-      # Compare a Release build with the wheel's MSVC stack checks
-      # confined to the one file that chooses the clause boundary.
-      - name: Check the clause translator against Windows Piper
+      # Windows and Linux Piper differ for one input. Independently
+      # require the portable build to match all signed Linux answers.
+      - name: Check both Windows executables against their own references
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -61,29 +61,22 @@ jobs:
           & (Join-Path $vs 'Common7\Tools\Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           $archive = @(Get-ChildItem -LiteralPath target/native -File -Filter 'espeak-ng-*.tar.gz')
           if ($archive.Count -ne 1) { throw 'Expected the pinned source archive' }
-          cmake -S native -B target/native-piper -G Ninja '-DCMAKE_C_COMPILER=cl' '-DCMAKE_BUILD_TYPE=Release' `
-            '-DKOAXIA_MSVC_CLAUSES=ON' '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON' "-DESPEAK_ARCHIVE=$($archive[0].FullName)"
-          if ($LASTEXITCODE -ne 0) { throw 'Could not configure the diagnostic build' }
-          $commands = Get-Content -Raw target/native-piper/compile_commands.json | ConvertFrom-Json
-          $translate = @($commands | Where-Object { [IO.Path]::GetFileName($_.file) -eq 'translate.c' })
-          if ($translate.Count -ne 1) { throw 'Expected the eSpeak translation unit' }
-          $flags = $translate[0].command
-          if ($flags -notmatch '(?:^|\s)[/-]RTC1(?:\s|$)' -or $flags -notmatch '(?:^|\s)[/-]MT(?:\s|$)') {
-            throw 'Expected MSVC runtime checks and the static release CRT'
+          cmake -S native -B target/native-portable -G Ninja '-DCMAKE_C_COMPILER=cl' '-DCMAKE_BUILD_TYPE=Release' `
+            '-DKOAXIA_MSVC_CLAUSES=OFF' '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON' "-DESPEAK_ARCHIVE=$($archive[0].FullName)"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not configure the portable build' }
+          $commands = Get-Content -Raw target/native-portable/compile_commands.json | ConvertFrom-Json
+          if (!$commands.Count -or ($commands.command -match '(?:^|\s)[/-]RTC1(?:\s|$)')) {
+            throw 'The portable build must use the original Release options'
           }
-          $others = @($commands | Where-Object { [IO.Path]::GetFileName($_.file) -ne 'translate.c' })
-          if (!$others.Count -or ($others.command -match '(?:^|\s)[/-]RTC1(?:\s|$)')) {
-            throw 'Only the clause translator should use stack checks'
-          }
-          cmake --build target/native-piper --target espeak-ng
-          if ($LASTEXITCODE -ne 0) { throw 'Could not build the diagnostic library' }
-          cmake -E copy_directory target/native/share/espeak-ng-data target/native-piper/share/espeak-ng-data
+          cmake --build target/native-portable --target espeak-ng
+          if ($LASTEXITCODE -ne 0) { throw 'Could not build the portable library' }
+          cmake -E copy_directory target/native/share/espeak-ng-data target/native-portable/share/espeak-ng-data
           if ($LASTEXITCODE -ne 0) { throw 'Could not copy the verified English data' }
-          $env:KOAXIA_PHONEMES_NATIVE = (Resolve-Path -LiteralPath target/native-piper).Path
-          cargo build --release --locked --target-dir target/piper
-          if ($LASTEXITCODE -ne 0) { throw 'Could not link the diagnostic helper' }
+          $env:KOAXIA_PHONEMES_NATIVE = (Resolve-Path -LiteralPath target/native-portable).Path
+          cargo build --release --locked --target-dir target/portable
+          if ($LASTEXITCODE -ne 0) { throw 'Could not link the portable helper' }
           $normal = 'target/release/koaxia-phonemes.exe'
-          $alternate = 'target/piper/release/koaxia-phonemes.exe'
+          $alternate = 'target/portable/release/koaxia-phonemes.exe'
           # Cargo tests use a temporary install. The two binaries below
           # run directly and each reads only the data beside its own exe.
           $pins = @(Get-Content -LiteralPath native/data.sha256 -Encoding ascii)
@@ -105,4 +98,4 @@ jobs:
               throw "Debug CRT import in $exe"
             }
           }
-          python -I tools/make_pairs.py --diagnostic-helper $alternate --baseline-helper $normal
+          python -I tools/make_pairs.py --wheel-helper $normal --signed-helper $alternate
