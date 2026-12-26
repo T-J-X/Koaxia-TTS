@@ -50,6 +50,8 @@ lines, including the production English phoneme front end. The pipe also
 accepts incremental clean text. No phrase or PCM replay cache is used.
 The [contention experiment](contention/README.md) measures speech alongside
 a periodic Rust task on the same cores.
+The [Qwen and CosyVoice controls](CONTROLS.md) use the same texts and public
+reference through their own build-side environments.
 
 ## Hybrid design
 
@@ -124,7 +126,7 @@ python prepare.py "$KAFKA_SOVITS_MODEL" "$SPEECH_GRAPHS"
 cargo build --locked --release -p speech-hybrid
 cargo test --locked --release --workspace
 cargo test --locked --release -p speech-hybrid -- --ignored --test-threads=1 --nocapture
-python -m pytest -q test_measure.py wave/test_crop.py contention/test_contention.py
+python -m pytest -q test_measure.py test_ctc_score.py test_alternatives.py test_layout_pairs.py wave/ contention/test_contention.py
 python wave/build.py "$S/trimmed" --trim
 python wave/context.py --trim "$S/trimmed"
 export SPEECH_GRAPHS="$S/trimmed"
@@ -136,12 +138,16 @@ Set `BIN` to `target/release/speech-hybrid`, or the corresponding file under
 thread counts, inputs and other CPU work fixed for the comparison. An initial
 smoke run can use `--blocks 1 --rounds 1`. For measurements use alternating
 full runs in one sitting.
+For the short opening used below, `--first 8` means 16 initial codes
+including the two four-code margins. For the longer opening repeat with
+`--first 12` in fresh output folders. The three reference modes `sentence`,
+`chunks` and `split` have their own fixed schedules.
 
 ```sh
 taskset -c 0,2,4 python measure.py "$S/warm" --bin "$BIN" --threads 3 \
-  --quant int8 --first 12 --modes sentence chunks split serial pipeline staged adaptive --blocks 2 --rounds 20
+  --quant int8 --first 8 --modes sentence chunks split serial pipeline staged adaptive --blocks 2 --rounds 20
 taskset -c 0,2,4 python measure.py "$S/cold" --bin "$BIN" --threads 3 \
-  --quant int8 --first 12 --modes sentence chunks pipeline staged adaptive --cold --blocks 20
+  --quant int8 --first 8 --modes sentence chunks pipeline staged adaptive --cold --blocks 20
 ```
 
 The harness checks the public prompt tokens, transcript and split model's
@@ -183,8 +189,11 @@ changes alone cannot tell whether a question or an exclamation sounds right.
 From this directory run the following on the Linux build host.
 
 ```sh
-taskset -c 0,2,4 python pipe_bench.py "$BIN" --threads 3 --first 12 --rounds 20
-taskset -c 0,2,4 python pipe_bench.py "$BIN" --threads 3 --first 12 --rounds 20 --feed-ms 1000
+for mode in pipeline staged
+do
+  taskset -c 0,2,4 python pipe_bench.py "$BIN" --threads 3 --first 8 --rounds 20 --mode "$mode"
+done
+taskset -c 0,2,4 python pipe_bench.py "$BIN" --threads 3 --first 8 --rounds 20 --mode staged --feed-ms 1000
 ```
 
 The first command alternates explicit cancellation with direct replacement.
