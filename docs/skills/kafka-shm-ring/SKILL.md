@@ -5,11 +5,9 @@ description: Sound between two Koaxia TTS processes through shared memory (the u
 
 # A ring of sound in shared memory (KafkaShm)
 
-This was written before the code was seen. `shm.rs` is in no branch here yet: it comes on `wip/kafka-shm`, never
-compiled, never tested. Its author describes a mapping (`CreateFileMappingW`, `MapViewOfFile`), named auto-reset
-events, a ring of 1.5 MiB for one writer and one reader, the counters `req_gen` and `cancel_gen`, changes to
-`Cargo.toml`, `server/mod.rs` and `win/pipe.rs`, and nothing wired into `worker.rs`, `voice_worker.rs` or
-`supervisor.rs`. Check each section against the branch when it comes. "Must" is a requirement, not what exists.
+The original `wip/speed-pipelines` prototype reached `main` with changes for a benchmark in #176.
+Read `app/core/src/server/shm.rs` and `voice_worker/tests/link.rs`. Production still uses the existing link.
+The requirements below apply before enabling the prototype.
 
 ## Before you finish it: the measured reason
 
@@ -30,11 +28,11 @@ says otherwise." So the first work is a number, not code.
 
 ## Which link, and what stays
 
-Which link the ring was meant for is not in this repository. Settle it from `shm.rs` and the handover.
+The prototype targets the native voice worker to server link (`docs/RUST_PLAN.md`, section 3).
 
 | Link | Today | With a ring |
 | :-- | :-- | :-- |
-| Voice worker to server | `Service::speak` to `Supervisor::relay`, a port of 127.0.0.1 | Likely: its ends are unwired |
+| Voice worker to server | `Service::speak` to `Supervisor::relay`, a port of 127.0.0.1 | Benchmark only |
 | Server to bridge | The pipe: `win/pipe.rs`, `bridge/src/pipe.rs` | A second copy in `bridge/`, inside WoW |
 | Backup voice to server | stdin and stdout (`piper.rs`) | Its process is Python today |
 
