@@ -159,11 +159,48 @@ def test_rejects_linked_inputs_and_unexpected_assets(tmp_path):
         native.File.read(tmp_path / "alias/data")
 
 
+def windows_image(imported=b"KERNEL32.dll"):
+    """One PE32+ section with an import descriptor and a load configuration."""
+    raw = bytearray(0x600)
+    raw[:2] = b"MZ"
+    pe = 0x40
+    optional = pe + 24
+    struct.pack_into("<I", raw, 0x3C, pe)
+    struct.pack_into("<4sHH", raw, pe, b"PE\0\0", 0x8664, 1)
+    struct.pack_into("<H", raw, pe + 20, 240)
+    struct.pack_into("<H", raw, optional, 0x20B)
+    struct.pack_into("<I", raw, optional + 108, 16)
+    struct.pack_into("<II", raw, optional + 112 + 8, 0x1000, 40)
+    struct.pack_into("<II", raw, optional + 112 + 8 * 10, 0x1100, 0x80)
+    struct.pack_into("<IIII", raw, optional + 240 + 8, 0x400, 0x1000, 0x400, 0x200)
+    struct.pack_into("<I", raw, 0x200 + 12, 0x1040)
+    raw[0x240:0x240 + len(imported)] = imported
+    struct.pack_into("<I", raw, 0x300, 0x80)
+    struct.pack_into("<H", raw, 0x34E, 0x800)
+    return raw
+
+
+@pytest.mark.parametrize("dll", [b"WebView2Loader.dll", b"VCRUNTIME140_1.DLL", b"MSVCP140.dll", b"libgcc_s_seh-1.dll"])
+def test_the_player_app_needs_no_external_loader_or_compiler_runtime(dll):
+    with pytest.raises(ValueError, match="external"):
+        native.player_loader(windows_image(dll))
+    # The name in an informational message is not an import.
+    native.player_loader(windows_image() + dll)
+
+
+@pytest.mark.parametrize("offset,value", [(0x34E, 0), (0x300, 24), (0x58 + 108, 4), (0x58 + 112 + 8 * 10, 0)])
+def test_system_loader_search_must_be_in_the_declared_load_configuration(offset, value):
+    image = windows_image()
+    struct.pack_into("<I", image, offset, value)
+    with pytest.raises(ValueError, match="DependentLoadFlags"):
+        native.player_loader(image)
+    with pytest.raises(ValueError):
+        native.player_loader(image[:0x160])
+
+
 def test_release_image_shape_and_hooks(tmp_path):
     exe = tmp_path / "Koaxia TTS.exe"
-    raw = bytearray(b"MZ" + bytes(128))
-    struct.pack_into("<I", raw, 0x3C, 0x40)
-    struct.pack_into("<4sH", raw, 0x40, b"PE\0\0", 0x8664)
+    raw = windows_image()
     exe.write_bytes(raw)
     with pytest.raises(ValueError, match="Incomplete"):
         native.image(exe, app=True)

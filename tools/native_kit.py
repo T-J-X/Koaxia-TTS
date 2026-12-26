@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,7 @@ import bridge_dll
 import kit
 import kit_release
 import native_notices as notices
+import sovits_bundle
 
 ROOT = kit.ROOT
 PUBLIC = "voices/sovits-v2pro/"
@@ -32,7 +34,7 @@ SIZES = "kit-manifest.txt"
 STAMP = "kit-version.txt"
 HELPER = "koaxia-phonemes.exe"
 KEPT = (PUBLIC, "piper/")
-TEST_HOOKS = (b"KAFKA_APP_TEST_", b"KAFKA_TTS_TEST_", b"--remote-debugging-port")
+TEST_HOOKS = (b"KAFKA_APP_TEST_", b"KAFKA_TTS_TEST_", b"remote-debugging")
 COPY = {
     "Install.cmd": "install/native/Install.cmd",
     "Install Kafka.cmd": "install/native/Install.cmd",
@@ -115,6 +117,38 @@ class File:
         return File(data, sha, size)
 
 
+def player_loader(data: bytes) -> None:
+    """Expect the same static release and System32 dependency search as the Windows app checks."""
+    try:
+        libraries = set(sovits_bundle.imports(data))
+        if not libraries:
+            raise ValueError("The release app has no Windows imports")
+        for dll in sorted(libraries):
+            if dll == "webview2loader.dll" or dll.startswith(("vcruntime", "msvcp", "libgcc", "libwinpthread")):
+                raise ValueError(f"The app needs an external {dll} at startup")
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        optional = pe + 24
+        length = struct.unpack_from("<H", data, pe + 20)[0]
+        # In PE32+ the load-configuration directory is entry 10. Check
+        # both lengths before trusting its DependentLoadFlags field.
+        if length >= 112 + 11 * 8 and struct.unpack_from("<I", data, optional + 108)[0] > 10:
+            rva, size = struct.unpack_from("<II", data, optional + 112 + 10 * 8)
+            sections = struct.unpack_from("<H", data, pe + 6)[0]
+            for i in range(sections):
+                start, count, offset = struct.unpack_from("<III", data, optional + length + i * 40 + 12)
+                if (rva and size >= 0x50 and start <= rva and rva + size <= start + count
+                        and offset + count <= len(data)):
+                    at = offset + rva - start
+                    declared = struct.unpack_from("<I", data, at)[0]
+                    flags = struct.unpack_from("<H", data, at + 0x4E)[0]
+                    if 0x50 <= declared <= size and flags == 0x800:
+                        return
+                    break
+    except (struct.error, UnicodeDecodeError) as e:
+        raise ValueError("Unreadable Windows app headers") from e
+    raise ValueError("The release app needs DependentLoadFlags 0x800")
+
+
 def image(path: Path, *, app: bool = False) -> None:
     regular(path)
     data = path.read_bytes()
@@ -125,6 +159,7 @@ def image(path: Path, *, app: bool = False) -> None:
             raise ValueError("Test hooks in the release app")
         if any(flag not in data for flag in (b"--server", b"--voice-worker", b"--backup-voice", b"--install")):
             raise ValueError("Incomplete native app")
+        player_loader(data)
 
 
 def helper_files(folder: Path) -> dict[str, File]:
