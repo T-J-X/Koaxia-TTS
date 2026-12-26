@@ -879,6 +879,9 @@ impl Supervisor {
         if waited && !self.worker.ready() {
             self.worker.waited_in_vain();
         }
+        if gone.load(Ordering::SeqCst) {
+            return;
+        }
         let voice = self.voice();
         if voice == "none" {
             let mut body = Json::obj().with("error", "no voice ready yet");
@@ -908,6 +911,9 @@ impl Supervisor {
                 // Nothing more will be written: close, so a caller still listening is never left waiting
                 "stopped" | "broken" => return,
                 _ => {}
+            }
+            if gone.load(Ordering::SeqCst) {
+                return;
             }
             if self.piper.state() != "ready" {
                 // Qwen failed before any audio, and no Piper to take it
@@ -978,34 +984,39 @@ impl Supervisor {
         came: Option<Instant>,
     ) -> (String, bool) {
         let started = Instant::now();
-        let by = came.unwrap_or(started) + self.t.first_audio;
+        let mut by = came.unwrap_or(started) + self.t.first_audio;
         let mut line = match self.worker.request_line(body) {
             Ok(line) => line,
             Err(e) => return (format!("no answer: {e}"), false),
         };
         let mut writer: Option<Writer> = None;
-        let mut last = Instant::now();
         let outcome = loop {
+            // A sample can arrive inside one look but after its deadline, or race a hang-up. Check
+            // both again before committing to this voice, even when the channel was already readable.
+            if gone.load(Ordering::SeqCst) {
+                break "stopped".into();
+            }
+            let wait = by.saturating_duration_since(Instant::now()).min(self.t.look);
+            let reply = line.next(wait);
             let now = Instant::now();
-            if writer.is_none() && now > by {
+            if gone.load(Ordering::SeqCst) {
+                break "stopped".into();
+            }
+            if writer.is_none() && now >= by {
                 self.worker.first_sound_after(self.t.first_audio);
                 if came.is_none() {
                     self.worker.line_was_slow(true);
                 }
                 break format!("no audio within {:.0} s", self.t.first_audio.as_secs_f64());
             }
-            if writer.is_some() && now.duration_since(last) > self.t.stall {
+            if now >= by {
                 self.log.error(&format!(
                     "Qwen3-TTS stalled for {:.0} s in a line",
                     self.t.stall.as_secs_f64()
                 ));
                 break "broken".into();
             }
-            let alive = writer.as_ref().map_or(!gone.load(Ordering::SeqCst), Writer::alive);
-            if !alive {
-                break "stopped".into();
-            }
-            let mut chunk = match line.next(self.t.look) {
+            let mut chunk = match reply {
                 Ok(None) => continue,
                 Ok(Some(chunk)) => chunk,
                 Err(why) if writer.is_some() => {
@@ -1015,7 +1026,7 @@ impl Supervisor {
                 }
                 Err(why) => break why,
             };
-            last = Instant::now();
+            by = now + self.t.stall;
             if writer.is_none() {
                 if Self::audio_headers(conn, "qwen").is_err() {
                     break "stopped".into();
