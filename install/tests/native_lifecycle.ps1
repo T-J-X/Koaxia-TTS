@@ -21,6 +21,8 @@ $tools = Join-Path $env:RUNNER_TEMP 'lifecycle-tools'
 $work = Join-Path $env:RUNNER_TEMP 'native trial'
 $kit = Join-Path $work "KafkaTTS_$version"
 $kitApp = Join-Path $kit 'app\Koaxia TTS.exe'
+$small = Join-Path $work 'KafkaTTS_update'
+$smallApp = Join-Path $small 'app\Koaxia TTS.exe'
 $install = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Koaxia TTS'
 $app = Join-Path $install 'Koaxia TTS.exe'
 $settings = 'HKLM:\SOFTWARE\KafkaTTS'
@@ -207,6 +209,46 @@ function Expand-Release {
     return $meta
 }
 
+# The first Beta release is full only. Exercise the next update's genuine
+# layout in this temporary folder without offering it to any Alpha players.
+function New-SmallUpdate {
+    [void][IO.Directory]::CreateDirectory($small)
+    foreach ($entry in (Get-ChildItem -LiteralPath $kit -Force)) {
+        if ($entry.Name -notin 'piper', 'voices', 'kit-manifest.txt') {
+            Copy-Item -LiteralPath $entry.FullName -Destination $small -Recurse
+        }
+    }
+    $sizes = @([IO.File]::ReadAllLines("$kit\kit-manifest.txt") | Where-Object {
+        $_ -cnotmatch '^[1-9][0-9]* (piper/|voices/sovits-v2pro/)'
+    })
+    [IO.File]::WriteAllText("$small\kit-manifest.txt", ($sizes -join "`n") + "`n", [Text.Encoding]::ASCII)
+    Require ((Test-Path -LiteralPath $smallApp) -and -not (Test-Path -LiteralPath "$small\voices") -and
+        -not (Test-Path -LiteralPath "$small\piper")) 'small update includes voice files'
+}
+
+function Test-SmallUpdate([int]$Previous) {
+    $arguments = '--install --kit "{0}" --yes --fast-update' -f $small
+    $voice = Join-Path $install 'voices\sovits-v2pro\voice.json'
+    $original = [IO.File]::ReadAllBytes($voice)
+    $changed = $original.Clone()
+    $changed[0] = $changed[0] -bxor 1
+    try {
+        [IO.File]::WriteAllBytes($voice, $changed)
+        Invoke-Program 'same-size voice edit needs full kit' $smallApp "$arguments --check" -Expected 5
+        Require ([IO.File]::ReadAllBytes($voice)[0] -eq $changed[0]) 'preflight replaced the edited file'
+        Require ((Get-Health).supervisor.pid -eq $Previous) 'preflight replaced the live server'
+    } finally { [IO.File]::WriteAllBytes($voice, $original) }
+    $backup = Join-Path $install 'piper\en_US-kafka-medium.onnx'
+    $times = @([IO.File]::GetLastWriteTimeUtc($voice), [IO.File]::GetLastWriteTimeUtc($backup))
+    Invoke-Program 'small update preflight' $smallApp "$arguments --check"
+    Invoke-Program 'small update over the native installation' $smallApp $arguments
+    $current = Test-Installed $false
+    Require ($current -ne $Previous) 'small update left the old server running'
+    Require ([IO.File]::GetLastWriteTimeUtc($voice) -eq $times[0] -and
+        [IO.File]::GetLastWriteTimeUtc($backup) -eq $times[1]) 'small update rewrote a reused voice'
+    Confirm-Trace
+}
+
 function Test-PlayerFiles([bool]$FromAlpha) {
     Require ([IO.File]::ReadAllText($personal) -ceq 'player voice') 'the personal voices folder changed'
     if ($FromAlpha) {
@@ -244,7 +286,7 @@ function New-Alpha {
     foreach ($key in $values.Keys) { Set-ItemProperty -LiteralPath $settings -Name $key -Value $values[$key] }
 
     # Before a successful line, every Alpha component and every player file must survive.
-    Invoke-Program 'small update from Alpha' $kitApp ('--install --kit "{0}" --no-questions --fast-update --check' -f $kit) -Expected 5
+    Invoke-Program 'small update from Alpha' $smallApp ('--install --kit "{0}" --no-questions --fast-update --check' -f $small) -Expected 5
     Assert-File $configuration '6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd' 76
     foreach ($file in $oldPrograms) {
         Assert-File $file (Get-FileHash -LiteralPath $control).Hash (Get-Item -LiteralPath $control).Length
@@ -402,6 +444,7 @@ Register-WmiEvent -Class Win32_ProcessStartTrace -SourceIdentifier $trace | Out-
 try {
     Confirm-Trace
     $metadata = Expand-Release
+    New-SmallUpdate
     Write-Fixture $personal 'player voice'
     Invoke-Program 'full kit preflight' $kitApp ('--install --kit "{0}" --no-questions --check' -f $kit)
     Require (-not (Test-Path -LiteralPath $install)) 'preflight installed files'
@@ -411,6 +454,7 @@ try {
     Invoke-Program 'full repair from the kit' $kitApp ('--install --kit "{0}" --yes' -f $kit)
     $next = Test-Installed $false
     Require ($first -ne $next) 'repair left the old server running'
+    Test-SmallUpdate $next
     Remove-Installed $false
     foreach ($mode in 'PowerShell', 'Rust') { Invoke-AlphaUpdate $mode $metadata }
     [IO.File]::Delete($personal)
@@ -422,4 +466,4 @@ try {
         Remove-Event -SourceIdentifier $trace -ErrorAction SilentlyContinue
     }
 }
-Write-Host 'Native install, speech, repair, both full Alpha updates and uninstall passed without Python.'
+Write-Host 'Native install, speech, repair, small update, both full Alpha updates and uninstall passed without Python.'
