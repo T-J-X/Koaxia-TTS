@@ -8,6 +8,7 @@
 
 pub mod checks;
 pub mod elevate;
+pub mod front;
 pub mod hardware;
 pub mod install;
 pub mod instance;
