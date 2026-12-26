@@ -25,35 +25,62 @@ fn frame(writer: &mut impl Write, samples: &[i16]) -> io::Result<()> {
     writer.flush()
 }
 
+#[derive(Clone, Copy)]
+enum Mode {
+    Buffered,
+    Stream,
+    Burst,
+}
+
 fn reply(
     model: &model::Model<'_>,
     basis: &synth::Basis,
     line: &[u8],
-    buffered: bool,
+    mode: Mode,
     writer: &mut impl Write,
 ) -> io::Result<()> {
-    if buffered {
-        let mut all = Vec::new();
-        synth::render(model, basis, line, &mut |chunk| {
-            all.extend_from_slice(chunk);
-            Ok(())
-        })?;
-        for chunk in all.chunks(synth::FRAME) {
-            frame(writer, chunk)?;
+    match mode {
+        Mode::Buffered => {
+            let mut all = Vec::new();
+            synth::render(model, basis, line, &mut |chunk| {
+                all.extend_from_slice(chunk);
+                Ok(())
+            })?;
+            for chunk in all.chunks(synth::FRAME) {
+                frame(writer, chunk)?;
+            }
         }
-    } else {
-        synth::render(model, basis, line, &mut |chunk| frame(writer, chunk))?;
+        Mode::Stream => synth::render(model, basis, line, &mut |chunk| frame(writer, chunk))?,
+        Mode::Burst => {
+            // Deliver the first frame immediately, then combine four framed
+            // writes at a time while preserving each packet's existing header.
+            const LIMIT: usize = 4 * (4 + 2 * synth::FRAME);
+            let mut pending = Vec::with_capacity(LIMIT);
+            let mut first = true;
+            synth::render(model, basis, line, &mut |chunk| {
+                frame(&mut pending, chunk)?;
+                if first || pending.len() >= LIMIT {
+                    writer.write_all(&pending)?;
+                    writer.flush()?;
+                    first = false;
+                    pending.clear();
+                }
+                Ok(())
+            })?;
+            writer.write_all(&pending)?;
+        }
     }
     frame(writer, &[])
 }
 
 fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: speech-student MODEL stream|buffered";
+    let usage = "usage: speech-student MODEL stream|buffered|burst";
     let path = args.next().ok_or_else(|| invalid(usage))?;
-    let buffered = match (args.next().as_deref().and_then(|a| a.to_str()), args.next()) {
-        (Some("stream"), None) => false,
-        (Some("buffered"), None) => true,
+    let mode = match (args.next().as_deref().and_then(|a| a.to_str()), args.next()) {
+        (Some("stream"), None) => Mode::Stream,
+        (Some("buffered"), None) => Mode::Buffered,
+        (Some("burst"), None) => Mode::Burst,
         _ => return Err(invalid(usage)),
     };
     const LIMIT: u64 = 8 * 1024 * 1024;
@@ -74,7 +101,7 @@ fn main() -> io::Result<()> {
         if line.len() > 1024 {
             return Err(invalid("line exceeds 1024 bytes"));
         }
-        reply(&model, &basis, &line, buffered, &mut writer)?;
+        reply(&model, &basis, &line, mode, &mut writer)?;
     }
 }
 
@@ -90,8 +117,8 @@ mod tests {
         let basis = synth::Basis::new();
         let mut a = vec![];
         let mut b = vec![];
-        reply(&model, &basis, b"a", false, &mut a).unwrap();
-        reply(&model, &basis, b"a", true, &mut b).unwrap();
+        reply(&model, &basis, b"a", Mode::Stream, &mut a).unwrap();
+        reply(&model, &basis, b"a", Mode::Buffered, &mut b).unwrap();
         assert_eq!(a, b);
         // 60 ms phone + 5 ms release = three whole frames and a final 120 samples.
         assert_eq!(a.len(), 3 * (4 + 960) + 4 + 240 + 4);
@@ -100,8 +127,43 @@ mod tests {
         assert_eq!(&a[a.len() - 4..], &[0; 4]);
         assert!(a[4..964].iter().any(|&b| b != 0));
         let mut empty = vec![];
-        reply(&model, &basis, b" ", false, &mut empty).unwrap();
+        reply(&model, &basis, b" ", Mode::Stream, &mut empty).unwrap();
         assert_eq!(empty, [0; 4]);
+    }
+
+    #[test]
+    fn burst_delivers_first_then_groups_four_without_changing_packets() {
+        #[derive(Default)]
+        struct Recorder {
+            sizes: Vec<usize>,
+            flushes: usize,
+        }
+        impl Write for Recorder {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.sizes.push(data.len());
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.flushes += 1;
+                Ok(())
+            }
+        }
+
+        let data = model::fixture();
+        let model = model::Model::parse(&data).unwrap();
+        let basis = synth::Basis::new();
+        for text in [&b" "[..], b"a", b"a b a b a b a, a b."] {
+            let mut plain = vec![];
+            let mut burst = vec![];
+            reply(&model, &basis, text, Mode::Stream, &mut plain).unwrap();
+            reply(&model, &basis, text, Mode::Burst, &mut burst).unwrap();
+            assert_eq!(plain, burst);
+        }
+        let mut out = Recorder::default();
+        reply(&model, &basis, b"a b a b a b", Mode::Burst, &mut out).unwrap();
+        // 18 full frames plus 120 samples. The last two frames precede the end marker.
+        assert_eq!(out.sizes, [964, 3856, 3856, 3856, 3856, 1208, 4]);
+        assert_eq!(out.flushes, 6);
     }
 
     #[test]

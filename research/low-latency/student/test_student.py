@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 
 from experiment import fresh
-from measure import CLOCK, summarize, take
+from benchmark_student import CLOCK, summarize, take
 
 
 def packet(pcm):

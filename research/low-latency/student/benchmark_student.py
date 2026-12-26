@@ -18,7 +18,6 @@ from experiment import LINES, fresh
 
 
 RATE = 24_000
-MODES = ("buffered", "stream")
 CLOCK = time.perf_counter_ns
 
 
@@ -140,7 +139,8 @@ def summarize(rows, *, teacher=False):
     return result
 
 
-def run(binary, model, repeats, out, include_teacher=False):
+def run(binary, model, repeats, out, include_teacher=False, compare_burst=False):
+    modes = ("stream", "burst") if compare_burst else ("buffered", "stream")
     lines = [line + b"\n" for line in LINES.read_bytes().splitlines()]
     reference, rows, cpu, teacher = {}, [], {}, []
 
@@ -154,13 +154,13 @@ def run(binary, model, repeats, out, include_teacher=False):
     # A fresh process for every cold line. No disk cache flushing.
     for r in range(repeats):
         for i in range(len(lines)):
-            for mode in MODES:
+            for mode in modes:
                 start = CLOCK()
                 with worker(binary, model, mode) as proc:
                     capture(proc, mode, "cold", r, i, start)
     # Four independent sessions A, B, A, B. Warm every line once before the measured repeats.
     for block in range(2):
-        for mode in MODES:
+        for mode in modes:
             with worker(binary, model, mode) as proc:
                 for i in range(len(lines)):
                     capture(proc, mode, "warmup", block, i)
@@ -182,7 +182,7 @@ def run(binary, model, repeats, out, include_teacher=False):
               "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
               "lines_sha256": hashlib.sha256(LINES.read_bytes()).hexdigest()}
     for state in ("cold", "warm"):
-        for mode in MODES:
+        for mode in modes:
             group = [r for r in rows if r["state"] == state and r["mode"] == mode]
             name = f"{state}_{mode}"
             result[name] = summarize(group)
@@ -211,7 +211,10 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--repeats", type=int, default=20)
     parser.add_argument("--include-teacher", action="store_true", help="time native 16 kHz teacher calls separately")
+    parser.add_argument("--compare-burst", action="store_true",
+                        help="compare immediate frames against a first frame then groups of four")
     args = parser.parse_args()
     if not 1 <= args.repeats <= 100:
         parser.error("--repeats must be between 1 and 100")
-    run(args.binary.resolve(), args.model.resolve(), args.repeats, fresh(args.out), args.include_teacher)
+    run(args.binary.resolve(), args.model.resolve(), args.repeats, fresh(args.out), args.include_teacher,
+        args.compare_burst)
