@@ -216,13 +216,19 @@ impl Voice for Sovits {
         self.engine.settings.fragment_interval = tuning.pause;
     }
 
-    fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<Spoken, SayError> {
+    fn say(
+        &mut self,
+        text: &str,
+        playback: f64,
+        over: &Arc<AtomicBool>,
+        sound: &mut dyn FnMut(&[f32]),
+    ) -> Result<Spoken, SayError> {
         // A sentence that comes in pieces is resampled as one sound: each piece alone would be wrong at its ends.
         let mut resampler = Resampler::new(self.engine.config().sample_rate, SAMPLE_RATE);
         let mut spoken = Spoken::Whole;
         let said = self
             .engine
-            .say_streaming(text, &Stop::watching(over.clone()), &mut |fragment| {
+            .say_streaming_at(text, playback, &Stop::watching(over.clone()), &mut |fragment| {
                 if fragment.cut {
                     spoken = Spoken::Cut;
                 }

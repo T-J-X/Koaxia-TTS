@@ -80,7 +80,15 @@ pub trait Voice: Send {
     /// Says one sentence and gives `sound` its samples as they are made: 24 kHz mono, -1..1, with the pause that this
     /// voice wants after it. One without a word is no error and has no sound. `over` turns true once nobody wants the
     /// line: look at it at every token and return [`SayError::Stopped`], because the next line waits behind this one.
-    fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<Spoken, SayError>;
+    /// `playback` is the rate at which the worker will consume samples. Allow for it when buffering
+    /// an early piece. The worker applies the speed change itself, once, after synthesis.
+    fn say(
+        &mut self,
+        text: &str,
+        playback: f64,
+        over: &Arc<AtomicBool>,
+        sound: &mut dyn FnMut(&[f32]),
+    ) -> Result<Spoken, SayError>;
 }
 
 /// Loads the voice that the options name and warms it up, or says why not. It may take minutes.
@@ -691,7 +699,7 @@ impl Service {
             }
             // WoW's normal rate is a pass-through. Avoid a WSOLA window and a sentence-sized copy there.
             let mut stretch = (rate != 0).then(|| Wsola::new(pace));
-            said = voice.say(&sentence, over, &mut |samples| {
+            said = voice.say(&sentence, pace, over, &mut |samples| {
                 line.made += samples.len();
                 if let Some(stretch) = &mut stretch {
                     line.made_and_send(&stretch.push(samples), started, writer);
@@ -947,7 +955,13 @@ impl Voice for Hum {
         self.tuning = tuning;
     }
 
-    fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<Spoken, SayError> {
+    fn say(
+        &mut self,
+        text: &str,
+        _: f64,
+        over: &Arc<AtomicBool>,
+        sound: &mut dyn FnMut(&[f32]),
+    ) -> Result<Spoken, SayError> {
         use std::f64::consts::TAU;
         if !text.chars().any(char::is_alphanumeric) {
             return Ok(Spoken::Whole);
