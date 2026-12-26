@@ -77,7 +77,7 @@ and an exact cache repeat. Keep speech files and logs private.
 | Entire SAPI call | Stopwatch around synchronous `Speak` to memory | Excludes speaker playback. Require at least 200 ms of PCM and a signal, one new primary line and no new backup line. |
 | Installed size and idle use | After speech, `& .\install\tests\native_measures.ps1` from this checkout | Logical bytes at known paths. Ten seconds of process CPU as a share of one core. Working sets can double count shared pages. Repeat on a clean Alpha and a clean Beta. |
 | Worker connection | Windows link test in the app workflow | Protocol overhead only. Keep the shared-memory comparison in tests. |
-| Backup after a reset | Windows 100-line load overlap test | A warm backup and a forced failure before sound. Check at least 95 on time within 1.2 s and all 100 overlaps. The separate stalled-primary trial waits out 4.8 s and reports the margin to 6 s. Also try a cold launch. |
+| Backup after a reset | Windows 100-line load overlap test | A warm backup and a forced failure before sound. Check at least 95 on time within 1.2 s and all 100 overlaps. The separate stalled-primary trial waits out 4.8 s and reports when a frame exceeds 64 PCM counts relative to 6 s from send. This excludes connection and SAPI setup. Also try a cold launch. |
 | Game playback and VRAM | Target PC with WoW running | Use a local recording or measured playback trace, peak dedicated memory and a listening verdict. Report gaps, missing words, identity, cadence and focus changes. |
 
 The separate scheduling diagnostic uses the test build and a temporary copy of the

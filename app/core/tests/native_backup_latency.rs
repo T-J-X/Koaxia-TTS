@@ -329,8 +329,10 @@ fn read_audio(input: &mut impl Read) -> io::Result<(Instant, Instant)> {
                 first = Some(received);
             }
             if frame[..n]
-                .chunks_exact(2)
-                .any(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs() > 64)
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|&b| i16::from_le_bytes(b).unsigned_abs() > 64)
             {
                 signal = Some(received);
             }

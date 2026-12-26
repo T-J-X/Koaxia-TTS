@@ -33,7 +33,8 @@ def test_real_wait_has_a_separate_clock(capture):
     text = capture.read_text(encoding="utf-8")
     assert "95/100 within 1200 ms" in text
     assert "first frame above 64 counts 5990.0" in text
-    assert "budget was +10.0 ms" in text
+    assert "Margin from the stronger frame to 6 s was +10.0 ms" in text
+    assert "excludes SAPI and connection setup" in text
     assert "0/100 reached that signal" in text
 
 
@@ -41,7 +42,7 @@ def test_a_late_stall_is_visible_separately(capture):
     row = dict(stall(), signal=6_000_000_001)
     report(samples(), Path(__file__), row)
     text = capture.read_text(encoding="utf-8")
-    assert "Missed the six-second budget" in text
+    assert "stronger signal arrived after six seconds" in text
     assert "95/100 within 1200 ms" in text
 
 

@@ -222,11 +222,13 @@ def report(data, runtime, stalled):
         "after its headers. The same request clock includes the entire primary wait.",
         f"First line, in ms from send. Budget {stalled['budget']/1e6:.1f}, backup header {stalled['headers']/1e6:.1f}, "
         f"first nonzero PCM {stalled['sound']/1e6:.1f}, first frame above 64 counts {stalled['signal']/1e6:.1f}, "
-        f"end {stalled['end']/1e6:.1f}. Margin to the bridge's 6 s budget was {room/1e6:+.1f} ms.",
+        f"end {stalled['end']/1e6:.1f}. Margin from the stronger frame to 6 s was {room/1e6:+.1f} ms.",
+        "This test client starts its clock after connecting. It excludes SAPI and connection setup. "
+        "The bridge can accept an earlier sample, even zero, and checks its deadline while waiting.",
         "This single diagnostic is outside the 100 reset trials. Investigate any negative margin before release.",
     ])
     if room < 0:
-        lines.append("**Missed the six-second budget on the stalled line.**")
+        lines.append("**The stronger signal arrived after six seconds on the stalled line.**")
     text = "\n".join(lines) + "\n"
     print(text, flush=True)
     if path := os.environ.get("GITHUB_STEP_SUMMARY"):
