@@ -1,20 +1,19 @@
 //! What the link between the server and the voice worker costs a line, and the most that a ring of shared memory
-//! could win there (`docs/RUST_PLAN.md`, section 3). No case of the contract: it is ignored, and run by name:
+//! could win there (`docs/RUST_PLAN.md`, section 3). The protocol tests run normally. The stopwatch runs by name:
 //!
 //! ```text
 //! cargo test --release -p kafka_app_core --locked --lib link_overhead -- --ignored --nocapture
 //! ```
 //!
 //! "Today" is the worker on a real port of 127.0.0.1 with a voice that takes no time, asked as `Supervisor::relay`
-//! asks it in pipe mode: a connection for the line, the key, the answer read on a thread of its own. "A ring at its
+//! asks it in pipe mode: the same checked socket when idle, the key, the answer read on a thread of its own. "A ring at its
 //! best" is one writer and one reader over plain memory in this process, woken as an auto-reset event wakes
 //! (`park` and `unpark`): no mapping, no names, no look at the other end. A real ring is not faster than that.
 
-use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::mpsc::RecvTimeoutError;
 use std::thread::Thread;
 
 use super::super::super::frames::MAX_FRAME_SAMPLES;
+use super::super::super::relay::{Line as Request, Socket};
 use super::super::super::supervisor::speak_body;
 use super::*;
 
@@ -127,9 +126,12 @@ struct Take {
     /// From asking until the worker's port had taken the connection, its program was known to be this user's and the
     /// request was written: today's way only.
     steps: [Duration; 3],
+    reused: bool,
     /// From asking until the voice was reached, and until the first sound was in the server's hands.
     reached: Duration,
     first: Duration,
+    /// Time waiting for the rest of a split first sample, if the first body read was short.
+    split: Option<Duration>,
     /// From the voice handing a piece over until the server held all of it.
     pieces: Vec<Duration>,
     whole: Duration,
@@ -140,101 +142,54 @@ impl Take {
         assert_eq!(made.len(), got.len(), "a piece is missing");
         Take {
             steps: [Duration::ZERO; 3],
+            reused: false,
             reached: made[0].duration_since(asked),
             first: first.duration_since(asked),
+            split: None,
             pieces: got.iter().zip(made).map(|(g, m)| g.duration_since(*m)).collect(),
             whole: asked.elapsed(),
         }
     }
 }
 
-/// `read_on_a_thread` of supervisor.rs.
-fn read_on_a_thread(mut sock: TcpStream) -> Receiver<std::io::Result<Vec<u8>>> {
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut buf = vec![0u8; 65536];
-        loop {
-            match sock.read(&mut buf) {
-                Ok(n) => {
-                    if tx.send(Ok(buf[..n].to_vec())).is_err() || n == 0 {
-                        return;
-                    }
-                }
-                Err(e) => {
-                    let _ = tx.send(Err(e));
-                    return;
-                }
-            }
-        }
-    });
-    rx
-}
-
-/// One line the way it goes today: what `Supervisor::relay` does until the sound is its own.
-fn today(port: u16, text: &str, shape: &Shape, script: &Script) -> Take {
+/// The production request, reader and frame parser, stopping where the supervisor hands bytes to the bridge.
+fn today(port: u16, text: &str, shape: &Shape, script: &Script, socket: &mut Option<Socket>) -> Take {
     lock(&script.made).clear();
     let body = speak_body(text, 0);
-    let asked = Instant::now();
-    let mut sock =
-        TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_secs(2)).unwrap();
-    let connected = asked.elapsed();
-    // `worker::connect` with a key: the program on the port must run as this user.
-    #[cfg(windows)]
-    crate::win::owner::peer_is_mine(&sock).unwrap();
-    let known = asked.elapsed();
-    let _ = sock.set_nodelay(true);
-    let mut request = format!(
-        "POST /speak HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{KEY_HEADER}: {KEY}\r\nConnection: close\r\n\r\n",
-        body.len()
-    )
-    .into_bytes();
-    request.extend_from_slice(body.as_bytes());
-    sock.write_all(&request).unwrap();
-    let written = asked.elapsed();
-    let chunks = read_on_a_thread(sock.try_clone().unwrap());
     let ends = shape.ends_in_frames();
-    let (mut head, mut end, mut frames) = (Some(Vec::new()), FrameEnd::default(), 0);
-    let (mut first, mut got) = (None, Vec::new());
-    while !end.done {
-        let chunk = match chunks.recv_timeout(LOOK) {
-            Err(RecvTimeoutError::Timeout) => continue,
-            Ok(Ok(chunk)) if !chunk.is_empty() => chunk,
-            other => panic!("the worker ended the line early: {other:?}"),
+    let asked = Instant::now();
+    let mut line = Request::request(port, Some(KEY), 1, true, socket.take(), body.as_bytes()).unwrap();
+    let (mut first, mut got, mut frames) = (None, Vec::new(), 0);
+    while !line.done() {
+        assert!(asked.elapsed() < Duration::from_secs(30), "the worker stalled");
+        let Some(chunk) = line.next(LOOK).unwrap() else {
+            continue;
         };
         let at = Instant::now();
-        let chunk = match head.take() {
-            None => chunk,
-            Some(mut data) => {
-                data.extend_from_slice(&chunk);
-                let Some(cut) = data.windows(4).position(|w| w == b"\r\n\r\n") else {
-                    head = Some(data);
-                    continue;
-                };
-                assert!(data.starts_with(b"HTTP/1.1 200 "), "{}", String::from_utf8_lossy(&data));
-                data.split_off(cut + 4)
-            }
-        };
-        if chunk.is_empty() {
-            continue;
-        }
         first.get_or_insert(at);
-        frames += end.feed(&chunk);
+        frames += chunk.used;
         while got.len() < ends.len() && frames >= ends[got.len()] {
             got.push(at);
         }
     }
     let mut take = Take::new(asked, first.expect("sound"), &lock(&script.made), &got);
-    take.steps = [connected, known, written];
-    let _ = sock.shutdown(Shutdown::Both);
+    take.steps = line.steps.map(|step| step.duration_since(asked));
+    take.reused = line.reused;
+    take.split = line.first_fragment.map(|at| first.expect("sound").duration_since(at));
+    *socket = line.keep();
+    assert!(socket.is_some(), "a clean line must leave a reusable socket");
     if take.first > SLOW {
+        let [connected, known, written] = take.steps;
         println!(
             "  a slow line: connected after {} ms, the port's program known after {}, asked after {}, the voice \
-             reached after {}, first sound after {}",
+             reached after {}, first sound after {} (socket reused: {}), wait after a short read: {}",
             ms(connected),
             ms(known),
             ms(written),
             ms(take.reached),
-            ms(take.first)
+            ms(take.first),
+            take.reused,
+            take.split.map_or("none".into(), |d| format!("{} ms", ms(d))),
         );
     }
     take
@@ -373,8 +328,10 @@ fn work_so_far() -> Option<Duration> {
 #[derive(Default)]
 struct Sum {
     steps: [Vec<Duration>; 3],
+    reused: usize,
     reached: Vec<Duration>,
     first: Vec<Duration>,
+    split: Vec<Duration>,
     pieces: Vec<Duration>,
     whole: Vec<Duration>,
     work: Option<Duration>,
@@ -386,9 +343,14 @@ impl Sum {
         let before = work_so_far();
         for _ in 0..shape.takes {
             let take = takes();
-            for (all, step) in self.steps.iter_mut().zip(take.steps) {
-                all.push(step);
+            let [connected, known, asked] = &mut self.steps;
+            if !take.reused {
+                connected.push(take.steps[0]);
+                known.push(take.steps[1]);
             }
+            asked.push(take.steps[2]);
+            self.split.extend(take.split);
+            self.reused += usize::from(take.reused);
             self.reached.push(take.reached);
             self.first.push(take.first);
             self.pieces.extend(take.pieces);
@@ -404,8 +366,10 @@ impl Sum {
         for (all, new) in self.steps.iter_mut().zip(other.steps) {
             all.extend(new);
         }
+        self.reused += other.reused;
         self.reached.extend(other.reached);
         self.first.extend(other.first);
+        self.split.extend(other.split);
         self.pieces.extend(other.pieces);
         self.whole.extend(other.whole);
         self.speech += other.speech;
@@ -460,6 +424,42 @@ fn line(n: usize) -> String {
 
 /// One way for a line to go: its name, and what says a line of a shape that way.
 type Way<'a> = (&'static str, Box<dyn FnMut(&Shape, &str) -> Take + 'a>);
+
+/// Separate from the gate. A run over one kept socket rarely measures the Windows peer check at all.
+#[test]
+#[ignore]
+fn fresh_worker_connection_phases() {
+    let shape = Shape::of(1, 0, false, 100);
+    let script = Arc::new(Script::default());
+    *lock(&script.shape) = Some(shape.clone());
+    let voice = script.clone();
+    let samples = vec![0.25; SAMPLE_RATE as usize];
+    let worker = ready(scripted(move |_, _, out| {
+        voice.say(&samples, out);
+        Ok(())
+    }));
+    let mut fresh = Sum::default();
+    let mut n = 0;
+    fresh.add(&shape, || {
+        n += 1;
+        today(worker.port, &line(n), &shape, &script, &mut None)
+    });
+    assert_eq!(fresh.reused, 0);
+    println!("{}", row("fresh", &fresh));
+    #[cfg(not(windows))]
+    println!("  Only Windows checks the peer. On this system the next interval measures clock overhead.");
+    let [connected, known, _] = &fresh.steps;
+    let check: Vec<_> = known.iter().zip(connected).map(|(k, c)| *k - *c).collect();
+    println!(
+        "  new sockets, middle / 95 of 100 / longest: connect {} / {} / {} ms, peer check {} / {} / {} ms",
+        ms(at(connected, 50)),
+        ms(at(connected, 95)),
+        ms(at(connected, 100)),
+        ms(at(&check, 50)),
+        ms(at(&check, 95)),
+        ms(at(&check, 100))
+    );
+}
 
 #[test]
 #[ignore]
@@ -522,10 +522,11 @@ fn link_overhead() {
         (host, stop, writer)
     };
 
+    let mut socket = None;
     let mut ways: Vec<Way> = vec![
         (
             "today",
-            Box::new(|shape, text| today(worker.port, text, shape, &script)),
+            Box::new(|shape, text| today(worker.port, text, shape, &script, &mut socket)),
         ),
         (
             "a ring",
@@ -603,11 +604,28 @@ fn link_overhead() {
         work = work.max(today.work_for_a_second());
         lines.take_in(today);
     }
+    println!(
+        "{} of {} measured lines reused the checked connection",
+        lines.reused,
+        lines.first.len()
+    );
     let [connected, known, asked] = &lines.steps;
+    if !connected.is_empty() {
+        println!(
+            "  {} new sockets, middle: connected after {} ms, the port's program known after {}",
+            connected.len(),
+            ms(at(connected, 50)),
+            ms(at(known, 50)),
+        );
+    }
+    println!(
+        "  {} short first body reads, longest wait for a complete sample {} ms",
+        lines.split.len(),
+        ms(lines.split.iter().copied().max().unwrap_or_default()),
+    );
     println!(
         "today, all {} lines: first sound {} / {} / {} / {} ms (middle / 95 of 100 / 99 of 100 / longest); {} of \
-         them took more than {} ms. The middle line: connected after {} ms, the port's program known after {}, \
-         asked after {}, the voice reached after {}",
+         them took more than {} ms. The middle line: asked after {} ms, the voice reached after {}",
         lines.first.len(),
         ms(at(&lines.first, 50)),
         ms(at(&lines.first, 95)),
@@ -615,8 +633,6 @@ fn link_overhead() {
         ms(at(&lines.first, 100)),
         lines.first.iter().filter(|first| **first > SLOW).count(),
         ms(SLOW),
-        ms(at(connected, 50)),
-        ms(at(known, 50)),
         ms(at(asked, 50)),
         ms(at(&lines.reached, 50)),
     );
@@ -639,4 +655,172 @@ fn link_overhead() {
         work.is_none_or(|w| w < WORK_FOR_A_SECOND),
         "the link takes {work:?} for a second of speech"
     );
+}
+
+/// The same exchange as the stopwatch with a real frame check and a limit on the whole exchange.
+fn receive(line: &mut Request) -> Result<Vec<u8>, String> {
+    let began = Instant::now();
+    let mut sound = Vec::new();
+    while !line.done() {
+        assert!(began.elapsed() < Duration::from_secs(10), "the worker stalled");
+        if let Some(chunk) = line.next(LOOK)? {
+            assert_eq!(chunk.used, chunk.bytes.len());
+            sound.extend(chunk.bytes);
+        }
+    }
+    Ok(sound)
+}
+
+fn ready(load: Load) -> Running {
+    let worker = serve("", load, Some(KEY));
+    let key = format!("{KEY_HEADER}: {KEY}\r\n");
+    wait_until("the voice", || {
+        let (status, body) = worker.ask("GET", "/health", &key, "");
+        status == 200 && String::from_utf8_lossy(&body).contains("\"ready\"")
+    });
+    worker
+}
+
+#[test]
+fn a_kept_link_still_checks_the_key_and_each_line_has_its_own_sound() {
+    let w = ready(scripted(|text, _, sound| {
+        sound(&vec![if text == "one" { 1.0 } else { -1.0 }; 100_001]);
+        Ok(())
+    }));
+    let mut socket = None;
+    for (text, starts, sample, reused) in [
+        ("one", 1, 32767, false),
+        ("two", 1, -32767, true),
+        ("", 1, 0, true),
+        ("one", 1, 32767, true),   // cached
+        ("two", 2, -32767, false), // even a worker on the same port gets a fresh socket
+    ] {
+        let body = speak_body(text, 0);
+        let mut line = Request::request(w.port, Some(KEY), starts, true, socket.take(), body.as_bytes()).unwrap();
+        assert_eq!(line.reused, reused);
+        // Compare lengths and frame boundaries too, including the very first frame of a long sentence.
+        let mut expected = crate::server::frames::frames(&vec![sample; if text.is_empty() { 0 } else { 100_001 }]);
+        expected.extend(END);
+        assert_eq!(receive(&mut line).unwrap(), expected);
+        socket = line.keep();
+        assert!(socket.is_some());
+    }
+    let mut refused = Request::request(w.port, Some("wrong"), 2, true, socket, b"{}").unwrap();
+    assert!(refused.reused);
+    assert_eq!(receive(&mut refused), Err("it answered 403".into()));
+    assert!(refused.keep().is_none());
+}
+
+#[test]
+fn only_the_private_rust_link_is_kept() {
+    let body = speak_body("line", 0);
+    for (native, key) in [(false, Some(KEY)), (true, None)] {
+        let load = scripted(|_, _, sound| {
+            sound(&[0.25; 20]);
+            Ok(())
+        });
+        let worker = if key.is_some() {
+            ready(load)
+        } else {
+            serve("", load, None).ready()
+        };
+        let mut line = Request::request(worker.port, key, 1, native, None, body.as_bytes()).unwrap();
+        let (samples, ended) = unframe(&receive(&mut line).unwrap());
+        assert!(ended && samples.len() == 20);
+        assert!(line.keep().is_none());
+    }
+}
+
+#[test]
+fn dropping_a_kept_link_cancels_only_that_line_and_a_cache_hit_does_not_wait() {
+    let (begun, began) = mpsc::channel();
+    let (stop, stopped) = mpsc::channel();
+    let w = ready(scripted(move |text, over, sound| {
+        if text == "long" {
+            begun.send(()).unwrap();
+            wait_until("hang-up", || over.load(Ordering::SeqCst));
+            stop.send(()).unwrap();
+            return Err(SayError::Stopped);
+        }
+        sound(&[0.5; 20]);
+        Ok(())
+    }));
+    let ask =
+        |text, socket| Request::request(w.port, Some(KEY), 1, true, socket, speak_body(text, 0).as_bytes()).unwrap();
+    let mut first = ask("cached", None);
+    let sound = receive(&mut first).unwrap();
+    let long = ask("long", first.keep());
+    assert!(long.reused);
+    began.recv_timeout(Duration::from_secs(5)).unwrap();
+    let mut cached = ask("cached", None);
+    assert_eq!(receive(&mut cached).unwrap(), sound);
+    drop(long);
+    stopped.recv_timeout(Duration::from_secs(5)).unwrap();
+    let mut next = ask("next", cached.keep());
+    assert!(next.reused);
+    assert_eq!(receive(&mut next).unwrap(), sound);
+}
+
+#[test]
+fn a_worker_error_before_or_after_sound_closes_the_kept_link() {
+    let w = ready(scripted(|text, _, sound| {
+        if text != "early" {
+            sound(&[0.25; 100]);
+        }
+        if text == "early" || text == "late" {
+            return Err(SayError::Failed("failed".into()));
+        }
+        Ok(())
+    }));
+    for (text, heard) in [("early", false), ("late", true)] {
+        let ask = |text, socket| {
+            Request::request(w.port, Some(KEY), 1, true, socket, speak_body(text, 0).as_bytes()).unwrap()
+        };
+        let mut first = ask("start", None);
+        receive(&mut first).unwrap();
+        let mut line = ask(text, first.keep());
+        assert!(line.reused);
+        let began = Instant::now();
+        let mut bytes = Vec::new();
+        while let Ok(chunk) = line.next(LOOK) {
+            assert!(began.elapsed() < Duration::from_secs(10) && !line.done());
+            if let Some(chunk) = chunk {
+                bytes.extend(chunk.bytes);
+            }
+        }
+        assert_eq!(!bytes.is_empty(), heard);
+        assert!(line.keep().is_none());
+    }
+}
+
+#[test]
+fn the_guard_also_runs_on_a_second_request_with_the_right_key() {
+    use std::io::BufRead;
+    let worker = ready(scripted(|_, _, sound| {
+        sound(&[1.0]);
+        Ok(())
+    }));
+    let headers = format!("{KEY_HEADER}: {KEY}\r\nConnection: keep-alive\r\nX-Kafka-Relay: 1\r\n");
+    let body = speak_body("one", 0);
+    let mut conn = std::io::BufReader::new(worker.send("POST", "/speak", &headers, &body));
+    let mut line = String::new();
+    loop {
+        line.clear();
+        assert!(conn.read_line(&mut line).unwrap() > 0);
+        if line == "\r\n" {
+            break;
+        }
+    }
+    let mut first = [0u8; 10];
+    conn.read_exact(&mut first).unwrap();
+    assert_eq!(first, [2, 0, 0, 0, 255, 127, 0, 0, 0, 0]);
+    write!(
+        conn.get_mut(),
+        "POST /speak HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{headers}Origin: null\r\n\r\n{body}",
+        body.len(),
+    )
+    .unwrap();
+    let mut refused = String::new();
+    conn.read_to_string(&mut refused).unwrap();
+    assert!(refused.starts_with("HTTP/1.1 403 "));
 }

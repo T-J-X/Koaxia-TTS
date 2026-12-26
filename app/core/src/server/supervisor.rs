@@ -6,16 +6,15 @@
 //! wait for), "voice" is who speaks the next line ("qwen", "piper" or "none"), "piper" is the fallback's state,
 //! and "lines_by_voice" and "last_line" say who spoke.
 
-use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpStream};
+use std::io;
+use std::net::Shutdown;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::cli;
-use super::frames::{FrameEnd, SAMPLE_RATE, Writer, watch_hangup};
+use super::frames::{SAMPLE_RATE, Writer, watch_hangup};
 use super::guard::{self, RefusalLog};
 use super::hardware::detect_hardware;
 use super::http::{self, Conn};
@@ -91,31 +90,6 @@ pub fn read_speak(conn: &mut Conn) -> Result<(String, i64), &'static str> {
 
 pub fn first_chars(text: &str, n: usize) -> String {
     text.chars().take(n).collect()
-}
-
-/// Reads `sock` to its end on a thread of its own: each chunk as it comes, an empty one at the end, or the error.
-fn read_on_a_thread(mut sock: TcpStream) -> mpsc::Receiver<io::Result<Vec<u8>>> {
-    let (tx, rx) = mpsc::channel();
-    let _ = std::thread::Builder::new()
-        .name("kafkatts-relay".into())
-        .spawn(move || {
-            let mut buf = vec![0u8; 65536];
-            loop {
-                match sock.read(&mut buf) {
-                    Ok(n) => {
-                        if tx.send(Ok(buf[..n].to_vec())).is_err() || n == 0 {
-                            return;
-                        }
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(e) => {
-                        let _ = tx.send(Err(e));
-                        return;
-                    }
-                }
-            }
-        });
-    rx
 }
 
 /// Whether the connection may take another request after a clean line: only the pipe, and only for an
@@ -910,6 +884,9 @@ impl Supervisor {
         if waited && !self.worker.ready() {
             self.worker.waited_in_vain();
         }
+        if gone.load(Ordering::SeqCst) {
+            return;
+        }
         let voice = self.voice();
         if voice == "none" {
             let mut body = Json::obj().with("error", "no voice ready yet");
@@ -939,6 +916,9 @@ impl Supervisor {
                 // Nothing more will be written: close, so a caller still listening is never left waiting
                 "stopped" | "broken" => return,
                 _ => {}
+            }
+            if gone.load(Ordering::SeqCst) {
+                return;
             }
             if self.piper.state() != "ready" {
                 // Qwen failed before any audio, and no Piper to take it
@@ -1009,89 +989,63 @@ impl Supervisor {
         came: Option<Instant>,
     ) -> (String, bool) {
         let started = Instant::now();
-        let by = came.unwrap_or(started) + self.t.first_audio;
-        let mut sock = match self.worker.connect(Duration::from_secs(2)) {
-            Ok(s) => s,
-            Err(e) => return (format!("no answer: {e}"), false),
-        };
-        let _ = sock.set_nodelay(true);
-        let mut request = format!(
-            "POST /speak HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n",
-            body.len(),
-            self.worker.key_line()
-        )
-        .into_bytes();
-        request.extend_from_slice(body);
-        // The worker, not the bridge: on Windows one killed a moment ago can accept and then reset
-        if let Err(e) = sock.write_all(&request) {
-            return (format!("no answer: {e}"), false);
-        }
-        // The worker's answer is read on a thread of its own with plain blocking reads (no socket timeouts, which
-        // leave a socket undefined on Windows); this loop waits on it at most `look` at a time.
-        let chunks = match sock.try_clone() {
-            Ok(r) => read_on_a_thread(r),
+        let mut by = came.unwrap_or(started) + self.t.first_audio;
+        let mut line = match self.worker.request_line(body) {
+            Ok(line) => line,
             Err(e) => return (format!("no answer: {e}"), false),
         };
         let mut writer: Option<Writer> = None;
-        let mut head_done = false;
-        let mut data: Vec<u8> = Vec::new();
-        let mut end = FrameEnd::default();
-        let mut last = Instant::now();
         let outcome = loop {
-            let now = Instant::now();
-            if writer.is_none() && now > by {
-                self.worker.first_sound_after(self.t.first_audio);
-                if came.is_none() {
-                    self.worker.line_was_slow(true);
+            // A sample can arrive inside one look but after its deadline, or race a hang-up. Check
+            // both again before committing to this voice, even when the channel was already readable.
+            if gone.load(Ordering::SeqCst) {
+                break "stopped".into();
+            }
+            let wait = by.saturating_duration_since(Instant::now()).min(self.t.look);
+            let reply = line.next(wait);
+            // The reader can have audio queued even after the old worker was taken down.
+            if !self.worker.line_current(line.starts()) {
+                break if writer.is_some() {
+                    "broken"
+                } else {
+                    "the worker was replaced"
                 }
+                .into();
+            }
+            let now = Instant::now();
+            if gone.load(Ordering::SeqCst) {
+                break "stopped".into();
+            }
+            if writer.is_none() && now >= by {
+                self.worker
+                    .record_first_sound(line.starts(), self.t.first_audio, came.is_none().then_some(true));
                 break format!("no audio within {:.0} s", self.t.first_audio.as_secs_f64());
             }
-            if writer.is_some() && now.duration_since(last) > self.t.stall {
+            if now >= by {
                 self.log.error(&format!(
                     "Qwen3-TTS stalled for {:.0} s in a line",
                     self.t.stall.as_secs_f64()
                 ));
                 break "broken".into();
             }
-            let alive = writer.as_ref().map_or(!gone.load(Ordering::SeqCst), Writer::alive);
-            if !alive {
-                break "stopped".into();
-            }
-            let (chunk, why): (Vec<u8>, String) = match chunks.recv_timeout(self.t.look) {
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(mpsc::RecvTimeoutError::Disconnected) => (Vec::new(), "it closed the line".into()),
-                Ok(Ok(c)) => (c, "it closed the line".into()),
-                Ok(Err(e)) => (Vec::new(), e.to_string()),
-            };
-            if chunk.is_empty() {
-                if writer.is_some() {
+            let mut chunk = match reply {
+                Ok(None) => continue,
+                Ok(Some(chunk)) => chunk,
+                Err(why) if writer.is_some() => {
                     self.log
                         .error(&format!("Qwen3-TTS ended a line without its end ({why})"));
                     break "broken".into();
                 }
-                break format!("no audio: {why}");
-            }
-            last = Instant::now();
-            let chunk: Vec<u8> = if head_done {
-                chunk
-            } else {
-                data.extend_from_slice(&chunk);
-                let Some(at) = data.windows(4).position(|w| w == b"\r\n\r\n") else {
-                    continue;
-                };
-                head_done = true;
-                let head = String::from_utf8_lossy(&data[..at]).to_string();
-                let rest = data[at + 4..].to_vec();
-                let status = head.split(' ').nth(1).unwrap_or("?").to_string();
-                if status != "200" {
-                    break format!("it answered {status}");
-                }
-                if rest.is_empty() {
-                    continue;
-                }
-                rest
+                Err(why) => break why,
             };
+            by = now + self.t.stall;
             if writer.is_none() {
+                if !self
+                    .worker
+                    .record_first_sound(line.starts(), started.elapsed(), Some(false))
+                {
+                    break "the worker was replaced".into();
+                }
                 if Self::audio_headers(conn, "qwen").is_err() {
                     break "stopped".into();
                 }
@@ -1099,27 +1053,32 @@ impl Supervisor {
                     Ok(w) => writer = Some(w),
                     Err(_) => break "stopped".into(),
                 }
-                self.worker.first_sound_after(started.elapsed());
-                self.worker.line_was_slow(false);
             }
             // Nothing after the end frame goes on over the pipe: there it would read as the start of the next
             // answer. TCP passes the worker's bytes on as they come, as before.
-            let used = end.feed(&chunk);
-            let used = if conn.stream.is_pipe() { used } else { chunk.len() };
-            if end.done {
+            if conn.stream.is_pipe() {
+                chunk.bytes.truncate(chunk.used);
+            }
+            if line.done() {
                 self.said("qwen", text);
             }
             if let Some(w) = &writer
-                && w.write(&chunk[..used]).is_err()
+                && w.write_owned(chunk.bytes).is_err()
             {
                 break "stopped".into();
             }
-            if end.done {
+            if line.done() {
                 break "said".into();
             }
         };
-        // Ends the reading thread's blocked read.
-        let _ = sock.shutdown(Shutdown::Both);
+        // Dropping the socket also stops its reader and tells the worker when a line is no longer wanted.
+        if outcome == "said" {
+            if let Some(socket) = line.keep() {
+                self.worker.keep_socket(socket);
+            }
+        } else {
+            drop(line);
+        }
         let headers_sent = writer.is_some();
         if let Some(mut w) = writer {
             w.finish();
@@ -1133,7 +1092,8 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::{Ipv4Addr, TcpListener};
+    use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, TcpListener, TcpStream};
 
     /// A supervisor whose worker never starts and that has no Piper: enough for its routes.
     fn supervisor(name: &str) -> Arc<Supervisor> {

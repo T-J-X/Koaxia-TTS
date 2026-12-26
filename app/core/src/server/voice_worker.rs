@@ -8,11 +8,12 @@
 use std::net::{Shutdown, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::cli::Options;
-use super::frames::{KEY_ENV, KEY_HEADER, SAMPLE_RATE, Writer, pcm16, watch_hangup};
+use super::frames::{KEY_ENV, KEY_HEADER, MAX_FRAME_SAMPLES, SAMPLE_RATE, Writer, pcm16, watch_hangup};
 use super::guard::{self, RefusalLog};
 use super::http::{self, Conn};
 use super::load_tries::{LoadTries, Session, unix_now, wait_after};
@@ -173,7 +174,9 @@ struct Service {
     /// How fast the player wants the voice, and what the loaded one was told.
     tuning: TuningFile,
     tuned: Mutex<Tuning>,
-    cache: PhraseCache,
+    cache: Arc<PhraseCache>,
+    /// A kept connection must be able to read the next line even when the disk is slow.
+    saves: Option<SyncSender<Unsaved>>,
     log: Arc<Log>,
     t: Timings,
     /// Ends the process with a code.
@@ -211,6 +214,22 @@ impl Service {
             options.number::<u64>("--cache-mb").unwrap_or(64) << 20,
             state_dir.map(|dir| dir.join("phrase_cache")),
         );
+        let cache = Arc::new(cache);
+        let saves = if key.is_some() && state_dir.is_some() {
+            let (tx, rx) = sync_channel(4);
+            let disk = cache.clone();
+            std::thread::Builder::new()
+                .name("kafkatts-cache".into())
+                .spawn(move || {
+                    for line in rx {
+                        disk.save(line);
+                    }
+                })
+                .ok()
+                .map(|_| tx)
+        } else {
+            None
+        };
         let ansi = log.clone();
         let words = LexiconFile::new(
             words,
@@ -243,6 +262,7 @@ impl Service {
             tuning: TuningFile::new(state_dir),
             tuned: Mutex::new(Tuning::RECIPE),
             cache,
+            saves,
             log,
             t,
             leave: Box::new(leave),
@@ -442,7 +462,9 @@ impl Service {
     fn handle(&self, conn: &mut Conn) {
         self.answer(conn);
         // The hang-up watch holds a second handle to the connection: without this it stays open.
-        let _ = conn.stream.shutdown(Shutdown::Both);
+        if !conn.keep {
+            let _ = conn.stream.shutdown(Shutdown::Both);
+        }
     }
 
     fn answer(&self, conn: &mut Conn) {
@@ -532,7 +554,14 @@ impl Service {
             conn.send_json(503, &body);
             return;
         }
-        let _busy = Busy(&self.st);
+        let busy = Busy(&self.st);
+        // Only our server in pipe mode opts in. Each request, including every later one on the same socket,
+        // has passed both the guard and the worker key check in `answer`.
+        let keep = self.key.is_some()
+            && conn.request.version == "HTTP/1.1"
+            && conn.request.headers.get("Connection") == Some("keep-alive")
+            && conn.request.headers.get("X-Kafka-Relay") == Some("1")
+            && conn.reader.buffer().is_empty();
         let sample_rate = SAMPLE_RATE.to_string();
         let head = http::head(
             200,
@@ -540,24 +569,36 @@ impl Service {
                 ("Content-Type", "application/x-kafka-pcm"),
                 ("X-Sample-Rate", &sample_rate),
                 ("Cache-Control", "no-store"),
-                ("Connection", "close"),
+                ("Connection", if keep { "keep-alive" } else { "close" }),
             ],
         );
         if conn.send(&head).is_err() {
             return;
         }
-        let watch = watch_hangup(conn);
-        let Ok(mut writer) = Writer::new(&*conn.stream, watch.gone.clone()) else {
+        let watch;
+        let (gone, next) = if keep {
+            let Ok(waiting) = conn.watch_next_request() else {
+                return;
+            };
+            (waiting.gone.clone(), Some(waiting))
+        } else {
+            watch = watch_hangup(conn);
+            (watch.gone.clone(), None)
+        };
+        let Ok(mut writer) = Writer::new(&*conn.stream, gone.clone()) else {
             return;
         };
         let asked = Instant::now();
-        let mut said = self.say(&text, rate, &watch.gone, &writer);
+        let mut said = self.say(&text, rate, &gone, &writer);
         let shown = py_repr(&first_chars(&text, 80));
         let ms = asked.elapsed().as_millis();
         match said.as_mut() {
             Ok(line) => {
                 // Counted before the end frame goes out: whoever has read it finds the line in /health.
                 lock(&self.st).lines += 1;
+                if let Some(next) = &next {
+                    next.ending();
+                }
                 let _ = writer.end();
                 self.log.info(&format!(
                     "line {shown}: {:.1} s of speech in {ms} ms, the first after {}",
@@ -565,7 +606,18 @@ impl Service {
                     line.first.map_or("none".into(), |d| format!("{} ms", d.as_millis()))
                 ));
                 if let Some(unsaved) = line.unsaved.take() {
-                    self.cache.save(unsaved);
+                    if keep && let Some(saves) = &self.saves {
+                        // Never wait for room on a stalled disk. The line is already in the memory cache.
+                        match saves.try_send(unsaved) {
+                            Ok(()) => {}
+                            Err(TrySendError::Full(_)) => {
+                                self.log.debug("the phrase cache is busy, kept the line in memory")
+                            }
+                            Err(TrySendError::Disconnected(line)) => self.cache.save(line),
+                        }
+                    } else {
+                        self.cache.save(unsaved);
+                    }
                 }
             }
             Err(SayError::Stopped) => self
@@ -581,6 +633,13 @@ impl Service {
             }
         }
         writer.finish();
+        drop(busy);
+        if let Some(next) = next
+            && said.is_ok()
+            && writer.alive()
+        {
+            next.accept(conn);
+        }
         if matches!(said, Err(SayError::CardLost(_))) {
             // The server must see this line fail before the process goes: the backup voice then has it at once.
             let _ = conn.stream.shutdown(Shutdown::Both);
@@ -638,17 +697,24 @@ impl Service {
                 said = Err(SayError::Stopped);
                 break;
             }
-            let mut stretch = Wsola::new(pace);
+            // WoW's normal rate is a pass-through. Avoid a WSOLA window and a sentence-sized copy there.
+            let mut stretch = (rate != 0).then(|| Wsola::new(pace));
             said = voice.say(&sentence, pace, over, &mut |samples| {
                 line.made += samples.len();
-                line.made_and_send(&stretch.push(samples), started, writer);
+                if let Some(stretch) = &mut stretch {
+                    line.made_and_send(&stretch.push(samples), started, writer);
+                } else {
+                    line.made_and_send(samples, started, writer);
+                }
             });
             match said {
                 Ok(Spoken::Whole) => {}
                 Ok(Spoken::Cut) => line.keep = None,
                 Err(_) => break,
             }
-            line.made_and_send(&stretch.flush(), started, writer);
+            if let Some(mut stretch) = stretch {
+                line.made_and_send(&stretch.flush(), started, writer);
+            }
         }
         lock(&self.st).saying = None;
         said?;
@@ -701,14 +767,24 @@ impl Said {
     }
 
     fn made_and_send(&mut self, samples: &[f32], since: Instant, writer: &Writer) {
-        let good = samples.iter().all(|s| s.is_finite()); // the others become silence
-        let samples = pcm16(samples);
-        let keep = self.keep.take();
-        self.keep = keep.filter(|so_far| good && so_far.len() + samples.len() <= LONGEST);
-        if let Some(so_far) = &mut self.keep {
-            so_far.extend_from_slice(&samples);
+        // Let the writer start on the first frame while the rest of a long sentence is converted. Splitting
+        // exactly on that boundary gives the same bytes, including the lengths, as framing it all at once.
+        let at = if self.sent == 0 {
+            MAX_FRAME_SAMPLES.min(samples.len())
+        } else {
+            samples.len()
+        };
+        let (first, rest) = samples.split_at(at);
+        for part in [first, rest].into_iter().filter(|part| !part.is_empty()) {
+            self.keep = self.keep.take().filter(|so_far| {
+                part.len() <= LONGEST.saturating_sub(so_far.len()) && part.iter().all(|s| s.is_finite())
+            });
+            let sound = pcm16(part);
+            if let Some(so_far) = &mut self.keep {
+                so_far.extend_from_slice(&sound);
+            }
+            self.send(&sound, since, writer);
         }
-        self.send(&samples, since, writer);
     }
 }
 
