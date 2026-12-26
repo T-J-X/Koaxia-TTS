@@ -22,6 +22,7 @@ use crate::install::options::{
 use crate::install::ours;
 use crate::install::rules::{self, Lexicon, ServerSpec, VoiceSpec};
 use crate::setup::progress::Note;
+use crate::win::front;
 use crate::win::instance::AppInstance;
 
 type R<T> = Result<T, String>;
@@ -257,8 +258,8 @@ fn put_back(o: &InstallOptions, course: &mut Course) {
             Err(why) => console::warn(&format!("could not put Koaxia TTS back into the Start menu: {why}")),
         }
     }
-    if course.app_was_open && !o.no_launch {
-        reopen_app(&course.dirs);
+    if course.app_was_open {
+        open_again(o, course.no_task, &course.dirs);
     }
 }
 
@@ -1393,9 +1394,8 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         "In WoW: start the game AFTER this install (it reads the voice list when it starts), type /sp and pick '{}'.",
         o.voice_name
     ));
-    if course.app_was_open && !o.no_launch {
-        console::line("Opening Koaxia TTS again (it was open when the update started).");
-        reopen_app(std::slice::from_ref(&dir));
+    if course.app_was_open {
+        open_again(o, no_task, std::slice::from_ref(&dir));
     }
     let _ = start_menu;
     Ok(EXIT_OK)
@@ -1777,6 +1777,41 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
         }
         Some(c) => VoiceTest::Failed(format!("the speak test ended with code {c}")),
         None => VoiceTest::Failed("the speak test did not finish within 90 s".into()),
+    }
+}
+
+/// The app was open when this began: it opens again, and ends up in front. The installer's window does that when one
+/// follows this install and the app is where the window looks for it: the window has the foreground and can give it to
+/// the app, which this process, an administrator's, cannot (and a window that is to be read stays in front alone until
+/// the player closes it). Else through Explorer, which is allowed in front where Windows lets this process say so. A
+/// game in front keeps its place: the app is by the clock, where the tray task starts it; with no such task it stays
+/// closed, and the line says so.
+fn open_again(o: &InstallOptions, no_task: bool, dirs: &[PathBuf]) {
+    if o.no_launch {
+        return;
+    }
+    let by_window =
+        o.window.as_deref().is_some_and(procs::window_follows) && crate::win::setup::installed_app().is_some();
+    if by_window {
+        console::line("Koaxia TTS was open when this began: the installer's window opens it again.");
+        watched::reopen();
+    } else if front::game_in_front() {
+        if !procs::app_processes().is_empty() {
+            console::line("Koaxia TTS was open when this began. World of Warcraft is in front: it is by the clock.");
+        } else if !no_task && com::run_task(TRAY_TASK).is_ok() {
+            console::line(
+                "Koaxia TTS was open when this began. World of Warcraft is in front: it starts by the clock.",
+            );
+        } else {
+            console::line(
+                "Koaxia TTS was open when this began. World of Warcraft is in front, so it stays closed: open it from the \
+                 Start menu when you are done.",
+            );
+        }
+    } else {
+        console::line("Opening Koaxia TTS again (it was open when this began).");
+        let _ = front::let_others_forward();
+        reopen_app(dirs);
     }
 }
 
