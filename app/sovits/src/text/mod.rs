@@ -150,6 +150,8 @@ pub enum Split {
     Ideographic,
     /// "cut4": at "." not between digits: one fragment a sentence, so each can be heard as it is made.
     Periods,
+    /// For listening comparisons only. Keep cut4's period when two short pieces become one.
+    KeepStops,
 }
 
 impl std::str::FromStr for Split {
@@ -159,7 +161,8 @@ impl std::str::FromStr for Split {
             "cut0" | "none" => Ok(Split::None),
             "cut3" => Ok(Split::Ideographic),
             "cut4" | "periods" => Ok(Split::Periods),
-            other => Err(format!("unknown split {other:?} (cut0, cut3, cut4)")),
+            "keep-stops" => Ok(Split::KeepStops),
+            other => Err(format!("unknown split {other:?} (cut0, cut3, cut4, keep-stops)")),
         }
     }
 }
@@ -187,6 +190,76 @@ fn split_big(text: String) -> Vec<String> {
     out
 }
 
+/// The flag records an actual period at the end of the piece. Neither side of a
+/// digit is a cut point in cut4, including a full stop immediately after a number.
+fn periods(t: &str) -> Vec<(&str, bool)> {
+    let text = t.trim_matches('.');
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, _) in text.match_indices('.') {
+        if i > 0 && bytes[i - 1].is_ascii_digit() || bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
+            continue;
+        }
+        out.push((&text[start..i], true));
+        start = i + 1;
+    }
+    out.push((&text[start..], false));
+    out
+}
+
+/// Apply the upstream five-character rule before restoring any marks. A short
+/// final piece belongs to the previous group. A newline is never a period.
+fn merge_short(parts: &[(&str, bool)], keep: bool) -> Vec<String> {
+    let mut groups = Vec::new();
+    let mut n = 0;
+    for (i, (words, _)) in parts.iter().enumerate() {
+        n += words.chars().count();
+        if n >= 5 {
+            groups.push(i + 1);
+            n = 0;
+        }
+    }
+    if let Some(last) = groups.last_mut() {
+        *last = parts.len();
+    } else if !parts.is_empty() {
+        groups.push(parts.len());
+    }
+    let mut start = 0;
+    groups
+        .into_iter()
+        .map(|end| {
+            let mut joined = String::new();
+            let mut stop = false;
+            for &(words, period) in &parts[start..end] {
+                if keep && stop {
+                    // The normaliser can drop a tab or a space before a dot. Give the
+                    // tokenizer a single ordinary space, so it never sees a domain here.
+                    joined.truncate(joined.trim_end().len());
+                    joined.push_str(". ");
+                    joined.push_str(words.trim_start());
+                } else {
+                    joined.push_str(words);
+                }
+                stop = period;
+            }
+            // Inserting a stop must not make split_big cut a different phrase, especially
+            // in a decimal. Reserve the final stop that fragments may still add.
+            if keep && joined.len() >= LONGEST {
+                let needs_stop = !joined.ends_with(|c| SPLITS.contains(c));
+                if joined.chars().count() + usize::from(needs_stop) > LONGEST {
+                    joined.clear();
+                    for &(words, _) in &parts[start..end] {
+                        joined.push_str(words);
+                    }
+                }
+            }
+            start = end;
+            joined
+        })
+        .collect()
+}
+
 /// `TextPreprocessor.preprocess`'s text half for English: collapse repeated punctuation, cut, merge pieces
 /// under five characters into the one before, end each fragment with a stop, and cut the very long ones.
 pub fn fragments(text: &str, split: Split) -> Vec<String> {
@@ -212,56 +285,24 @@ pub fn fragments(text: &str, split: Split) -> Vec<String> {
     }
     // text_segmentation_method.punctuation (with the space): pieces made only of these are dropped.
     let only_punct = |s: &str| s.chars().all(|c| "!?…,.- ".contains(c));
-    let pieces: Vec<String> = match split {
-        Split::None => vec![t.clone()],
-        Split::Ideographic => t
-            .trim_matches('。')
-            .split('。')
-            .map(str::to_string)
-            .filter(|s| !only_punct(s))
-            .collect(),
-        Split::Periods => {
-            let s = t.trim_matches('.');
-            let chars: Vec<char> = s.chars().collect();
-            let mut out = Vec::new();
-            let mut cur = String::new();
-            for (i, &c) in chars.iter().enumerate() {
-                let digit = |j: Option<usize>| j.and_then(|j| chars.get(j)).is_some_and(|d| d.is_ascii_digit());
-                if c == '.' && !digit(i.checked_sub(1)) && !digit(Some(i + 1)) {
-                    out.push(std::mem::take(&mut cur));
-                } else {
-                    cur.push(c);
-                }
-            }
-            out.push(cur);
-            out.into_iter().filter(|s| !only_punct(s)).collect()
-        }
+    let pieces = match split {
+        Split::None => vec![(t.as_str(), false)],
+        Split::Ideographic => t.trim_matches('。').split('。').map(|p| (p, false)).collect(),
+        Split::Periods | Split::KeepStops => periods(&t),
     };
-    let pieces: Vec<String> = pieces
-        .into_iter()
-        .flat_map(|p| p.split('\n').map(str::to_string).collect::<Vec<_>>())
-        .filter(|p| !p.is_empty() && p != " ")
-        .collect();
-    // merge_short_text_in_array(texts, 5)
-    let merged = if pieces.len() < 2 {
-        pieces
-    } else {
-        let mut out: Vec<String> = Vec::new();
-        let mut cur = String::new();
-        for p in pieces {
-            cur.push_str(&p);
-            if cur.chars().count() >= 5 {
-                out.push(std::mem::take(&mut cur));
+    let mut parts = Vec::new();
+    for (piece, period) in pieces {
+        if split != Split::None && only_punct(piece) {
+            continue;
+        }
+        for line in piece.split_inclusive('\n') {
+            let words = line.strip_suffix('\n').unwrap_or(line);
+            if !words.is_empty() && words != " " {
+                parts.push((words, period && !line.ends_with('\n')));
             }
         }
-        if !cur.is_empty() {
-            match out.last_mut() {
-                Some(last) => last.push_str(&cur),
-                None => out.push(cur),
-            }
-        }
-        out
-    };
+    }
+    let merged = merge_short(&parts, split == Split::KeepStops);
     merged
         .into_iter()
         .filter(|p| !p.trim().is_empty() && p.chars().any(|c| c.is_alphanumeric() || c == '_'))
@@ -300,6 +341,79 @@ mod tests {
         );
         assert_eq!(fragments("Wait!!! Now...", Split::None), vec!["Wait! Now."]);
         assert!(fragments("...", Split::Periods).is_empty());
+    }
+
+    #[test]
+    fn a_short_join_can_keep_the_period_without_adding_a_decoder_call() {
+        let trial: Split = "keep-stops".parse().unwrap();
+        assert_eq!("cut4".parse::<Split>().unwrap(), Split::Periods);
+        for (line, expected) in [
+            ("Wait... the door is open.", "Wait. the door is open."),
+            ("Go. I can hold them.", "Go. I can hold them."),
+            ("Go.Now", "Go. Now."),
+            ("It costs 2.5 gold. Ok", "It costs 2.5 gold. Ok."),
+            ("A.B.C.", "A. B. C."),
+            ("Go\nNext", "GoNext."),
+        ] {
+            assert_eq!(fragments(line, trial), [expected]);
+            assert_eq!(fragments(line, Split::Periods).len(), 1);
+        }
+        // Count the four letters before the stop. Counting the trial's mark would move this cut.
+        assert_eq!(
+            fragments("Wait. One more. We ride.", trial),
+            ["Wait. One more.", " We ride."]
+        );
+        assert_eq!(fragments("First one. No. Go.", trial), ["First one.", " No. Go."]);
+    }
+
+    #[test]
+    fn a_listening_trial_leaves_ordinary_cuts_decimals_and_newlines_alone() {
+        for line in [
+            "",
+            "...",
+            "One.",
+            "Wait!",
+            "I have 2.5 seconds.",
+            "Patch 11.0.5 is live.",
+            "Take 2. Then 3.",
+            "5.1.2",
+            "Buy it. Take it.",
+            "éë.1 gold.",
+            "Hi\nNext",
+            "Wait\n\nHere.",
+        ] {
+            assert_eq!(
+                fragments(line, Split::KeepStops),
+                fragments(line, Split::Periods),
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_restored_stop_reaches_the_tokenizer_as_punctuation() {
+        for line in ["Go.now", "Go.\tnow", "Go.\u{a0}now", "Go.\r\nnow", "Go . now"] {
+            let pieces = fragments(line, Split::KeepStops);
+            assert_eq!(pieces, ["Go. now."], "{line:?}");
+            let norm = normalize::text_normalize(&pieces[0]);
+            assert_eq!(g2p::tokenize(&norm), ["Go", ".", "now", "."], "{line:?}");
+        }
+    }
+
+    #[test]
+    fn preserving_a_stop_never_adds_a_long_line_cut_inside_a_number() {
+        for text in [
+            format!("Go. {}we 2.5 gold.", "sell ".repeat(99)),
+            format!("{}up. Ok.", "listen ".repeat(72)),
+            format!("{}up. Ok?", "listen ".repeat(73)),
+        ] {
+            let ordinary = fragments(&text, Split::Periods);
+            let trial = fragments(&text, Split::KeepStops);
+            assert_eq!(trial, ordinary);
+        }
+        let fits = format!("Go. {}a 2.5 gold.", "sell ".repeat(99));
+        assert_eq!(fits.chars().count(), LONGEST);
+        assert_eq!(fragments(&fits, Split::KeepStops), [fits]);
     }
 
     #[test]

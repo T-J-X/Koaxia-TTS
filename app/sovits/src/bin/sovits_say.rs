@@ -3,7 +3,7 @@
 //! ```text
 //! sovits-say --model <onnx folder> [--voice <voice.json>] [--provider auto|cpu|cuda|directml] [--pick]
 //!            [--threads N] [--int8|--fp16] [--cache fixed|growing] [--runtime <onnxruntime library>] [--seed N]
-//!            [--top-k N] [--top-p F] [--temperature F] [--speed F] [--split cut0|cut3|cut4] [--interval S]
+//!            [--top-k N] [--top-p F] [--temperature F] [--speed F] [--split cut0|cut3|cut4|keep-stops] [--interval S]
 //!            [--pad-decoder] [--stream-chunks]
 //!            [--bench N] [--for SECONDS] [--json <file>] [--out <folder>] [--until-closed]
 //!            [--lines <file>] "<text>" ["<text>" ...]
@@ -75,7 +75,7 @@ struct Args {
 const USAGE: &str = "usage: sovits-say --model <folder> [--voice file | --ref clip --ref-text file [--aux clip]... \
                      [--timbre extra|all] [--save-voice file]] [--provider auto|cpu|cuda|directml] [--pick] [--threads N] [--int8|--fp16] [--cache fixed|growing] \
                      [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--speed F] \
-                     [--split cut0|cut3|cut4] [--interval S] [--pad-decoder] [--stream-chunks] [--bench N] [--for seconds] [--json file] \
+                     [--split cut0|cut3|cut4|keep-stops] [--interval S] [--pad-decoder] [--stream-chunks] [--bench N] [--for seconds] [--json file] \
                      [--out folder] [--until-closed] [--phones] [--lines file] \"text\" [\"text\" ...]";
 
 /// The checkout of this repository that `path` is in, or would be made in: this one, another clone or a worktree.
@@ -331,16 +331,17 @@ fn totals(takes: &[Take]) -> Value {
     let audio: f64 = takes.iter().map(|t| t.seconds).sum();
     let spent: f64 = takes.iter().map(|t| t.total).sum();
     let decoder: f64 = all(&|t| &t.decoder_ms).iter().sum();
+    let duration = (audio > 0.0).then_some(audio);
     json!({
         "takes": takes.len(),
         "audio_s": audio,
         "first_audio_s": spread(takes.iter().map(|t| t.first_audio).collect()),
         "cost_per_second": spread(takes.iter().map(Take::cost).collect()),
-        "cost_per_second_overall": (audio > 0.0).then(|| spent / audio),
+        "cost_per_second_overall": duration.map(|s| spent / s),
         "token_ms": spread(all(&|t| &t.token_ms)),
         "start_of_line_ms": spread(all(&|t| &t.start_ms)),
         "decoder_ms": spread(all(&|t| &t.decoder_ms)),
-        "decoder_per_second": (audio > 0.0).then(|| decoder / 1000.0 / audio),
+        "decoder_per_second": duration.map(|s| decoder / 1000.0 / s),
     })
 }
 
