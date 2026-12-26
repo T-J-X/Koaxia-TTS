@@ -66,3 +66,6 @@ jobs:
       - name: Check the archive and speech assertions without installing
         shell: powershell
         run: ./install/tests/native_lifecycle_checks.ps1
+      - name: Check the SAPI clock, first PCM and temporary log handling
+        shell: powershell
+        run: ./install/tests/native_speech_checks.ps1
