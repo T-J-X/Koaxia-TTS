@@ -46,6 +46,8 @@ pub struct FrameEnd {
     buf: Vec<u8>,
     left: u64,
     pub done: bool,
+    /// Once a length breaks the PCM contract the relay must not trust this connection again.
+    pub(super) invalid: bool,
 }
 
 impl FrameEnd {
@@ -68,6 +70,8 @@ impl FrameEnd {
                 self.buf.clear();
                 if length == 0 {
                     self.done = true;
+                } else if !length.is_multiple_of(2) || length as usize > MAX_FRAME_SAMPLES * 2 {
+                    self.invalid = true;
                 }
                 self.left = u64::from(length);
             }

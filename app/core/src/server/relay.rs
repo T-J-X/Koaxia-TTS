@@ -72,6 +72,8 @@ impl Socket {
 pub(super) struct Line {
     socket: Socket,
     head: Option<Vec<u8>>,
+    /// Up to five bytes while the bridge cannot play even one sample.
+    first: Option<Vec<u8>>,
     end: FrameEnd,
     reusable: bool,
     #[cfg(test)]
@@ -137,6 +139,7 @@ impl Line {
         Ok(Line {
             socket,
             head: Some(Vec::new()),
+            first: Some(Vec::new()),
             end: FrameEnd::default(),
             reusable,
             #[cfg(test)]
@@ -146,7 +149,7 @@ impl Line {
         })
     }
 
-    /// `None` for a timeout or a partial header. Return to the supervisor even then to check its deadlines.
+    /// A timeout or a partial header or first sample returns control to the supervisor to check its deadlines.
     pub fn next(&mut self, look: Duration) -> Result<Option<Chunk>, String> {
         let mut bytes = match self.socket.chunks.recv_timeout(look) {
             Err(RecvTimeoutError::Timeout) => return Ok(None),
@@ -178,8 +181,25 @@ impl Line {
                 return Ok(None);
             }
         }
-        let used = self.end.feed(&bytes);
+        let mut used = self.end.feed(&bytes);
+        if self.end.invalid {
+            self.reusable = false;
+            return Err("the worker sent an invalid frame length".into());
+        }
         self.reusable &= used == bytes.len();
+        // Like the bridge's FrameParser, wait for the first sample. The only successful reply with
+        // fewer bytes is a complete END. Until then Piper can still take over.
+        if let Some(mut first) = self.first.take() {
+            if !first.is_empty() {
+                used += first.len();
+                first.extend_from_slice(&bytes);
+                bytes = first;
+            }
+            if !self.done() && used < size_of::<u32>() + size_of::<i16>() {
+                self.first = Some(bytes);
+                return Ok(None);
+            }
+        }
         Ok(Some(Chunk { bytes, used }))
     }
 
@@ -219,6 +239,7 @@ mod tests {
                 idle: now,
             },
             head: Some(Vec::new()),
+            first: Some(Vec::new()),
             end: FrameEnd::default(),
             reusable: true,
             steps: [now; 3],
@@ -235,12 +256,57 @@ mod tests {
             b"\x00\x00\x00",
         ]);
         assert!(line.next(Duration::ZERO).unwrap().is_none());
-        for n in [2, 5, 3] {
+        assert!(line.next(Duration::ZERO).unwrap().is_none());
+        for n in [7, 3] {
             assert!(!line.done());
             assert_eq!(line.next(Duration::ZERO).unwrap().unwrap().used, n);
         }
         assert!(line.done());
         assert!(!line.keep().unwrap().available(1), "the peer closed while idle");
+    }
+
+    #[test]
+    fn a_line_starts_with_one_complete_sample_or_an_end_frame() {
+        let head = b"HTTP/1.1 200 OK\r\nConnection: keep-alive\r\n\r\n";
+        for start in [b"\x04\0\0\0ab".as_slice(), b"\0\0\0\0"] {
+            // A worker may die after any byte. The supervisor can still use Piper until the bridge
+            // would have a whole sample. A complete END alone is a deliberate silent line.
+            for cut in 0..=start.len() {
+                let parts: Vec<_> = std::iter::once(head.as_slice()).chain(start[..cut].chunks(1)).collect();
+                let mut line = reply(&parts);
+                assert!(line.next(Duration::ZERO).unwrap().is_none());
+                for _ in 0..cut.min(start.len() - 1) {
+                    assert!(line.next(Duration::ZERO).unwrap().is_none());
+                }
+                if cut == start.len() {
+                    let chunk = line.next(Duration::ZERO).unwrap().unwrap();
+                    assert_eq!(chunk.bytes, start);
+                    assert_eq!(chunk.used, start.len());
+                    assert_eq!(line.done(), start.len() == 4);
+                }
+                if !line.done() {
+                    assert!(line.next(Duration::ZERO).is_err());
+                    assert!(line.keep().is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_frame_lengths_never_start_a_line_or_allow_reuse() {
+        let head = b"HTTP/1.1 200 OK\r\nConnection: keep-alive\r\n\r\n";
+        for length in [1u32, 3, 24_002, u32::MAX] {
+            let mut line = reply(&[head, &length.to_le_bytes()]);
+            assert!(line.next(Duration::ZERO).unwrap().is_none());
+            assert!(line.next(Duration::ZERO).is_err());
+            assert!(line.keep().is_none());
+
+            let mut line = reply(&[head, b"\x02\0\0\0ab", &length.to_le_bytes()]);
+            assert!(line.next(Duration::ZERO).unwrap().is_none());
+            assert!(line.next(Duration::ZERO).unwrap().is_some());
+            assert!(line.next(Duration::ZERO).is_err());
+            assert!(line.keep().is_none());
+        }
     }
 
     #[test]
@@ -291,7 +357,7 @@ mod tests {
             assert!(line.done() && line.keep().is_none());
         }
         let mut short = reply(&[b"HTTP/1.1 200 OK\r\nConnection: keep-alive\r\n\r\n\0\0"]);
-        assert!(short.next(Duration::ZERO).unwrap().is_some());
+        assert!(short.next(Duration::ZERO).unwrap().is_none());
         assert!(short.next(Duration::ZERO).is_err());
         assert!(short.keep().is_none());
     }
