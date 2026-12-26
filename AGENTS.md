@@ -115,6 +115,16 @@ A session in the cloud runs Linux and bash. A session on the owner's PC follows 
 - That PC is the only place with a real graphics card, WoW and the owner's ear. Say exactly what was run there and
   what was heard, so that a session elsewhere does not have to guess.
 
+## Linux cloud setup
+
+- From the root, `bash .agents/setup.sh` prepares the CPU tests with Python 3.12 and venv. For screenshots
+  add `bash .agents/setup.sh browser`. Run `source .agents/activate.sh` in each Bash shell. Worktrees share
+  `koaxia` under `XDG_CACHE_HOME` (default `~/.cache`). Supply SoX for audio conversion and MinGW for Windows builds.
+- Run `bash .agents/setup.sh refs` to fetch `origin/*` and `kit-v*` tags even in single-branch clones.
+  A conflicting tag stops the fetch. Check `git worktree list` and `git branch -a` before starting a task.
+  Resume in its worktree, or use `git worktree add --no-track -b "$branch" "$folder" refs/remotes/origin/main`
+  with a new branch and scratch folder outside the checkout.
+
 ## Commands
 
 ```
