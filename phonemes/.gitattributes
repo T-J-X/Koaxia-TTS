@@ -1,0 +1,2 @@
+# The test pairs are compared character for character: the same line ends on every checkout.
+tests/data/pairs.jsonl text eol=lf
