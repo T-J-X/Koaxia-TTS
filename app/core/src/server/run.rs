@@ -10,7 +10,7 @@ use std::time::Duration;
 use super::cli::{self, Args};
 use super::log::{self, Log};
 use super::models::ModelManager;
-use super::piper::Piper;
+use super::piper::{Piper, Program};
 use super::proc::Spawner;
 use super::settings;
 use super::supervisor::Supervisor;
@@ -208,7 +208,7 @@ fn run(args: &Args, python: &str, check: VoiceCheck) -> i32 {
     let worker = Arc::new(worker.with_key(key));
     let piper = Arc::new(Piper::new(
         args.piper.clone(),
-        python.to_string(),
+        Program::Python(python.to_string()),
         server_dir,
         Some(log_path.with_file_name("piper_console.log")),
         log.clone(),

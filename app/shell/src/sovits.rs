@@ -138,7 +138,7 @@ fn with_trial(identity: String, trial: SpeedTrial) -> String {
 }
 
 /// ONNX Runtime from the install folder, by its full path only: never one that PATH or a variable names.
-fn runtime(exe: Option<&Path>) -> Result<PathBuf, String> {
+pub(super) fn runtime(exe: Option<&Path>) -> Result<PathBuf, String> {
     let name = if cfg!(windows) {
         "onnxruntime.dll"
     } else {

@@ -1,7 +1,5 @@
-//! Kafka's Piper voice, which speaks whenever the model worker cannot: run in a process of its own
-//! (`python -m kafkatts.piper_proc`, which is supervisor.py's `PiperFallback` unchanged), because Piper and
-//! espeak-ng are GPL-3.0 and never linked into the exe. Lines go over its stdin as JSON, frames come back on its
-//! stdout (the protocol is in `server/kafkatts/piper_proc.py`).
+//! The backup process speaks whenever the model worker cannot. Both programs use the same protocol
+//! (server/kafkatts/piper_proc.py and [`super::backup`]). The GPL phonemizer is never linked into the app.
 
 use std::io::{self, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -90,9 +88,34 @@ struct State {
     ready_at: Option<Instant>,
 }
 
+/// The program and fixed arguments for the kit's backup voice. Only the interpreter needs
+/// the venv launcher adjustment. Neither path goes through a shell.
+pub enum Program {
+    Python(String),
+    Native(PathBuf),
+}
+
+impl Program {
+    fn command(&self, model: &std::path::Path) -> std::process::Command {
+        let mut cmd = match self {
+            Self::Python(python) => {
+                let (argv, venv) = proc::direct_python(vec![python.clone(), "-m".into(), "kafkatts.piper_proc".into()]);
+                proc::command(&argv, venv.as_deref())
+            }
+            Self::Native(exe) => {
+                let mut cmd = std::process::Command::new(exe);
+                cmd.arg(crate::launch::BACKUP_VOICE_ARG);
+                cmd
+            }
+        };
+        cmd.arg("--piper").arg(model);
+        cmd
+    }
+}
+
 pub struct Piper {
     model: Option<PathBuf>,
-    python: String,
+    program: Program,
     cwd: PathBuf,
     console: Option<PathBuf>,
     state: Mutex<State>,
@@ -128,7 +151,7 @@ fn read_message(r: &mut impl Read) -> io::Result<Vec<u8>> {
 impl Piper {
     pub fn new(
         model: Option<PathBuf>,
-        python: String,
+        program: Program,
         cwd: PathBuf,
         console: Option<PathBuf>,
         log: Arc<Log>,
@@ -141,7 +164,7 @@ impl Piper {
         };
         Piper {
             model,
-            python,
+            program,
             cwd,
             console,
             state: Mutex::new(State {
@@ -280,15 +303,7 @@ impl Piper {
     }
 
     fn start(&self, model: &std::path::Path) -> Result<Running, String> {
-        let argv = vec![
-            self.python.clone(),
-            "-m".to_string(),
-            "kafkatts.piper_proc".to_string(),
-            "--piper".to_string(),
-            model.display().to_string(),
-        ];
-        let (argv, venv) = proc::direct_python(argv);
-        let mut cmd = proc::command(&argv, venv.as_deref());
+        let mut cmd = self.program.command(model);
         cmd.current_dir(&self.cwd).stdin(Stdio::piped()).stdout(Stdio::piped());
         match self.console.as_deref().and_then(proc::console_file) {
             Some(f) => cmd.stderr(Stdio::from(f)),
@@ -297,7 +312,7 @@ impl Piper {
         let (mut child, refused) = self
             .spawner
             .spawn(&mut cmd)
-            .map_err(|e| format!("OSError: could not start {}: {e}", argv[0]))?;
+            .map_err(|e| format!("OSError: could not start {}: {e}", cmd.get_program().to_string_lossy()))?;
         if let Some(e) = refused {
             self.log
                 .error(&format!("could not tie the Piper voice to this process: {e}"));
@@ -446,6 +461,18 @@ impl Piper {
     }
 }
 
+#[test]
+fn the_native_voice_has_no_interpreter_or_script() {
+    let exe = PathBuf::from("Koaxia TTS.exe");
+    let model = std::path::Path::new("a voice in 日本語.onnx");
+    let cmd = Program::Native(exe.clone()).command(model);
+    assert_eq!(cmd.get_program(), exe);
+    assert_eq!(
+        cmd.get_args().collect::<Vec<_>>(),
+        ["--backup-voice", "--piper", "a voice in 日本語.onnx"]
+    );
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -472,7 +499,7 @@ mod tests {
         };
         let piper = Piper::new(
             Some(dir.join("voice.onnx")),
-            python.display().to_string(),
+            Program::Python(python.display().to_string()),
             dir.clone(),
             None,
             Arc::new(Log::open(&dir.join("server.log"), false)),

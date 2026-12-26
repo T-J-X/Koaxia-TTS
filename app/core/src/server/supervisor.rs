@@ -1138,7 +1138,15 @@ mod tests {
         let t = Timings::default();
         let spawner = Arc::new(super::super::proc::Spawner::new().0);
         let worker = Worker::new(Vec::new(), None, None, None, t.clone(), log.clone(), spawner.clone());
-        let piper = Piper::new(None, String::new(), dir.clone(), None, log.clone(), spawner, &t);
+        let piper = Piper::new(
+            None,
+            crate::server::piper::Program::Python(String::new()),
+            dir.clone(),
+            None,
+            log.clone(),
+            spawner,
+            &t,
+        );
         let lexicon = LexiconFile::new(None, Box::new(|_| {}));
         let (consistency, seed) = (settings::DEFAULT_CONSISTENCY, settings::DEFAULT_SEED);
         Arc::new(Supervisor::new(
