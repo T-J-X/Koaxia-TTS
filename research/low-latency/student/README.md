@@ -7,6 +7,12 @@ until synthesis finishes. The streaming path delivers each 20 ms frame as it bec
 mode sends the first frame immediately, then groups up to four frames per write. All three paths use
 the same trained network, oscillator, noise sequence, filter and framing code.
 
+**The complete inference path is Rust.** Text processing, acoustic prediction, pitch control,
+filtering and PCM delivery use only the standard library. Python handles synthetic data preparation,
+training, export, tests, timing and listening packs. Only build-side preparation and the separate
+teacher control call the installed Flite libraries. This experiment adds no C or C# source and
+requires no interpreter, Flite library or model service for Rust inference.
+
 ## What runs
 
 These details are from the implementation [code].
@@ -44,29 +50,39 @@ and dictionary pronunciations. It downloads no recordings. The vocabulary comes 
 The package is Apache-2.0 and describes the underlying corpus separately. No trained files, audio, dictionary
 or third-party libraries ship here. Review all applicable notices and data terms before any distribution.
 
-Only training and the optional timing control use the teacher. The training script verifies SHA-256
+Only training, the live label test and the optional timing control use the teacher. The builder verifies SHA-256
 for the vocabulary and all four Flite libraries before using their C ABI. It generates 720 prompts
-from a fixed grammar and random common words, seeded at 1234 [code]. It rejects exact duplicates
-of any of the [six test lines](../../../app/sovits/tests/data/lines.txt).
+from a fixed grammar and random common words, seeded at 1234 [code]. It checks for overlap with
+the [six test lines](../../../app/sovits/tests/data/lines.txt) by whole lowercased alphanumeric
+token sequence and by whole phone sequence after dropping pauses. Repeated training prompts
+retain their original frequency so that the control and corrected fit see the same targets.
 Training uses phone alignments for targets and a 20 ms analysis window. The model predicts pitch even
 at unvoiced anchors using interpolated targets, with voicing as a separate output. Training stops after
 60 passes, on one CPU thread. The Rust executable has no external crate or Python dependency.
+
+The original fit compared adjacent word spellings to find boundaries. That misses the break in
+`ebook ebook` and can merge adjacent letters after text expansion. The builder now assigns a
+small integer to each word item within an utterance. No pointers escape into the labels. Use
+`--legacy-word-names` to reproduce the original experiment. Both fits record the number of missed
+edges, distinct affected phone rows and affected prompts in `fit.json`.
 
 ## Reproduce on Linux
 
 Use a disposable Python 3.12 environment with NumPy 2.3.5, SciPy 1.17.0, scikit-learn 1.8.0
 and WordSegment 1.3.1. The Flite libraries must match the pinned amd64 build. Run from this directory.
 Set `OUT` to a scratch directory outside any checkout. Each output directory must be new.
+The first command block reproduces the original spelling-based fit and transport comparisons.
+The corrected fit and prosody comparison follow below.
 
 ```sh
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 export CARGO_TARGET_DIR="${OUT:?Choose an external scratch folder}/target"
 WORDS=$(python -c 'import pathlib, wordsegment; print(pathlib.Path(wordsegment.__file__).with_name("unigrams.txt"))')
-python -m unittest test_student
+STUDENT_TEST_FLITE=1 python -m unittest test_student test_training
 cargo fmt -p speech-student -- --check
 cargo clippy --locked -p speech-student --all-targets -- -D warnings
 cargo test --locked -p speech-student
-python train.py "$WORDS" "$OUT/fit"
+python train.py "$WORDS" "$OUT/fit" --legacy-word-names
 STUDENT_EXPORT="$OUT/fit" cargo test --locked --release -p speech-student -- --ignored --nocapture
 cargo build --locked --release -p speech-student
 python benchmark_student.py --include-teacher "$CARGO_TARGET_DIR/release/speech-student" "$OUT/fit/student.bin" "$OUT/runs"
@@ -104,6 +120,11 @@ These are the measurement rules [code].
   Medians and nearest-rank p95 are pooled over individual requests, with per-line and per-block summaries.
   Any unequal PCM bytes, missing end marker, silent take or timeout fails the run.
 
+Here p50 averages the central two observations for even counts. The [workspace comparison](../measure.py)
+uses nearest rank for both percentiles. Our cold RTF includes process startup, model load and pipe
+transfer. The workspace adds load to its cold first and end clocks, excludes process startup and
+uses inference wall time alone for RTF. Compare runs within each harness.
+
 The [offline scoring script](../score.py) pins the recognizer in the
 [research workspace](../). With `ASR` pointing to that local model, these commands compare full text
 synthesis and the synthetic teacher, in that order. Keep the recognizer separate from timing runs.
@@ -113,7 +134,7 @@ python ../score.py "$ASR" "$OUT/runs" --start 1 --threads 1
 python ../score.py "$ASR" "$OUT/fit" --pattern 'teacher{}.wav' --start 1 --threads 1
 ```
 
-## What the model learned
+## What the original model learned
 
 On Linux x86-64 using one training thread, the fixed corpus produced 26,240 non-pause phones and
 2,462.47 seconds of synthetic speech [measured]. Training and a separate fit with the same seed
@@ -190,13 +211,13 @@ The follow-up tested `stream` against `burst` in a fresh run on the same CPU. Co
 table because the streaming baseline varied between runs. The second build used the same release
 settings directly with `rustc` on the three-mode source. The Rust version and speech model stayed
 fixed. The benchmark alternated the two modes as before, with identical clocks and packet validation.
-All 720 replies matched their line's original PCM [measured]. A direct rebuild from the final
-source reproduced the grouped executable byte for byte with the relative source path below.
+All 720 replies matched their line's original PCM [measured]. A direct rebuild from the source
+at `6618e93` reproduced the grouped executable byte for byte with the relative source path below.
 A separate Cargo release replay reproduced the six measured WAVs in all three modes [measured].
 
 ```sh
-mkdir "$OUT/rebuild"
-cp -R src "$OUT/rebuild/burst"
+mkdir -p "$OUT/rebuild/burst"
+git archive 6618e93:research/low-latency/student/src | tar -x -C "$OUT/rebuild/burst"
 (cd "$OUT/rebuild" && rustc --edition=2024 -C opt-level=s -C codegen-units=1 -C lto \
   -C panic=abort -C strip=symbols burst/main.rs -o voice)
 python benchmark_student.py --compare-burst "$OUT/rebuild/voice" "$OUT/fit/student.bin" "$OUT/grouped"
@@ -218,7 +239,7 @@ from 38.550 to 44.871 ms [measured]. The warm earliest playout p50 / p95 was 19.
 for streaming and 14.011 / 60.265 ms for grouping [estimate]. The clearest gain is less CPU
 work and a shorter warm completion time. A slower engine would need its own test for playback starvation.
 
-## Offline recognition
+## Original offline recognition
 
 The same pinned small.en recognizer on one CPU thread scored each of the six takes once, after
 timing. The student inputs were the exact benchmark PCM. The teacher inputs came from the same
@@ -237,16 +258,147 @@ the median over lines of the estimated 10th to 90th percentile voiced pitch rang
 cannot establish natural rhythm, expression or voice identity. The short test and single recognizer
 also leave substantial uncertainty about intelligibility.
 
+## Corrected labels and experimental prosody
+
+The following ablation fixes the transport at immediate frames and keeps the training prompts,
+seed, dictionary, network shape and training duration fixed. It changes one factor between
+adjacent rows [code].
+
+| Take folder | Acoustic fit | Render options |
+|---|---|---|
+| `legacy` | Word spellings | Targets at interval ends |
+| `word_ids` | Word identities | Targets at interval ends |
+| `centered` | Word identities | `--centered` |
+| `contrast` | Word identities | `--centered --pitch-contrast` |
+
+The training targets lie at interval midpoints. The original vocoder reaches them at interval ends.
+The experimental `--centered` option interpolates from one midpoint to the next, even when the
+phone width changes. It holds the last target through its remaining half interval before each pause.
+The sample budget, release and pause lengths remain fixed.
+
+The separate `--pitch-contrast` option tracks a causal moving mean of predicted log pitch. It ignores
+anchors with voicing below 0.5 and resets after a pause. For elapsed seconds `t` and predicted voicing
+`v`, the mean updates with weight `v × t / (0.35 + t)`. Before the punctuation curve, it adds 60%
+of the deviation from the previous mean, capped at ±2 semitones and weighted by `v` [code].
+This is a hand-written control of a learned contour. Both renderer flags are off by default.
+
+```sh
+python train.py "$WORDS" "$OUT/fixed"
+STUDENT_EXPORT="$OUT/fixed" cargo test --locked --release -p speech-student -- --include-ignored --nocapture
+python benchmark_student.py --compare-prosody "$OUT/fit/student.bin" \
+  "$CARGO_TARGET_DIR/release/speech-student" "$OUT/fixed/student.bin" "$OUT/prosody"
+python ../score.py "$ASR" "$OUT/prosody/legacy" "$OUT/prosody/word_ids" \
+  "$OUT/prosody/centered" "$OUT/prosody/contrast" --start 1 --threads 1
+```
+
+Each of the two warm blocks visits the four rows in order, with one discarded pass then 20 measured
+passes per row. Cold runs use a new process per line and row, also 20 times [code]. The benchmark
+requires matching input reports, matching dictionary bytes and deterministic audio within each row.
+The final three rows must have identical sample counts on each line. Waveforms can differ across
+rows. Run the offline scorer separately from all timing.
+
+### Label audit and model agreement
+
+The 2026-12-26 run reused the original spelling-based export and trained one corrected model.
+Of 720 training prompts, 708 were distinct before and after normalization. Neither the full
+normalized text nor the complete non-pause phone sequence of any test line appeared in training.
+Spelling missed 12 boundaries in 11 prompts, affecting 24 of 26,240 training phone rows (0.0915%).
+There were zero such changes in the 313 test phone rows [measured].
+
+The dictionary bytes and all six teacher WAVs matched the original experiment exactly. With the
+original export, the revised Rust executable also reproduced all six previously measured student
+WAVs byte for byte. For the corrected export, the maximum absolute Rust versus Python prediction
+error was 0.00000477 over 13,120 outputs [measured].
+All 12 release tests passed with each export. The 13 build-side tests included the live repeated-word
+fixture, timing checks and private pack validation [measured].
+
+| Fingerprint [measured] | SHA-256 |
+|---|---|
+| Ordered training prompts joined by LF | `755d4dbdbb32836848fb43d63a8b4b583e01878234e05c67cd5ee5e8a30282f0` |
+| Corrected FP32 layers | `46541bdebbbe07762baa1765cbf68aacedba7b812530f6fe1b16240577472cc7` |
+| Corrected model with dictionary | `481381102adf211b8b01435b2b0eae4f5189b3c3d1420706dd122757901490fa` |
+| Four-way release executable | `abdcb0c199ec05876e09302d12c2dc2dd84da4e0dfcb938a7ae5220e6871c877` |
+
+| Teacher phone inputs [measured] | Duration MAE, ms | Pitch MAE, semitones | Voicing accuracy | Spectral RMSE, dB |
+|---|---:|---:|---:|---:|
+| Original spellings | 21.27 | 0.834 | 96.81% | 4.55 |
+| Corrected word identities | 21.08 | 0.811 | 96.59% | 4.59 |
+
+The correction restores a real word boundary. The small acoustic differences run in both directions.
+One training seed cannot establish that they generalize.
+
+### Four-way timing
+
+The same single-threaded Rust binary completed 1,440 measured requests on the Linux CPU. Each row
+below has 120 cold or 240 warm observations. All repeats within an arm were byte-identical, and each
+adjacent comparison changed all six waveforms [measured]. Time and RTF pairs are p50 / p95.
+
+| Mode [measured] | First PCM, ms | Active PCM, ms | End, ms | RTF | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| Cold legacy | 10.342 / 17.230 | 10.342 / 17.259 | 21.772 / 55.477 | 0.00659 / 0.01153 | 5.18 |
+| Cold word IDs | 10.105 / 18.591 | 10.194 / 18.591 | 21.134 / 58.939 | 0.00648 / 0.01103 | 5.17 |
+| Cold centered | 10.320 / 23.333 | 10.320 / 23.333 | 21.435 / 61.075 | 0.00688 / 0.01061 | 5.18 |
+| Cold contrast | 10.309 / 25.088 | 10.326 / 25.088 | 21.068 / 59.112 | 0.00681 / 0.01003 | 5.21 |
+| Warm legacy | 0.223 / 0.339 | 0.276 / 0.506 | 11.786 / 45.755 | 0.00365 / 0.00416 | 5.14 |
+| Warm word IDs | 0.221 / 0.344 | 0.274 / 0.587 | 11.734 / 45.710 | 0.00366 / 0.00421 | 5.14 |
+| Warm centered | 0.220 / 0.334 | 0.255 / 0.464 | 11.861 / 45.683 | 0.00369 / 0.00418 | 5.14 |
+| Warm contrast | 0.225 / 0.341 | 0.268 / 0.484 | 12.043 / 45.750 | 0.00369 / 0.00420 | 5.17 |
+
+The warm first-frame medians differ by at most 0.005 ms, less than the 0.017 ms spread between
+the two word-ID blocks [measured]. No speed gain is established. The centered renderer moved the
+first frame above the RMS threshold from 80 to 60 ms into line 1 and from 20 to 0 ms into line 3
+[measured]. This changed the pooled warm earliest playout median from 12.188 to 0.265 ms [estimate].
+With only six texts, shifting one line across a frame threshold can move the median that much.
+Device latency and the perceived start of speech remain unknown.
+
+### Recognition and pitch
+
+The same pinned offline recognizer scored all 24 distinct takes after the timing run [measured].
+Pitch is the median line span in semitones. CPU is the child's milliseconds per second of speech
+in the first and second warm blocks.
+
+| Reading [measured] | Total seconds | Word errors | Character errors | Pitch | CPU ms/s |
+|---|---:|---:|---:|---:|---:|
+| Legacy | 26.3455 | 8/87 (9.20%) | 10/368 (2.72%) | 2.69 | 3.34 / 3.31 |
+| Word IDs | 26.0808 | 6/87 (6.90%) | 6/368 (1.63%) | 2.78 | 3.38 / 3.20 |
+| Centered | 26.0808 | 8/87 (9.20%) | 11/368 (2.99%) | 2.78 | 3.44 / 3.58 |
+| Contrast | 26.0808 | 7/87 (8.05%) | 11/368 (2.99%) | 3.29 | 3.67 / 3.39 |
+
+The corrected labels with the original rendering schedule gave the fewest recognition errors here.
+All six of those edits came from the longest line. Centering added two errors on that line. Pitch
+contrast widened the range on every line relative to centered rendering, preserved each line's sample
+count and reduced the edit count by one. No sample reached 0.999 of full scale [measured].
+The pitch increase shows that the control works. A listener still needs to judge whether that
+change fits the text. Keep both rendering controls experimental.
+
 ## Listening check
 
 **Not heard.** Compare the native synthetic teacher and the student on the same six prompts. The
 student's three delivery modes are byte-identical, so they need only one listening copy. These are
 deterministic takes. Repeating a take does not supply a new voice sample.
 
+With the workspace scoring dependencies installed, run the following to prepare private pairs.
+Each input must include the `audio.json` checksums from a current build or benchmark. Give listeners
+only the `listen` subfolder. Use `--seed` with the value from the private `key.json` to recreate the
+order. Keep the key, ratings, inputs and matched clips outside every checkout.
+
+```sh
+python -m unittest test_listen_student
+python listen_student.py "$OUT/fit" "$OUT/runs" "$OUT/native-pair"
+python listen_student.py "$OUT/prosody/legacy" "$OUT/prosody/word_ids" "$OUT/label-pair"
+python listen_student.py "$OUT/prosody/word_ids" "$OUT/prosody/centered" "$OUT/timing-pair"
+python listen_student.py "$OUT/prosody/centered" "$OUT/prosody/contrast" "$OUT/pitch-pair"
+```
+
+For this run the regenerated teacher files, verified byte-identical to the originals, were paired
+with the replayed legacy takes. All four packs had balanced keys, neutral filenames and blank
+rating sheets. The 48 matched WAVs had the expected sample rates, lengths and assigned sides. Their
+samples agreed with the matched signals to within one PCM16 quantization step [measured].
+
 1. Resample the teacher to 24 kHz using a polyphase filter and retain the student's native 24 kHz.
    Use [the shared level matcher](../blind.py) to align active RMS within each pair and limit both
    gains together to keep peaks below −1 dBFS. Export mono PCM16 for both sides.
-2. Use neutral A/B labels. Randomly assign the teacher to A in three pairs and B in the other three.
+2. Use neutral A/B labels. Randomly assign the control to A in three pairs and B in the other three.
    Shuffle pair order. Keep the key outside the listener's folder and withhold the text.
 3. Before revealing the key, transcribe each take, rate naturalness and rhythm from 1 to 5, mark any
    clicks or gaps by time, then choose A, B or a tie. Check the opening consonants on line 1, the

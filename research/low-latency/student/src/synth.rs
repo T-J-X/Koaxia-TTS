@@ -2,7 +2,7 @@
 //! FIR filter. Inference and synthesis advance one phone at a time. No FFT,
 //! waveform lookup, teacher or full utterance buffer on the streaming path.
 
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{LN_2, PI, TAU};
 use std::io;
 
 use crate::model::{ANCHORS, CEPSTRA, Model, STRIDE};
@@ -13,6 +13,20 @@ pub const FRAME: usize = RATE / 50;
 const BANDS: usize = 65; // every 125 Hz from DC to the teacher's 8 kHz Nyquist
 const TAPS: usize = 96; // 191 taps after reflection, 95 samples of filter delay
 const LENGTH: usize = 2 * TAPS - 1;
+
+#[derive(Clone, Copy, Default)]
+pub struct Prosody {
+    pub centered: bool,
+    pub pitch_contrast: bool,
+}
+
+/// Anchors are targets at the center of each interval. Bridge the previous
+/// half-interval and the next, even if the phone duration changes. Round
+/// center times up to whole samples and carry the exact remainder forward.
+fn centered_interval(tail: &mut usize, width: usize) -> usize {
+    let lead = width.div_ceil(2);
+    std::mem::replace(tail, width - lead) + lead
+}
 
 pub struct Basis {
     spectrum: [[f32; BANDS]; CEPSTRA],
@@ -67,6 +81,7 @@ struct Source {
     carry: f32,
     seed: u32,
     pitch: f32,
+    pitch_log_mean: Option<f32>,
     voicing: f32,
     kernel: [f32; TAPS],
     history: [f32; 2 * LENGTH],
@@ -80,11 +95,27 @@ impl Source {
             carry: 0.,
             seed: 1234,
             pitch: 180.,
+            pitch_log_mean: None,
             voicing: 0.,
             kernel: [0.; TAPS],
             history: [0.; 2 * LENGTH],
             cursor: 0,
         }
+    }
+
+    /// Expand learned deviations from recent voiced pitch. Ignore unvoiced
+    /// anchors and initialize at the first voiced one after each pause.
+    /// This does not feed the manual punctuation curve back into the mean.
+    fn contrast(&mut self, log_pitch: f32, voicing: f32, interval: usize) -> f32 {
+        if voicing < 0.5 {
+            return log_pitch;
+        }
+        let center = self.pitch_log_mean.get_or_insert(log_pitch);
+        let delta = log_pitch - *center;
+        let elapsed = interval as f32 / RATE as f32;
+        *center += delta * voicing * elapsed / (0.35 + elapsed);
+        let limit = 2. * LN_2 / 12.;
+        log_pitch + voicing * (0.6 * delta).clamp(-limit, limit)
     }
 
     fn excite(&mut self) -> f32 {
@@ -179,6 +210,7 @@ pub fn render(
     model: &Model<'_>,
     basis: &Basis,
     line: &[u8],
+    prosody: Prosody,
     output: &mut dyn FnMut(&[i16]) -> io::Result<()>,
 ) -> io::Result<()> {
     let plan = model.dictionary.plan(line)?;
@@ -188,9 +220,16 @@ pub fn render(
         pending: 0,
     };
     let mut source = Source::new();
+    let mut tail = 0;
     for i in 1..plan.len() {
         let phone = plan[i];
         if phone.id == 0 {
+            if tail > 0 {
+                // Hold the last target through the end of its interval.
+                // Keep the original five-ms release and all pauses intact.
+                source.block(tail, source.pitch, source.voicing, source.kernel, &mut sink)?;
+                tail = 0;
+            }
             source.block(RATE / 200, source.pitch, 0., [0.; TAPS], &mut sink)?;
             if i + 1 < plan.len() {
                 let ms = if matches!(phone.pause, b',' | b';' | b':') {
@@ -210,9 +249,19 @@ pub fn render(
         let n = (y[0].exp().clamp(0.02, 0.26) * RATE as f32 / ANCHORS as f32).round() as usize;
         let ratio = pitch_ratio(&plan[i + 1..]);
         for anchor in y[1..].as_chunks::<STRIDE>().0 {
-            let pitch = (anchor[0].exp() * ratio).clamp(95., 360.);
+            let interval = if prosody.centered {
+                centered_interval(&mut tail, n)
+            } else {
+                n
+            };
             let voiced = anchor[1].clamp(0., 1.);
-            source.block(n, pitch, voiced, basis.kernel(&anchor[2..]), &mut sink)?;
+            let log_pitch = if prosody.pitch_contrast {
+                source.contrast(anchor[0], voiced, interval)
+            } else {
+                anchor[0]
+            };
+            let pitch = (log_pitch.exp() * ratio).clamp(95., 360.);
+            source.block(interval, pitch, voiced, basis.kernel(&anchor[2..]), &mut sink)?;
         }
     }
     sink.flush()
@@ -221,6 +270,35 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn midpoint_times_conserve_samples_across_width_changes() {
+        let mut tail = 0;
+        let mut total = 0;
+        for (width, center) in [(101, 51), (101, 152), (80, 242), (97, 331)] {
+            total += centered_interval(&mut tail, width);
+            assert_eq!(total, center);
+        }
+        assert_eq!(total + tail, 101 + 101 + 80 + 97);
+    }
+
+    #[test]
+    fn pitch_contrast_is_causal_and_bounded() {
+        let mut source = Source::new();
+        let low = 120_f32.ln();
+        let high = 220_f32.ln();
+        assert_eq!(source.contrast(high, 0.1, 240), high);
+        assert_eq!(source.contrast(low, 1., 240), low);
+        let rise = source.contrast(high, 1., 240);
+        assert!(((rise - high) * 12. / LN_2 - 2.).abs() < 1e-5);
+        for _ in 0..400 {
+            source.contrast(high, 1., 240);
+        }
+        assert!((source.contrast(high, 1., 240) - high).abs() < 0.001);
+        let fall = source.contrast(low, 1., 240);
+        assert!(((fall - low) * 12. / LN_2 + 2.).abs() < 1e-5);
+        assert_eq!(Source::new().contrast(high, 1., 240), high);
+    }
 
     #[test]
     fn flat_envelope_reconstructs_the_teacher_band() {

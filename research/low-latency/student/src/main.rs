@@ -37,12 +37,13 @@ fn reply(
     basis: &synth::Basis,
     line: &[u8],
     mode: Mode,
+    prosody: synth::Prosody,
     writer: &mut impl Write,
 ) -> io::Result<()> {
     match mode {
         Mode::Buffered => {
             let mut all = Vec::new();
-            synth::render(model, basis, line, &mut |chunk| {
+            synth::render(model, basis, line, prosody, &mut |chunk| {
                 all.extend_from_slice(chunk);
                 Ok(())
             })?;
@@ -50,14 +51,14 @@ fn reply(
                 frame(writer, chunk)?;
             }
         }
-        Mode::Stream => synth::render(model, basis, line, &mut |chunk| frame(writer, chunk))?,
+        Mode::Stream => synth::render(model, basis, line, prosody, &mut |chunk| frame(writer, chunk))?,
         Mode::Burst => {
             // Deliver the first frame immediately, then combine four framed
             // writes at a time while preserving each packet's existing header.
             const LIMIT: usize = 4 * (4 + 2 * synth::FRAME);
             let mut pending = Vec::with_capacity(LIMIT);
             let mut first = true;
-            synth::render(model, basis, line, &mut |chunk| {
+            synth::render(model, basis, line, prosody, &mut |chunk| {
                 frame(&mut pending, chunk)?;
                 if first || pending.len() >= LIMIT {
                     writer.write_all(&pending)?;
@@ -75,14 +76,22 @@ fn reply(
 
 fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: speech-student MODEL stream|buffered|burst";
+    let usage = "usage: speech-student MODEL stream|buffered|burst [--centered] [--pitch-contrast]";
     let path = args.next().ok_or_else(|| invalid(usage))?;
-    let mode = match (args.next().as_deref().and_then(|a| a.to_str()), args.next()) {
-        (Some("stream"), None) => Mode::Stream,
-        (Some("buffered"), None) => Mode::Buffered,
-        (Some("burst"), None) => Mode::Burst,
+    let mode = match args.next().as_deref().and_then(|a| a.to_str()) {
+        Some("stream") => Mode::Stream,
+        Some("buffered") => Mode::Buffered,
+        Some("burst") => Mode::Burst,
         _ => return Err(invalid(usage)),
     };
+    let mut prosody = synth::Prosody::default();
+    for option in args {
+        match option.to_str() {
+            Some("--centered") if !prosody.centered => prosody.centered = true,
+            Some("--pitch-contrast") if !prosody.pitch_contrast => prosody.pitch_contrast = true,
+            _ => return Err(invalid(usage)),
+        }
+    }
     const LIMIT: u64 = 8 * 1024 * 1024;
     let mut data = vec![];
     File::open(path)?.take(LIMIT + 1).read_to_end(&mut data)?;
@@ -101,7 +110,7 @@ fn main() -> io::Result<()> {
         if line.len() > 1024 {
             return Err(invalid("line exceeds 1024 bytes"));
         }
-        reply(&model, &basis, &line, mode, &mut writer)?;
+        reply(&model, &basis, &line, mode, prosody, &mut writer)?;
     }
 }
 
@@ -117,8 +126,8 @@ mod tests {
         let basis = synth::Basis::new();
         let mut a = vec![];
         let mut b = vec![];
-        reply(&model, &basis, b"a", Mode::Stream, &mut a).unwrap();
-        reply(&model, &basis, b"a", Mode::Buffered, &mut b).unwrap();
+        reply(&model, &basis, b"a", Mode::Stream, Default::default(), &mut a).unwrap();
+        reply(&model, &basis, b"a", Mode::Buffered, Default::default(), &mut b).unwrap();
         assert_eq!(a, b);
         // 60 ms phone + 5 ms release = three whole frames and a final 120 samples.
         assert_eq!(a.len(), 3 * (4 + 960) + 4 + 240 + 4);
@@ -127,7 +136,7 @@ mod tests {
         assert_eq!(&a[a.len() - 4..], &[0; 4]);
         assert!(a[4..964].iter().any(|&b| b != 0));
         let mut empty = vec![];
-        reply(&model, &basis, b" ", Mode::Stream, &mut empty).unwrap();
+        reply(&model, &basis, b" ", Mode::Stream, Default::default(), &mut empty).unwrap();
         assert_eq!(empty, [0; 4]);
     }
 
@@ -155,15 +164,47 @@ mod tests {
         for text in [&b" "[..], b"a", b"a b a b a b a, a b."] {
             let mut plain = vec![];
             let mut burst = vec![];
-            reply(&model, &basis, text, Mode::Stream, &mut plain).unwrap();
-            reply(&model, &basis, text, Mode::Burst, &mut burst).unwrap();
+            reply(&model, &basis, text, Mode::Stream, Default::default(), &mut plain).unwrap();
+            reply(&model, &basis, text, Mode::Burst, Default::default(), &mut burst).unwrap();
             assert_eq!(plain, burst);
         }
         let mut out = Recorder::default();
-        reply(&model, &basis, b"a b a b a b", Mode::Burst, &mut out).unwrap();
+        reply(
+            &model,
+            &basis,
+            b"a b a b a b",
+            Mode::Burst,
+            Default::default(),
+            &mut out,
+        )
+        .unwrap();
         // 18 full frames plus 120 samples. The last two frames precede the end marker.
         assert_eq!(out.sizes, [964, 3856, 3856, 3856, 3856, 1208, 4]);
         assert_eq!(out.flushes, 6);
+    }
+
+    #[test]
+    fn centered_targets_keep_frame_counts_across_pauses_and_transports() {
+        let data = model::fixture();
+        let model = model::Model::parse(&data).unwrap();
+        let basis = synth::Basis::new();
+        let packets = |mode, prosody| {
+            let mut out = Vec::new();
+            reply(&model, &basis, b"a b, a. a b?", mode, prosody, &mut out).unwrap();
+            out
+        };
+        let legacy = packets(Mode::Stream, Default::default());
+        for pitch_contrast in [false, true] {
+            let options = synth::Prosody {
+                centered: true,
+                pitch_contrast,
+            };
+            let centered = packets(Mode::Stream, options);
+            assert_eq!(legacy.len(), centered.len());
+            assert_ne!(legacy, centered);
+            assert_eq!(centered, packets(Mode::Buffered, options));
+            assert_eq!(centered, packets(Mode::Burst, options));
+        }
     }
 
     #[test]
@@ -172,7 +213,7 @@ mod tests {
         let model = model::Model::parse(&data).unwrap();
         let basis = synth::Basis::new();
         let mut first = vec![];
-        let err = synth::render(&model, &basis, b"a b a!", &mut |chunk| {
+        let err = synth::render(&model, &basis, b"a b a!", Default::default(), &mut |chunk| {
             first.extend_from_slice(chunk);
             Err(io::ErrorKind::BrokenPipe.into())
         })
@@ -180,7 +221,7 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
         assert_eq!(first.len(), synth::FRAME);
         let mut next = vec![];
-        synth::render(&model, &basis, b"a b a!", &mut |chunk| {
+        synth::render(&model, &basis, b"a b a!", Default::default(), &mut |chunk| {
             next.extend_from_slice(chunk);
             Ok(())
         })
@@ -196,7 +237,7 @@ mod tests {
         let basis = synth::Basis::new();
         let say = |line: &[u8]| {
             let mut pcm = Vec::new();
-            synth::render(&model, &basis, line, &mut |frame| {
+            synth::render(&model, &basis, line, Default::default(), &mut |frame| {
                 pcm.extend_from_slice(frame);
                 Ok(())
             })

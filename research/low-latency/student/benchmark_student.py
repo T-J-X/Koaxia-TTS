@@ -1,7 +1,6 @@
 """Measure the release-mode Rust child, including both directions of the pipe, on Linux."""
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -14,16 +13,17 @@ import wave
 from contextlib import contextmanager
 from pathlib import Path
 
-from experiment import LINES, fresh
+from experiment import LINES, audio_manifest, digest, fresh
 
 
 RATE = 24_000
 CLOCK = time.perf_counter_ns
+ORIGINAL_SHA = "7968f142c84dc1d0001a516c012318b6dbd780d6cde5f3a4b654faa679fad815"
 
 
 @contextmanager
-def worker(binary, model, mode):
-    process = subprocess.Popen([binary, model, mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+def worker(binary, model, mode, *options):
+    process = subprocess.Popen([binary, model, mode, *options], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
     try:
         yield process
         process.stdin.close()
@@ -139,15 +139,42 @@ def summarize(rows, *, teacher=False):
     return result
 
 
-def run(binary, model, repeats, out, include_teacher=False, compare_burst=False):
-    modes = ("stream", "burst") if compare_burst else ("buffered", "stream")
+def prosody_arms(model, legacy):
+    """Change labels, then timing, then pitch, keeping one dictionary and one transport."""
+    old, new = [json.loads(p.with_name("fit.json").read_bytes()) for p in (legacy, model)]
+    fields = ("sentences", "seconds", "phones", "epochs", "network_bytes")
+    if old["sha256"] != digest(legacy) or new["sha256"] != digest(model):
+        raise ValueError("Fit report does not match model")
+    if not old.get("legacy_word_names", old["sha256"] == ORIGINAL_SHA) or new["legacy_word_names"]:
+        raise ValueError("Expected the original spelling control and corrected word ids")
+    if old["sha256"] == new["sha256"] or any(old[f] != new[f] for f in fields):
+        raise ValueError("Use two different fits from the same experiment")
+    if old.get("prompts_sha256") != new["prompts_sha256"] and not (
+            old["sha256"] == ORIGINAL_SHA and "prompts_sha256" not in old):
+        raise ValueError("Prompt lists differ")
+    offset = 8 + new["network_bytes"]  # magic plus FP32 network
+    if legacy.read_bytes()[offset:] != model.read_bytes()[offset:]:
+        raise ValueError("Dictionaries differ")
+    return {"legacy": (legacy, "stream"), "word_ids": (model, "stream"),
+            "centered": (model, "stream", "--centered"),
+            "contrast": (model, "stream", "--centered", "--pitch-contrast")}
+
+
+def run(binary, model, repeats, out, include_teacher=False, compare_burst=False, legacy=None):
+    transports = ("stream", "burst") if compare_burst else ("buffered", "stream")
+    modes = prosody_arms(model, legacy) if legacy else {t: (model, t) for t in transports}
     lines = [line + b"\n" for line in LINES.read_bytes().splitlines()]
     reference, rows, cpu, teacher = {}, [], {}, []
 
     def capture(proc, mode, state, block, line_id, start=None):
         pcm, metrics = take(proc, lines[line_id], start if start is not None else CLOCK())
-        if reference.setdefault(line_id, pcm) != pcm:
+        # A transport pair must agree on every byte. For acoustic changes
+        # compare repeats within each arm and preserve the corrected duration.
+        key = (mode if legacy else "", line_id)
+        if reference.setdefault(key, pcm) != pcm:
             raise ValueError(f"PCM mismatch, line {line_id + 1}, {mode}, {state}")
+        if mode in ("centered", "contrast") and len(pcm) != len(reference["word_ids", line_id]):
+            raise ValueError("A rendering change altered sample count")
         if state != "warmup":
             rows.append(dict(state=state, mode=mode, block=block, line=line_id + 1, peak_mib=peak_mib(proc), **metrics))
 
@@ -156,12 +183,12 @@ def run(binary, model, repeats, out, include_teacher=False, compare_burst=False)
         for i in range(len(lines)):
             for mode in modes:
                 start = CLOCK()
-                with worker(binary, model, mode) as proc:
+                with worker(binary, *modes[mode]) as proc:
                     capture(proc, mode, "cold", r, i, start)
-    # Four independent sessions A, B, A, B. Warm every line once before the measured repeats.
+    # Two blocks, one process per arm. Warm every line once before measured repeats.
     for block in range(2):
         for mode in modes:
-            with worker(binary, model, mode) as proc:
+            with worker(binary, *modes[mode]) as proc:
                 for i in range(len(lines)):
                     capture(proc, mode, "warmup", block, i)
                 t0 = cpu_ns(proc)
@@ -174,13 +201,17 @@ def run(binary, model, repeats, out, include_teacher=False, compare_burst=False)
         if include_teacher:
             teacher.extend(teacher_block(lines, repeats, block))
 
-    for i, pcm in reference.items():
-        with wave.open(str(out / f"line{i + 1}.wav"), "wb") as wav:
-            wav.setparams((1, 2, RATE, 0, "NONE", ""))
-            wav.writeframes(pcm)
-    result = {"model_sha256": hashlib.sha256(model.read_bytes()).hexdigest(),
-              "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
-              "lines_sha256": hashlib.sha256(LINES.read_bytes()).hexdigest()}
+    outputs = modes if legacy else {"": (model, "stream")}
+    for name, (arm_model, _, *options) in outputs.items():
+        folder = fresh(out / name) if name else out
+        for i in range(len(lines)):
+            with wave.open(str(folder / f"line{i + 1}.wav"), "wb") as wav:
+                wav.setparams((1, 2, RATE, 0, "NONE", ""))
+                wav.writeframes(reference[name, i])
+        audio_manifest(folder, model=arm_model, options=options)
+    result = {"model_sha256": digest(model), "binary_sha256": digest(binary), "lines_sha256": digest(LINES)}
+    if legacy:
+        result["legacy_model_sha256"] = digest(legacy)
     for state in ("cold", "warm"):
         for mode in modes:
             group = [r for r in rows if r["state"] == state and r["mode"] == mode]
@@ -211,10 +242,13 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--repeats", type=int, default=20)
     parser.add_argument("--include-teacher", action="store_true", help="time native 16 kHz teacher calls separately")
-    parser.add_argument("--compare-burst", action="store_true",
-                        help="compare immediate frames against a first frame then groups of four")
+    pair = parser.add_mutually_exclusive_group()
+    pair.add_argument("--compare-burst", action="store_true",
+                      help="compare immediate frames against a first frame then groups of four")
+    pair.add_argument("--compare-prosody", metavar="ORIGINAL_MODEL", type=Path,
+                      help="compare original fit, corrected fit, centered anchors and added pitch contrast")
     args = parser.parse_args()
     if not 1 <= args.repeats <= 100:
         parser.error("--repeats must be between 1 and 100")
     run(args.binary.resolve(), args.model.resolve(), args.repeats, fresh(args.out), args.include_teacher,
-        args.compare_burst)
+        args.compare_burst, args.compare_prosody)

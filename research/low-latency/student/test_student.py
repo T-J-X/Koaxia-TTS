@@ -1,13 +1,15 @@
 """Run with python -m unittest test_student from this directory."""
 
 import io
+import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
-from experiment import fresh
-from benchmark_student import CLOCK, summarize, take
+from experiment import digest, fresh
+from benchmark_student import CLOCK, prosody_arms, summarize, take
 
 
 def packet(pcm):
@@ -63,6 +65,32 @@ class MeasurementTests(unittest.TestCase):
     def test_reject_checkout_output(self):
         with self.assertRaises(ValueError):
             fresh(Path(__file__).parent)
+
+    def test_acoustic_comparison_keeps_one_dictionary_and_transport(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+
+            def fake_fit(name, legacy, vocabulary=b"vocab"):
+                folder = root / name
+                folder.mkdir()
+                model = folder / "test.bin"
+                model.write_bytes(b"SSTUD002" + bytes([int(legacy)]) * 4 + vocabulary)
+                report = dict(legacy_word_names=legacy, sha256=digest(model), prompts_sha256="fixture",
+                              sentences=720, epochs=60, seconds=1, phones=10, network_bytes=4)
+                (folder / "fit.json").write_text(json.dumps(report))
+                return model
+
+            original, fixed = fake_fit("a", True), fake_fit("b", False)
+            arms = prosody_arms(fixed, original)
+            self.assertEqual(arms["legacy"], (original, "stream"))
+            self.assertEqual(arms["word_ids"], (fixed, "stream"))
+            self.assertEqual(arms["centered"], (fixed, "stream", "--centered"))
+            self.assertEqual(arms["contrast"], (fixed, "stream", "--centered", "--pitch-contrast"))
+            with self.assertRaisesRegex(ValueError, "Dictionaries"):
+                prosody_arms(fake_fit("c", False, b"other"), original)
+            fixed.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                prosody_arms(fixed, original)
 
 
 if __name__ == "__main__":
