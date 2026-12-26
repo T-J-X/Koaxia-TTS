@@ -258,23 +258,36 @@ fn exact(root: &Path, required: &BTreeMap<String, u64>) -> Result<(), String> {
     Ok(())
 }
 
+fn beta_stamp(version: &str) -> bool {
+    let (major, minor, patch) = crate::version::parse_kit_version(version);
+    major == 0 && minor >= 100 && minor % 100 == 0 && version == format!("v0.{minor}.{patch}\n")
+}
+
+fn completed_install(install: &Path, files: &Expected) -> Result<(), String> {
+    let old = parse(&text(install, PARTS)?, files)?;
+    let stamp = old.iter().find(|p| p.name == STAMP).ok_or("Missing kit stamp.")?;
+    if !beta_stamp(&text(install, STAMP)?) {
+        return Err("The last installation did not finish.".into());
+    }
+    stamp.verify(&regular(install, STAMP)?)?;
+    match fs::symlink_metadata(install.join("server/kafka_server.py")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err("The previous server is still present or cannot be checked.".into()),
+    }
+}
+
 fn check(root: &Path, install: &Path, small: bool, files: &Expected) -> Result<Kit, Problem> {
     let manifest = text(root, PARTS)?;
     let parts = parse(&manifest, files)?;
     let version = text(root, STAMP)?;
-    let (major, minor, patch) = crate::version::parse_kit_version(&version);
-    if major != 0 || minor < 100 || minor % 100 != 0 || version != format!("v0.{minor}.{patch}\n") {
+    if !beta_stamp(&version) {
         return Err("The native kit needs a Beta version number.".to_string().into());
     }
     if small {
-        // Never reuse a voice after an incomplete update or an Alpha
-        // install, even when someone has copied in a matching model.
-        let prior = text(install, PARTS).and_then(|prior| parse(&prior, files));
-        if prior.is_err() || fs::symlink_metadata(install.join("server/kafka_server.py")).is_ok() {
-            return Err(Problem::Full(
-                "The previous installation needs the full Beta kit.".into(),
-            ));
-        }
+        // The previous inventory, its own completed Beta stamp and the
+        // reusable bytes must all agree before skipping a full install.
+        completed_install(install, files)
+            .map_err(|why| Problem::Full(format!("{why} This PC needs the full Beta kit.")))?;
     }
     let mut sizes = BTreeMap::from([(PARTS.to_owned(), manifest.len() as u64)]);
     for part in &parts {
@@ -486,12 +499,40 @@ mod tests {
     }
 
     #[test]
+    fn the_old_stamp_must_match_its_own_inventory_not_the_new_version() {
+        let t = Trial::new("advance", true);
+        let old = t.install.join(STAMP);
+        fs::write(&old, "v0.100.1\n").unwrap();
+        let sha = file_sha256(&old).unwrap().to_lowercase();
+        let prior = fs::read_to_string(t.kit.join(PARTS)).unwrap();
+        let prior = prior
+            .lines()
+            .map(|line| {
+                if line.ends_with(STAMP) {
+                    format!("{sha}{}\n", &line[64..])
+                } else {
+                    format!("{line}\n")
+                }
+            })
+            .collect::<String>();
+        fs::write(t.install.join(PARTS), prior).unwrap();
+        // Whether to offer an update is a separate release-order check.
+        assert!(t.read(true).unwrap().small);
+    }
+
+    #[test]
     fn small_update_reuses_only_the_two_exact_voice_directories() {
         let t = Trial::new("small", true);
         assert!(matches!(t.read(true), Err(Problem::Full(_))));
         fs::write(t.install.join(PARTS), "truncated").unwrap();
         assert!(matches!(t.read(true), Err(Problem::Full(_))));
         fs::copy(t.kit.join(PARTS), t.install.join(PARTS)).unwrap();
+        assert!(matches!(t.read(true), Err(Problem::Full(_))));
+        for damaged in ["", "v0.13.8\n", "unfinished\nv0.100.0\n", "v0.100.1\n"] {
+            fs::write(t.install.join(STAMP), damaged).unwrap();
+            assert!(matches!(t.read(true), Err(Problem::Full(_))), "{damaged:?}");
+        }
+        fs::copy(t.kit.join(STAMP), t.install.join(STAMP)).unwrap();
         fs::create_dir(t.install.join("server")).unwrap();
         let script = t.install.join("server/kafka_server.py");
         fs::write(&script, "Alpha").unwrap();
@@ -572,6 +613,8 @@ mod tests {
         for small in [true, false] {
             let t = Trial::new("linked", small);
             fs::copy(t.kit.join(PARTS), t.install.join(PARTS)).unwrap();
+            fs::copy(t.kit.join(STAMP), t.install.join(STAMP)).unwrap();
+            t.read(small).unwrap();
             let root = if small { &t.install } else { &t.kit };
             let other = t.root.join("elsewhere");
             fs::rename(root.join("voices"), &other).unwrap();

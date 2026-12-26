@@ -382,6 +382,9 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
     // ---- 0. Checks, before anything changes ------------------------------------------------------------
     console::step(1, 7, "PRE-FLIGHT TELEMETRY // CHECKING KIT & HARDWARE");
     if kit.join(native::PARTS).try_exists().map_err(|err| err.to_string())? {
+        if o.no_voice_test {
+            return Err("Beta setup must verify the new voice before it can finish. Use --yes for a silent Windows speech test.".to_string().into());
+        }
         let dir = Path::new(install_dir);
         let verified = native::preflight(kit, dir, o.skip_python).map_err(|problem| match problem {
             native::Problem::Full(why) => Stopped {
@@ -1312,7 +1315,7 @@ fn finish(o: &InstallOptions, course: &mut Course, plan: &Plan, ready: Ready) ->
     // Verify a native upgrade before opening the app or giving up the
     // previous files. A fallback or an uncounted SAPI call proves nothing.
     let mut tested = None;
-    if native && !o.no_voice_test {
+    if native {
         console::step(7, 7, "TESTING THE WINDOWS VOICE WITH THE INSTALLED MODEL");
         let result = voice_test(
             user,

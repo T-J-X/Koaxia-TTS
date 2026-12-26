@@ -270,7 +270,7 @@ pub(super) fn install(o: &InstallOptions, course: &mut Course, plan: &Plan, kit:
     }
     // finish has observed the voice through SAPI with a positive primary
     // counter delta. No failed or skipped test can retire the Alpha runtime.
-    let from_alpha = !o.no_voice_test && pending.old.join(SCRIPT).is_file();
+    let from_alpha = pending.old.join(SCRIPT).is_file();
     if from_alpha {
         // Authenticode on a previous kit's helpers can only be compared
         // while we still have its signed bridge and trust its certificate.
@@ -328,8 +328,12 @@ fn apply(
         }
         e(sys::copy_file(&plan.kit.join(&part.name), &copy))?;
         part.verify(&copy)?;
-        if name == native::STAMP && e(fs::read_to_string(&copy))? != plan.version_text {
-            return Err("The kit changed after its version was checked.".to_string().into());
+        if name == native::STAMP {
+            if e(fs::read_to_string(&copy))? != plan.version_text {
+                return Err("The kit changed after its version was checked.".to_string().into());
+            }
+            // Only finish may put this version in the live folder.
+            continue;
         }
         let keep = part.reusable() && part.verify(&dir.join(name)).is_err();
         deploy.push((name, copy, keep));
@@ -369,6 +373,10 @@ fn apply(
     e(sys::write_file(&hashes, kit.manifest.as_bytes()))?;
     deploy.push((native::PARTS, hashes, false));
     close_again(course)?;
+    // Start with an unfinished marker in the same rollback transaction.
+    // A power loss during the file moves must never advertise a complete kit.
+    e(steps::mark_unfinished(&pending.stage, Some(&plan.version_text)))?;
+    pending.place(dir, native::STAMP, Some(&pending.stage.join(native::STAMP)), false)?;
     for (name, path, keep) in deploy {
         pending.place(dir, name, Some(&path), keep)?;
         if name.ends_with(".cmd") || name.ends_with(".exe") {
@@ -379,8 +387,7 @@ fn apply(
     // Alpha runtime stays untouched until a real SoVITS line has been counted.
     // An unknown or edited launcher goes to the player's recovery folder
     // instead. Its name alone cannot authorize retiring an environment.
-    pending.place(dir, SCRIPT, None, o.no_voice_test || !old_scripts::launcher_owned(dir))?;
-    e(steps::mark_unfinished(dir, Some(&plan.version_text)))?;
+    pending.place(dir, SCRIPT, None, !old_scripts::launcher_owned(dir))?;
     e(steps::known_here(&plan.install_dir))?;
     console::step(4, 7, "REGISTERING THE NATIVE TTS SERVER TASK");
     e(sys::delete_value(sys::HKLM, SETTINGS_KEY, "ServerPythonw"))?;
