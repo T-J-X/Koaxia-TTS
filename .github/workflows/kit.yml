@@ -1,7 +1,8 @@
 name: Build the full kit
 
 # Started by hand. Check the release number before building the Windows app, check the full kit, then split it
-# into parts under 2 GB. A dry run keeps those files for the owner. Beta is dry-run only until gates B through D.
+# into parts under 2 GB. Dry run is the default; Beta remains dry-run only until gates B through D.
+# Non-dry-run Alpha stages a fresh draft for a reviewed main SHA; publication is separate.
 
 on:
   workflow_dispatch:
@@ -11,20 +12,25 @@ on:
         required: true
         type: string
       channel:
-        description: "Release channel (alpha publishes as a GitHub pre-release; stable publishes as Latest)"
+        description: "Release channel. Alpha/Beta use alpha; only reviewed Alpha drafts can be staged here."
         type: choice
         default: "alpha"
         options:
           - alpha
           - stable
       dry_run:
-        description: "Build and check the kit, then keep it for three days without tagging or publishing."
-        type: boolean
-        default: false
-      small_update:
-        description: "Include the small update archive alongside the full kit. Beta always uses the full kit only."
+        description: "Build and keep the checked kit for three days without tags or release. False stages a reviewed Alpha draft only."
         type: boolean
         default: true
+      expected_commit:
+        description: "Exact reviewed 40-character main commit SHA (required to stage a draft)."
+        type: string
+        required: false
+        default: ""
+      small_update:
+        description: "Reserved for qualified Alpha migration; currently full kit only. Beta always uses the full kit only."
+        type: boolean
+        default: false
       model_revision:
         description: "Hugging Face revision of Qwen/Qwen3-TTS-12Hz-1.7B-Base (its files must match kit v3's hashes)"
         default: "main"
@@ -59,14 +65,25 @@ jobs:
           VERSION_INPUT: ${{ inputs.version }}
           CHANNEL: ${{ inputs.channel }}
           DRY_RUN: ${{ inputs.dry_run }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
           SMALL_UPDATE: ${{ inputs.small_update }}
         run: |
-          if [[ "$DRY_RUN" != true && "$GITHUB_REF" != refs/heads/main ]]; then
-            echo "Only main can publish. Select a dry run to try a branch." >&2
-            exit 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$DRY_RUN" != true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main && "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ && "$EXPECTED_COMMIT" == "$GITHUB_SHA" && "$CHANNEL" == alpha ]] || {
+              echo "Stage only an Alpha draft from the exact reviewed main SHA." >&2; exit 1; }
+            test "$(gh api 'repos/{owner}/{repo}/commits/main' --jq .sha)" = "$GITHUB_SHA"
           fi
           python tools/kit_release.py --version="$VERSION_INPUT" --channel "$CHANNEL" \
             --dry-run "$DRY_RUN" --small-update "$SMALL_UPDATE" --output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+          if grep -qx 'small_update=true' "$GITHUB_OUTPUT"; then
+            echo "Alpha Python lock migration is full-kit only; clear small_update." >&2
+            exit 1
+          fi
+          if [[ "$DRY_RUN" != true ]] && ! grep -Eq '^version=v0\.([1-9]|[1-9][0-9])\.[0-9]+$' "$GITHUB_OUTPUT"; then
+            echo "Only Alpha drafts can be staged; use dry_run for Beta or stable review." >&2
+            exit 1
+          fi
 
   app:
     needs: plan
@@ -145,6 +162,7 @@ jobs:
       TITLE: ${{ needs.plan.outputs.title }}
       SMALL_UPDATE: ${{ needs.plan.outputs.small_update }}
       CHANNEL: ${{ inputs.channel }}
+      EXPECTED_COMMIT: ${{ inputs.expected_commit }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -152,25 +170,6 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Tag the approved main commit before the long build
-        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' && needs.plan.outputs.beta == 'false' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python tools/kit_release.py --version "$VERSION" --channel "$CHANNEL" --dry-run false --small-update "$SMALL_UPDATE"
-          tag="kit-${VERSION}"
-          if [[ "$(gh api 'repos/{owner}/{repo}/commits/main' --jq .sha)" != "$GITHUB_SHA" ]]; then
-            echo "Main has moved since the build began. Check the new head before publishing." >&2
-            exit 1
-          fi
-          ref=$(gh api "repos/{owner}/{repo}/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")
-          if [[ -z "$ref" ]]; then
-            gh api --method POST 'repos/{owner}/{repo}/git/refs' -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
-          elif [[ "$ref" != "$GITHUB_SHA" ]]; then
-            echo "Tag $tag already points at another commit. It will stay there." >&2
-            exit 1
-          fi
-          echo "tag $tag at $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Room on /mnt (inputs ~8 GB, the zip ~8 GB, its parts ~8 GB)
         run: |
           sudo mkdir -p "$WORK"
@@ -271,41 +270,47 @@ jobs:
           ls -lh "$WORK/release"
           cat "$WORK/release/SHA256SUMS.txt"
           cat "$WORK/release/SHA256SUMS.txt" >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish the release
+      - name: Stage a fresh reviewed Alpha draft (owner publishes separately)
         if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' && needs.plan.outputs.beta == 'false' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          # A newer release may have appeared while the kit built. Never edit a published release or move its tag.
+          # Check the exact head again after the long build, before creating a tag or release.
+          [[ "$EXPECTED_COMMIT" == "$GITHUB_SHA" && "$CHANNEL" == alpha && "$SMALL_UPDATE" == false && "$VERSION" =~ ^v0\.([1-9]|[1-9][0-9])\.[0-9]+$ ]] || exit 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api 'repos/{owner}/{repo}/commits/main' --jq .sha)" = "$GITHUB_SHA"
           python tools/kit_release.py --version "$VERSION" --channel "$CHANNEL" --dry-run false --small-update "$SMALL_UPDATE"
           tag="kit-${VERSION}"
-          test "$(gh api "repos/{owner}/{repo}/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
           existing=$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' --jq ".[] | select(.tag_name == \"$tag\") | .id")
           if [[ -n "$existing" ]]; then
             echo "A draft or release for $tag already exists. Check it before retrying." >&2
             exit 1
           fi
+          ref=$(gh api "repos/{owner}/{repo}/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")
+          if [[ -z "$ref" ]]; then
+            gh api --method POST 'repos/{owner}/{repo}/git/refs' -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
+          elif [[ "$ref" != "$GITHUB_SHA" ]]; then
+            echo "Tag $tag already points at another commit. It will stay there." >&2
+            exit 1
+          fi
+          test "$(gh api "repos/{owner}/{repo}/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
           cd "$WORK/release"
-          pre_flag="--prerelease=false"
-          if [[ "$CHANNEL" == alpha ]]; then pre_flag="--prerelease"; fi
-          # A fresh draft has no stale parts or small update from an earlier attempt.
-          gh release create "$tag" --verify-tag --title "$TITLE" --draft "$pre_flag" --notes-file release-notes.md
+          # A fresh draft has no stale parts: leave it unpublished for the owner.
+          gh release create "$tag" --verify-tag --title "$TITLE" --draft --prerelease --notes-file release-notes.md
           for part in "KafkaTTS_${VERSION}.zip".[0-9][0-9][0-9]; do
             for attempt in 1 2 3; do
-              gh release upload "$tag" "$part" --clobber && break
+              gh release upload "$tag" "$part" && break
               [ "$attempt" = 3 ] && exit 1
               sleep 30
             done
           done
           files=("Join-Kafka-kit.cmd#Join Kafka kit.cmd" SHA256SUMS.txt)
-          if [[ "$SMALL_UPDATE" == true ]]; then files+=(KafkaTTS_update.zip KafkaTTS_update.zip.sha256); fi
           gh release upload "$tag" "${files[@]}"
           gh release upload "$tag" kit.json
-          gh release edit "$tag" --draft=false "$pre_flag"
+          test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease] | all')" = true
           url=$(gh release view "$tag" --json url --jq .url)
-          echo "Release: $url"
-          echo "Release: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "Draft only: $url. Owner must verify advisory closure, exact-commit CI and installer qualification before publishing." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep the checked dry-run kit for three days
         id: trial
         if: inputs.dry_run
