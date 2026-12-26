@@ -3,6 +3,7 @@
 import ctypes as c
 import hashlib
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -17,6 +18,14 @@ LIBRARIES = {
 }
 
 P, S, I, F = c.c_void_p, c.c_char_p, c.c_int, c.c_float
+
+
+class Segment(NamedTuple):
+    phone: str
+    end: float
+    word_id: int
+    stress: bool
+    spelling: bytes
 
 
 class Wave(c.Structure):
@@ -53,6 +62,7 @@ class Teacher:
         self.relation = bind(lib, "utt_relation", P, P, S)
         self.head = bind(lib, "relation_head", P, P)
         self.next_item = bind(lib, "item_next", P, P)
+        self.word_item = bind(lib, "flite_path_to_item", P, P, S)
         self.feature = bind(lib, "flite_ffeature_string", S, P, S)
         self.number = bind(lib, "flite_ffeature_float", F, P, S)
         self.feat_val = bind(lib, "feat_val", P, P, S)
@@ -82,13 +92,20 @@ class Teacher:
             pcm = np.ctypeslib.as_array(wave.pcm, shape=(wave.size,)).copy()
             f0 = np.array([track.frames[i][0] for i in range(track.size)])
             labels = []
+            # Identity is local to this utterance. Keep only dense integers
+            # after deleting it. Adjacent words can have the same spelling.
+            word_ids = {None: 0}
             item = self.head(self.relation(utt, b"Segment"))
             while item:
                 phone = self.feature(item, b"name").decode("ascii")
                 end = self.number(item, b"end")
-                word = self.feature(item, b"R:SylStructure.parent.parent.name")
+                item_id = self.word_item(item, b"R:SylStructure.parent.parent")
+                if item_id is None and phone != "pau":
+                    raise ValueError("Missing word identity for a speech segment")
+                word = word_ids.setdefault(item_id, len(word_ids))
+                spelling = self.feature(item, b"R:SylStructure.parent.parent.name")
                 stress = self.feature(item, b"R:SylStructure.parent.stress") == b"1"
-                labels.append((phone, end, word, stress))
+                labels.append(Segment(phone, end, word, stress, spelling))
                 item = self.next_item(item)
             return labels, pcm, f0
         finally:
