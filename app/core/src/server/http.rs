@@ -1,7 +1,7 @@
 //! The supervisor's HTTP/1.1, over TCP (`std::net`) or the named pipe (`win::pipe`, R2): one request per TCP
-//! connection (every answer there says `Connection: close`, as the Python one's do), a thread per connection,
-//! request lines and headers read as Python's `BaseHTTPRequestHandler` reads them. On the pipe a line that ended
-//! cleanly keeps the connection for the bridge's next line. No async runtime: a handful of connections at a time,
+//! connection on the public server, a thread per connection, request lines and headers read as Python's
+//! `BaseHTTPRequestHandler` reads them. The bridge's pipe and the private link to the Rust worker can keep a
+//! connection after a clean line. No async runtime: a handful of connections at a time,
 //! most of them a `/health` read that is answered at once.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -383,8 +383,8 @@ impl Duplex for TcpStream {
         TcpStream::set_write_timeout(self, timeout)
     }
     /// Plain blocking reads, no timeout: on Windows a receive that times out leaves the socket undefined, and
-    /// this one carries the audio. The read ends when the client closes or the line's end shuts the socket (TCP
-    /// connections are never kept, so the watch has nothing to stop).
+    /// this one carries the audio. The read ends when the client closes or the line's end shuts the socket.
+    /// The private worker uses `watch_next_request` instead when the connection can be kept.
     fn watch_hangup(&self) -> Watch {
         let (watch, _stop) = Watch::new();
         if let Ok(mut s) = TcpStream::try_clone(self) {
@@ -416,7 +416,7 @@ pub struct Conn {
     pub request: Request,
     pub reader: BufReader<TimedRead>,
     pub stream: Box<dyn Duplex>,
-    /// Set by the handler when the connection may take another request (a clean line on the pipe).
+    /// Set by the handler after a clean line on the pipe or the private link to the voice worker.
     pub keep: bool,
 }
 
@@ -444,7 +444,57 @@ impl Read for TimedRead {
     }
 }
 
+/// On the private worker connection the next request also ends the hang-up watch. Its reader stays with the
+/// watch until the first bytes arrive, so two reads can never race for them.
+pub(super) struct NextRequest {
+    pub gone: Arc<AtomicBool>,
+    ending: Arc<AtomicBool>,
+    next: std::sync::mpsc::Receiver<BufReader<TimedRead>>,
+}
+
+impl NextRequest {
+    /// No pipelining. A new request is valid only once the end frame is on its way.
+    pub fn ending(&self) {
+        self.ending.store(true, Ordering::SeqCst);
+    }
+
+    /// The connection is idle now. On timeout the handler closes it, ending the watch's blocking read too.
+    pub fn accept(self, conn: &mut Conn) {
+        if let Ok(reader) = self.next.recv_timeout(READ_TIMEOUT) {
+            conn.reader = reader;
+            conn.keep = true;
+        }
+    }
+}
+
 impl Conn {
+    /// The watch reads ahead without a socket timeout. As on a pipe, once bytes arrive the request itself has
+    /// READ_TIMEOUT. A disconnect or a second request before the end of the first cancels the line.
+    pub(super) fn watch_next_request(&self) -> io::Result<NextRequest> {
+        // The caller checks the current reader has no buffered bytes before giving this one the socket.
+        let mut reader = BufReader::new(TimedRead {
+            stream: self.stream.try_clone()?,
+            until: None,
+        });
+        let (tx, next) = std::sync::mpsc::channel();
+        let watch = NextRequest {
+            gone: Arc::new(AtomicBool::new(false)),
+            ending: Arc::new(AtomicBool::new(false)),
+            next,
+        };
+        let (gone, ending) = (watch.gone.clone(), watch.ending.clone());
+        std::thread::Builder::new()
+            .name("kafkatts-next".into())
+            .spawn(move || {
+                if reader.fill_buf().is_ok_and(|buf| !buf.is_empty()) && ending.load(Ordering::SeqCst) {
+                    let _ = tx.send(reader);
+                } else {
+                    gone.store(true, Ordering::SeqCst);
+                }
+            })?;
+        Ok(watch)
+    }
+
     /// The request's `Content-Length` as `int(...)` reads it: `None` when it is not a number.
     pub fn content_length(&self) -> Option<i64> {
         let raw = self.request.headers.get("Content-Length").unwrap_or("0");
@@ -553,8 +603,7 @@ pub fn serve(listener: TcpListener, handle: Handler, stop: Arc<AtomicBool>) {
     }
 }
 
-/// Reads requests from one connection and hands each to `handle`: one on TCP; on the pipe, the next one too
-/// while the handler keeps the connection.
+/// Reads requests from one connection and hands each to `handle` while the handler keeps the connection.
 pub fn serve_conn(stream: Box<dyn Duplex>, handle: &(dyn Fn(&mut Conn) + Send + Sync)) -> io::Result<()> {
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let timed = TimedRead {
