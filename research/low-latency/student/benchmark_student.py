@@ -19,6 +19,7 @@ from experiment import LINES, audio_manifest, digest, fresh
 RATE = 24_000
 CLOCK = time.perf_counter_ns
 ORIGINAL_SHA = "7968f142c84dc1d0001a516c012318b6dbd780d6cde5f3a4b654faa679fad815"
+RENDERERS = {"energy_fir": "--energy-fir", "voiced_contour": "--voiced-contour"}
 
 
 @contextmanager
@@ -160,9 +161,24 @@ def prosody_arms(model, legacy):
             "contrast": (model, "stream", "--centered", "--pitch-contrast")}
 
 
-def run(binary, model, repeats, out, include_teacher=False, compare_burst=False, legacy=None):
-    transports = ("stream", "burst") if compare_burst else ("buffered", "stream")
-    modes = prosody_arms(model, legacy) if legacy else {t: (model, t) for t in transports}
+def renderer_arms(model, name):
+    fit = json.loads(model.with_name("fit.json").read_bytes())
+    if name not in RENDERERS or fit["legacy_word_names"] or fit["sha256"] != digest(model):
+        raise ValueError("Expected one renderer and a verified word-ID export")
+    return {"word_ids": (model, "stream"), name: (model, "stream", RENDERERS[name])}
+
+
+def run(binary, model, repeats, out, include_teacher=False, compare_burst=False, legacy=None, renderer=None):
+    if sum((compare_burst, legacy is not None, renderer is not None)) > 1:
+        raise ValueError("Compare one factor at a time")
+    if renderer is not None:
+        modes = renderer_arms(model, renderer)
+    elif legacy is not None:
+        modes = prosody_arms(model, legacy)
+    else:
+        transports = ("stream", "burst") if compare_burst else ("buffered", "stream")
+        modes = {t: (model, t) for t in transports}
+    compare_sound = renderer is not None or legacy is not None
     lines = [line + b"\n" for line in LINES.read_bytes().splitlines()]
     reference, rows, cpu, teacher = {}, [], {}, []
 
@@ -170,10 +186,10 @@ def run(binary, model, repeats, out, include_teacher=False, compare_burst=False,
         pcm, metrics = take(proc, lines[line_id], start if start is not None else CLOCK())
         # A transport pair must agree on every byte. For acoustic changes
         # compare repeats within each arm and preserve the corrected duration.
-        key = (mode if legacy else "", line_id)
+        key = (mode if compare_sound else "", line_id)
         if reference.setdefault(key, pcm) != pcm:
             raise ValueError(f"PCM mismatch, line {line_id + 1}, {mode}, {state}")
-        if mode in ("centered", "contrast") and len(pcm) != len(reference["word_ids", line_id]):
+        if compare_sound and mode not in ("legacy", "word_ids") and len(pcm) != len(reference["word_ids", line_id]):
             raise ValueError("A rendering change altered sample count")
         if state != "warmup":
             rows.append(dict(state=state, mode=mode, block=block, line=line_id + 1, peak_mib=peak_mib(proc), **metrics))
@@ -201,7 +217,7 @@ def run(binary, model, repeats, out, include_teacher=False, compare_burst=False,
         if include_teacher:
             teacher.extend(teacher_block(lines, repeats, block))
 
-    outputs = modes if legacy else {"": (model, "stream")}
+    outputs = modes if compare_sound else {"": (model, "stream")}
     for name, (arm_model, _, *options) in outputs.items():
         folder = fresh(out / name) if name else out
         for i in range(len(lines)):
@@ -247,8 +263,10 @@ if __name__ == "__main__":
                       help="compare immediate frames against a first frame then groups of four")
     pair.add_argument("--compare-prosody", metavar="ORIGINAL_MODEL", type=Path,
                       help="compare original fit, corrected fit, centered anchors and added pitch contrast")
+    pair.add_argument("--compare-renderer", choices=RENDERERS,
+                      help="compare one experimental renderer with the same frozen word-ID model")
     args = parser.parse_args()
     if not 1 <= args.repeats <= 100:
         parser.error("--repeats must be between 1 and 100")
     run(args.binary.resolve(), args.model.resolve(), args.repeats, fresh(args.out), args.include_teacher,
-        args.compare_burst, args.compare_prosody)
+        args.compare_burst, args.compare_prosody, args.compare_renderer)

@@ -479,6 +479,20 @@ Centering reduced the CTC word count on the six lines and increased it on comman
 Keep the student as a latency and delivery experiment. There is no evidence here
 that the current source-filter output can replace the public V2 Pro voice.
 
+The six punctuation pairs have 52 reference words and 196 characters.
+The first recognizer made no word errors on these outputs. The CTC
+recognizer did [measured].
+
+| Reading | Punctuation pairs, CTC word / character edits |
+|---|---:|
+| Native teacher | 3 / 5 |
+| Word IDs | 19 / 36 |
+| Pitch only | 21 / 48 |
+| Centered | 16 / 32 |
+| Both controls | 16 / 31 |
+| Word IDs, 1,440 prompts | 28 / 70 |
+| Pitch only, 1,440 prompts | 26 / 49 |
+
 ```sh
 python ../ctc_score.py "$CTC" --start 1 --pattern 'teacher{}.wav' "$OUT/fixed"
 python ../ctc_score.py "$CTC" --start 1 "$OUT/prosody"/{legacy,word_ids,centered,contrast} "$OUT/more-takes"
@@ -486,6 +500,92 @@ python ../ctc_score.py "$CTC" --suite challenge \
   "$OUT/extra/challenge"/{teacher,word_ids,pitch,centered,contrast} \
   "$OUT/more-extra/challenge"/{word_ids,pitch}
 ```
+
+### Independent renderer experiments
+
+These are opt-in research paths. Use the frozen corrected 720-prompt export, the same word IDs
+and the same delivery schedule throughout. The control has no renderer flags. Compare one change
+at a time. The holdout builder retains its existing arms. With `--include-parity` it also renders
+the six standard lines, including pitch alone, and verifies the original teacher WAVs against the
+training folder's `audio.json`. Check that `binary_sha256` and `model_sha256` in each
+student report match the corresponding timing summary. The six reference WAVs
+should also match byte for byte after adjusting numbering.
+The suite folders start numbering at zero. The separate timing
+and listening folders start at one.
+
+**Energy-matched FIR.** Training smooths the speech power spectrum before retaining 32 cepstral
+coefficients. The original renderer then tapers its impulse response with a Hann window. On the
+192-point synthesis grid this amounts to another three-bin smoothing of the effective spectrum,
+with weights ¼, ½ and ¼ [code]. The `--energy-fir` option makes one fixed correction. It changes
+the lag window from `w` to `w(2 − w)`, reducing the missing fraction at each lag from `1 − w`
+to `(1 − w)²` before rescaling. The already tapered taps only need multiplication by `2 − w`.
+
+The symmetric filter stores half its center coefficient. Its squared impulse energy is therefore
+`4h[0]² + 2Σ h[j]²` over positive lags in the sum. At every anchor the correction rescales the taps
+by the square root of the original over the modified energy. This preserves the expected output
+power for white noise at that anchor. Voiced pulses and interpolated filters can still change
+peak level or RMS. The correction adds 96 fixed multipliers (384 bytes) and no new filter delay
+[code]. Listen for ringing around stops and fricatives. A sharper spectral peak alone cannot
+establish a recognition or listening gain.
+
+```sh
+PLAYER="$CARGO_TARGET_DIR/release/speech-student"
+FIXED="$OUT/fixed/student.bin"
+python benchmark_student.py "$PLAYER" "$FIXED" "$OUT/energy-timing" --compare-renderer energy_fir
+python holdout.py "$PLAYER" "$FIXED" "$WORDS" "$OUT/energy" --include-parity --energy-fir
+for suite in parity challenge prosody
+do
+  python ../ctc_score.py "$CTC" --suite "$suite" --threads 1 "$OUT/energy/$suite"/{teacher,word_ids,energy_fir}
+  python ../score.py "$ASR" --suite "$suite" --threads 1 "$OUT/energy/$suite"/{teacher,word_ids,energy_fir}
+done
+python listen_student.py "$OUT/energy-timing/word_ids" "$OUT/energy-timing/energy_fir" "$OUT/energy-pair"
+```
+
+The timed comparison checks repeat determinism within each arm and equal sample counts across
+arms. Score only after timing. Report both recognizers separately for every suite, including
+regressions. Inspect peak levels, near-clips, word and character edits and blinded preferences.
+The suites already informed the hypotheses. Do not tune the correction on their scores.
+
+**Voiced punctuation contour.** The original curve advances per phone, so a silent ending can
+consume the final part of a pitch movement. The `--voiced-contour` option replaces that curve on
+the last five phones before each pause. It uses the original trailing anchors and unmodified FIR.
+Each anchor's weight is its sample count times its squared predicted voicing. The position `u`
+is the midpoint of that weight divided by the total, counting all preceding weight in the ending.
+This approximates voiced time. The excitation interpolates between anchors, so a fade
+into an unvoiced target still contributes some periodic energy.
+If total weight is zero, the renderer keeps the original curve.
+
+With `s = u²(3 − 2u)`, add the following semitones to the predicted pitch before applying the
+existing pitch bounds [code]. The punctuation affects pitch alone.
+
+| Mark | Offset |
+|---|---|
+| Question | `4s` |
+| Exclamation | `32u²(1 − u)² − 1.5s` |
+| Comma | `s` |
+| Other phrase ending | `−1.5s` |
+
+The renderer predicts each phone once. Only this option may queue up to four future predictions
+for the current ending, 3,280 bytes of FP32 values [code]. The current phone adds 820 bytes.
+Check short-line first-frame time because these predictions can precede the first write. Inspect
+the paired end movements and recognition edits. Use the [blinded intent test](../INTENT.md)
+to compare a statement with the question or exclamation on the **same** words.
+The six-line listening pack addresses delivery preference separately.
+There is no claim that a given contour sounds natural.
+
+```sh
+python benchmark_student.py "$PLAYER" "$FIXED" "$OUT/ending-timing" --compare-renderer voiced_contour
+python holdout.py "$PLAYER" "$FIXED" "$WORDS" "$OUT/ending" --include-parity --voiced-contour
+for suite in parity challenge prosody
+do
+  python ../ctc_score.py "$CTC" --suite "$suite" --threads 1 "$OUT/ending/$suite"/{teacher,word_ids,voiced_contour}
+  python ../score.py "$ASR" --suite "$suite" --threads 1 "$OUT/ending/$suite"/{teacher,word_ids,voiced_contour}
+done
+python listen_student.py "$OUT/ending-timing/word_ids" "$OUT/ending-timing/voiced_contour" "$OUT/ending-pair"
+```
+
+Passing both new switches to `holdout.py` adds two independent arms. The Rust child rejects
+combinations involving either new option. The existing centered-plus-pitch arm remains available.
 
 ## Listening check
 

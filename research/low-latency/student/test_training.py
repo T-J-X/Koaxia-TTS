@@ -6,15 +6,48 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+import wave
 
 import numpy as np
 
 from teacher import Segment, Teacher
 from train import examples, missed_edges, text_key
-from holdout import check_fit, digest, text_sha
+from experiment import audio_manifest
+from holdout import ARMS, RENDERERS, check_fit, digest, parity_teacher, render_arms, save, text_sha
 
 
 class TrainingTests(unittest.TestCase):
+    def test_holdout_records_the_exact_fit_and_binary(self):
+        with TemporaryDirectory() as temp:
+            folder = Path(temp).resolve()
+            identity = dict(binary_sha256="a"*64, model_sha256="b"*64)
+            save(folder, "parity", [bytes(480)]*6, 24000, "word_ids", identity=identity)
+            info = json.loads((folder / "parity/word_ids/report.json").read_bytes())
+            self.assertTrue(identity.items() <= info.items())
+
+    def test_optional_renderers_are_independent(self):
+        self.assertEqual(render_arms(None), ARMS)
+        added = render_arms(list(RENDERERS))
+        for name, flag in RENDERERS.items():
+            self.assertNotIn(name, ARMS)
+            self.assertEqual(added[name], (flag,))
+            with self.assertRaisesRegex(ValueError, "repeated"):
+                render_arms([name, name])
+
+    def test_parity_teacher_replays_and_checks_original_samples(self):
+        with TemporaryDirectory() as temp:
+            folder = Path(temp).resolve()
+            takes = [bytes([i, 0]) * 160 for i in range(1, 7)]
+            for i, pcm in enumerate(takes, 1):
+                with wave.open(str(folder / f"teacher{i}.wav"), "wb") as w:
+                    w.setparams((1, 2, 16000, 0, "NONE", ""))
+                    w.writeframes(pcm)
+            audio_manifest(folder)
+            self.assertEqual(parity_teacher(folder / "student.bin"), takes)
+            (folder / "teacher2.wav").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "differs"):
+                parity_teacher(folder / "student.bin")
+
     def test_extra_lines_must_be_unseen_in_the_verified_training_text(self):
         prompts = ["Open this door!"] * 12
         with TemporaryDirectory() as d, patch("holdout.training_inputs", return_value=([], prompts)):

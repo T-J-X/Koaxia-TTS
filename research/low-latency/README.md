@@ -126,7 +126,7 @@ python prepare.py "$KAFKA_SOVITS_MODEL" "$SPEECH_GRAPHS"
 cargo build --locked --release -p speech-hybrid
 cargo test --locked --release --workspace
 cargo test --locked --release -p speech-hybrid -- --ignored --test-threads=1 --nocapture
-python -m pytest -q test_measure.py test_ctc_score.py test_alternatives.py test_layout_pairs.py wave/ contention/test_contention.py
+python -m pytest -q test_measure.py test_ctc_score.py test_alternatives.py test_layout_pairs.py test_intent.py wave/ contention/test_contention.py
 python wave/build.py "$S/trimmed" --trim
 python wave/context.py --trim "$S/trimmed"
 export SPEECH_GRAPHS="$S/trimmed"
@@ -183,6 +183,9 @@ The last measure compares median pitch in the last and middle fifths of
 voiced windows. The scorer leaves it missing below 15 voiced windows.
 These are autocorrelation estimates susceptible to octave errors. Pitch
 changes alone cannot tell whether a question or an exclamation sounds right.
+The [blinded punctuation test](INTENT.md) pairs statements with marked
+readings of the same words. It keeps listener decisions separate from
+pitch tracking, recognition and the six-line preference test.
 
 ## Local pipe experiment
 

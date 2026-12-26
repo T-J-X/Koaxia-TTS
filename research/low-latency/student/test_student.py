@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 
 from experiment import digest, fresh
-from benchmark_student import CLOCK, prosody_arms, summarize, take
+from benchmark_student import CLOCK, RENDERERS, prosody_arms, renderer_arms, summarize, take
 
 
 def packet(pcm):
@@ -86,6 +86,13 @@ class MeasurementTests(unittest.TestCase):
             self.assertEqual(arms["word_ids"], (fixed, "stream"))
             self.assertEqual(arms["centered"], (fixed, "stream", "--centered"))
             self.assertEqual(arms["contrast"], (fixed, "stream", "--centered", "--pitch-contrast"))
+            for name, flag in RENDERERS.items():
+                pair = renderer_arms(fixed, name)
+                self.assertEqual(list(pair), ["word_ids", name])
+                self.assertEqual(pair["word_ids"], (fixed, "stream"))
+                self.assertEqual(pair[name], (fixed, "stream", flag))
+                with self.assertRaisesRegex(ValueError, "word-ID"):
+                    renderer_arms(original, name)
             with self.assertRaisesRegex(ValueError, "Dictionaries"):
                 prosody_arms(fake_fit("c", False, b"other"), original)
             fixed.write_bytes(b"changed")

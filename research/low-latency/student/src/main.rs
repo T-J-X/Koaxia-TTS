@@ -8,6 +8,13 @@ mod text;
 use std::fs::File;
 use std::io::{self, BufRead, Read, Write};
 
+use synth::Rendering;
+
+const USAGE: &str = concat!(
+    "usage: speech-student MODEL stream|buffered|burst ",
+    "[--centered] [--pitch-contrast] or --energy-fir or --voiced-contour"
+);
+
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -32,18 +39,35 @@ enum Mode {
     Burst,
 }
 
+fn parse_rendering(args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<Rendering> {
+    let mut rendering = Rendering::Original;
+    for arg in args {
+        rendering = match (rendering, arg.to_str()) {
+            (Rendering::Original, Some("--centered")) => Rendering::Centered,
+            (Rendering::Original, Some("--pitch-contrast")) => Rendering::PitchContrast,
+            (Rendering::Centered, Some("--pitch-contrast")) | (Rendering::PitchContrast, Some("--centered")) => {
+                Rendering::CenteredContrast
+            }
+            (Rendering::Original, Some("--energy-fir")) => Rendering::EnergyFir,
+            (Rendering::Original, Some("--voiced-contour")) => Rendering::VoicedContour,
+            _ => return Err(invalid(USAGE)),
+        };
+    }
+    Ok(rendering)
+}
+
 fn reply(
     model: &model::Model<'_>,
     basis: &synth::Basis,
     line: &[u8],
     mode: Mode,
-    prosody: synth::Prosody,
+    rendering: Rendering,
     writer: &mut impl Write,
 ) -> io::Result<()> {
     match mode {
         Mode::Buffered => {
             let mut all = Vec::new();
-            synth::render(model, basis, line, prosody, &mut |chunk| {
+            synth::render(model, basis, line, rendering, &mut |chunk| {
                 all.extend_from_slice(chunk);
                 Ok(())
             })?;
@@ -51,14 +75,14 @@ fn reply(
                 frame(writer, chunk)?;
             }
         }
-        Mode::Stream => synth::render(model, basis, line, prosody, &mut |chunk| frame(writer, chunk))?,
+        Mode::Stream => synth::render(model, basis, line, rendering, &mut |chunk| frame(writer, chunk))?,
         Mode::Burst => {
             // Deliver the first frame immediately, then combine four framed
             // writes at a time while preserving each packet's existing header.
             const LIMIT: usize = 4 * (4 + 2 * synth::FRAME);
             let mut pending = Vec::with_capacity(LIMIT);
             let mut first = true;
-            synth::render(model, basis, line, prosody, &mut |chunk| {
+            synth::render(model, basis, line, rendering, &mut |chunk| {
                 frame(&mut pending, chunk)?;
                 if first || pending.len() >= LIMIT {
                     writer.write_all(&pending)?;
@@ -76,22 +100,14 @@ fn reply(
 
 fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: speech-student MODEL stream|buffered|burst [--centered] [--pitch-contrast]";
-    let path = args.next().ok_or_else(|| invalid(usage))?;
+    let path = args.next().ok_or_else(|| invalid(USAGE))?;
     let mode = match args.next().as_deref().and_then(|a| a.to_str()) {
         Some("stream") => Mode::Stream,
         Some("buffered") => Mode::Buffered,
         Some("burst") => Mode::Burst,
-        _ => return Err(invalid(usage)),
+        _ => return Err(invalid(USAGE)),
     };
-    let mut prosody = synth::Prosody::default();
-    for option in args {
-        match option.to_str() {
-            Some("--centered") if !prosody.centered => prosody.centered = true,
-            Some("--pitch-contrast") if !prosody.pitch_contrast => prosody.pitch_contrast = true,
-            _ => return Err(invalid(usage)),
-        }
-    }
+    let rendering = parse_rendering(args)?;
     const LIMIT: u64 = 8 * 1024 * 1024;
     let mut data = vec![];
     File::open(path)?.take(LIMIT + 1).read_to_end(&mut data)?;
@@ -110,13 +126,33 @@ fn main() -> io::Result<()> {
         if line.len() > 1024 {
             return Err(invalid("line exceeds 1024 bytes"));
         }
-        reply(&model, &basis, &line, mode, prosody, &mut writer)?;
+        reply(&model, &basis, &line, mode, rendering, &mut writer)?;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rendering_options_keep_old_modes_and_isolate_experiments() {
+        let parse = |args: &[&str]| parse_rendering(args.iter().map(|s| std::ffi::OsString::from(*s)));
+        assert_eq!(parse(&[]).unwrap(), Rendering::Original);
+        assert_eq!(parse(&["--centered"]).unwrap(), Rendering::Centered);
+        assert_eq!(parse(&["--pitch-contrast"]).unwrap(), Rendering::PitchContrast);
+        for args in [["--pitch-contrast", "--centered"], ["--centered", "--pitch-contrast"]] {
+            assert_eq!(parse(&args).unwrap(), Rendering::CenteredContrast);
+        }
+        assert_eq!(parse(&["--energy-fir"]).unwrap(), Rendering::EnergyFir);
+        assert!(parse(&["--energy-fir", "--energy-fir"]).is_err());
+        assert!(parse(&["--energy-fir", "--centered"]).is_err());
+        assert!(parse(&["--pitch-contrast", "--energy-fir"]).is_err());
+        assert_eq!(parse(&["--voiced-contour"]).unwrap(), Rendering::VoicedContour);
+        assert!(parse(&["--voiced-contour", "--voiced-contour"]).is_err());
+        assert!(parse(&["--voiced-contour", "--energy-fir"]).is_err());
+        assert!(parse(&["--centered", "--voiced-contour"]).is_err());
+        assert!(parse(&["--unknown"]).is_err());
+    }
 
     #[test]
     fn partial_frame_has_exact_count_and_one_end() {
@@ -184,26 +220,27 @@ mod tests {
     }
 
     #[test]
-    fn centered_targets_keep_frame_counts_across_pauses_and_transports() {
+    fn renderers_keep_frame_counts_across_pauses_and_transports() {
         let data = model::fixture();
         let model = model::Model::parse(&data).unwrap();
         let basis = synth::Basis::new();
-        let packets = |mode, prosody| {
+        let packets = |mode, rendering| {
             let mut out = Vec::new();
-            reply(&model, &basis, b"a b, a. a b?", mode, prosody, &mut out).unwrap();
+            reply(&model, &basis, b"a b, a. a b?", mode, rendering, &mut out).unwrap();
             out
         };
         let legacy = packets(Mode::Stream, Default::default());
-        for pitch_contrast in [false, true] {
-            let options = synth::Prosody {
-                centered: true,
-                pitch_contrast,
-            };
-            let centered = packets(Mode::Stream, options);
-            assert_eq!(legacy.len(), centered.len());
-            assert_ne!(legacy, centered);
-            assert_eq!(centered, packets(Mode::Buffered, options));
-            assert_eq!(centered, packets(Mode::Burst, options));
+        for rendering in [
+            Rendering::Centered,
+            Rendering::CenteredContrast,
+            Rendering::EnergyFir,
+            Rendering::VoicedContour,
+        ] {
+            let rendered = packets(Mode::Stream, rendering);
+            assert_eq!(legacy.len(), rendered.len());
+            assert_ne!(legacy, rendered);
+            assert_eq!(rendered, packets(Mode::Buffered, rendering));
+            assert_eq!(rendered, packets(Mode::Burst, rendering));
         }
     }
 
@@ -235,20 +272,28 @@ mod tests {
         let data = model::fixture();
         let model = model::Model::parse(&data).unwrap();
         let basis = synth::Basis::new();
-        let say = |line: &[u8]| {
+        let say = |line: &[u8], rendering| {
             let mut pcm = Vec::new();
-            synth::render(&model, &basis, line, Default::default(), &mut |frame| {
+            synth::render(&model, &basis, line, rendering, &mut |frame| {
                 pcm.extend_from_slice(frame);
                 Ok(())
             })
             .unwrap();
             pcm
         };
-        let question = say(b"a b a b a b a?");
-        let statement = say(b"a b a b a b a.");
-        assert_eq!(question.len(), statement.len());
-        // The first two phones precede the five-phone contour.
-        assert_eq!(&question[..6 * synth::FRAME], &statement[..6 * synth::FRAME]);
-        assert_ne!(question, statement);
+        let original = say(b"a b a b a b a?", Rendering::Original);
+        for rendering in [Rendering::Original, Rendering::VoicedContour] {
+            let question = say(b"a b a b a b a?", rendering);
+            let statement = say(b"a b a b a b a.", rendering);
+            let exclamation = say(b"a b a b a b a!", rendering);
+            assert_eq!(question.len(), statement.len());
+            assert_eq!(question.len(), exclamation.len());
+            // The first two phones precede the five-phone contour.
+            for pcm in [&question, &statement, &exclamation] {
+                assert_eq!(&pcm[..6 * synth::FRAME], &original[..6 * synth::FRAME]);
+            }
+            assert_ne!(question, statement);
+            assert_ne!(question, exclamation);
+        }
     }
 }
