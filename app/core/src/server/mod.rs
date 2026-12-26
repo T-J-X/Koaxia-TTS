@@ -18,6 +18,7 @@ pub mod phrase_cache;
 pub mod piper;
 pub mod proc;
 pub mod pyjson;
+mod relay;
 pub mod run;
 pub mod settings;
 pub mod shm;
