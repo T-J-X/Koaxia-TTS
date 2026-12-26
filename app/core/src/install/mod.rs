@@ -17,4 +17,5 @@ pub mod names;
 pub mod native;
 pub mod options;
 pub mod ours;
+pub mod replace;
 pub mod rules;
