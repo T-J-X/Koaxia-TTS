@@ -528,6 +528,11 @@ Settled from the plan and this log, without the owner.
 - 2026-12-24. A player's own voice is looked for in "Koaxia voices" in their own user folder, one folder for each voice.
   The starter pack puts a finished voice there, so nothing has to be copied, and no update or uninstall touches it. This
   replaces `%LOCALAPPDATA%\KafkaTTS\voices` in `docs/BETA_PLAN.md` and in task B4.2.
+- **2026-12-26. D5: MIT OR Apache-2.0.** The owner chose both alternatives for the original source code and
+  original documentation for which TJX can grant rights. Users may choose either licence, as recorded in
+  `LICENSE.md`. The separate GPL phoneme helper and other third-party terms stand. This grants no rights to
+  artwork, branding, recordings, reference clips, voices or model weights, and is no approval of any kit or release.
+  The file-specific distribution review and the signed release workflow remain required.
 
 ## Status
 
