@@ -136,6 +136,26 @@ fn a_first_sample_after_the_deadline_does_not_commit_the_main_voice() {
 }
 
 #[test]
+fn another_sample_after_the_stall_deadline_cannot_complete_a_started_line() {
+    // Each token takes 200 ms. The first may take that long, the next may not.
+    let (server, dir) = server("0.2", Timings::default().with("stall=0.05,look=1"));
+    let answer = exchange(&server, "a");
+    let health = server.health();
+    server.worker.stop();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(answer.starts_with(b"HTTP/1.1 200 OK\r\n"));
+    let at = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let body = &answer[at + 4..];
+    let mut end = FrameEnd::default();
+    assert_eq!(end.feed(body), body.len());
+    assert!(body.len() >= 6 && !end.done, "no made-up end after partial sound");
+    assert_eq!(
+        health.get("lines_by_voice").unwrap().get("qwen").unwrap().py_int(),
+        Some(0)
+    );
+}
+
+#[test]
 fn a_kept_worker_connection_does_not_follow_a_swap_or_a_rest() {
     let (server, dir) = server("50", Timings::default());
     let worker = &server.worker;
