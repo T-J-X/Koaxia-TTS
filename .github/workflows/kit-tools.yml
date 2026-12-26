@@ -6,9 +6,9 @@ name: kit tools
 on:
   push:
     branches: [main]
-    paths: ["tools/**", ".gitignore", "get-kafka.ps1", "install/kafka_tray.py", ".github/workflows/kit.yml", ".github/workflows/kit-tools.yml"]
+    paths: ["tools/**", ".gitignore", "get-kafka.ps1", "install/kafka_tray.py", "install/native/**", "install/tests/native_bootstrap_checks.ps1", "install/tests/native_bootstrap_stub.rs", ".github/workflows/kit.yml", ".github/workflows/kit-tools.yml"]
   pull_request:
-    paths: ["tools/**", ".gitignore", "get-kafka.ps1", "install/kafka_tray.py", ".github/workflows/kit.yml", ".github/workflows/kit-tools.yml"]
+    paths: ["tools/**", ".gitignore", "get-kafka.ps1", "install/kafka_tray.py", "install/native/**", "install/tests/native_bootstrap_checks.ps1", "install/tests/native_bootstrap_stub.rs", ".github/workflows/kit.yml", ".github/workflows/kit-tools.yml"]
   workflow_dispatch:
 
 # A newer push to a pull request ends the run of the commit it replaces. On main every run is a group of its own, so
@@ -47,3 +47,6 @@ jobs:
         shell: powershell
         timeout-minutes: 15
         run: ./tools/tests/get_kafka_test.ps1 -Python python
+      - name: Start a native trial through the Windows 5.1 and cmd entry points
+        shell: powershell
+        run: ./install/tests/native_bootstrap_checks.ps1

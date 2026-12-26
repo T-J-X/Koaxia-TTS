@@ -114,6 +114,17 @@ jobs:
           name: true-kafka-tts-exe-kit
           path: ${{ runner.temp }}/app-exe/Koaxia TTS.exe
           retention-days: 3
+      - name: Build the separate GPL helper and check its reference pairs
+        if: needs.plan.outputs.beta == 'true'
+        shell: powershell
+        run: ./tools/build_phonemes.ps1 -Out "$env:RUNNER_TEMP\phonemes"
+      - uses: actions/upload-artifact@v7
+        if: needs.plan.outputs.beta == 'true'
+        with:
+          name: koaxia-phonemes-windows
+          path: ${{ runner.temp }}/phonemes/
+          if-no-files-found: error
+          retention-days: 3
 
   kit:
     needs: [plan, app]
@@ -196,6 +207,7 @@ jobs:
       - name: Build and check the native Beta kit
         if: needs.plan.outputs.beta == 'true'
         run: |
+          rustup component add rust-docs
           bash tools/prepare_native_kit.sh "$WORK/inputs" "$RUNNER_TEMP/phonemes"
           python tools/native_kit.py build --version "$VERSION" --inputs "$WORK/inputs" \
             --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" --out "$WORK/KafkaTTS_${VERSION}.zip"
@@ -204,6 +216,13 @@ jobs:
       - name: Cut it into parts
         run: |
           python tools/kit.py split "$WORK/KafkaTTS_${VERSION}.zip" --out "$WORK/release" --version "$VERSION" --remove-zip
+      - name: Keep the corresponding source beside the native trial
+        if: needs.plan.outputs.beta == 'true'
+        run: |
+          cp "$WORK/inputs/koaxia-phonemes-source.zip" "$WORK/release/"
+          cd "$WORK/release"
+          sha256sum --check "$WORK/inputs/notices/Source.sha256"
+          cat "$WORK/inputs/notices/Source.sha256" >> SHA256SUMS.txt
       - name: Make the optional small update
         if: needs.plan.outputs.small_update == 'true' && needs.plan.outputs.beta == 'false'
         run: |
@@ -216,7 +235,7 @@ jobs:
           # (the files that were checked for the kit: kit.py checks them again, and fetches only what is not there)
           cp "$WORK/runtime/"* "$UPD/app/" || true
           python tools/kit.py runtime --out "$UPD/app"
-          rm -rf "$UPD/install/tests" "$UPD/server/tests"
+          rm -rf "$UPD/install/tests" "$UPD/install/native" "$UPD/server/tests"
           find "$UPD" -type d -name "__pycache__" -exec rm -rf {} +
           printf '%s\n' "kit-${VERSION} ($(git rev-parse --short HEAD))" > "$UPD/kit-version.txt"
           (cd "$WORK/upd" && zip -q -r "$WORK/release/KafkaTTS_update.zip" KafkaTTS_update)
