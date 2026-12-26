@@ -396,12 +396,14 @@ body[data-tab="health"] .column, body[data-tab="models"] .column { width: 600px;
 .update-channel {
   flex: none; display: inline-flex; align-items: center; gap: 8px; height: 28px; margin: 0 auto 0 -8px; padding: 0 10px 0 8px;
   border: 0; border-radius: var(--r-pill); background: transparent;
-  color: var(--muted); font: 400 12.5px/1 var(--mono);
+  color: var(--muted); font: 400 12.5px/1 var(--sans);
 }
 .update-channel::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--violet-hi); }
 .update-channel:hover { color: var(--white); background: rgba(173, 179, 217, 0.12); }
 .update-channel:focus-visible { outline-offset: 2px; }
-.update-step { min-width: 0; font: 400 12.5px/1.3 var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Give the words their normal width. Keep the amount and percent together, even on a long reconnect. */
+.update-step { min-width: 0; font: 400 12.5px/1.3 var(--sans); color: var(--muted); text-align: right; }
+.update-step span { font-family: var(--mono); white-space: nowrap; }
 .update-step:empty { display: none; }
 /* The Voice tab never scrolls as a whole, only its chat: while the card is open its own gaps give the chat room for
    a whole line of hers. */
