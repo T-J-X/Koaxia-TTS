@@ -18,6 +18,7 @@ use super::frames::{KEY_ENV, KEY_HEADER};
 use super::log::Log;
 use super::proc::{self, Spawner};
 use super::pyjson::Json;
+use super::relay::{Line, Socket};
 use super::timings::Timings;
 use crate::launch::VOICE_WORKER_ARG;
 
@@ -32,15 +33,21 @@ pub fn fresh_key() -> std::io::Result<String> {
 }
 
 /// The header line that carries `key`, or nothing without one.
-fn key_line(key: Option<&str>) -> String {
+pub(super) fn key_line(key: Option<&str>) -> String {
     key.map_or(String::new(), |k| format!("{KEY_HEADER}: {k}\r\n"))
 }
 
 /// A connection to the worker's port. With a key (pipe mode) the program there must also run as this user before
 /// anything is sent to it: the port was free for a moment before the worker took it, and another account's program may
 /// have been quicker.
-fn connect(port: u16, key: Option<&str>, timeout: Duration) -> std::io::Result<TcpStream> {
+pub(super) fn connect(
+    port: u16,
+    key: Option<&str>,
+    timeout: Duration,
+    connected: impl FnOnce(),
+) -> std::io::Result<TcpStream> {
     let stream = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), timeout)?;
+    connected();
     #[cfg(windows)]
     if key.is_some() {
         crate::win::owner::peer_is_mine(&stream).map_err(|why| {
@@ -64,7 +71,7 @@ fn call(
     body: Option<&[u8]>,
     timeout: Duration,
 ) -> Option<(u16, Vec<u8>)> {
-    let mut s = connect(port, key, timeout).ok()?;
+    let mut s = connect(port, key, timeout, || {}).ok()?;
     s.set_read_timeout(Some(timeout)).ok()?;
     s.set_write_timeout(Some(timeout)).ok()?;
     let mut req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept-Encoding: identity\r\n");
@@ -115,6 +122,8 @@ struct State {
     argv: Vec<String>,
     proc: Option<Child>,
     port: u16,
+    /// One checked, idle connection for this worker's next line, never shared between requests.
+    socket: Option<Socket>,
     started_at: Instant,
     answered_at: Instant,
     /// Its last /health.
@@ -185,6 +194,7 @@ impl Worker {
                 argv,
                 proc: None,
                 port: 0,
+                socket: None,
                 started_at: now,
                 answered_at: now,
                 snapshot: None,
@@ -227,7 +237,29 @@ impl Worker {
         let port = self
             .live_port()
             .ok_or_else(|| std::io::Error::other("the worker is not running"))?;
-        connect(port, self.key.as_deref(), timeout)
+        connect(port, self.key.as_deref(), timeout, || {})
+    }
+
+    /// Take the one idle link, if any. Concurrent lines (including a cache hit during synthesis) have their
+    /// own sockets, so a cancellation stops exactly one line. No network calls under the state lock.
+    pub(super) fn request_line(&self, body: &[u8]) -> std::io::Result<Line> {
+        let (port, starts, native, socket) = {
+            let mut st = self.lock();
+            if st.port == 0 || !st.proc.as_mut().is_some_and(running) {
+                return Err(std::io::Error::other("the worker is not running"));
+            }
+            let native = st.argv.get(1).is_some_and(|a| a == VOICE_WORKER_ARG);
+            (st.port, st.starts, native, st.socket.take())
+        };
+        Line::request(port, self.key.as_deref(), starts, native, socket, body)
+    }
+
+    /// The old process can finish speaking while a model switch or a restart is in progress.
+    pub(super) fn keep_socket(&self, socket: Socket) {
+        let mut st = self.lock();
+        if st.proc.is_some() && st.starts == socket.starts && st.socket.is_none() {
+            st.socket = Some(socket);
+        }
     }
 
     /// One call to the running worker, with its key.
@@ -464,6 +496,7 @@ impl Worker {
             st.next_start = None;
             (st.woken, st.load_took) = (None, None);
             st.first_sounds.clear();
+            st.socket = None;
             let child = st.proc.take();
             // With the old worker out of the state, the watch would start the new one on its next tick, while
             // the old one may still hold its VRAM (ending a CUDA process can take seconds): held off until it
@@ -505,6 +538,7 @@ impl Worker {
             let was_ready = st.ever_ready;
             st.snapshot = None;
             st.parked = true;
+            st.socket = None;
             st.woken = None;
             st.slow_lines = 0;
             (st.proc.take(), was_ready, (st.tries_before.clone(), st.picks))
@@ -552,6 +586,7 @@ impl Worker {
         let child = {
             let mut st = self.lock();
             st.stopping = true;
+            st.socket = None;
             st.proc.take()
         };
         self.wake_up();
@@ -628,6 +663,7 @@ impl Worker {
                     st.last_error = Some(error);
                     st.woken = None;
                     st.proc = None;
+                    st.socket = None;
                     st.snapshot = None;
                     st.next_start = Some(now + wait);
                     return;

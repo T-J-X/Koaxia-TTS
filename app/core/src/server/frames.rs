@@ -113,11 +113,17 @@ impl Writer {
     }
 
     pub fn write(&self, data: &[u8]) -> io::Result<()> {
+        self.write_owned(data.to_vec())
+    }
+
+    /// Forward a whole batch of frames without copying it into a second allocation for the writer.
+    pub(super) fn write_owned(&self, data: Vec<u8>) -> io::Result<()> {
         if self.failed.load(Ordering::SeqCst) {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the client hung up"));
         }
         if let Some(tx) = &self.tx {
-            let _ = tx.send(data.to_vec());
+            tx.send(data)
+                .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "the writer stopped"))?;
         }
         Ok(())
     }
@@ -127,7 +133,7 @@ impl Writer {
         if samples.is_empty() {
             return Ok(());
         }
-        self.write(&frames(samples))
+        self.write_owned(frames(samples))
     }
 
     /// Ends the line.
