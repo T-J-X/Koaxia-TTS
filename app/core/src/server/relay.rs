@@ -207,6 +207,10 @@ impl Line {
         self.end.done
     }
 
+    pub fn starts(&self) -> u64 {
+        self.socket.starts
+    }
+
     pub fn keep(mut self) -> Option<Socket> {
         if self.reusable && self.done() {
             self.socket.idle = Instant::now();
