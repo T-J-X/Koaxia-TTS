@@ -73,7 +73,7 @@ def expand(model):
     onnx.checker.check_model(model, full_check=True)
 
 
-def build(destination: Path, trim: bool = False) -> None:
+def build(destination: Path, trim: bool = False, stages: tuple[int, ...] = ()) -> None:
     import onnx
 
     source = prepare.outside_checkout(Path(os.environ["SPEECH_GRAPHS"]))
@@ -93,13 +93,17 @@ def build(destination: Path, trim: bool = False) -> None:
         onnx.save(model, stage / "wave.onnx")
         del model
         error = prepare.verify(export / "vits.onnx", stage)
-        if trim:
+        if trim or stages:
             from crop import add_trims, verify_crop
 
             full = Path(tmp) / "full.onnx"
             (stage / "wave.onnx").rename(full)
             model = onnx.load(full)
             add_trims(model)
+            if stages:
+                from spectral import factor
+
+                factor(model, stages)
             onnx.save(model, stage / "wave.onnx")
             del model
             count, drift = verify_crop(full, stage / "wave.onnx")
@@ -114,5 +118,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--trim", action="store_true", help="also crop unused context inside the CPU generator")
+    spectral = parser.add_mutually_exclusive_group()
+    spectral.add_argument("--spectral", dest="stages", action="store_const", const=(0, 1),
+                          help="crop and factor wide convolutions in stages 0 and 1")
+    spectral.add_argument("--spectral-stage1", dest="stages", action="store_const", const=(1,),
+                          help="crop and factor stage 1 only for comparison")
     args = parser.parse_args()
-    build(args.destination, args.trim)
+    build(args.destination, args.trim, args.stages or ())

@@ -217,6 +217,120 @@ latent frames before a non-final boundary, it publishes
 join therefore falls nine samples into the next output piece. This explains
 the index offset independently of the size of any waveform discontinuity.
 
+## Optional FP32 spectral convolution
+
+This experiment targets the wider residual branches in the first two
+upsampling stages. It trades additional weights and working memory for
+fewer channel products in the waveform generator. The two switches below
+both include the lift and crop. Ordinary builds and `--trim` stay unchanged.
+Only the offline builder uses Python. The existing Rust worker accepts the
+same three graph inputs and executes standard ONNX operators.
+
+### Reproduce
+
+Use the original split in `SPEECH_GRAPHS` and the export and fixture variables
+above. Build the [cropped control](#optional-internal-crop) first. Use fresh
+output directories and two available CPUs on separate physical cores.
+
+```sh
+python wave/build.py "$S/spectral" --spectral
+python wave/build.py "$S/stage1" --spectral-stage1
+python -m pytest -q wave/test_crop.py wave/test_spectral.py
+taskset -c 0,2 python wave/benchmark_spectral.py "$S/trimmed" "$S/stage1" "$S/spectral" \
+  --threads 2 --rounds 20 > "$S/spectral-results.json"
+```
+
+Set `SPEECH_GRAPHS="$S/spectral"` for an individual Rust hybrid test. The
+smaller stage 1 variant serves as a separate control. Neither graph is a
+runtime default.
+
+### Why the tiles reconstruct the same samples [code]
+
+For `B` adjacent outputs of a width-`K` cross-correlation, take
+`N = B + K - 1` input samples with the original symmetric padding. For
+`0 <= j < B` and `0 <= t < K`, the index `j + t` stays below `N`. A circular
+correlation on this tile therefore agrees with the linear one on those
+outputs. The stage strides of 10 and 8 make each local width divisible by
+its tile size before the stage's crop. A missing alignment fails the build.
+
+A strided convolution applies the real and imaginary Fourier basis to
+each input channel. The builder projects the kernel into the conjugate
+basis. A batched `MatMul` combines channels, using three real products per
+complex frequency and one each for DC and Nyquist. The inverse basis and
+recombination use a transposed convolution with stride and width `B`, so
+output tiles abut exactly. The original bias is added once per sample.
+For example, at stage 1 a width-11 filter needs 26 channel products per
+eight outputs instead of 88, plus the cost of both transforms.
+
+Only the four unit-dilation convolutions per width (7 and 11) per selected
+stage change. The builder checks every input/kernel impulse pair in FP64
+and FP32, stores FP32 coefficients and checks the resulting waveform against
+the lifted graph. The tests also cover biased multichannel convolutions at
+one, two and nine tiles. Floating-point order changes, so compare samples
+within tolerance.
+
+### Waveform execution [measured]
+
+Linux AMD EPYC 9V74, CPU provider, ONNX Runtime 1.32.0, two threads on CPUs
+0 and 2, 26 December 2026. One worker per graph, one active call at a time.
+The order cycles through all six permutations by round and test case.
+After one discarded warm-up, each of 20 paired rounds uses the same public
+190-frame latent tensor at speed 1 and seed 1234. The five calls retain 23,
+38, 56, 50 and 23 frames with 11 on each available side. The first uses
+34 input frames, retaining 23 and holding 11. Sum the five calls within
+each round before calculating nearest-rank percentiles. CPU time sums the
+worker threads. The harness also checks a separate 86-frame interior at
+seed 1240 and a one-frame tail at seed 1241, both outside this sum.
+
+| Generator | Five calls p50 / p95 ms | CPU p50 ms | Paired wall / CPU reduction | Faster rounds | First call p50 / p95 ms | Full line p50 / p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cropped control | 1653.7 / 1819.3 | 3109.6 | — | — | 206.9 / 243.0 | 1306.7 / 1555.1 |
+| Stage 1 | 1514.2 / 1686.6 | 2856.6 | 7.8% / 8.2% | 19/20 | 189.3 / 227.9 | 1317.7 / 1470.2 |
+| Stages 0 and 1 | 1447.4 / 1625.8 | 2699.1 | 10.4% / 11.6% | 20/20 | 199.1 / 217.1 | 1220.6 / 1586.3 |
+
+Paired reductions are the p50 of `1 - candidate / control` within rounds.
+Stage 1 won the first window in 14/20 rounds, both stages in 12/20. The
+full-line p95 increased with both stages. These measurements isolate
+waveform generation and cannot establish a first-audio improvement.
+Only one measured single-thread round fit the screen.
+
+| Generator | Graph MiB | Streaming peak MiB | Peak including full line MiB |
+| --- | ---: | ---: | ---: |
+| Cropped control | 55.0 | 194.0 | 254.0 |
+| Stage 1 | 62.0 | 211.1 | 371.5 |
+| Stages 0 and 1 | 96.0 | 227.2 | 385.6 |
+
+Peaks include the isolated Python process and runtime. The streaming check
+used fresh workers for one pass through the five windows and the separate
+86-frame interior. The timing workers also handled the whole line. A worker
+that sometimes renders a whole line may need substantially more memory.
+
+Maximum absolute sample drift against the cropped control was below 2.78e-6
+across all cases. Concatenated windows differed from its whole render by
+at most 1.81e-6. Each whole render stayed within 2.46e-5 of the public
+PyTorch fixture. **Not heard.** Compare the cropped control and both-stage
+graphs with matched Rust window settings, tokens and seed before judging
+prosody, voice or joins.
+
+Waveform SHA-256 digests were
+`5ea1adc853a7de0d3106277c3a2b7c6c3e6385a9f1077060fbdc464ad00dcdbb`
+(stage 1) and
+`3db62ba12f1482e9d833ec6cf2b0e0d13961a18d174279b2407f20d34f03ff06`
+(stages 0 and 1). The packaged builders reproduced both measured graphs
+byte for byte. On the ten additional synthetic crop probes, maximum errors
+against the lifted control were 5.41e-7 and 1.10e-6 or less respectively.
+
+The Rust worker also ran the `real_window_vocoding` test against the
+two-stage transform. Four calls on actual committed latent features
+differed by at most 1.93e-6 from one full call on those same features
+[measured]. This check isolates waveform context. It does not compare
+two different predictions of the latent features.
+
+```sh
+SPEECH_GRAPHS="$S/spectral" cargo test --locked --release -p speech-hybrid \
+  -- real_window_vocoding --ignored --nocapture
+```
+
 ## Checks
 
 - [Measured] The public split and lifted graph passed the four decoder probes
@@ -235,12 +349,37 @@ the index offset independently of the size of any waveform discontinuity.
   used segments of the reference prompt, separate from the test tokens.
   That configuration failed the sample check and is excluded.
 
-**Not heard.** Pair a full-precision `sentence` control with a full-precision
-`split` run using the lifted graph on all six lines at three seeds. To hear the
-crop on actual windows, compare two fixed-window `pipeline` runs with the
-same tokens and seed, one using each lifted graph. Match levels and randomize
-order as in the [blind protocol](../README.md#listening-and-recognition).
-The current pack builder requires a `sentence` control, so the two pipeline
-runs need a separately blinded comparison.
-The public fixture checks numerical drift only. There are no measurements
-here of the owner's voice, a GPU, Windows or a game.
+## Blind listening across waveform layouts
+
+**Not heard.** Compare the cropped control with the two-stage spectral
+graph on the same six public lines in fixed-window `staged` mode. The
+`int8` setting applies to semantic generation. Both waveform graphs use
+FP32. From `research/low-latency`, use the scratch paths above and set
+`BIN` to the same Rust hybrid executable for both runs.
+
+```sh
+for seed in 1234 1235 1236
+do
+  for graph in trimmed spectral
+  do
+    SPEECH_GRAPHS="$S/$graph" taskset -c 0,2,4 python measure.py "$S/$graph-$seed" \
+      --bin "$BIN" --modes staged --threads 3 --first 8 --quant int8 \
+      --rounds 1 --blocks 1 --seed "$seed"
+  done
+done
+python blind.py "$S/layout-pack" --layout \
+  --pair "$S/trimmed-1234/staged-0-0" "$S/spectral-1234/staged-0-0" \
+  --pair "$S/trimmed-1235/staged-0-0" "$S/spectral-1235/staged-0-0" \
+  --pair "$S/trimmed-1236/staged-0-0" "$S/spectral-1236/staged-0-0"
+```
+
+Keep each run's parent `setup.json`. The builder checks that only the
+waveform graph digest differs among the recorded inputs, verifies matched
+tokens, sample counts and boundaries for every paired pass and uses the
+first warm pass for listening. It accepts `pipeline` on both sides too.
+Different seeds may have different numbers of passes. Keep the graph order
+fixed across seeds. Give the listener only `layout-pack/listen/` and keep
+`key.json` private until ratings are locked. Follow the
+[blind protocol](../README.md#listening-and-recognition) and mark any
+clicks at joins. These checks do not measure the owner's voice, a GPU,
+Windows or a game.
