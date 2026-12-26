@@ -208,11 +208,23 @@ impl ModelSpec {
         }
     }
 
+    fn is_public_voice(&self) -> bool {
+        self.id == SOVITS && self.repo == super::voices::PUBLIC_REPO
+    }
+
+    fn voice_error(&self) -> &'static str {
+        if self.is_public_voice() {
+            "The included voice is missing or incompatible. Reinstall Koaxia TTS to restore it."
+        } else {
+            VOICE_NOT_WHOLE
+        }
+    }
+
     /// What its card is called: the name, but for a voice of the player's own its folder's. That one is for the page
     /// only, never for a log or `/health`.
     pub fn label(&self) -> String {
         match &self.engine {
-            Some(folder) if self.backend == SOVITS => {
+            Some(folder) if self.backend == SOVITS && !self.is_public_voice() => {
                 folder.file_name().unwrap_or_default().to_string_lossy().into_owned()
             }
             _ => self.name.clone(),
@@ -221,7 +233,9 @@ impl ModelSpec {
 
     /// Where it is, for a log.
     pub fn place(&self, folder: &Path) -> String {
-        if self.backend == SOVITS {
+        if self.is_public_voice() {
+            "the included voice".into()
+        } else if self.backend == SOVITS {
             "a voice of the player's own".into()
         } else {
             folder.display().to_string()
@@ -239,6 +253,8 @@ impl ModelSpec {
 
 /// What a voice of the player's own says that this build cannot speak with.
 pub const VOICE_NOT_WHOLE: &str = "Not complete, or made by another version. Make it again with the starter pack.";
+
+const NO_DOWNLOADS: &str = "This kit uses the included voice and your own voices. Model downloads are unavailable.";
 
 /// One row of [`CATALOG_TABLE`].
 pub struct CatalogEntry {
@@ -1221,6 +1237,8 @@ pub struct ModelManager {
     engines: Option<EngineSource>,
     /// The voices this exe speaks itself ([`ModelManager::with_voices`]).
     voices: OwnVoices,
+    /// Present only for a kit without Python. Its catalog consists of this voice and the player's own.
+    public_voice: Option<Arc<ModelSpec>>,
     shared: Arc<Shared>,
 }
 
@@ -1324,6 +1342,37 @@ impl ModelManager {
                 .and_then(|c| c.parent())
                 .map(Path::to_path_buf)
         });
+        Self::open(
+            state_dir,
+            bundled_checkpoint,
+            bundled_models_dir,
+            None,
+            OwnVoices::none(),
+        )
+    }
+
+    /// A kit without Python. The installation determines the mode, even if the public voice needs repair.
+    pub fn native(state_dir: &Path, public_folder: &Path, own: OwnVoices) -> Self {
+        Self::open(
+            state_dir,
+            None,
+            None,
+            Some(super::voices::public_voice(public_folder)),
+            own.without_stub(),
+        )
+    }
+
+    pub fn is_native(&self) -> bool {
+        self.public_voice.is_some()
+    }
+
+    fn open(
+        state_dir: &Path,
+        bundled_checkpoint: Option<PathBuf>,
+        bundled_models_dir: Option<PathBuf>,
+        public_voice: Option<ModelSpec>,
+        voices: OwnVoices,
+    ) -> Self {
         let mm = ModelManager {
             state_dir: state_dir.to_path_buf(),
             models_dir: state_dir.join("models"),
@@ -1331,7 +1380,8 @@ impl ModelManager {
             bundled_checkpoint,
             bundled_models_dir,
             engines: None,
-            voices: OwnVoices::none(),
+            voices,
+            public_voice: public_voice.map(Arc::new),
             shared: Arc::default(),
         };
         let active = mm.load_active_id();
@@ -1342,6 +1392,9 @@ impl ModelManager {
     /// Lists the enabled engines in `dir` (`<server>/engines`) after the catalog, as `models.py` does with
     /// `server/engines`; the active model is read again, since it may be one of them.
     pub fn with_engines(mut self, dir: &Path, log: Arc<super::log::Log>) -> Self {
+        if self.is_native() {
+            return self;
+        }
         self.engines = Some(EngineSource {
             dir: dir.to_path_buf(),
             log,
@@ -1354,7 +1407,11 @@ impl ModelManager {
     /// Lists the voices this exe speaks itself after everything else, looked up on every call. The active model is
     /// read again, since it may be one of them.
     pub fn with_voices(mut self, voices: OwnVoices) -> Self {
-        self.voices = voices;
+        self.voices = if self.is_native() {
+            voices.without_stub()
+        } else {
+            voices
+        };
         let active = self.load_active_id();
         self.lock().active_id = active;
         self
@@ -1394,16 +1451,27 @@ impl ModelManager {
             .collect()
     }
 
+    fn catalog(&self) -> &[ModelSpec] {
+        match self.public_voice.as_deref() {
+            Some(voice) => std::slice::from_ref(voice),
+            None => catalog(),
+        }
+    }
+
     /// `catalog()` in models.py: the curated models, then the enabled engines; and then, in this server alone, the
     /// voices this exe speaks itself.
     pub fn listed(&self) -> Vec<ModelSpec> {
-        catalog().iter().cloned().chain(self.added_specs()).collect()
+        self.catalog().iter().cloned().chain(self.added_specs()).collect()
     }
 
     /// `get_spec` in models.py: a catalog model or an enabled engine, by id (trimmed, any case).
     fn listed_spec(&self, model_id: &str) -> Option<ModelSpec> {
         let raw = model_id.trim().to_lowercase();
-        get_spec(&raw).or_else(|| self.added_specs().into_iter().find(|m| m.id == raw))
+        self.catalog()
+            .iter()
+            .find(|spec| spec.id == raw)
+            .cloned()
+            .or_else(|| self.added_specs().into_iter().find(|m| m.id == raw))
     }
 
     /// What is not in the catalog.
@@ -1451,6 +1519,9 @@ impl ModelManager {
 
     /// The spec of a Hugging Face model outside the catalog (`hf:<repo>`).
     pub fn build_hf_spec(&self, repo: &str) -> Result<ModelSpec, String> {
+        if self.is_native() {
+            return Err(NO_DOWNLOADS.into());
+        }
         let clean = validate_hf_repo(repo)?;
         let (owner, name) = clean.split_once('/').unwrap_or((&clean, ""));
         let lux = (clean.to_lowercase() == "yatharths/luxtts")
@@ -1478,8 +1549,9 @@ impl ModelManager {
     /// A catalog id, or `hf:<owner>/<repo>` (a catalog repository resolves to its catalog spec).
     pub fn resolve_spec_by_id(&self, model_id: &str) -> Option<ModelSpec> {
         let raw = model_id.trim();
-        if let Some(spec) = self.listed_spec(raw) {
-            return Some(spec);
+        let listed = self.listed_spec(raw);
+        if self.is_native() || listed.is_some() {
+            return listed;
         }
         let prefix = raw.get(..3)?;
         if !prefix.eq_ignore_ascii_case("hf:") {
@@ -1493,8 +1565,25 @@ impl ModelManager {
         self.build_hf_spec(repo).ok()
     }
 
+    fn native_choice(&self, id: &str) -> Option<String> {
+        self.listed_spec(id)
+            .filter(|voice| self.voices.is_whole(voice))
+            .map(|voice| voice.id)
+    }
+
     fn load_active_id(&self) -> String {
-        if let Some(data) = read_json_file(&self.state_file)
+        let saved = read_json_file(&self.state_file);
+        if self.is_native() {
+            let id = saved.as_ref().and_then(|v| v.get("model_id")).and_then(Json::as_str);
+            let chosen = id
+                .and_then(|id| self.native_choice(id))
+                .unwrap_or_else(|| SOVITS.into());
+            if id != Some(&chosen) && self.state_file.is_file() {
+                self.write_active_id(&chosen);
+            }
+            return chosen;
+        }
+        if let Some(data) = saved
             && matches!(data, Json::Object(_))
         {
             let raw_mid = py_str_or_empty(data.get("model_id")).trim().to_string();
@@ -1515,7 +1604,19 @@ impl ModelManager {
 
     /// Makes `model_id` the active model and saves it (`{"model_id": ...}`, indented, through a `.tmp` file).
     pub fn save_active_id(&self, model_id: &str) {
-        self.lock().active_id = model_id.to_string();
+        let id = if self.is_native() {
+            let Some(id) = self.native_choice(model_id) else {
+                return;
+            };
+            id
+        } else {
+            model_id.to_owned()
+        };
+        self.lock().active_id = id.clone();
+        self.write_active_id(&id);
+    }
+
+    fn write_active_id(&self, model_id: &str) {
         let write = || -> io::Result<()> {
             fs::create_dir_all(&self.state_dir)?;
             let tmp = self.state_file.with_extension("tmp");
@@ -1534,6 +1635,10 @@ impl ModelManager {
     /// The folder `spec` is completely installed in (the bundled checkpoint, the kit's models folder, then the
     /// user's), or `None`.
     pub fn resolve_path(&self, spec: &ModelSpec) -> Option<PathBuf> {
+        // A spec might have come from an earlier catalog or another kit.
+        if self.is_native() && self.listed_spec(&spec.id).as_ref() != Some(spec) {
+            return None;
+        }
         if let Some(weights) = &spec.engine {
             let installed = weights.is_dir() && spec.required_files.iter().all(|f| weights.join(f).is_file());
             return installed.then(|| weights.clone());
@@ -1560,7 +1665,7 @@ impl ModelManager {
             return (false, format!("model {} is not installed yet", spec.id));
         };
         if spec.backend == SOVITS && !self.voices.is_whole(spec) {
-            return (false, VOICE_NOT_WHOLE.trim_end_matches('.').into());
+            return (false, spec.voice_error().trim_end_matches('.').into());
         }
         if spec.backend == "luxtts" || spec.engine.is_some() {
             return (true, String::new());
@@ -1592,7 +1697,7 @@ impl ModelManager {
 
     /// Not the active model, and downloaded into the user's folder.
     pub fn is_user_deletable(&self, spec: &ModelSpec) -> bool {
-        spec.id != self.active_id() && self.user_folder(spec).is_dir()
+        !self.is_native() && spec.id != self.active_id() && self.user_folder(spec).is_dir()
     }
 
     /// The active model's spec (the catalog's first when the id no longer resolves). A voice of the player's own that
@@ -1606,7 +1711,7 @@ impl ModelManager {
                     ..ModelSpec::own_voice(Path::new(""), &id)
                 }
             } else {
-                catalog()[0].clone()
+                self.catalog()[0].clone()
             }
         })
     }
@@ -1617,6 +1722,9 @@ impl ModelManager {
         let spec = self.active_spec();
         if let Some(path) = self.resolve_path(&spec) {
             return (path.to_string_lossy().into_owned(), spec.backend);
+        }
+        if let Some(folder) = self.public_voice.as_ref().and_then(|voice| voice.engine.as_ref()) {
+            return (folder.to_string_lossy().into_owned(), SOVITS.into());
         }
         if let Some(ckpt) = &self.bundled_checkpoint {
             return (ckpt.to_string_lossy().into_owned(), "qwen".into());
@@ -1652,6 +1760,9 @@ impl ModelManager {
 
     /// The repositories installed: catalog models wherever they are, and complete Hugging Face folders.
     pub fn installed_hf_repos(&self) -> BTreeSet<String> {
+        if self.is_native() {
+            return BTreeSet::new();
+        }
         let mut installed: BTreeSet<String> = catalog()
             .iter()
             .filter(|spec| self.resolve_path(spec).is_some())
@@ -1668,7 +1779,7 @@ impl ModelManager {
     /// The complete Hugging Face folders (by name, any case): repo, name, local_id, runtime_support,
     /// runtime_label, active.
     pub fn list_installed_hf(&self) -> Vec<Json> {
-        if !self.models_dir.is_dir() {
+        if self.is_native() || !self.models_dir.is_dir() {
             return Vec::new();
         }
         let active_repo_l = self.active_spec().repo.to_lowercase();
@@ -1756,8 +1867,8 @@ impl ModelManager {
         self.listed()
             .iter()
             .map(|spec| {
-                let own = spec.backend == SOVITS;
-                let installed = if own {
+                let voice = spec.backend == SOVITS;
+                let installed = if voice {
                     self.voices.is_whole(spec)
                 } else {
                     self.resolve_path(spec).is_some()
@@ -1789,8 +1900,8 @@ impl ModelManager {
                     .with("download_status", if is_dl { dl_status.as_str() } else { "" })
                     .with(
                         "download_error",
-                        if own && !installed {
-                            VOICE_NOT_WHOLE
+                        if voice && !installed {
+                            spec.voice_error()
                         } else if spec.id == err_id && !is_dl && !installed {
                             dl_err.as_str()
                         } else {
@@ -1810,6 +1921,12 @@ impl ModelManager {
         let Some(spec) = self.resolve_spec_by_id(model_id) else {
             return (false, format!("unknown model '{model_id}'"));
         };
+        if spec.is_public_voice() {
+            return (
+                false,
+                "The included voice is part of Koaxia TTS and cannot be deleted.".into(),
+            );
+        }
         if spec.backend == SOVITS {
             return (
                 false,
@@ -1865,6 +1982,14 @@ impl ModelManager {
     /// Starts downloading a catalog model (from `/model`): `(started or already running, message)`. When it is
     /// complete, `on_ready` gets its spec (in the download thread).
     pub fn start_download(&self, spec: ModelSpec, on_ready: Option<OnReady>) -> (bool, String) {
+        if self.is_native() {
+            let message = if spec.backend == SOVITS {
+                spec.voice_error()
+            } else {
+                NO_DOWNLOADS
+            };
+            return (false, message.into());
+        }
         if spec.backend == SOVITS {
             return (
                 false,
@@ -1913,6 +2038,9 @@ impl ModelManager {
     /// `/hf/download`: checks the repository (its details, gated or not, its files' paths, the disk space)
     /// and starts the download. `(202, {"ok": true, ...})`, or 400 / 403 (gated) / 409 (busy) / 502.
     pub fn start_hf_download(&self, repo: &str) -> (u16, Json) {
+        if self.is_native() {
+            return (400, Json::obj().with("ok", false).with("error", NO_DOWNLOADS));
+        }
         let clean = match validate_hf_repo(repo) {
             Ok(clean) => clean,
             Err(err) => return (400, Json::obj().with("ok", false).with("error", err)),

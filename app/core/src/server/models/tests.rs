@@ -5,6 +5,8 @@
 use super::*;
 use std::sync::atomic::AtomicUsize;
 
+mod native;
+
 /// A folder under the system's temp folder, removed when dropped.
 pub(super) struct TempDir(PathBuf);
 
