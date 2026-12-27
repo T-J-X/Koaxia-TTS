@@ -47,6 +47,24 @@ def no_grad():
         yield
 
 
+def test_reference_magnitude_diagnostics_keep_original_and_log_only_hashes(capsys):
+    from native_kit import public_stage_digest
+    import re
+
+    spec = torch.tensor([[[3 + 4j, 0 + 0j], [1 + 1j, -0.25 + 0.75j]]], dtype=torch.complex64)
+    baseline = torch.sqrt(torch.view_as_real(spec).pow(2).sum(-1) + 1e-8)
+    assert torch.equal(tool.reference_magnitude(spec), baseline)
+    assert capsys.readouterr().out == ""
+    assert torch.equal(tool.reference_magnitude(spec, public_stage_digest), baseline)
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 5
+    expected = ("squared", "sum", "energy", "numpy_sqrt.different_count=[0-4]",
+                "scalar_sqrt.different_count=[0-4]")
+    for line, stage in zip(lines, expected):
+        assert re.fullmatch(r"Public reference stage: clip\.magnitude\." + stage
+                            + r" shape=\([0-9, ]+\) dtype=<f4 sha256=[0-9a-f]{64}", line)
+
+
 def gpt_checkpoint(net) -> dict:
     """The network's tensors under GPT-SoVITS's names."""
     names = {"text.weight": "ar_text_embedding.word_embeddings.weight", "text_alpha": "ar_text_position.alpha",

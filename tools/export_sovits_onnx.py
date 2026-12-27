@@ -327,7 +327,36 @@ def quantize(out: Path, seven_bits: bool = False) -> None:
 # Reference clips
 
 
-def read_clip(path: Path, rate: int, n_fft: int, hop: int) -> dict:
+def record_stage(diagnostic, stage: str, value) -> None:
+    # Only the explicitly opted-in, pinned public build supplies a callback.
+    if diagnostic is not None:
+        if torch.is_tensor(value):
+            value = value.detach().cpu().numpy()
+        array = np.ascontiguousarray(value)
+        diagnostic(stage, tuple(array.shape), array.dtype.str, array.tobytes(order="C"))
+
+
+def reference_magnitude(spec, diagnostic=None):
+    """Keep the original float32 operation sequence; optionally compare sqrt kernels on the pinned public clip."""
+    squared = torch.view_as_real(spec).pow(2)
+    summed = squared.sum(-1)
+    energy = summed + 1e-8
+    refer = torch.sqrt(energy)
+    if diagnostic is not None:
+        for name, value in (("squared", squared), ("sum", summed), ("energy", energy)):
+            record_stage(diagnostic, "clip.magnitude." + name, value)
+        array = energy.detach().cpu().contiguous().numpy()
+        baseline = refer.detach().cpu().contiguous().numpy()
+        numpy_sqrt = np.sqrt(array, dtype=np.float32)
+        scalar_sqrt = np.fromiter((math.sqrt(float(x)) for x in array.flat),
+                                  dtype=np.float32, count=array.size).reshape(array.shape)
+        for name, candidate in (("numpy_sqrt", numpy_sqrt), ("scalar_sqrt", scalar_sqrt)):
+            different = int(np.count_nonzero(candidate.view(np.uint32) != baseline.view(np.uint32)))
+            record_stage(diagnostic, f"clip.magnitude.{name}.different_count={different}", candidate)
+    return refer
+
+
+def read_clip(path: Path, rate: int, n_fft: int, hop: int, *, diagnostic=None) -> dict:
     """A clip as GPT-SoVITS prepares it: what HuBERT hears (16 kHz, then 0.3 s of the model rate's count of zeros), the
     spectrogram at the model rate, and the Kaldi filterbank the speaker model reads."""
     import resampy
@@ -350,12 +379,16 @@ def read_clip(path: Path, rate: int, n_fft: int, hop: int) -> dict:
                       return_complex=True)
     low = torchaudio.transforms.Resample(rate, 16000)(full) if rate != 16000 else full
     fbank = torchaudio.compliance.kaldi.fbank(low, num_mel_bins=80, sample_frequency=16000, dither=0)
-    return {
+    result = {
         "wav16k": wav16k,
         "heard": torch.from_numpy(np.concatenate([wav16k, np.zeros(int(rate * 0.3), np.float32)])).unsqueeze(0),
-        "refer": torch.sqrt(torch.view_as_real(spec).pow(2).sum(-1) + 1e-8),
+        "refer": reference_magnitude(spec, diagnostic),
         "fbank": fbank.unsqueeze(0),
     }
+    if diagnostic is not None:
+        for name, value in (("mono", mono), ("full", full), ("low", low), ("stft", spec), *result.items()):
+            record_stage(diagnostic, "clip." + name, value)
+    return result
 
 
 TIMBRES = ("extra", "all")
@@ -369,14 +402,25 @@ def timbre_clips(clips: list, timbre: str) -> list:
     return clips[1:] if timbre == "extra" and len(clips) > 1 else clips
 
 
-def encode_voice(nets: Networks, clips: list[dict], transcript: str, timbre: str = "extra") -> dict:
+def encode_voice(nets: Networks, clips: list[dict], transcript: str, timbre: str = "extra", *, diagnostic=None) -> dict:
     """voice.json: the first clip's tokens and transcript, and the voice embedding averaged over `timbre_clips`. A voice
     of more than one clip says which way it was made; one of a single clip is written as it always was."""
     seconds = len(clips[0]["wav16k"]) / 16000
     if not 3 <= seconds <= 10:
         raise SystemExit(f"the reference clip is {seconds:.2f} s: GPT-SoVITS wants 3 to 10 s")
-    prompt = nets.sovits.prompt(nets.hubert(clips[0]["heard"]))[0]
-    ge = torch.stack([nets.sovits.voice(c["refer"], nets.speaker(c["fbank"])) for c in timbre_clips(clips, timbre)]).mean(0)
+    features = nets.hubert(clips[0]["heard"])
+    prompt = nets.sovits.prompt(features)[0]
+    record_stage(diagnostic, "voice.hubert", features)
+    record_stage(diagnostic, "voice.prompt", prompt)
+    embeddings = []
+    for i, c in enumerate(timbre_clips(clips, timbre)):
+        speaker = nets.speaker(c["fbank"])
+        ge_clip = nets.sovits.voice(c["refer"], speaker)
+        record_stage(diagnostic, f"voice.speaker.{i}", speaker)
+        record_stage(diagnostic, f"voice.ge_clip.{i}", ge_clip)
+        embeddings.append(ge_clip)
+    ge = torch.stack(embeddings).mean(0)
+    record_stage(diagnostic, "voice.ge", ge)
     voice = {"format": 1, "transcript": transcript, "clips": len(clips), "prompt": prompt.tolist(),
              "ge": ge.flatten().tolist()}
     return {**voice, "timbre": timbre} if len(clips) > 1 else voice
@@ -941,7 +985,7 @@ def engine_config(nets: Networks) -> dict:
     }
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, diagnostic=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--gpt-sovits", type=Path, required=True, help="a GPT-SoVITS install or checkout, for its data")
     ap.add_argument("--weights", type=Path, help="the pretrained folder (default: GPT_SoVITS/pretrained_models in it)")
@@ -964,6 +1008,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fixtures", type=Path, help="write the Rust parity test's fixtures there")
     ap.add_argument("--reference", type=Path, help="hold these networks to a run of tools/sovits_reference.py")
     args = ap.parse_args(argv)
+    if diagnostic is not None and (args.ref_wav != KIT_CLIP or args.ref_text != KIT_WORDS or args.aux_wav
+                                   or args.weights or args.gpt or args.sovits):
+        raise SystemExit("The public reference diagnostic accepts no alternate clip or model")
     for folder in filter(None, (args.out, args.fixtures)):
         if checkout := checkout_around(folder):
             raise SystemExit(f"{folder} is inside {checkout}, a checkout of a public repository: a trained voice is "
@@ -997,9 +1044,10 @@ def main(argv: list[str] | None = None) -> int:
     if len(symbols) != known:
         raise SystemExit(f"the symbol table has {len(symbols)} entries; the weights were trained on {known}")
 
-    clips = [read_clip(p, data["sampling_rate"], data["filter_length"], data["hop_length"])
+    clips = [read_clip(p, data["sampling_rate"], data["filter_length"], data["hop_length"], diagnostic=diagnostic)
              for p in [args.ref_wav, *args.aux_wav]]
-    voice = encode_voice(nets, clips, args.ref_text.read_text(encoding="utf-8").strip(), args.timbre)
+    voice = encode_voice(nets, clips, args.ref_text.read_text(encoding="utf-8").strip(), args.timbre,
+                         diagnostic=diagnostic)
     checked = voice
     if args.verify and args.verify_with:
         checked = {**voice, "prompt": json.loads(args.verify_with.read_text(encoding="utf-8"))["prompt"]}

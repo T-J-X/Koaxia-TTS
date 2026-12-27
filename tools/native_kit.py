@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -236,6 +237,22 @@ def public_voice(folder: Path) -> dict[str, File]:
     return files
 
 
+def public_stage_digest(stage: str, shape: tuple[int, ...], dtype: str, data: bytes) -> None:
+    # Never log the values, audio, transcript, paths or embeddings in the public CI log.
+    print(f"Public reference stage: {stage} shape={shape} dtype={dtype} "
+          f"sha256={hashlib.sha256(data).hexdigest()}", flush=True)
+
+
+def check_public_source(source: Path) -> None:
+    # Recheck the downloader's allowlist before enabling stage digests, including when this
+    # command is called directly rather than through the controlled build script.
+    from fetch_sovits_weights import FILES, PLUS_CHECKPOINT
+
+    for _, name, digest, size in FILES:
+        if name != PLUS_CHECKPOINT:
+            File.read(source / name, (digest, size))
+
+
 def export_voice(source: Path, out: Path) -> None:
     """Only for the kit builder. Keep the starter pack and player inference unchanged."""
     if linked(out) or out.exists():
@@ -245,6 +262,7 @@ def export_voice(source: Path, out: Path) -> None:
     # still gives different speaker embeddings on AVX2 and AVX-512.
     if "torch" in sys.modules or "numpy" in sys.modules:
         raise ValueError("Run export-voice in a fresh process")
+    check_public_source(source)
     os.environ.update(OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
                       MKL_CBWR="COMPATIBLE", ATEN_CPU_CAPABILITY="default", TOKENIZERS_PARALLELISM="false")
     import torch
@@ -268,8 +286,14 @@ def export_voice(source: Path, out: Path) -> None:
     import export_sovits_onnx
 
     if export_sovits_onnx.main(["--gpt-sovits", str(source), "--out", str(out),
-                                "--two-graphs", "--fp16", "--int8", "--verify"]):
+                                "--two-graphs", "--fp16", "--int8", "--verify"],
+                               diagnostic=public_stage_digest):
         raise ValueError("The exported graphs failed the PyTorch comparisons")
+    voice = json.loads((out / "voice.json").read_text(encoding="utf-8"))
+    for field in ("prompt", "ge"):
+        value = voice[field]
+        public_stage_digest(f"voice.{field}.json", (len(value),), "json",
+                            json.dumps(value).encode("utf-8"))
     files = public_voice(out)
     print(f"Verified {len(files)} public voice files against the reviewed hashes.")
 
