@@ -518,7 +518,30 @@ function Test-Installed([bool]$FromAlpha, [string]$Stage) {
 }
 
 function Remove-Installed([bool]$FromAlpha) {
-    Invoke-Program 'Uninstall.cmd' $cmd ('/d /s /c ""{0}\Uninstall.cmd" --yes"' -f $install) -Seconds 180
+    try {
+        Invoke-Program 'Uninstall.cmd' $cmd ('/d /s /c ""{0}\Uninstall.cmd" --yes"' -f $install) -Seconds 180
+    } catch {
+        $failure = $_
+        # The running Rust app logs independently of the CMD wrapper, which it may remove.
+        # Record bounded diagnostics on this disposable runner, without accepting a bad exit.
+        try {
+            $log = Join-Path $env:ProgramData 'KafkaTTS\install-live.log'
+            if (Test-Path -LiteralPath $log -PathType Leaf) {
+                Write-Host 'Uninstall installer log (last 40 lines, at most 512 chars each):'
+                foreach ($line in @(Get-Content -LiteralPath $log -Tail 40)) {
+                    $safe = [string]$line -replace '[\x00-\x08\x0B-\x1F\x7F]', '?'
+                    Write-Host $safe.Substring(0, [Math]::Min(512, $safe.Length))
+                }
+            } else { Write-Host 'Uninstall installer log is absent.' }
+        } catch { Write-Host 'Uninstall installer log could not be read.' }
+        try {
+            Write-Host ('Uninstall residue: folder={0}; app={1}; wrapper={2}; inventory={3}; settings={4}; token={5}; class={6}; processes={7}' -f `
+                (Test-Path -LiteralPath $install), (Test-Path -LiteralPath $app), (Test-Path -LiteralPath "$install\Uninstall.cmd"), `
+                (Test-Path -LiteralPath "$install\native-files.sha256"), (Test-Path -LiteralPath $settings), `
+                (Test-Path -LiteralPath $token), (Test-Path -LiteralPath $class), @(Get-Programs).Count)
+        } catch { Write-Host 'Uninstall residue could not be inspected.' }
+        throw $failure
+    }
     Wait-For 'uninstall and its processes to finish' {
         @(Get-Programs).Count -eq 0 -and -not (Test-Path -LiteralPath $app) -and
             -not (Test-Path -LiteralPath "$install\Uninstall.cmd")

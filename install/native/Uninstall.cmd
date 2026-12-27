@@ -32,6 +32,6 @@ set "KTTS_PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 if exist "%SystemRoot%\Sysnative\cmd.exe" set "KTTS_PS=%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
 rem Read the final block together. The uninstaller can remove this file as it runs.
 (
-    "%KTTS_PS%" -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; try { $p = Start-Process -FilePath $env:KTTS_APP -ArgumentList $env:KTTS_LINE -Verb RunAs -PassThru; $null = $p.Handle; $p.WaitForExit(); exit $p.ExitCode } catch { $e = $_.Exception.GetBaseException(); if ($e -is [ComponentModel.Win32Exception] -and $e.NativeErrorCode -eq 1223) { exit 3 }; [Console]::Error.WriteLine('Uninstall could not start. ' + $e.Message); exit 1 }"
+    "%KTTS_PS%" -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; try { $p = Start-Process -FilePath $env:KTTS_APP -ArgumentList $env:KTTS_LINE -Verb RunAs -PassThru; $null = $p.Handle; $p.WaitForExit(); try { [Console]::WriteLine('Uninstall app exit: ' + $p.ExitCode) } catch { }; exit $p.ExitCode } catch { $e = $_.Exception.GetBaseException(); if ($e -is [ComponentModel.Win32Exception] -and $e.NativeErrorCode -eq 1223) { exit 3 }; [Console]::Error.WriteLine('Uninstall could not start. ' + $e.Message); exit 1 }"
     exit /b
 )
