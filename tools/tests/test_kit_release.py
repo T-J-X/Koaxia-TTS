@@ -106,8 +106,10 @@ def test_an_invalid_number_stops_before_contacting_github(monkeypatch):
 
 def step(name):
     here = WORKFLOW.index("      - name: " + name)
-    end = WORKFLOW.find("\n      - ", here + 1)
-    return WORKFLOW[here:end if end != -1 else None]
+    # A last step in a job ends at the next job, not its first step.
+    boundary = re.search(r"\n(?:      - |  [\w-]+:\n)", WORKFLOW[here + 1:])
+    end = here + 1 + boundary.start() if boundary else None
+    return WORKFLOW[here:end]
 
 
 def run_step(name, env):
@@ -171,13 +173,30 @@ def test_cannot_turn_an_alpha_into_a_beta_by_renaming_it(tmp_path, wrong):
 
 def test_workflow_gates_and_artifacts():
     assert "workflow_dispatch:" in WORKFLOW and "needs: plan" in WORKFLOW
-    assert "default: true" in WORKFLOW.split("small_update:", 1)[1].split("model_revision:", 1)[0]
+    inputs = WORKFLOW.split("    inputs:", 1)[1].split("\npermissions:", 1)[0]
+    assert "default: true" in inputs.split("dry_run:", 1)[1].split("expected_commit:", 1)[0]
+    assert "default: false" in inputs.split("small_update:", 1)[1].split("model_revision:", 1)[0]
+    assert "expected_commit:" in inputs
     assert "persist-credentials: false" in WORKFLOW
-    for name in ("Tag the approved", "Publish the release"):
-        block = step(name)
-        assert "!inputs.dry_run" in block and "github.ref == 'refs/heads/main'" in block
-        assert "needs.plan.outputs.beta == 'false'" in block and "tools/kit_release.py" in block
-    assert "git push -f" not in WORKFLOW and "delete-asset" not in WORKFLOW
+    plan = step("Check release order")
+    assert 'EXPECTED_COMMIT: ${{ inputs.expected_commit }}' in plan
+    assert '"$GITHUB_REF" == refs/heads/main' in plan
+    assert '"$EXPECTED_COMMIT" == "$GITHUB_SHA"' in plan
+    assert "grep -qx 'small_update=true'" in plan
+    assert "Alpha Python lock migration is full-kit only" in plan
+    assert "tools/kit_release.py" in plan and "Only Alpha drafts can be staged" in plan
+    stage = step("Stage a fresh reviewed Alpha draft")
+    assert "!inputs.dry_run" in stage and "github.ref == 'refs/heads/main'" in stage
+    assert "needs.plan.outputs.beta == 'false'" in stage and "tools/kit_release.py" in stage
+    assert '"$EXPECTED_COMMIT" == "$GITHUB_SHA"' in stage
+    assert '"$SMALL_UPDATE" == false' in stage
+    assert stage.index("commits/main") < stage.index("git/refs")
+    assert stage.index("A draft or release") < stage.index("git/refs")
+    assert 'elif [[ "$ref" != "$GITHUB_SHA" ]]' in stage
+    assert stage.index("git/refs") < stage.index("git/ref/tags") < stage.index("gh release create")
+    assert WORKFLOW.index("name: Check the files for this run") < WORKFLOW.index("name: Stage a fresh reviewed Alpha draft")
+    for unsafe in ("git push -f", "git tag -f", "delete-asset", "--clobber", "--draft=false", "gh release edit"):
+        assert unsafe not in WORKFLOW
     native = step("Build and check the native Beta")
     assert "needs.plan.outputs.beta == 'true'" in native
     assert "tools/native_kit.py build" in native and "tools/native_kit.py verify" in native
@@ -189,18 +208,87 @@ def test_workflow_gates_and_artifacts():
     assert "$WORK/release" not in trial
     assert "needs.plan.outputs.beta == 'false'" in step("Build the Alpha kit")
     assert "needs.plan.outputs.small_update == 'true'" in step("Make the optional small update")
-    publish = step("Publish the release")
-    assert 'if [[ "$SMALL_UPDATE" == true ]]; then files+=' in publish
-    assert '--title "$TITLE" --draft' in publish
-    assert publish.index("A draft or release") < publish.index("gh release create")
-    assert publish.index('gh release upload "$tag" "${files[@]}"') < publish.index('gh release upload "$tag" kit.json')
-    assert publish.index('gh release upload "$tag" kit.json') < publish.index("--draft=false")
+    assert '--title "$TITLE" --draft --prerelease' in stage
+    assert "KafkaTTS_update.zip" not in stage
+    assert stage.index('gh release upload "$tag" "${files[@]}"') < stage.index('gh release upload "$tag" kit.json')
+    assert stage.index('gh release upload "$tag" kit.json') < stage.index("isDraft,isPrerelease")
+    assert "Draft only:" in stage
     trial = step("Keep the checked dry-run kit")
     assert "if: inputs.dry_run" in trial and "retention-days: 3" in trial
     assert "actions/upload-artifact" in trial and "compression-level: 0" in trial and "/release/" in trial
     for script in re.findall(r"^        run: \|\n((?:          .*\n)+)", WORKFLOW, re.MULTILINE):
         if "shell: powershell" not in WORKFLOW[:WORKFLOW.index(script)].rsplit("      - name:", 1)[-1]:
             subprocess.run(["bash", "-n"], input=textwrap.dedent(script), text=True, check=True)
+
+
+@pytest.mark.parametrize("part, override, allowed", [
+    ("plan", {}, True),
+    ("plan", {"DRY_RUN": "false"}, True),
+    ("plan", {"DRY_RUN": "false", "EXPECTED_COMMIT": "b" * 40}, False),
+    ("plan", {"DRY_RUN": "false", "GITHUB_REF": "refs/heads/topic"}, False),
+    ("plan", {"DRY_RUN": "false", "MOCK_MAIN": "b" * 40}, False),
+    ("plan", {"MOCK_SMALL": "true"}, False),
+    ("plan", {"MOCK_VERSION": "v0.100.0"}, True),
+    ("plan", {"DRY_RUN": "false", "MOCK_VERSION": "v0.100.0"}, False),
+    ("plan", {"MOCK_PLAN_FAILURE": "true"}, False),
+    ("stage", {}, True),
+    ("stage", {"MOCK_MAIN": "b" * 40}, False),
+    ("stage", {"MOCK_TAG": "b" * 40}, False),
+    ("stage", {"MOCK_RELEASE": "1"}, False),
+])
+def test_reviewed_alpha_draft_guard_without_github(tmp_path, part, override, allowed):
+    """Exercise the actual workflow shell, replacing every Git, planner and GitHub operation locally."""
+    sha = "a" * 40
+    shell = tmp_path / "functions"
+    shell.write_text(r'''
+git() { printf '%s\n' "$GITHUB_SHA"; }
+python() {
+  if [[ "$MOCK_PLAN_FAILURE" == true ]]; then return 1; fi
+  if [[ "$*" == *--output* ]]; then
+    printf 'version=%s\nsmall_update=%s\n' "$MOCK_VERSION" "$MOCK_SMALL" >> "$GITHUB_OUTPUT"
+  fi
+}
+gh() {
+  printf '%s\n' "$*" >> "$MOCK_CALLS"
+  case "$*" in
+    *commits/main*) printf '%s\n' "$MOCK_MAIN";;
+    *releases\?per_page*) printf '%s\n' "$MOCK_RELEASE";;
+    *matching-refs/tags*) printf '%s\n' "$MOCK_TAG";;
+    *--method\ POST*) :;;
+    *git/ref/tags*) printf '%s\n' "$GITHUB_SHA";;
+    *isDraft,isPrerelease*) printf 'true\n';;
+    *--json\ url*) printf 'draft-url\n';;
+    "release create "*| "release upload "*) :;;
+    *) return 99;;
+  esac
+}
+''', encoding="utf-8")
+    out = tmp_path / "release"
+    out.mkdir()
+    (out / "KafkaTTS_v0.14.0.zip.001").touch()
+    calls = tmp_path / "calls"
+    calls.touch()
+    env = {
+        "BASH_ENV": str(shell), "MOCK_CALLS": str(calls), "GITHUB_SHA": sha,
+        "GITHUB_REF": "refs/heads/main", "EXPECTED_COMMIT": sha, "VERSION_INPUT": "0.14.0",
+        "VERSION": "v0.14.0", "CHANNEL": "alpha", "DRY_RUN": "true", "SMALL_UPDATE": "false",
+        "GITHUB_OUTPUT": str(tmp_path / "outputs"), "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "WORK": str(tmp_path), "TITLE": "Koaxia TTS Alpha 0.14.0", "MOCK_MAIN": sha,
+        "MOCK_TAG": "", "MOCK_RELEASE": "", "MOCK_VERSION": "v0.14.0", "MOCK_SMALL": "false",
+        "MOCK_PLAN_FAILURE": "false",
+    }
+    name = "Check release order" if part == "plan" else "Stage a fresh reviewed Alpha draft"
+    result = run_step(name, dict(env, **override))
+    assert (result.returncode == 0) == allowed, result.stdout + result.stderr
+    operations = calls.read_text(encoding="utf-8")
+    assert "release edit" not in operations and "--clobber" not in operations
+    assert "--draft=false" not in operations and "KafkaTTS_update.zip" not in operations
+    if part == "stage" and allowed:
+        assert "release create " in operations and "--draft --prerelease" in operations
+        assert "release upload " in operations and "kit.json" in operations
+    else:
+        assert "release create " not in operations and "release upload " not in operations
+        assert "--method POST" not in operations
 
 
 def test_native_lifecycle_consumes_only_the_matching_dry_run():
