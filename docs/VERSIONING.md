@@ -84,14 +84,14 @@ The rule:
 
 ## Release flow
 
-Open **Build the full kit** in Actions. For a trial, select **Dry run** and enter the tag number.
+Open **Build the full kit** in Actions. For a trial, leave **Dry run** selected (the default) and enter the tag number.
 Both Alpha and Beta use the `alpha` channel. The workflow checks every page of published kit releases,
 including pre-releases and legacy single-number tags, before it builds the app. A candidate must be newer
 than all of them. A missing release list stops the build.
 
 | Enter | What the owner sees | Files |
 | --- | --- | --- |
-| `0.14.0` | Koaxia TTS Alpha 0.14.0 | Full kit and small update by default. Clear `small_update` to keep only the full kit. |
+| `0.14.0` | Koaxia TTS Alpha 0.14.0 | Full kit only while Python lock migration and both installers remain unqualified. |
 | `0.100.0` | Koaxia TTS Beta 0.1.0 | Full kit only, even if `small_update` is selected. Older updaters need the new voice and runtime. |
 | `0.1.0` | Refused before the build | This already means `kit-v1`. Enter `0.100.0` for Beta 0.1.0. |
 
@@ -113,13 +113,19 @@ This checks the number, label and choice of files without downloading or buildin
 
 ### Publishing an approved kit
 
-Publish only from `main` with the owner's OK for the exact commit and the checks in `ALPHA_TODO.md` section 10
-green. Beta publication stays disabled until gates B through D and the owner's decision. For an approved Alpha,
-leave `dry_run` off. The workflow checks the main commit, tags it before the long build and rechecks the release
-order and tag before upload. A tag at another commit or an existing draft or published release stops publication.
-It uploads to a fresh draft, attaches `kit.json` last and publishes a GitHub pre-release.
+Stage only from `main` with the owner's approval to stage the exact reviewed commit. Beta publication remains
+disabled until gates B through D and the owner's decision. For an Alpha draft, explicitly set
+`dry_run=false` and enter `expected_commit`, the full 40-character SHA of the reviewed current main.
+The workflow checks that SHA before and after the build, rechecks release order, refuses any tag at another
+commit or existing draft or release, then stages a new prerelease draft. It does not publish the draft.
 
-Before announcing it, check the title, pre-release mark, all `KafkaTTS_v0.X.Y.zip.NNN` parts,
-`Join-Kafka-kit.cmd`, `SHA256SUMS.txt` and `kit.json`. A small update also needs `KafkaTTS_update.zip`
-and `KafkaTTS_update.zip.sha256`. The owner checks the offer on the previous Alpha and tries the published
-kit. Their findings go into the next release.
+Alpha requires the full kit during Python lock migration. Both installer engines must rebuild or reconcile
+the existing venv against the complete reviewed lock and verify forbidden vulnerable packages are absent.
+No fast-update zip is staged until that migration is qualified. The Beta private native-small test artifact
+remains separate and must not be offered to Alpha installations.
+
+Before publishing, confirm current advisory closure, all automated checks in `ALPHA_TODO.md` section 10
+green on the exact signed commit, and full-kit and migration qualification. Confirm the draft's title,
+pre-release mark, all `KafkaTTS_v0.X.Y.zip.NNN` parts, `Join-Kafka-kit.cmd`, `SHA256SUMS.txt` and `kit.json`.
+The owner must separately approve publication of the reviewed draft. The owner checks the offer on the
+previous Alpha and tries the published kit. A draft is not a release-ready installer.

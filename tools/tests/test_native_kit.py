@@ -279,6 +279,31 @@ def test_public_export_reports_every_changed_pin(tmp_path, monkeypatch):
     assert set(native.public_voice(out)) == {native.PUBLIC + name for name in expected}
 
 
+def test_public_stage_diagnostic_logs_only_shape_dtype_and_digest(capsys):
+    data = b"private-marker"
+    native.public_stage_digest("voice.ge", (2, 3), "<f4", data)
+    assert capsys.readouterr().out == (
+        "Public reference stage: voice.ge shape=(2, 3) dtype=<f4 "
+        f"sha256={hashlib.sha256(data).hexdigest()}\n"
+    )
+
+
+def test_public_source_is_checked_before_diagnostics(tmp_path, monkeypatch):
+    import fetch_sovits_weights as weights
+
+    data = b"public"
+    monkeypatch.setattr(weights, "FILES", (
+        ("unused", "model.bin", hashlib.sha256(data).hexdigest(), len(data)),
+        ("unused", weights.PLUS_CHECKPOINT, "0" * 64, 1),
+    ))
+    path = tmp_path / "model.bin"
+    path.write_bytes(data)
+    native.check_public_source(tmp_path)
+    path.write_bytes(b"other!")
+    with pytest.raises(ValueError, match="Changed kit input: model.bin"):
+        native.check_public_source(tmp_path)
+
+
 @pytest.mark.parametrize("library", ["numpy", "torch"])
 def test_voice_export_needs_a_fresh_process(tmp_path, monkeypatch, library):
     monkeypatch.setitem(sys.modules, library, object())
