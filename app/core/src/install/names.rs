@@ -88,7 +88,7 @@ pub const VENV_PINS: [(&str, &str); 6] = [
     ("torch", "2.10.0+cu128"),
     ("torchaudio", "2.10.0+cu128"),
     ("faster-qwen3-tts", "0.5.4"),
-    ("transformers", "5.15.1"),
+    ("transformers", "5.15.1+koaxia.1"),
     ("piper-tts", "1.9.0"),
     ("qwen-tts-hf", "0.1.1.post1+koaxia.1"),
 ];

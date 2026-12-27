@@ -14,7 +14,9 @@ pub fn folder() -> Option<PathBuf> {
         .get_or_init(|| {
             let base = std::env::var_os("KAFKA_TTS_LOG_DIR")
                 .map(PathBuf::from)
-                .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("KafkaTTS")))?;
+                .or_else(|| {
+                    std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("KafkaTTS"))
+                })?;
             std::fs::create_dir_all(&base).ok()?;
             Some(base)
         })
@@ -42,10 +44,13 @@ fn timestamp() -> String {
 
 pub fn write(message: &str) {
     let Some(folder) = folder() else { return };
-    let path = folder.join("bridge.log");
+    write_at(&folder.join("bridge.log"), message);
+}
+
+fn write_at(path: &std::path::Path, message: &str) {
     let Ok(_guard) = lock().lock() else { return };
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES)
-        && let Ok(bytes) = std::fs::read(&path)
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_BYTES)
+        && let Ok(bytes) = std::fs::read(path)
     {
         // Keep the newer half, from a line start (bytes, so a cut never splits a character).
         let half = bytes.len() / 2;
@@ -53,9 +58,13 @@ pub fn write(message: &str) {
             .iter()
             .position(|&b| b == b'\n')
             .map_or(half, |i| half + i + 1);
-        let _ = std::fs::write(&path, &bytes[cut..]);
+        let _ = std::fs::write(path, &bytes[cut..]);
     }
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         let _ = writeln!(file, "{} [{}] {message}", timestamp(), std::process::id());
     }
 }
@@ -66,27 +75,20 @@ mod tests {
     fn rotation_keeps_whole_lines_of_multibyte_text() {
         let dir = std::env::temp_dir().join(format!("kafka_log_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        // SAFETY: set before any other use of the log in this test process.
-        unsafe { std::env::set_var("KAFKA_TTS_LOG_DIR", &dir) };
+        // Test an explicit temporary path, independent of other tests' initialized log folder.
+        let path = dir.join("bridge.log");
         let line = "Kafka sagt ä→ü 🎻 ".repeat(40);
         for _ in 0..1500 {
-            super::write(&line);
+            super::write_at(&path, &line);
         }
-        let text = std::fs::read_to_string(dir.join("bridge.log")).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.len() as u64 <= super::MAX_BYTES + 2 * line.len() as u64 + 200);
-        // Only this test's lines: other tests in this binary run at the same time and log their own lines into the
-        // same file. A cut that split a line would leave a line without its whole message, or a first line that
-        // does not start with a timestamp.
-        assert!(
-            text.lines()
-                .filter(|l| l.contains("Kafka sagt"))
-                .all(|l| l.ends_with(line.as_str()))
-        );
-        assert!(
-            text.lines()
-                .next()
-                .is_some_and(|l| l.as_bytes().first().is_some_and(u8::is_ascii_digit) && l.contains("Z ["))
-        );
+        // A cut that split a line would leave a line without its whole message, or a first line
+        // that does not start with a timestamp.
+        assert!(text.lines().all(|l| l.ends_with(line.as_str())));
+        assert!(text.lines().next().is_some_and(|l| {
+            l.as_bytes().first().is_some_and(u8::is_ascii_digit) && l.contains("Z [")
+        }));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

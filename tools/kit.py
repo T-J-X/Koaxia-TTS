@@ -44,6 +44,7 @@ from pathlib import Path
 
 from hygiene import is_weights
 import qwen_inference
+import transformers_backport
 
 ROOT = Path(__file__).resolve().parent.parent
 INPUTS = ROOT / "tools" / "kit-inputs"
@@ -229,7 +230,7 @@ def wheel_sources(kit_files: dict[str, tuple[str, int]]) -> dict[str, tuple[str,
     for path in sorted(p for p in kit_files if p.startswith("wheels/")):
         filename = path.split("/", 1)[1]
         name, version = wheel_name_version(filename)
-        if name in SDIST_BUILT or name == qwen_inference.PACKAGE:
+        if name in SDIST_BUILT or name in (qwen_inference.PACKAGE, transformers_backport.PACKAGE):
             continue  # built in fetch, from its source
         if name in TORCH_PACKAGES:
             if not torch_links.get(filename):
@@ -294,6 +295,15 @@ def cmd_check_remote(args) -> int:
         filename = path.split("/", 1)[1]
         name, version = wheel_name_version(filename)
         try:
+            if name == transformers_backport.PACKAGE:
+                report((filename, digest, size) == transformers_backport.WHEEL_RECEIPT, filename,
+                       "derived Transformers serving backport wheel receipt")
+                report(transformers_backport.inputs_digest_ok(), "Transformers backport patch and notice", "exact SHA-256")
+                for package, version, source_name, source_sha, source_size in transformers_backport.INPUTS:
+                    _, remote, remote_size = pypi_file(package, version, source_name)
+                    report((remote, remote_size) == (source_sha, source_size), source_name,
+                           "pinned Transformers source/build input")
+                continue
             if name == qwen_inference.PACKAGE:
                 report((filename, digest, size) == qwen_inference.WHEEL_RECEIPT, filename,
                        "derived inference-only wheel receipt")
@@ -397,6 +407,11 @@ def cmd_fetch(args) -> int:
                 qwen_inference.build(out / path, kit_files[path])
             except (OSError, RuntimeError, ValueError) as exc:
                 failures.append(f"Qwen inference-only wheel: {exc}")
+        elif name == transformers_backport.PACKAGE:
+            try:
+                transformers_backport.build(out / path, kit_files[path])
+            except (OSError, RuntimeError, ValueError) as exc:
+                failures.append(f"Transformers serving backport wheel: {exc}")
         elif name in SDIST_BUILT:
             build_from_sdist(path, kit_files[path], out, failures)
     shutil.copyfile(LOCK, out / "locked.txt")  # make_kit.sh --offline installs it as wheels/requirements-lock.txt
@@ -711,9 +726,10 @@ def verify_zip(zip_path: Path, name: str | None = None, input_hashes: bool = Tru
         c.add("fix 3: PyTorch is pinned to 2.10.0+cu128",
               lock.get("torch") == "2.10.0+cu128" and lock.get("torchaudio") == "2.10.0+cu128"
               and lock.get(qwen_inference.PACKAGE) == qwen_inference.VERSION
+                and lock.get(transformers_backport.PACKAGE) == transformers_backport.VERSION
               and not qwen_inference.RETIRED_PACKAGES.intersection(lock),
               f"torch {lock.get('torch')}, torchaudio {lock.get('torchaudio')}, "
-              f"qwen {lock.get(qwen_inference.PACKAGE)}, retired {sorted(qwen_inference.RETIRED_PACKAGES.intersection(lock))}")
+              f"qwen {lock.get(qwen_inference.PACKAGE)}, Transformers {lock.get(transformers_backport.PACKAGE)}, retired {sorted(qwen_inference.RETIRED_PACKAGES.intersection(lock))}")
         c.add("fix 4: stopping a server that is already gone is not an error", "it may be gone by now" in common)
         c.add("fix 5: the server writes its output to server_console.log",
               "server_console.log" in texts.get("server/kafka_server.py", ""))

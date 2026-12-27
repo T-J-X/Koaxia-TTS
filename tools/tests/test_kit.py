@@ -336,6 +336,10 @@ def test_alpha_inference_only_exact_inventory():
     name, sha, size = kit.qwen_inference.WHEEL_RECEIPT
     assert files["wheels/" + name] == (sha, size)
     assert kit.qwen_inference.patch_digest_ok()
+    assert lock[kit.transformers_backport.PACKAGE] == kit.transformers_backport.VERSION
+    name, sha, size = kit.transformers_backport.WHEEL_RECEIPT
+    assert files["wheels/" + name] == (sha, size)
+    assert kit.transformers_backport.inputs_digest_ok()
 
 
 def test_kit_inputs_agree():

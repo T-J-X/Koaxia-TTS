@@ -164,8 +164,10 @@ def test_python_as_administrator_is_checked_and_isolated():
     assert step3.index("Test-TrustedVenv $venv") < step3.index("Test-TrustedPython $Python") < step3.index("Test-VenvBase")
     assert step3.index("Test-TrustedPython $Python") < step3.index("Invoke-InstallerPython $Python")
     # a small update stops over it while everything is still in place
-    early = INSTALL.index("Nothing was changed. $fullKitHow")
-    assert INSTALL.index("Test-TrustedVenv $keptVenv") < early < INSTALL.index("Remove-EarlierKits -InstallDir")
+    full_kit = INSTALL.index("This Alpha needs the full verified offline inference kit")
+    trusted_venv = INSTALL.index("Test-TrustedVenv $keptVenv")
+    early = INSTALL.index('if ($why) { throw "$why Nothing was changed. $fullKitHow" }')
+    assert full_kit < trusted_venv < INSTALL.index("Test-KeptVenv $keptVenv") < early < INSTALL.index("Remove-EarlierKits -InstallDir")
 
 
 def test_nothing_is_looked_up_before_the_search_paths_are_windows_own():

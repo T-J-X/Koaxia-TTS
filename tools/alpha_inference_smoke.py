@@ -70,18 +70,29 @@ def pinned_wheels() -> dict[str, tuple[str, int]]:
     return {name: value for name, value in kit.read_kit_files().items() if name.startswith("wheels/")}
 
 
+def verify_reviewed_input(root: Path, name: str, source: Path, label: str) -> Path:
+    """Compare bytes with the committed Git blob, not OS-dependent checkout EOLs."""
+    relative = source.relative_to(kit.ROOT).as_posix()
+    expected = subprocess.check_output(
+        ["git", "--no-replace-objects", "cat-file", "blob", f"HEAD:{relative}"], cwd=kit.ROOT
+    )
+    artifact = verify_regular(root, name)
+    if artifact.read_bytes() != expected:
+        raise ValueError(f"artifact {label} differs from reviewed source")
+    return artifact
+
+
 def verify_pinned_inputs(root: Path) -> tuple[int, int]:
-    if verify_regular(root, LOCK_NAME).read_bytes() != kit.LOCK.read_bytes():
-        raise ValueError("artifact lock differs from reviewed source")
-    if verify_regular(root, MANIFEST_NAME).read_bytes() != kit.KIT_FILES.read_bytes():
-        raise ValueError("artifact manifest differs from reviewed source")
+    lock = verify_reviewed_input(root, LOCK_NAME, kit.LOCK, "lock")
+    manifest = verify_reviewed_input(root, MANIFEST_NAME, kit.KIT_FILES, "manifest")
     if kit.sha256_file(verify_regular(root, PYTHON_NAME)) != (kit.PYTHON_SHA256, kit.PYTHON_SIZE):
         raise ValueError("pinned Python differs from reviewed receipt")
-    expected = pinned_wheels()
+    expected = {name: value for name, value in kit.read_kit_files(manifest).items() if name.startswith("wheels/")}
     actual = {"wheels/" + p.name for p in (root / "wheels").iterdir()}
     if actual != set(expected):
         raise ValueError("unexpected or missing artifact wheel")
-    if len(kit.read_lock()) != 72 or qwen.RETIRED_PACKAGES.intersection(kit.read_lock()):
+    reviewed_lock = kit.read_lock(lock)
+    if len(reviewed_lock) != 72 or qwen.RETIRED_PACKAGES.intersection(reviewed_lock):
         raise ValueError("unexpected default runtime package inventory")
     expanded = []
     for name, (sha, size) in expected.items():

@@ -29,6 +29,14 @@ separate security qualification. No optional demo dependencies are installed in 
 This full-only candidate requires clean Windows venv, native tray and all engine qualification before
 release. It is not a claim of advisory closure.
 
+The separate Transformers serving-pin candidate retains the official 5.15.1 inference architecture
+and uses local version 5.15.1+koaxia.1. The exact reviewed upstream-derived patch and attribution notice
+are pinned. The wheel is built with Python 3.13.18 and pinned setuptools/wheel; the runtime remains
+Python 3.12, with the exact published upstream dependency requirements. The Python 3.12 build
+would add optional kenlm extras, so it is deliberately rejected. No dependency scanner exception
+or advisory closure is implied; the actual clean offline import and installer gates still apply.
+
+
 `directml-licenses.txt` holds Microsoft's terms for DirectML.dll and its third-party notices, word for word from the NuGet
 package `Microsoft.AI.DirectML` 1.15.4: the wheel has the file without them. They allow giving it out in an application for
 Windows (section 1a), not by itself. The small update carries the same three files in `app/`.

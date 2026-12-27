@@ -1240,7 +1240,7 @@ mod tests {
     #[test]
     fn pins_are_read_and_compared() {
         let have = parse_pins(
-            "torch=2.10.0+cu128;torchaudio=2.10.0+cu128;faster-qwen3-tts=0.5.4;transformers=5.15.1;piper-tts=1.9.0;qwen-tts-hf=0.1.1.post1+koaxia.1\r\n",
+            "torch=2.10.0+cu128;torchaudio=2.10.0+cu128;faster-qwen3-tts=0.5.4;transformers=5.15.1+koaxia.1;piper-tts=1.9.0;qwen-tts-hf=0.1.1.post1+koaxia.1\r\n",
         );
         assert_eq!(pin_mismatch(&have, kit_pins()), None);
         assert_eq!(retired_package(&have), None);
@@ -1846,7 +1846,7 @@ mod dist_info_tests {
             "torch-2.10.0+cu128.dist-info",
             "torchaudio-2.10.0+cu128.dist-info",
             "faster_qwen3_tts-0.5.4.dist-info",
-            "transformers-5.15.1.dist-info",
+            "transformers-5.15.1+koaxia.1.dist-info",
             "piper_tts-1.9.0.dist-info",
             "qwen_tts_hf-0.1.1.post1+koaxia.1.dist-info",
         ]

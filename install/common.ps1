@@ -19,7 +19,7 @@ $TorchProbe = 'import sys, torch; ok = torch.cuda.is_available(); print(sys.vers
 $GpuLinePattern = '^[^,]+,\s*\d+(\.\d+)+\s*,'
 # What a kept venv must have, exactly (Alpha 0.13.0's pins: tools/kit-inputs/requirements-lock.txt). get-kafka.ps1
 # keeps its own copy for choosing a fast update; install/tests/test_clean_reinstall.py checks the three agree.
-$VenvPins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0'; 'qwen-tts-hf' = '0.1.1.post1+koaxia.1' }
+$VenvPins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1+koaxia.1'; 'piper-tts' = '1.9.0'; 'qwen-tts-hf' = '0.1.1.post1+koaxia.1' }
 $VenvRetired = @('brotli', 'fastapi', 'gradio', 'gradio-client', 'groovy', 'hf-gradio', 'opentelemetry-api', 'orjson', 'pandas', 'pillow', 'pydub', 'pystray', 'python-dateutil', 'python-multipart', 'pytz', 'safehttpx', 'semantic-version', 'six', 'starlette', 'tomlkit', 'tzdata', 'uvicorn')
 $PackagesProbe = 'import importlib.metadata as m; print('', ''.join(p + '' '' + m.version(p) for p in (''faster-qwen3-tts'', ''qwen-tts-hf'', ''transformers'', ''numpy'')))'
 

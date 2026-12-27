@@ -62,6 +62,9 @@ import sys
 sys.path.insert(0, sys.argv[1])
 assert metadata.version("qwen-tts-hf") == "0.1.1.post1+koaxia.1"
 assert metadata.version("faster-qwen3-tts") == "0.5.4"
+assert metadata.version("transformers") == "5.15.1+koaxia.1"
+import transformers
+assert transformers.__version__ == "5.15.1+koaxia.1"
 for dist in ("gradio", "gradio-client", "hf-gradio", "orjson", "Pillow", "pystray"):
     try:
         value = metadata.version(dist)

@@ -177,6 +177,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-python@v7
+        id: transformers-build-python
+        with:
+          python-version: "3.13.18"
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Room on /mnt (inputs ~8 GB, the zip ~8 GB, its parts ~8 GB)
@@ -198,6 +202,7 @@ jobs:
         if: needs.plan.outputs.beta == 'false'
         env:
           MODEL_REVISION: ${{ inputs.model_revision }}
+          KOAXIA_TRANSFORMERS_BUILD_PYTHON: ${{ steps.transformers-build-python.outputs.python-path }}
         run: python tools/kit.py fetch --out "$WORK/inputs" --model-revision "$MODEL_REVISION"
       - name: Record checked Alpha wheel-only smoke inputs
         if: inputs.dry_run && inputs.alpha_inference_smoke && needs.plan.outputs.beta == 'false'
