@@ -18,6 +18,16 @@ Go through every item. If one fails, fix it and start the list again.
 
 ## Checks
 
+- [ ] For `research/low-latency`, use its own locked workspace, synthetic
+      checks and explicit real-model tests for a supported layout. Run
+      `prepare.py` only for format 2. Record any skipped fixtures. App checks
+      alone do not run this workspace.
+- [ ] For a native Beta trial, use `docs/BETA_TRIAL.md`. Preview the plan
+      offline with `python tools/kit_release.py --version 0.100.0 --channel alpha --small-update false --dry-run true --published-tags "$TAGS"`
+      on a local file of published tags, one per line. Check the full-only
+      result and refusal of the display version `0.1.0`. Leave workflow
+      dispatch, opt-in Windows lifecycle tests and release approval separate.
+
 - [ ] Core tests and clippy `-D warnings`, also with `--features test-hooks`; `cargo test` and clippy for
       `-p kafka_lux` and `-p kafka_sovits` when touched; clippy for the Windows GNU target, the cross build (skill
       `kafka-rust-app`). For `bridge/`: `cargo fmt --all -- --check`, `cargo test`, clippy,
@@ -56,6 +66,21 @@ git diff origin/main...HEAD | grep -n -i -E '^\+.*(co-authored|C:\\Users\\)'
       of `hygiene.yml`).
       Merge messages name the work, not the branch (a default message names the branch).
 - [ ] `.ps1` changes are pure ASCII with LF endings; the KIT and HERO blocks are identical in the three screens.
+
+## When the owner signs the work branch locally
+
+Keep a reviewed source patch outside the checkout instead of pushing an
+unsigned checkpoint. Record the proposed branch, exact parent and parent
+tree, `git write-tree` result, `git diff --cached --check`, test results and
+remaining gates. From the root, run
+`git diff --cached --full-index --binary --output="$PATCH" HEAD` with a fresh
+patch path. Record its SHA-256. Check the contents for private material.
+In a clean disposable checkout at that parent, verify the patch SHA-256,
+then run `git apply --index --check "$PATCH"` and `git apply --index "$PATCH"`.
+Compare `git write-tree` with the recorded tree. They must match.
+Reconcile any new base and repeat the affected checks before
+handing off. After signing, verify the signature, parent, tree and remote
+head independently. Author hygiene alone cannot verify a signature.
 
 ## Report and merge
 
