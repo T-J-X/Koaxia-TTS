@@ -65,6 +65,12 @@ assert metadata.version("faster-qwen3-tts") == "0.5.4"
 assert metadata.version("transformers") == "5.15.1+koaxia.1"
 import transformers
 assert transformers.__version__ == "5.15.1+koaxia.1"
+assert metadata.version("accelerate") == "1.12.0+koaxia.1"
+import accelerate
+from accelerate.utils.modeling import load_checkpoint_in_model
+from accelerate.utils._checkpoint_paths import read_shard_index
+assert accelerate.__version__ == "1.12.0+koaxia.1"
+assert load_checkpoint_in_model.__globals__["read_shard_index"] is read_shard_index
 for dist in ("gradio", "gradio-client", "hf-gradio", "orjson", "Pillow", "pystray"):
     try:
         value = metadata.version(dist)

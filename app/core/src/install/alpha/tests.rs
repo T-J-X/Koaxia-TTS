@@ -2,8 +2,7 @@ use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 // A real file of the Alpha, with its actual digest. No special model or bypass for a test build.
-const TOKENIZER: &[u8] =
-    br#"{"framework": "pytorch", "task": "feature-extraction", "allow_remote": true}"#;
+const TOKENIZER: &[u8] = br#"{"framework": "pytorch", "task": "feature-extraction", "allow_remote": true}"#;
 const CONFIG: &str = "speech_tokenizer/configuration.json";
 const PACKAGE: &str = "venv/Lib/site-packages/torch-2.10.0+cu128.dist-info/RECORD";
 const RECORD: &str = concat!(
@@ -56,10 +55,7 @@ impl Install {
             put(&dir.join(file), data);
         }
         put(&dir.join("kit-version.txt"), "kit-v0.13.6");
-        put(
-            &dir.join("venv/.kafka-ok"),
-            "installed yesterday, kit kit-v0.13.6",
-        );
+        put(&dir.join("venv/.kafka-ok"), "installed yesterday, kit kit-v0.13.6");
         put(&dir.join("venv/Lib/site-packages/torch/lib.dll"), "torch");
         put(&dir.join("venv/Lib/site-packages/torch/load.py"), "module");
         put(
@@ -90,10 +86,7 @@ impl Install {
     fn intact(&self) {
         let dir = self.dir();
         assert_eq!(fs::read(dir.join("python/python.exe")).unwrap(), b"private");
-        assert_eq!(
-            fs::read(dir.join("venv/Scripts/pythonw.exe")).unwrap(),
-            b"windows"
-        );
+        assert_eq!(fs::read(dir.join("venv/Scripts/pythonw.exe")).unwrap(), b"windows");
         assert_eq!(
             fs::read(dir.join("venv/Lib/site-packages/torch/lib.dll")).unwrap(),
             b"torch"
@@ -149,13 +142,7 @@ fn same_size_edits_and_swapped_launchers_keep_the_entire_runtime() {
 
 #[test]
 fn a_missing_base_cannot_vouch_for_an_unknown_redirector_or_an_older_source() {
-    for case in [
-        "console",
-        "windowed",
-        "other home",
-        "older version",
-        "known",
-    ] {
+    for case in ["console", "windowed", "other home", "older version", "known"] {
         let alpha = Install::new();
         let dir = alpha.dir();
         fs::remove_dir_all(dir.join("python")).unwrap();
@@ -164,12 +151,7 @@ fn a_missing_base_cannot_vouch_for_an_unknown_redirector_or_an_older_source() {
             "console" => put(&dir.join("venv/Scripts/python.exe"), "unknown"),
             "windowed" => put(&dir.join("venv/Scripts/pythonw.exe"), "not the kit"),
             "other home" => put(&cfg, "home = another program"),
-            "older version" => put(
-                &cfg,
-                fs::read_to_string(&cfg)
-                    .unwrap()
-                    .replace("3.12.16", "3.12.15"),
-            ),
+            "older version" => put(&cfg, fs::read_to_string(&cfg).unwrap().replace("3.12.16", "3.12.15")),
             _ => {}
         }
         let result = spoken(&dir);
@@ -194,10 +176,7 @@ fn failed_speech_keeps_the_previous_alpha_and_all_of_its_settings() {
         fs::read(dir.join("server/kafka_server.py")).unwrap(),
         b"existing server"
     );
-    assert_eq!(
-        fs::read(dir.join("kit-version.txt")).unwrap(),
-        b"kit-v0.13.6"
-    );
+    assert_eq!(fs::read(dir.join("kit-version.txt")).unwrap(), b"kit-v0.13.6");
     assert!(ours::whole_venv(&dir.join("venv")));
 }
 
@@ -217,10 +196,7 @@ fn a_spoken_line_retires_the_three_kit_folders_and_nothing_else() {
         put(&dir.join(name), "kept");
     }
     let result = spoken(&dir);
-    assert_eq!(
-        result.removed,
-        [dir.join("python"), dir.join("venv"), alpha.qwen()]
-    );
+    assert_eq!(result.removed, [dir.join("python"), dir.join("venv"), alpha.qwen()]);
     assert!(result.removed.iter().all(|path| !path.exists()));
     for name in theirs {
         assert_eq!(fs::read(dir.join(name)).unwrap(), b"kept");
@@ -271,9 +247,7 @@ fn no_mark_an_unrelated_home_or_an_extra_file_keeps_both_python_folders() {
             "dll" => put(&dir.join("python/python312.dll"), "custom Python"),
             "ignore" => put(&dir.join("venv/.gitignore"), "my settings"),
             "folder" => fs::create_dir_all(dir.join("python/Lib/saved")).unwrap(),
-            "empty venv folder" => {
-                fs::create_dir_all(dir.join("venv/Lib/site-packages/my-work")).unwrap()
-            }
+            "empty venv folder" => fs::create_dir_all(dir.join("venv/Lib/site-packages/my-work")).unwrap(),
             "activation" => put(&dir.join("venv/Scripts/Activate.ps1"), "my settings"),
             "nested" => put(&dir.join("python/Lib/saved.txt"), "mine"),
             "script" => put(&dir.join("venv/Scripts/my-script.py"), "mine"),
@@ -283,10 +257,7 @@ fn no_mark_an_unrelated_home_or_an_extra_file_keeps_both_python_folders() {
         let result = spoken(&dir);
         assert_eq!(result.removed, [alpha.qwen()], "{case}");
         assert!(!result.notes.is_empty());
-        assert!(
-            dir.join("python/python.exe").is_file()
-                && dir.join("venv/Scripts/python.exe").is_file()
-        );
+        assert!(dir.join("python/python.exe").is_file() && dir.join("venv/Scripts/python.exe").is_file());
     }
 }
 
@@ -320,10 +291,7 @@ fn activation_files_must_match_the_templates_and_launchers_the_copies() {
     put(&templates.join("common/Activate.ps1"), "plain");
     put(&templates.join("nt/activate.bat"), "dir __VENV_DIR__");
     put(&venv.join("Scripts/Activate.ps1"), "plain");
-    put(
-        &venv.join("Scripts/activate.bat"),
-        format!("dir {}", venv.display()),
-    );
+    put(&venv.join("Scripts/activate.bat"), format!("dir {}", venv.display()));
     assert!(scripts(&venv, Some(&private), &FIXTURE).is_ok());
     assert!(scripts(&venv, Some(&private), &ALPHA_LAUNCHERS).is_err());
     for name in ["python.exe", "pythonw.exe", "activate.bat", "Activate.ps1"] {
@@ -347,9 +315,7 @@ fn an_unrecognized_package_or_a_record_outside_the_environment_stays() {
         ("pip-26.3", "../../../other,,"),
     ] {
         let alpha = Install::new();
-        let folder = alpha
-            .dir()
-            .join(format!("venv/Lib/site-packages/{package}.dist-info"));
+        let folder = alpha.dir().join(format!("venv/Lib/site-packages/{package}.dist-info"));
         put(&folder.join("RECORD"), record);
         let result = spoken(&alpha.dir());
         assert_eq!(result.removed, [alpha.qwen()]);
@@ -399,10 +365,7 @@ fn incomplete_or_inconsistent_records_cannot_vouch_for_package_files() {
         RECORD.replace(",5\n", ",6\n"),
         RECORD.replace("sha256=", "other="),
         RECORD.replace("torch-2.10.0+cu128.dist-info/RECORD,,\n", ""),
-        RECORD.replace(
-            "torch/__pycache__/load.cpython-312.pyc,,",
-            "torch/lib.dll,,",
-        ),
+        RECORD.replace("torch/__pycache__/load.cpython-312.pyc,,", "torch/lib.dll,,"),
         RECORD.replace(
             "torch/__pycache__/load.cpython-312.pyc,,",
             "torch/lib.dll,sha256=Eglw2BKDbxmIhiVYekYGpa0jzvMchoTmAXcVUlSPxrk,6",
@@ -439,10 +402,7 @@ fn a_retired_six_wheel_keeps_the_environment_and_interpreter() {
     let alpha = Install::new();
     let dir = alpha.dir();
     let packages = dir.join("venv/Lib/site-packages");
-    put(
-        &packages.join("six-1.17.0.dist-info/top_level.txt"),
-        b"six\n",
-    );
+    put(&packages.join("six-1.17.0.dist-info/top_level.txt"), b"six\n");
     put(
         &packages.join("six-1.17.0.dist-info/RECORD"),
         concat!(
@@ -468,22 +428,13 @@ fn a_kit_environment_without_packages_or_an_interpreter_library_is_also_recogniz
     fs::remove_dir_all(dir.join("venv/Lib")).unwrap();
     fs::remove_file(dir.join("venv/Scripts/torchrun.exe")).unwrap();
     let result = spoken(&dir);
-    assert_eq!(
-        result.removed,
-        [dir.join("python"), dir.join("venv"), alpha.qwen()]
-    );
+    assert_eq!(result.removed, [dir.join("python"), dir.join("venv"), alpha.qwen()]);
     assert!(result.notes.is_empty());
 }
 
 #[test]
 fn a_personal_model_or_an_unknown_extra_keeps_the_whole_model() {
-    for case in [
-        "same length",
-        "weights",
-        "extra",
-        "more weights",
-        "second name",
-    ] {
+    for case in ["same length", "weights", "extra", "more weights", "second name"] {
         let alpha = Install::new();
         let model = alpha.qwen();
         match case {
@@ -495,10 +446,7 @@ fn a_personal_model_or_an_unknown_extra_keeps_the_whole_model() {
         }
         let result = spoken(&alpha.dir());
         assert_eq!(result.removed.len(), 2, "{case}");
-        assert_eq!(
-            fs::metadata(model.join(CONFIG)).unwrap().len(),
-            TOKENIZER.len() as u64
-        );
+        assert_eq!(fs::metadata(model.join(CONFIG)).unwrap().len(), TOKENIZER.len() as u64);
         assert!(!result.notes.is_empty());
     }
 }
@@ -556,12 +504,7 @@ fn linked_install_ancestor_model_python_and_nested_files_stay_untouched() {
     let result = spoken(&dir);
     assert!(result.removed.is_empty());
     alpha.intact();
-    assert!(
-        result
-            .notes
-            .iter()
-            .any(|line| line.contains("size unavailable"))
-    );
+    assert!(result.notes.iter().any(|line| line.contains("size unavailable")));
 }
 
 #[test]

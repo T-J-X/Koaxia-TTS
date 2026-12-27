@@ -59,7 +59,7 @@ $programs = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Koaxia T
 $hkcu = 'HKCU:\SOFTWARE\KafkaTTS'
 $savedName = Get-RegValue $hkcu 'PlayerName'
 $pythonPathKey = 'HKCU:\Software\Python\PythonCore'
-$pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1+koaxia.1'; 'piper-tts' = '1.9.0'; 'qwen-tts-hf' = '0.1.1.post1+koaxia.1' }
+$pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1+koaxia.1'; 'piper-tts' = '1.9.0'; 'qwen-tts-hf' = '0.1.1.post1+koaxia.1'; 'accelerate' = '1.12.0+koaxia.1' }
 $model = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
 $mock = $null
 
@@ -492,11 +492,11 @@ try {
     $releases = Join-Path $root 'alpha-releases'
     New-Item -ItemType Directory -Path $releases | Out-Null
     $oldKit = Join-Path $root 'alpha-old\KafkaTTS_v0.13.8'
-    New-FullKit $oldKit 'v0.13.8' @{ torch = '2.9.1+cu128'; torchaudio = '2.9.1+cu128'; 'qwen-tts-hf' = '0.1.1.post1' }
-    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.9.1+cu128;torchaudio=2.9.1+cu128;qwen-tts-hf=0.1.1.post1'
+    New-FullKit $oldKit 'v0.13.8' @{ torch = '2.9.1+cu128'; torchaudio = '2.9.1+cu128'; 'qwen-tts-hf' = '0.1.1.post1'; 'accelerate' = '1.12.0' }
+    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.9.1+cu128;torchaudio=2.9.1+cu128;qwen-tts-hf=0.1.1.post1;accelerate=1.12.0'
     $env:KAFKA_APP_TEST_KIT_CONTENT = Get-KitContent $oldKit
     $r = Invoke-Exe (Join-Path $oldKit "app\$exeName") (@('--install', '--kit', $oldKit) + $common)
-    Check 'old Alpha fixture installed both old stand-in Torch packages and Qwen' ($r.Code -eq 0 -and (Get-Installed $home1 'torch') -eq '2.9.1+cu128' -and (Get-Installed $home1 'torchaudio') -eq '2.9.1+cu128' -and (Get-Installed $home1 'qwen-tts-hf') -eq '0.1.1.post1') $r.Said
+    Check 'old Alpha fixture installed both old stand-in Torch packages and Qwen' ($r.Code -eq 0 -and (Get-Installed $home1 'torch') -eq '2.9.1+cu128' -and (Get-Installed $home1 'torchaudio') -eq '2.9.1+cu128' -and (Get-Installed $home1 'qwen-tts-hf') -eq '0.1.1.post1' -and (Get-Installed $home1 'accelerate') -eq '1.12.0') $r.Said
     if ($r.Code -ne 0) { throw 'Could not install the old Alpha stand-in kit.' }
     # Candidate installer uses the actual 2.10 release pins, not a test override.
     Remove-Item Env:KAFKA_APP_TEST_VENV_PINS -ErrorAction SilentlyContinue
@@ -536,7 +536,7 @@ try {
     $missing = @($parts | Where-Object { $part = $_; @($asked | Where-Object { $_ -match [regex]::Escape($part) }).Count -eq 0 })
     Check 'all full parts were requested and no small archive was requested' ($missing.Count -eq 0 -and @($asked | Where-Object { $_ -match 'KafkaTTS_update\.zip' }).Count -eq 0) ($asked -join '; ')
     Check 'the fresh venv contains both new packages and no old environment marker' ((Get-Installed $home1 'torch') -eq '2.10.0+cu128' -and (Get-Installed $home1 'torchaudio') -eq '2.10.0+cu128' -and -not (Test-Path -LiteralPath $oldMarker) -and "$(Get-Content -LiteralPath (Join-Path $home1 'venv\.kafka-ok') -Raw)" -match 'v0\.14\.1')
-    Check 'Alpha migration installs the exact inference wheel and removes all retired distributions' ((Get-Installed $home1 'qwen-tts-hf') -eq '0.1.1.post1+koaxia.1' -and @($VenvRetired | Where-Object { Get-Installed $home1 $_ }).Count -eq 0)
+    Check 'Alpha migration installs the exact inference wheel and removes all retired distributions' ((Get-Installed $home1 'qwen-tts-hf') -eq '0.1.1.post1+koaxia.1' -and (Get-Installed $home1 'accelerate') -eq '1.12.0+koaxia.1' -and @($VenvRetired | Where-Object { Get-Installed $home1 $_ }).Count -eq 0)
     Check 'Alpha migration preserves custom model, engine, lexicon, preferences and tasks' ((Get-FileHash -LiteralPath (Join-Path $home1 'models\Alpha-Other--voice\weights.bin')).Hash -eq $modelHash -and (Get-FileHash -LiteralPath (Join-Path $home1 'server\engines\alpha\engine.json')).Hash -eq $engineHash -and (Get-Content -LiteralPath (Join-Path $home1 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus' -and (Get-RegValue $SettingsKey 'Transport') -eq 'http' -and @(Get-ScheduledTask -TaskName 'KafkaTTS*').Count -eq 2)
     $progress = Get-Content -LiteralPath (Join-Path $updates 'ui\progress.json') -Raw | ConvertFrom-Json
     Check 'the app reports Alpha security update success' ($progress.done -eq $true -and -not $progress.error)

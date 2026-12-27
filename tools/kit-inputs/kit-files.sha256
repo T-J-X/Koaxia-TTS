@@ -15,7 +15,7 @@ ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167          2336  
 836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258     682293092  models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/speech_tokenizer/model.safetensors
 fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb           234  models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/speech_tokenizer/preprocessor_config.json
 cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b      25635768  vcredist/vc_redist.x64.exe
-3e2091cd341423207e2f084a6654b1efcd250dc326f2a37d6dde446e07cabb11        380935  wheels/accelerate-1.12.0-py3-none-any.whl
+9d49507a4fd15aa542215e170e133e5c304a1942df1560c0d86bbbd37a1f35b7       1511571  wheels/accelerate-1.12.0+koaxia.1-py3-none-any.whl
 6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6          5286  wheels/annotated_doc-0.0.7-py3-none-any.whl
 f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0         13427  wheels/annotated_types-0.8.0-py3-none-any.whl
 c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026        134521  wheels/anyio-4.16.0-py3-none-any.whl

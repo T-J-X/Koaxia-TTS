@@ -312,10 +312,12 @@ try {
     # a later small archive; the end-to-end full replacement and rollback are covered by update_checks.ps1 case 9.
     $publisheds = @(Get-Ours | ForEach-Object { [int]$_.ProcessId })
     $pins['qwen-tts-hf'] = '0.1.1.post1+koaxia.1'
+    $pins['accelerate'] = '1.12.0+koaxia.1'
     New-Wheel $wheels 'qwen-tts-hf' $pins['qwen-tts-hf'] 'qwen_tts_hf' "v = '$($pins['qwen-tts-hf'])'"
+    New-Wheel $wheels 'accelerate' $pins['accelerate'] 'accelerate' "v = '$($pins['accelerate'])'"
     [void](Invoke-Native { & $venvPython -m pip uninstall -y @VenvRetired })
-    [void](Invoke-Native { & $venvPython @pip --no-deps (Join-Path $wheels "qwen_tts_hf-$($pins['qwen-tts-hf'])-py3-none-any.whl") })
-    Check 'the secure simulated runtime has the inference wheel and no retired packages' ((Get-Installed $home1 'qwen-tts-hf') -eq $pins['qwen-tts-hf'] -and @($VenvRetired | Where-Object { Get-Installed $home1 $_ }).Count -eq 0)
+    [void](Invoke-Native { & $venvPython @pip --no-deps (Join-Path $wheels "qwen_tts_hf-$($pins['qwen-tts-hf'])-py3-none-any.whl") (Join-Path $wheels "accelerate-$($pins['accelerate'])-py3-none-any.whl") })
+    Check 'the secure simulated runtime has the inference wheel and no retired packages' ((Get-Installed $home1 'qwen-tts-hf') -eq $pins['qwen-tts-hf'] -and (Get-Installed $home1 'accelerate') -eq $pins['accelerate'] -and @($VenvRetired | Where-Object { Get-Installed $home1 $_ }).Count -eq 0)
     if ($VoiceFolder) {
         # A voice of the player's own, where the starter pack leaves one: there before the update, as on their PC
         $madeVoices = -not (Test-Path -LiteralPath $voices)

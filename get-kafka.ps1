@@ -444,7 +444,7 @@ try {
         if ($hasVenvOk) {
             # The installer keeps the venv only when its packages are the kit's pins (install\common.ps1
             # $VenvPins, Test-KeptVenv; this is its copy): an older one is made again, from the full kit's wheels.
-            $pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1+koaxia.1'; 'piper-tts' = '1.9.0'; 'qwen-tts-hf' = '0.1.1.post1+koaxia.1' }
+            $pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1+koaxia.1'; 'piper-tts' = '1.9.0'; 'qwen-tts-hf' = '0.1.1.post1+koaxia.1'; 'accelerate' = '1.12.0+koaxia.1' }
             $retired = @('brotli', 'fastapi', 'gradio', 'gradio-client', 'groovy', 'hf-gradio', 'opentelemetry-api', 'orjson', 'pandas', 'pillow', 'pydub', 'pystray', 'python-dateutil', 'python-multipart', 'pytz', 'safehttpx', 'semantic-version', 'six', 'starlette', 'tomlkit', 'tzdata', 'uvicorn')
             $probe = 'import importlib.metadata as m, sys; d = {x.metadata[''Name''].lower().replace(''_'', ''-''): x.version for x in m.distributions() if x.metadata[''Name'']}; print('';''.join(p + ''='' + d.get(p, '''') for p in sys.argv[1:]))'
             $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'

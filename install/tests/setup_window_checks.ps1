@@ -40,7 +40,7 @@ $root = Join-Path $env:RUNNER_TEMP 'kafka setup & co'
 $exeName = 'Koaxia TTS.exe'
 $log = Join-Path $env:ProgramData 'KafkaTTS\install-live.log'
 $progress = Join-Path $env:ProgramData 'KafkaTTS\install-progress.json'
-$pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1+koaxia.1'; 'piper-tts' = '1.9.0'; 'qwen-tts-hf' = '0.1.1.post1+koaxia.1' }
+$pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1+koaxia.1'; 'piper-tts' = '1.9.0'; 'qwen-tts-hf' = '0.1.1.post1+koaxia.1'; 'accelerate' = '1.12.0+koaxia.1' }
 $model = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
 $hkcu = 'HKCU:\SOFTWARE\KafkaTTS'
 $savedName = Get-RegValue $hkcu 'PlayerName'

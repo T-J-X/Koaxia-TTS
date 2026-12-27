@@ -125,6 +125,7 @@ def test_the_venv_pins_agree_with_the_kit_lock_and_get_kafka():
     get_kafka = _pins(text("get-kafka.ps1"), r"\$pins")
     assert common == get_kafka and set(common) >= {"torch", "torchaudio", "faster-qwen3-tts", "piper-tts", "qwen-tts-hf"}
     assert common["qwen-tts-hf"] == "0.1.1.post1+koaxia.1"
+    assert common["accelerate"] == "1.12.0+koaxia.1"
     lock = dict(line.split("==", 1) for line in text("tools/kit-inputs/requirements-lock.txt").splitlines()
                 if "==" in line and not line.startswith("#"))
     for name, version in common.items():

@@ -1,0 +1,199 @@
+--- a/README.md
++++ b/README.md
+@@ -277,0 +278,15 @@
++
++
++## Koaxia local backport qualification candidate
++
++Koaxia local security backport candidate (accelerate 1.12.0+koaxia.1).
++Derived from the official PyPI accelerate 1.12.0 source archive, SHA-256
++70988c352feb481887077d2ab845125024b2a137a5090d6d7a32b57d03a45df6.
++Original authors: The HuggingFace team. Original Apache-2.0 LICENSE and source
++copyright notices retained. No upstream endorsement is implied.
++Koaxia changes: explicit version/provenance and checkpoint file/index path
++validation in load_checkpoint_in_model, also called by load_checkpoint_and_dispatch.
++Rejects escaping paths, malformed/duplicate fields, non-regular file targets,
++and unsafe symlinks; supports canonical same-repository Hub snapshot blob links.
++Preflight does not sandbox concurrent same-user filesystem changes. Upstream
++GHSA-4j2p-28q2-5m79 remains unclosed and actual inference qualification is required.
+--- a/setup.py
++++ b/setup.py
+@@ -59 +59 @@
+-    version="1.12.0",
++    version="1.12.0+koaxia.1",
+@@ -64,0 +65 @@
++    license_files=["LICENSE", "NOTICE"],
+--- a/src/accelerate/__init__.py
++++ b/src/accelerate/__init__.py
+@@ -14 +14 @@
+-__version__ = "1.12.0"
++__version__ = "1.12.0+koaxia.1"
+--- a/src/accelerate/utils/modeling.py
++++ b/src/accelerate/utils/modeling.py
+@@ -32,0 +33 @@
++from ._checkpoint_paths import checkpoint_member, explicit_checkpoint_file, read_shard_index
+@@ -1908,8 +1909,5 @@
+-        checkpoint_folder = os.path.split(index_filename)[0]
+-        with open(index_filename) as f:
+-            index = json.loads(f.read())
+-
+-        if "weight_map" in index:
+-            index = index["weight_map"]
+-        checkpoint_files = sorted(list(set(index.values())))
+-        checkpoint_files = [os.path.join(checkpoint_folder, f) for f in checkpoint_files]
++        checkpoint_files = read_shard_index(index_filename)
++    elif os.path.isdir(checkpoint):
++        checkpoint_files = [checkpoint_member(checkpoint, os.path.basename(f)) for f in checkpoint_files]
++    else:
++        checkpoint_files = [explicit_checkpoint_file(f) for f in checkpoint_files]
+--- /dev/null
++++ b/src/accelerate/utils/_checkpoint_paths.py
+@@ -0,0 +1,134 @@
++# Copyright 2026 Koaxia packaging contributors.
++# SPDX-License-Identifier: Apache-2.0
++"""Local checkpoint path validation backport for GHSA-4j2p-28q2-5m79.
++
++The model index controls shard names, not the directories the caller can read.
++Allow standard Hugging Face same-repository snapshot links to hash-named blobs.
++This is a preflight against malicious manifests, not a same-user filesystem race sandbox.
++"""
++import json
++import os
++import re
++import stat
++from pathlib import Path
++
++MAX_INDEX_BYTES = 32 * 1024 * 1024
++BLOB_NAME = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
++REVISION_NAME = re.compile(r"[0-9a-f]{40}\Z")
++WINDOWS_DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])\Z", re.I)
++
++
++def _unique_fields(pairs):
++    fields = {}
++    for key, value in pairs:
++        if key in fields:
++            raise ValueError("duplicate field in checkpoint index")
++        fields[key] = value
++    return fields
++
++
++def _invalid_constant(value):
++    raise ValueError("non-JSON constant in checkpoint index")
++
++
++def _regular(path):
++    info = path.stat()
++    if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
++        raise ValueError("checkpoint member must be a nonempty regular file")
++
++
++def _relative_parts(name):
++    if not isinstance(name, str):
++        raise ValueError("checkpoint shard name must be a string")
++    fields = name.replace("\\", "/").split("/")
++    # Accept the upstream-supported ./foo form, but not absolute paths or any parent segment.
++    if fields and fields[0] == ".":
++        fields = fields[1:]
++    if not fields or any(
++        not part
++        or part in (".", "..")
++        or ":" in part
++        or part.endswith((" ", "."))
++        or any(ord(char) < 32 for char in part)
++        or WINDOWS_DEVICE.fullmatch(part.split(".", 1)[0])
++        for part in fields
++    ):
++        raise ValueError("unsafe checkpoint shard path")
++    return fields
++
++
++def _same_repo_blob(root, candidate, resolved):
++    # The cache's snapshots/<commit>/<member> is a direct symlink to
++    # that repository's blobs/<hash>. An arbitrary symlink or junction is not eligible.
++    if not candidate.is_symlink() or candidate.parent.resolve(strict=True) != candidate.parent:
++        return False
++    for snapshot in (root, *root.parents):
++        if snapshot.parent.name != "snapshots" or not REVISION_NAME.fullmatch(snapshot.name):
++            continue
++        repo = snapshot.parent.parent
++        if not repo.name.startswith("models--"):
++            continue
++        blobs = repo / "blobs"
++        if not blobs.is_dir() or blobs.resolve(strict=True) != blobs:
++            return False
++        if resolved.parent != blobs or not BLOB_NAME.fullmatch(resolved.name):
++            return False
++        # Only a direct link, not a symlink chain through another cache location.
++        link_target = Path(os.path.abspath(candidate.parent / os.readlink(candidate)))
++        return link_target == resolved
++    return False
++
++
++def checkpoint_member(folder, name):
++    """Return a checked lexical path, preserving the loader's filename suffix."""
++    try:
++        root = Path(folder).resolve(strict=True)
++        candidate = root.joinpath(*_relative_parts(name))
++        resolved = candidate.resolve(strict=True)
++        if not resolved.is_relative_to(root) and not _same_repo_blob(root, candidate, resolved):
++            raise ValueError("checkpoint member escapes its directory or same-repo blob cache")
++        _regular(resolved)
++        return str(candidate)
++    except (OSError, RuntimeError) as error:
++        raise ValueError("checkpoint member is missing or cannot be safely resolved") from error
++
++
++def explicit_checkpoint_file(path):
++    """The caller directly chose this single file, not an untrusted index."""
++    try:
++        chosen = Path(path).absolute()
++        _regular(chosen.resolve(strict=True))
++        return str(chosen)
++    except (OSError, RuntimeError) as error:
++        raise ValueError("checkpoint file is missing or not safely resolvable") from error
++
++
++def read_shard_index(index_filename):
++    """Parse a bounded index and validate ALL entries before the loader receives any path."""
++    index = Path(index_filename).absolute()
++    folder = index.parent.resolve(strict=True)
++    checked = checkpoint_member(folder, index.name)
++    # On POSIX O_NONBLOCK avoids a blocking FIFO open even if the name was
++    # swapped after the stat. Always check the opened descriptor again.
++    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
++    try:
++        fd = os.open(checked, flags)
++        try:
++            if not stat.S_ISREG(os.fstat(fd).st_mode):
++                raise ValueError("checkpoint index must be a regular file")
++            with os.fdopen(fd, "rb", closefd=False) as stream:
++                raw = stream.read(MAX_INDEX_BYTES + 1)
++        finally:
++            os.close(fd)
++    except OSError as error:
++        raise ValueError("checkpoint index could not be safely read") from error
++    if len(raw) > MAX_INDEX_BYTES:
++        raise ValueError("checkpoint index exceeds size limit")
++    parsed = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
++    if not isinstance(parsed, dict):
++        raise ValueError("checkpoint index must contain an object")
++    weight_map = parsed.get("weight_map", parsed)  # preserve older flat-map format
++    if not isinstance(weight_map, dict) or not weight_map:
++        raise ValueError("checkpoint index has no weight map")
++    checked_files = {checkpoint_member(folder, name) for name in weight_map.values()}
++    return sorted(checked_files)
+--- /dev/null
++++ b/NOTICE
+@@ -0,0 +1,11 @@
++Koaxia local security backport candidate (accelerate 1.12.0+koaxia.1).
++Derived from the official PyPI accelerate 1.12.0 source archive, SHA-256
++70988c352feb481887077d2ab845125024b2a137a5090d6d7a32b57d03a45df6.
++Original authors: The HuggingFace team. Original Apache-2.0 LICENSE and source
++copyright notices retained. No upstream endorsement is implied.
++Koaxia changes: explicit version/provenance and checkpoint file/index path
++validation in load_checkpoint_in_model, also called by load_checkpoint_and_dispatch.
++Rejects escaping paths, malformed/duplicate fields, non-regular file targets,
++and unsafe symlinks; supports canonical same-repository Hub snapshot blob links.
++Preflight does not sandbox concurrent same-user filesystem changes. Upstream
++GHSA-4j2p-28q2-5m79 remains unclosed and actual inference qualification is required.

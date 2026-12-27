@@ -3,6 +3,13 @@
 `tools/make_kit.sh --with-model <model> --offline <folder> --runtime <folder>` packs five things that are not in the
 repository. These files originated from kit v3 (built from 5498740) and now pin the current candidate's inputs, so that the kit can be built again from public downloads.
 
+The separately attributed `accelerate==1.12.0+koaxia.1` candidate comes from the exact official
+Apache-2.0 source plus `accelerate-backport.patch`. It validates sharded checkpoint paths/indexes
+before Accelerate's loader, including same-repository Hub snapshot blob links and non-regular files.
+The strict builder uses the already pinned Python 3.13.18 toolchain, canonicalizes only our built
+wheel and requires its exact manifest SHA-256 and size. The upstream advisory remains open;
+concurrent same-user filesystem modification and actual Qwen/voice compatibility are not proven.
+
 The 2.10.0 CUDA 12.8 pair is a security qualification candidate, not a claim of completed voice/CUDA-graph or native lifecycle testing. The remaining dependency advisories must be resolved independently before any installer release.
 
 | Kit folder | What it is | Where it comes from |
