@@ -30,8 +30,9 @@ exit /b 1
 :run
 set "KTTS_PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 if exist "%SystemRoot%\Sysnative\cmd.exe" set "KTTS_PS=%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
-rem Read the final block together. The uninstaller can remove this file as it runs.
-(
-    "%KTTS_PS%" -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; try { $p = Start-Process -FilePath $env:KTTS_APP -ArgumentList $env:KTTS_LINE -Verb RunAs -PassThru; $null = $p.Handle; $p.WaitForExit(); try { [Console]::WriteLine('Uninstall app exit: ' + $p.ExitCode) } catch { }; exit $p.ExitCode } catch { $e = $_.Exception.GetBaseException(); if ($e -is [ComponentModel.Win32Exception] -and $e.NativeErrorCode -eq 1223) { exit 3 }; [Console]::Error.WriteLine('Uninstall could not start. ' + $e.Message); exit 1 }"
-    exit /b
-)
+rem Encode the literal path before leaving SETLOCAL; do not interpolate it into PowerShell source.
+set "KTTS_APP64="
+for /f "delims=" %%A in ('^""%KTTS_PS%" -NoProfile -NonInteractive -Command "[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($env:KTTS_APP))"^"') do set "KTTS_APP64=%%A"
+if not defined KTTS_APP64 exit /b 1
+rem End the batch context before starting its self-removing child, without exiting the caller's CMD.
+(goto) 2>nul & "%KTTS_PS%" -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; try { $app = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('%KTTS_APP64%')); $p = Start-Process -FilePath $app -ArgumentList '%KTTS_LINE%' -Verb RunAs -PassThru; $null = $p.Handle; $p.WaitForExit(); try { [Console]::WriteLine('Uninstall app exit: ' + $p.ExitCode) } catch { }; exit $p.ExitCode } catch { $e = $_.Exception.GetBaseException(); if ($e -is [ComponentModel.Win32Exception] -and $e.NativeErrorCode -eq 1223) { exit 3 }; [Console]::Error.WriteLine('Uninstall could not start. ' + $e.Message); exit 1 }"

@@ -158,9 +158,16 @@ try {
         $env:KTTS_APP = if ($installing) { $exe } else { Join-Path $work 'Koaxia TTS.exe' }
         $want = if ($installing) { "--install --kit `"$kitFolder`"$env:KTTS_SWITCHES" } else { $env:KTTS_LINE }
         $cmd = [IO.File]::ReadAllText((Join-Path $source $launcher))
-        if ($cmd -notmatch '-Command "([^"\r\n]+)"') { throw "No fixed command in $launcher" }
+        $commands = [regex]::Matches($cmd, '-Command "([^"\r\n]+)"')
+        if ($commands.Count -ne $(if ($installing) { 1 } else { 2 })) { throw "Unexpected fixed commands in $launcher" }
+        $command = $commands[$commands.Count - 1].Groups[1].Value
+        if (-not $installing) {
+            # Use the wrapper's fixed encoder, then the same substitutions CMD performs before leaving the batch.
+            $encoded = & ([scriptblock]::Create($commands[0].Groups[1].Value))
+            $command = $command.Replace('%KTTS_APP64%', [string]$encoded).Replace('%KTTS_LINE%', $env:KTTS_LINE)
+        }
         $check = Join-Path $work 'check.ps1'
-        [IO.File]::WriteAllText($check, $Matches[1])
+        [IO.File]::WriteAllText($check, $command)
         & $check
         $p = $state.Calls[0]
         Expect ($LASTEXITCODE -eq 5 -and $p.File -eq $env:KTTS_APP -and $p.Line -eq $want -and
