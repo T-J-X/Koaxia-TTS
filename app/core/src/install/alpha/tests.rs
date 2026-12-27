@@ -308,7 +308,10 @@ fn an_unrecognized_package_or_a_record_outside_the_environment_stays() {
     for (package, record) in [
         ("unrelated-1", "unrelated-1.dist-info/RECORD,,"),
         ("torch-1", "torch-1.dist-info/RECORD,,"),
-        ("torch-2.10.0+cu128-cp312", "torch-2.10.0+cu128-cp312.dist-info/RECORD,,"),
+        (
+            "torch-2.10.0+cu128-cp312",
+            "torch-2.10.0+cu128-cp312.dist-info/RECORD,,",
+        ),
         ("pip-26.3", "../../../other,,"),
     ] {
         let alpha = Install::new();

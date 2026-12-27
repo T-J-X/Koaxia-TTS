@@ -160,7 +160,7 @@ try {
     if (-not $hadPythonKey) { Remove-Item -LiteralPath $pythonPathKey -Recurse -Force -ErrorAction SilentlyContinue }
     $have = @($pins.Keys | Where-Object { (Get-Installed $home1 $_) -ne $pins[$_] } | ForEach-Object { "$_ $(Get-Installed $home1 $_)" })
     Check "the kit's packages are in the venv, by pip $pipPin" ($have.Count -eq 0 -and (Get-Installed $home1 'pip') -eq $pipPin) "$($have -join ', '); pip $(Get-Installed $home1 'pip')"
-    Check 'the log has what pip said, and what the PyTorch probe found' ((Get-Log) -match 'Successfully installed .*torch-2\.9\.1' -and (Get-Log) -match 'PyTorch 2\.9\.1\+cu128 \| Stand-in RTX')
+    Check 'the log has what pip said, and what the PyTorch probe found' ((Get-Log) -match 'Successfully installed .*torch-2\.10\.0' -and (Get-Log) -match 'PyTorch 2\.10\.0\+cu128 \| Stand-in RTX')
     Check 'the kit is what is installed' ((Get-Version) -like 'kit-v0.99.0*') (Get-Version)
     $dll = Join-Path $home1 'kafka_sapi.dll'
     Check 'the bridge is signed, registered, and has no unsigned copy beside it' ((Get-AuthenticodeSignature -LiteralPath $dll).Status -eq 'Valid' -and
@@ -479,6 +479,56 @@ try {
     $around = @(Get-ChildItem -LiteralPath $games -Force)
     Check 'the uninstall takes the folder away at once' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $custom) -and (Test-Path -LiteralPath $games)) "exit $($r.Code) $($r.Said)"
     Check 'beside it only the exe that ran it, which goes at the next start' (@($around | Where-Object { $_.Name -notmatch '^Koaxia TTS removed-\d+-\d+\.exe$' }).Count -eq 0) (@($around | ForEach-Object { $_.Name }) -join ', ')
+
+    # ---- 9. Alpha's full-only security update replaces both old Torch packages ------------------------------------
+    # A new loopback release fixture using only synthetic wheels, not the old vulnerable package or a GPU.
+    Write-Host '==== 9. Alpha full-only Torch pin migration'
+    Stop-Process -Id $mock.Id -Force -ErrorAction Stop
+    $mock.WaitForExit()
+    $mock = $null
+    $releases = Join-Path $root 'alpha-releases'
+    New-Item -ItemType Directory -Path $releases | Out-Null
+    $oldKit = Join-Path $root 'alpha-old\KafkaTTS_v0.13.8'
+    New-FullKit $oldKit 'v0.13.8' @{ torch = '2.9.1+cu128'; torchaudio = '2.9.1+cu128' }
+    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.9.1+cu128;torchaudio=2.9.1+cu128'
+    $env:KAFKA_APP_TEST_KIT_CONTENT = Get-KitContent $oldKit
+    $r = Invoke-Exe (Join-Path $oldKit "app\$exeName") (@('--install', '--kit', $oldKit) + $common)
+    Check 'old Alpha fixture installed both old stand-in packages' ($r.Code -eq 0 -and (Get-Installed $home1 'torch') -eq '2.9.1+cu128' -and (Get-Installed $home1 'torchaudio') -eq '2.9.1+cu128') $r.Said
+    if ($r.Code -ne 0) { throw 'Could not install the old Alpha stand-in kit.' }
+    # Candidate installer uses the actual 2.10 release pins, not a test override.
+    Remove-Item Env:KAFKA_APP_TEST_VENV_PINS -ErrorAction SilentlyContinue
+    $oldMarker = Join-Path $home1 'venv\alpha-old-sentinel.txt'
+    Write-Stub $oldMarker 'old environment'
+    Write-Stub (Join-Path $home1 'server\engines\alpha\engine.json') '{"id": "alpha"}'
+    Write-Random (Join-Path $home1 'models\Alpha-Other--voice\weights.bin') 21
+    Add-Content -LiteralPath (Join-Path $home1 'server\lexicon.txt') -Value 'Arthas AR-thus'
+    Set-ItemProperty -LiteralPath $SettingsKey -Name 'Transport' -Value 'http'
+    $modelHash = (Get-FileHash -LiteralPath (Join-Path $home1 'models\Alpha-Other--voice\weights.bin')).Hash
+    $engineHash = (Get-FileHash -LiteralPath (Join-Path $home1 'server\engines\alpha\engine.json')).Hash
+    $oldAppHash = (Get-FileHash -LiteralPath (Join-Path $home1 $exeName)).Hash
+    $oldBridgeHash = (Get-FileHash -LiteralPath (Join-Path $home1 'kafka_sapi.dll')).Hash
+    New-Release 'v0.14.1' -FullOnly
+    $releaseDir = Join-Path $releases 'kit-v0.14.1'
+    $parts = @(Get-ChildItem -LiteralPath $releaseDir -Filter '*.zip.0*' | Sort-Object Name | ForEach-Object { $_.Name })
+    Check 'Alpha security candidate advertises multiple full parts and no small archive' ($parts.Count -ge 2 -and -not (Test-Path (Join-Path $releaseDir 'KafkaTTS_update.zip')) -and -not (Test-Path (Join-Path $releaseDir 'KafkaTTS_update.zip.sha256')))
+    if ($parts.Count -lt 2) { throw 'Full Alpha fixture did not contain multiple parts.' }
+    $mock = Start-Process -FilePath $Python -ArgumentList "`"$(Join-Path $repo 'tools\tests\mock_release.py')`"", "`"$releases`"", "$Port", "`"$requests`"" -PassThru -WindowStyle Hidden
+    Reset-Requests
+    Set-Faults (@{ prerelease = @('kit-v0.14.1'); corrupt = @($parts[1]) } | ConvertTo-Json)
+    $r = Update-FromApp
+    Check 'corrupt full part stops the Alpha security update before installation' ($r.Code -eq 1 -and $r.Said -match 'came down damaged twice') $r.Said
+    Check 'failed download leaves the old installed Alpha and both packages unchanged' ((Get-Version) -like 'kit-v0.13.8*' -and (Get-Installed $home1 'torch') -eq '2.9.1+cu128' -and (Get-Installed $home1 'torchaudio') -eq '2.9.1+cu128' -and (Test-Path -LiteralPath $oldMarker) -and (Get-FileHash -LiteralPath (Join-Path $home1 $exeName)).Hash -eq $oldAppHash -and (Get-FileHash -LiteralPath (Join-Path $home1 'kafka_sapi.dll')).Hash -eq $oldBridgeHash -and @(Get-ScheduledTask -TaskName 'KafkaTTS*').Count -eq 2) (Get-Version)
+    Set-Faults (@{ prerelease = @('kit-v0.14.1') } | ConvertTo-Json)
+    # The request log covers both attempts, including any verified parts reused on retry.
+    $r = Update-FromApp
+    $asked = Get-Requests
+    Check 'the app retries the full-only Alpha update successfully' ($r.Code -eq 0 -and (Get-Version) -like 'kit-v0.14.1*') "$($r.Said) $(Get-Version)"
+    $missing = @($parts | Where-Object { $part = $_; @($asked | Where-Object { $_ -match [regex]::Escape($part) }).Count -eq 0 })
+    Check 'all full parts were requested and no small archive was requested' ($missing.Count -eq 0 -and @($asked | Where-Object { $_ -match 'KafkaTTS_update\.zip' }).Count -eq 0) ($asked -join '; ')
+    Check 'the fresh venv contains both new packages and no old environment marker' ((Get-Installed $home1 'torch') -eq '2.10.0+cu128' -and (Get-Installed $home1 'torchaudio') -eq '2.10.0+cu128' -and -not (Test-Path -LiteralPath $oldMarker) -and "$(Get-Content -LiteralPath (Join-Path $home1 'venv\.kafka-ok') -Raw)" -match 'v0\.14\.1')
+    Check 'Alpha migration preserves custom model, engine, lexicon, preferences and tasks' ((Get-FileHash -LiteralPath (Join-Path $home1 'models\Alpha-Other--voice\weights.bin')).Hash -eq $modelHash -and (Get-FileHash -LiteralPath (Join-Path $home1 'server\engines\alpha\engine.json')).Hash -eq $engineHash -and (Get-Content -LiteralPath (Join-Path $home1 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus' -and (Get-RegValue $SettingsKey 'Transport') -eq 'http' -and @(Get-ScheduledTask -TaskName 'KafkaTTS*').Count -eq 2)
+    $progress = Get-Content -LiteralPath (Join-Path $updates 'ui\progress.json') -Raw | ConvertFrom-Json
+    Check 'the app reports Alpha security update success' ($progress.done -eq $true -and -not $progress.error)
 } catch {
     Write-Host "FAIL  stopped: $_" -ForegroundColor Red
     Write-Host $_.ScriptStackTrace
