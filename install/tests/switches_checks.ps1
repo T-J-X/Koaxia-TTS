@@ -308,7 +308,14 @@ try {
         Start-ScheduledTask -TaskName $TrayTaskName
         Check "$Published opened again runs the server in its exe, with the pipe" (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-Server).Count -eq 1 -and (Test-Ready) -and @(Get-Pipes).Count -eq 1 } 120) (Format-Processes (Get-Ours))
     }
+    # The historical kit above is deliberately unmodified. Simulate the secure full-kit runtime migration before testing
+    # a later small archive; the end-to-end full replacement and rollback are covered by update_checks.ps1 case 9.
     $publisheds = @(Get-Ours | ForEach-Object { [int]$_.ProcessId })
+    $pins['qwen-tts-hf'] = '0.1.1.post1+koaxia.1'
+    New-Wheel $wheels 'qwen-tts-hf' $pins['qwen-tts-hf'] 'qwen_tts_hf' "v = '$($pins['qwen-tts-hf'])'"
+    [void](Invoke-Native { & $venvPython -m pip uninstall -y @VenvRetired })
+    [void](Invoke-Native { & $venvPython @pip --no-deps (Join-Path $wheels "qwen_tts_hf-$($pins['qwen-tts-hf'])-py3-none-any.whl") })
+    Check 'the secure simulated runtime has the inference wheel and no retired packages' ((Get-Installed $home1 'qwen-tts-hf') -eq $pins['qwen-tts-hf'] -and @($VenvRetired | Where-Object { Get-Installed $home1 $_ }).Count -eq 0)
     if ($VoiceFolder) {
         # A voice of the player's own, where the starter pack leaves one: there before the update, as on their PC
         $madeVoices = -not (Test-Path -LiteralPath $voices)

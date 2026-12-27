@@ -111,13 +111,14 @@ def test_program_files_counts_by_its_permissions():
     assert "$runs = @((Split-Path $venvDir), $venvDir," in GET_KAFKA
 
 
-def test_only_a_checkout_gets_packages_from_the_internet():
+def test_alpha_requires_the_full_offline_kit_for_runtime_replacement():
     small = function(COMMON, "Test-SmallKit")
     assert "'kit-version.txt'" in small and "'kit-manifest.txt'" in small and "Test-KitWheels $Kit" in small
-    early = INSTALL[INSTALL.index("$smallKit = Test-SmallKit $Kit"):INSTALL.index("Nothing was changed. $fullKitHow")]
+    early = INSTALL[INSTALL.index("$smallKit = Test-SmallKit $Kit"):INSTALL.index("$BaseModel = ")]
     assert "if ($smallKit) { $SkipPython = $true }" in early
-    for reason in ("Test-OnlyAdminsChange (Split-Path $keptVenv)", "Test-TrustedVenv $keptVenv", "$smallKit -and -not $keptVenv", "Test-KeptVenv $keptVenv"):
+    for reason in ("Test-OnlyAdminsChange (Split-Path $keptVenv)", "Test-TrustedVenv $keptVenv", "elseif (-not $keptVenv)", "elseif (-not (Test-KeptVenv $keptVenv))"):
         assert reason in early, reason
+    assert "full verified offline inference kit" in early and "requirements-lock.txt" in early
     # and once more where the environment is by then, before any pip
     again = INSTALL.index("if ($smallKit -and -not (Test-Path -LiteralPath $venvPython)) {")
     assert INSTALL.index("$marker = ") < again < INSTALL.index("Install-VCRuntime -Kit $Kit")

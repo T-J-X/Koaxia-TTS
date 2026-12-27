@@ -327,6 +327,17 @@ def test_alpha_torch_pair_matches_official_cu128_receipts():
         "9a890dfbc7a3301f5ce7930f3ce452841f0c34e51686609628e99ed52c5cc775", 1952021)
 
 
+def test_alpha_inference_only_exact_inventory():
+    lock = kit.read_lock()
+    files = kit.read_kit_files()
+    assert lock[kit.qwen_inference.PACKAGE] == kit.qwen_inference.VERSION
+    assert not kit.qwen_inference.RETIRED_PACKAGES.intersection(lock)
+    assert len(lock) == 72
+    name, sha, size = kit.qwen_inference.WHEEL_RECEIPT
+    assert files["wheels/" + name] == (sha, size)
+    assert kit.qwen_inference.patch_digest_ok()
+
+
 def test_kit_inputs_agree():
     """Every locked package has one wheel in kit-files.sha256, and the kit carries what kit.yml needs."""
     kit_files = kit.read_kit_files()

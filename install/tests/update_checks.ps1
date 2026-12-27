@@ -59,7 +59,7 @@ $programs = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Koaxia T
 $hkcu = 'HKCU:\SOFTWARE\KafkaTTS'
 $savedName = Get-RegValue $hkcu 'PlayerName'
 $pythonPathKey = 'HKCU:\Software\Python\PythonCore'
-$pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+$pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0'; 'qwen-tts-hf' = '0.1.1.post1+koaxia.1' }
 $model = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
 $mock = $null
 
@@ -181,6 +181,8 @@ try {
     # ---- 2. A fast update from the app ------------------------------------------------------------------------------
     Write-Host '==== 2. A fast update from the app'
     $mock = Start-Process -FilePath $Python -ArgumentList "`"$(Join-Path $repo 'tools\tests\mock_release.py')`"", "`"$releases`"", "$Port", "`"$requests`"" -PassThru -WindowStyle Hidden
+    $null = $mock.Handle  # keep the captured process identity, not a later process using the PID
+    if (-not (Wait-Until { try { $mock.Refresh(); if ($mock.HasExited) { return $false }; [void](Invoke-RestMethod "http://127.0.0.1:$Port/repos/T-J-X/Koaxia-TTS/releases" -TimeoutSec 2); $true } catch { $false } } 30)) { throw "the release fixture did not start" }
     Write-Stub (Join-Path $home1 'server\engines\mine\engine.json') '{"id": "mine"}'
     Write-Stub (Join-Path $home1 'server\engines\mine\__pycache__\mine.cpython-312.pyc') 'compiled'
     Write-Stub (Join-Path $home1 'server\engines\tone\engine.json') '{"id": "tone", "mine": true}'
@@ -483,22 +485,28 @@ try {
     # ---- 9. Alpha's full-only security update replaces both old Torch packages ------------------------------------
     # A new loopback release fixture using only synthetic wheels, not the old vulnerable package or a GPU.
     Write-Host '==== 9. Alpha full-only Torch pin migration'
-    Stop-Process -Id $mock.Id -Force -ErrorAction Stop
-    $mock.WaitForExit()
+    $mock.Refresh()
+    if (-not $mock.HasExited) { $mock.Kill() }
+    if (-not $mock.WaitForExit(10000)) { throw "the earlier release fixture did not exit" }
     $mock = $null
     $releases = Join-Path $root 'alpha-releases'
     New-Item -ItemType Directory -Path $releases | Out-Null
     $oldKit = Join-Path $root 'alpha-old\KafkaTTS_v0.13.8'
-    New-FullKit $oldKit 'v0.13.8' @{ torch = '2.9.1+cu128'; torchaudio = '2.9.1+cu128' }
-    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.9.1+cu128;torchaudio=2.9.1+cu128'
+    New-FullKit $oldKit 'v0.13.8' @{ torch = '2.9.1+cu128'; torchaudio = '2.9.1+cu128'; 'qwen-tts-hf' = '0.1.1.post1' }
+    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.9.1+cu128;torchaudio=2.9.1+cu128;qwen-tts-hf=0.1.1.post1'
     $env:KAFKA_APP_TEST_KIT_CONTENT = Get-KitContent $oldKit
     $r = Invoke-Exe (Join-Path $oldKit "app\$exeName") (@('--install', '--kit', $oldKit) + $common)
-    Check 'old Alpha fixture installed both old stand-in packages' ($r.Code -eq 0 -and (Get-Installed $home1 'torch') -eq '2.9.1+cu128' -and (Get-Installed $home1 'torchaudio') -eq '2.9.1+cu128') $r.Said
+    Check 'old Alpha fixture installed both old stand-in Torch packages and Qwen' ($r.Code -eq 0 -and (Get-Installed $home1 'torch') -eq '2.9.1+cu128' -and (Get-Installed $home1 'torchaudio') -eq '2.9.1+cu128' -and (Get-Installed $home1 'qwen-tts-hf') -eq '0.1.1.post1') $r.Said
     if ($r.Code -ne 0) { throw 'Could not install the old Alpha stand-in kit.' }
     # Candidate installer uses the actual 2.10 release pins, not a test override.
     Remove-Item Env:KAFKA_APP_TEST_VENV_PINS -ErrorAction SilentlyContinue
     $oldMarker = Join-Path $home1 'venv\alpha-old-sentinel.txt'
     Write-Stub $oldMarker 'old environment'
+    # Historical distribution metadata, not vulnerable third-party executable code.
+    foreach ($name in $VenvRetired) {
+        Write-Stub (Join-Path $home1 ('venv\Lib\site-packages\' + ($name -replace '-', '_') + '-1.0.dist-info\METADATA')) "Name: $name`nVersion: 1.0`n"
+    }
+    Check 'historical fixture has retired Pillow, tray, demo and serialization dependencies' (@($VenvRetired | Where-Object { -not (Get-Installed $home1 $_) }).Count -eq 0)
     Write-Stub (Join-Path $home1 'server\engines\alpha\engine.json') '{"id": "alpha"}'
     Write-Random (Join-Path $home1 'models\Alpha-Other--voice\weights.bin') 21
     Add-Content -LiteralPath (Join-Path $home1 'server\lexicon.txt') -Value 'Arthas AR-thus'
@@ -513,6 +521,8 @@ try {
     Check 'Alpha security candidate advertises multiple full parts and no small archive' ($parts.Count -ge 2 -and -not (Test-Path (Join-Path $releaseDir 'KafkaTTS_update.zip')) -and -not (Test-Path (Join-Path $releaseDir 'KafkaTTS_update.zip.sha256')))
     if ($parts.Count -lt 2) { throw 'Full Alpha fixture did not contain multiple parts.' }
     $mock = Start-Process -FilePath $Python -ArgumentList "`"$(Join-Path $repo 'tools\tests\mock_release.py')`"", "`"$releases`"", "$Port", "`"$requests`"" -PassThru -WindowStyle Hidden
+    $null = $mock.Handle  # keep the captured process identity, not a later process using the PID
+    if (-not (Wait-Until { try { $mock.Refresh(); if ($mock.HasExited) { return $false }; [void](Invoke-RestMethod "http://127.0.0.1:$Port/repos/T-J-X/Koaxia-TTS/releases" -TimeoutSec 2); $true } catch { $false } } 30)) { throw "the release fixture did not start" }
     Reset-Requests
     Set-Faults (@{ prerelease = @('kit-v0.14.1'); corrupt = @($parts[1]) } | ConvertTo-Json)
     $r = Update-FromApp
@@ -526,6 +536,7 @@ try {
     $missing = @($parts | Where-Object { $part = $_; @($asked | Where-Object { $_ -match [regex]::Escape($part) }).Count -eq 0 })
     Check 'all full parts were requested and no small archive was requested' ($missing.Count -eq 0 -and @($asked | Where-Object { $_ -match 'KafkaTTS_update\.zip' }).Count -eq 0) ($asked -join '; ')
     Check 'the fresh venv contains both new packages and no old environment marker' ((Get-Installed $home1 'torch') -eq '2.10.0+cu128' -and (Get-Installed $home1 'torchaudio') -eq '2.10.0+cu128' -and -not (Test-Path -LiteralPath $oldMarker) -and "$(Get-Content -LiteralPath (Join-Path $home1 'venv\.kafka-ok') -Raw)" -match 'v0\.14\.1')
+    Check 'Alpha migration installs the exact inference wheel and removes all retired distributions' ((Get-Installed $home1 'qwen-tts-hf') -eq '0.1.1.post1+koaxia.1' -and @($VenvRetired | Where-Object { Get-Installed $home1 $_ }).Count -eq 0)
     Check 'Alpha migration preserves custom model, engine, lexicon, preferences and tasks' ((Get-FileHash -LiteralPath (Join-Path $home1 'models\Alpha-Other--voice\weights.bin')).Hash -eq $modelHash -and (Get-FileHash -LiteralPath (Join-Path $home1 'server\engines\alpha\engine.json')).Hash -eq $engineHash -and (Get-Content -LiteralPath (Join-Path $home1 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus' -and (Get-RegValue $SettingsKey 'Transport') -eq 'http' -and @(Get-ScheduledTask -TaskName 'KafkaTTS*').Count -eq 2)
     $progress = Get-Content -LiteralPath (Join-Path $updates 'ui\progress.json') -Raw | ConvertFrom-Json
     Check 'the app reports Alpha security update success' ($progress.done -eq $true -and -not $progress.error)
@@ -534,7 +545,7 @@ try {
     Write-Host $_.ScriptStackTrace
     $failed++
 } finally {
-    if ($mock) { try { Stop-Process -Id $mock.Id -Force -ErrorAction Stop } catch { } }
+    if ($mock) { try { $mock.Refresh(); if (-not $mock.HasExited) { $mock.Kill(); [void]$mock.WaitForExit(10000) } } catch { } }
     foreach ($n in 'SKIP_GPU', 'VOICE_WAIT', 'KIT_CONTENT', 'GITHUB', 'INSTALL_ARGS', 'VENV_PINS') { Remove-Item "Env:KAFKA_APP_TEST_$n" -ErrorAction SilentlyContinue }
     Remove-Leftovers
     Remove-Item -LiteralPath $token, "HKLM:\SOFTWARE\Classes\CLSID\$otherClsid" -Recurse -Force -ErrorAction SilentlyContinue

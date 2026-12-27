@@ -173,6 +173,12 @@ pub fn kept_venv(venv: &Path, pins: &[(&str, &str)]) -> bool {
         return false;
     }
     let have = installed_packages(&venv.join(r"Lib\site-packages"));
+    if let Some(name) = rules::retired_package(&have) {
+        console::line(&format!(
+            "the Python environment has retired package {name}: it is made again"
+        ));
+        return false;
+    }
     match rules::pin_mismatch(&have, pins) {
         None => true,
         Some((name, got, want)) => {

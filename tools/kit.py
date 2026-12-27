@@ -43,6 +43,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from hygiene import is_weights
+import qwen_inference
 
 ROOT = Path(__file__).resolve().parent.parent
 INPUTS = ROOT / "tools" / "kit-inputs"
@@ -228,7 +229,7 @@ def wheel_sources(kit_files: dict[str, tuple[str, int]]) -> dict[str, tuple[str,
     for path in sorted(p for p in kit_files if p.startswith("wheels/")):
         filename = path.split("/", 1)[1]
         name, version = wheel_name_version(filename)
-        if name in SDIST_BUILT:
+        if name in SDIST_BUILT or name == qwen_inference.PACKAGE:
             continue  # built in fetch, from its source
         if name in TORCH_PACKAGES:
             if not torch_links.get(filename):
@@ -293,6 +294,15 @@ def cmd_check_remote(args) -> int:
         filename = path.split("/", 1)[1]
         name, version = wheel_name_version(filename)
         try:
+            if name == qwen_inference.PACKAGE:
+                report((filename, digest, size) == qwen_inference.WHEEL_RECEIPT, filename,
+                       "derived inference-only wheel receipt")
+                report(qwen_inference.patch_digest_ok(), "Qwen inference source patch", "exact SHA-256")
+                for package, version, source_name, source_sha, source_size in qwen_inference.INPUTS:
+                    _, remote, remote_size = pypi_file(package, version, source_name)
+                    report((remote, remote_size) == (source_sha, source_size), source_name,
+                           "pinned Qwen source/build input")
+                continue
             if name in SDIST_BUILT:
                 sdist, want, want_size = SDIST_BUILT[name]
                 _, remote, remote_size = pypi_file(name, version, sdist)
@@ -381,7 +391,13 @@ def cmd_fetch(args) -> int:
         digest, size = kit_files[path]
         fetch_checked(url, out / path, digest, size, path)
     for path in wheels:
-        if wheel_name_version(path)[0] in SDIST_BUILT:
+        name = wheel_name_version(path)[0]
+        if name == qwen_inference.PACKAGE:
+            try:
+                qwen_inference.build(out / path, kit_files[path])
+            except (OSError, RuntimeError, ValueError) as exc:
+                failures.append(f"Qwen inference-only wheel: {exc}")
+        elif name in SDIST_BUILT:
             build_from_sdist(path, kit_files[path], out, failures)
     shutil.copyfile(LOCK, out / "locked.txt")  # make_kit.sh --offline installs it as wheels/requirements-lock.txt
     resolve_lock(out / "wheels", out / "locked.txt", failures)
@@ -693,8 +709,11 @@ def verify_zip(zip_path: Path, name: str | None = None, input_hashes: bool = Tru
               and "install/kafka_tray.py" in files and "install/tray-helper.ps1" in files
               and "install/tutorial.html" in files)
         c.add("fix 3: PyTorch is pinned to 2.10.0+cu128",
-              lock.get("torch") == "2.10.0+cu128" and lock.get("torchaudio") == "2.10.0+cu128" and "pystray" in lock,
-              f"torch {lock.get('torch')}, torchaudio {lock.get('torchaudio')}, pystray {lock.get('pystray')}")
+              lock.get("torch") == "2.10.0+cu128" and lock.get("torchaudio") == "2.10.0+cu128"
+              and lock.get(qwen_inference.PACKAGE) == qwen_inference.VERSION
+              and not qwen_inference.RETIRED_PACKAGES.intersection(lock),
+              f"torch {lock.get('torch')}, torchaudio {lock.get('torchaudio')}, "
+              f"qwen {lock.get(qwen_inference.PACKAGE)}, retired {sorted(qwen_inference.RETIRED_PACKAGES.intersection(lock))}")
         c.add("fix 4: stopping a server that is already gone is not an error", "it may be gone by now" in common)
         c.add("fix 5: the server writes its output to server_console.log",
               "server_console.log" in texts.get("server/kafka_server.py", ""))

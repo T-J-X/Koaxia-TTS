@@ -444,15 +444,17 @@ try {
         if ($hasVenvOk) {
             # The installer keeps the venv only when its packages are the kit's pins (install\common.ps1
             # $VenvPins, Test-KeptVenv; this is its copy): an older one is made again, from the full kit's wheels.
-            $pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+            $pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0'; 'qwen-tts-hf' = '0.1.1.post1+koaxia.1' }
+            $retired = @('brotli', 'fastapi', 'gradio', 'gradio-client', 'groovy', 'hf-gradio', 'opentelemetry-api', 'orjson', 'pandas', 'pillow', 'pydub', 'pystray', 'python-dateutil', 'python-multipart', 'pytz', 'safehttpx', 'semantic-version', 'six', 'starlette', 'tomlkit', 'tzdata', 'uvicorn')
             $probe = 'import importlib.metadata as m, sys; d = {x.metadata[''Name''].lower().replace(''_'', ''-''): x.version for x in m.distributions() if x.metadata[''Name'']}; print('';''.join(p + ''='' + d.get(p, '''') for p in sys.argv[1:]))'
             $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-            $said = "$(@(& (Join-Path $venvDir 'Scripts\python.exe') -c $probe @($pins.Keys) 2>$null) | Select-Object -Last 1)"
+            $said = "$(@(& (Join-Path $venvDir 'Scripts\python.exe') -c $probe @(@($pins.Keys) + $retired) 2>$null) | Select-Object -Last 1)"
             $ErrorActionPreference = $saved
             $have = @{}
             foreach ($pair in $said.Split(';')) { $kv = $pair.Split('=', 2); if ($kv.Count -eq 2) { $have[$kv[0].Trim()] = $kv[1].Trim() } }
             foreach ($name in @($pins.Keys)) { if ($have[$name] -ne $pins[$name]) { $hasVenvOk = $false } }
-            if (-not $hasVenvOk) { Say '  The installed Python packages are older than this kit needs: getting the full kit.' 'Yellow' }
+            foreach ($name in $retired) { if ($have[$name]) { $hasVenvOk = $false } }
+            if (-not $hasVenvOk) { Say '  The installed Python packages do not match this kit: getting the full kit.' 'Yellow' }
         }
         $hasModelOk = @($places | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors') }).Count -gt 0
         $hasPiperOk = @($places | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'piper\en_US-kafka-medium.onnx') }).Count -gt 0

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::names::{DEFAULT_VOICE_NAME, VENV_PINS};
+use super::names::{DEFAULT_VOICE_NAME, VENV_PINS, VENV_RETIRED};
 use super::ours;
 
 /// `Get-TokenKeyName`: the voicepack's own key for "Spoken Players Kafka", else one made from the name.
@@ -454,6 +454,11 @@ pub fn pin_mismatch<'a>(
         let got = have.get(*name).cloned().unwrap_or_default();
         (got != *want).then_some((*name, got, *want))
     })
+}
+
+/// The first retired package still installed in a kept environment.
+pub fn retired_package(have: &HashMap<String, String>) -> Option<&'static str> {
+    VENV_RETIRED.iter().copied().find(|name| have.contains_key(*name))
 }
 
 /// The kit's pins.
@@ -1235,9 +1240,16 @@ mod tests {
     #[test]
     fn pins_are_read_and_compared() {
         let have = parse_pins(
-            "torch=2.10.0+cu128;torchaudio=2.10.0+cu128;faster-qwen3-tts=0.5.4;transformers=5.15.1;piper-tts=1.9.0\r\n",
+            "torch=2.10.0+cu128;torchaudio=2.10.0+cu128;faster-qwen3-tts=0.5.4;transformers=5.15.1;piper-tts=1.9.0;qwen-tts-hf=0.1.1.post1+koaxia.1\r\n",
         );
         assert_eq!(pin_mismatch(&have, kit_pins()), None);
+        assert_eq!(retired_package(&have), None);
+        for retired in VENV_RETIRED {
+            let mut stale = have.clone();
+            stale.insert(retired.into(), "1.0".into());
+            assert_eq!(pin_mismatch(&stale, kit_pins()), None);
+            assert_eq!(retired_package(&stale), Some(retired));
+        }
         let old = parse_pins("torch=2.8.0;torchaudio=;faster-qwen3-tts=0.5.4");
         assert_eq!(
             pin_mismatch(&old, kit_pins()),
@@ -1836,6 +1848,7 @@ mod dist_info_tests {
             "faster_qwen3_tts-0.5.4.dist-info",
             "transformers-5.15.1.dist-info",
             "piper_tts-1.9.0.dist-info",
+            "qwen_tts_hf-0.1.1.post1+koaxia.1.dist-info",
         ]
         .iter()
         .filter_map(|f| dist_info_name(f))
