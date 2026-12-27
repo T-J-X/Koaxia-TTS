@@ -4,13 +4,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 // A real file of the Alpha, with its actual digest. No special model or bypass for a test build.
 const TOKENIZER: &[u8] = br#"{"framework": "pytorch", "task": "feature-extraction", "allow_remote": true}"#;
 const CONFIG: &str = "speech_tokenizer/configuration.json";
-const PACKAGE: &str = "venv/Lib/site-packages/torch-2.9.1+cu128.dist-info/RECORD";
+const PACKAGE: &str = "venv/Lib/site-packages/torch-2.10.0+cu128.dist-info/RECORD";
 const RECORD: &str = concat!(
     "torch/lib.dll,sha256=N79Rv7pGmalAzjE0lCKySlvFWisXnteux0RZqa6NV7c,5\n",
     "torch/load.py,sha256=Eglw2BKDbxmIhiVYekYGpa0jzvMchoTmAXcVUlSPxrk,6\n",
     "torch/__pycache__/load.cpython-312.pyc,,\n",
     "../../Scripts/torchrun.exe,sha256=ExDKLIky29EYZovZdEJVij4fVGteFcaWmd-9YCT1SNg,7\n",
-    "torch-2.9.1+cu128.dist-info/RECORD,,\n",
+    "torch-2.10.0+cu128.dist-info/RECORD,,\n",
 );
 
 struct Install(PathBuf);
@@ -308,7 +308,10 @@ fn an_unrecognized_package_or_a_record_outside_the_environment_stays() {
     for (package, record) in [
         ("unrelated-1", "unrelated-1.dist-info/RECORD,,"),
         ("torch-1", "torch-1.dist-info/RECORD,,"),
-        ("torch-2.9.1+cu128-cp312", "torch-2.9.1+cu128-cp312.dist-info/RECORD,,"),
+        (
+            "torch-2.10.0+cu128-cp312",
+            "torch-2.10.0+cu128-cp312.dist-info/RECORD,,",
+        ),
         ("pip-26.3", "../../../other,,"),
     ] {
         let alpha = Install::new();
@@ -339,7 +342,7 @@ fn changed_package_files_keep_both_python_folders_even_when_the_size_matches() {
 #[test]
 fn even_a_recorded_editable_package_is_not_a_kit_wheel() {
     for name in [
-        "torch-2.9.1+cu128.dist-info/direct_url.json",
+        "torch-2.10.0+cu128.dist-info/direct_url.json",
         "__editable__.torch.pth",
         "torch.egg-link",
     ] {
@@ -361,7 +364,7 @@ fn incomplete_or_inconsistent_records_cannot_vouch_for_package_files() {
     for record in [
         RECORD.replace(",5\n", ",6\n"),
         RECORD.replace("sha256=", "other="),
-        RECORD.replace("torch-2.9.1+cu128.dist-info/RECORD,,\n", ""),
+        RECORD.replace("torch-2.10.0+cu128.dist-info/RECORD,,\n", ""),
         RECORD.replace("torch/__pycache__/load.cpython-312.pyc,,", "torch/lib.dll,,"),
         RECORD.replace(
             "torch/__pycache__/load.cpython-312.pyc,,",
@@ -377,18 +380,10 @@ fn incomplete_or_inconsistent_records_cannot_vouch_for_package_files() {
 }
 
 #[test]
-fn the_pinned_six_and_annotated_doc_wheels_use_ordinary_and_empty_files() {
-    // The kit's six 1.17.0 and annotated-doc 0.0.7 wheel entries and their real hashes.
+fn the_pinned_annotated_doc_wheel_accepts_empty_files() {
+    // The kit still includes annotated-doc 0.0.7 and its empty py.typed marker.
     let alpha = Install::new();
     let packages = alpha.dir().join("venv/Lib/site-packages");
-    put(&packages.join("six-1.17.0.dist-info/top_level.txt"), b"six\n");
-    put(
-        &packages.join("six-1.17.0.dist-info/RECORD"),
-        concat!(
-            "six-1.17.0.dist-info/top_level.txt,sha256=_iVH_iYEtEXnD8nYGQYpYFUvkUW9sEO1GYbkeKSAais,4\n",
-            "six-1.17.0.dist-info/RECORD,,\n",
-        ),
-    );
     put(&packages.join("annotated_doc/py.typed"), b"");
     put(
         &packages.join("annotated_doc-0.0.7.dist-info/RECORD"),
@@ -400,6 +395,30 @@ fn the_pinned_six_and_annotated_doc_wheels_use_ordinary_and_empty_files() {
     let result = spoken(&alpha.dir());
     assert_eq!(result.removed.len(), 3);
     assert!(result.notes.is_empty());
+}
+
+#[test]
+fn a_retired_six_wheel_keeps_the_environment_and_interpreter() {
+    let alpha = Install::new();
+    let dir = alpha.dir();
+    let packages = dir.join("venv/Lib/site-packages");
+    put(&packages.join("six-1.17.0.dist-info/top_level.txt"), b"six\n");
+    put(
+        &packages.join("six-1.17.0.dist-info/RECORD"),
+        concat!(
+            "six-1.17.0.dist-info/top_level.txt,sha256=_iVH_iYEtEXnD8nYGQYpYFUvkUW9sEO1GYbkeKSAais,4\n",
+            "six-1.17.0.dist-info/RECORD,,\n",
+        ),
+    );
+    let result = spoken(&dir);
+    assert_eq!(result.removed, [alpha.qwen()]);
+    assert_eq!(
+        fs::read(packages.join("six-1.17.0.dist-info/top_level.txt")).unwrap(),
+        b"six\n"
+    );
+    assert!(dir.join("python/python.exe").is_file());
+    assert!(dir.join("venv/Scripts/python.exe").is_file());
+    assert!(!result.notes.is_empty());
 }
 
 #[test]

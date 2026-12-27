@@ -23,12 +23,16 @@ on:
         type: boolean
         default: true
       expected_commit:
-        description: "Exact reviewed 40-character main commit SHA (required to stage a draft)."
+        description: "Exact reviewed 40-character commit SHA (required to stage a draft or opt into Alpha smoke)."
         type: string
         required: false
         default: ""
       small_update:
         description: "Reserved for qualified Alpha migration; currently full kit only. Beta always uses the full kit only."
+        type: boolean
+        default: false
+      alpha_inference_smoke:
+        description: "Opt-in Alpha dry-run only: verify clean offline Windows package inventory/imports without models or GPU."
         type: boolean
         default: false
       model_revision:
@@ -65,6 +69,7 @@ jobs:
           VERSION_INPUT: ${{ inputs.version }}
           CHANNEL: ${{ inputs.channel }}
           DRY_RUN: ${{ inputs.dry_run }}
+          ALPHA_SMOKE: ${{ inputs.alpha_inference_smoke }}
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
           SMALL_UPDATE: ${{ inputs.small_update }}
         run: |
@@ -76,6 +81,10 @@ jobs:
           fi
           python tools/kit_release.py --version="$VERSION_INPUT" --channel "$CHANNEL" \
             --dry-run "$DRY_RUN" --small-update "$SMALL_UPDATE" --output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$ALPHA_SMOKE" == true ]]; then
+            [[ "$DRY_RUN" == true && "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ && "$EXPECTED_COMMIT" == "$GITHUB_SHA" ]] && grep -qx 'beta=false' "$GITHUB_OUTPUT" || {
+              echo "Alpha inference smoke requires an Alpha dry run of the exact reviewed commit." >&2; exit 1; }
+          fi
           if grep -qx 'small_update=true' "$GITHUB_OUTPUT"; then
             echo "Alpha Python lock migration is full-kit only; clear small_update." >&2
             exit 1
@@ -168,6 +177,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-python@v7
+        id: transformers-build-python
+        with:
+          python-version: "3.13.18"
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Room on /mnt (inputs ~8 GB, the zip ~8 GB, its parts ~8 GB)
@@ -189,7 +202,25 @@ jobs:
         if: needs.plan.outputs.beta == 'false'
         env:
           MODEL_REVISION: ${{ inputs.model_revision }}
+          KOAXIA_TRANSFORMERS_BUILD_PYTHON: ${{ steps.transformers-build-python.outputs.python-path }}
         run: python tools/kit.py fetch --out "$WORK/inputs" --model-revision "$MODEL_REVISION"
+      - name: Record checked Alpha wheel-only smoke inputs
+        if: inputs.dry_run && inputs.alpha_inference_smoke && needs.plan.outputs.beta == 'false'
+        run: python tools/alpha_inference_smoke.py record "$WORK/inputs"
+      - name: Keep the pinned Python and wheels for the isolated Windows import check
+        if: inputs.dry_run && inputs.alpha_inference_smoke && needs.plan.outputs.beta == 'false'
+        uses: actions/upload-artifact@v7
+        with:
+          name: alpha-inference-smoke-inputs
+          path: |
+            ${{ env.WORK }}/inputs/alpha-smoke-python.tar.gz
+            ${{ env.WORK }}/inputs/alpha-smoke-kit-files.sha256
+            ${{ env.WORK }}/inputs/alpha-smoke-receipt.json
+            ${{ env.WORK }}/inputs/locked.txt
+            ${{ env.WORK }}/inputs/wheels/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
       - name: Build the Alpha kit
         if: needs.plan.outputs.beta == 'false'
         run: |
@@ -340,6 +371,33 @@ jobs:
         run: |
           echo "Dry run of $TITLE. [Download the checked files]($TRIAL_URL) within three days." | tee -a "$GITHUB_STEP_SUMMARY"
           cat "$WORK/release/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+  alpha-inference-smoke:
+    needs: [plan, kit]
+    if: inputs.dry_run && inputs.alpha_inference_smoke && needs.plan.outputs.beta == 'false'
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Check available space before downloading the 2.9 GiB checked input artifact
+        shell: powershell
+        run: |
+          $free = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:RUNNER_TEMP)).AvailableFreeSpace
+          if ($free -lt 10GB) { throw "Not enough standard runner disk for Alpha import smoke ($free bytes free). No larger runner will be used." }
+      - uses: actions/download-artifact@v7
+        with:
+          name: alpha-inference-smoke-inputs
+          path: ${{ runner.temp }}/alpha-inference-smoke-inputs
+      - name: Check the exact artifact then create a disposable offline inference venv and verify imports
+        shell: powershell
+        run: python tools/alpha_inference_smoke.py smoke "$env:RUNNER_TEMP/alpha-inference-smoke-inputs"
 
   native-lifecycle:
     needs: [plan, kit]

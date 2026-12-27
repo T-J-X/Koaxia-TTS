@@ -408,6 +408,14 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
         plan.native = Some(verified);
         return Ok(plan);
     }
+    if !o.skip_python
+        && test_pins().is_none()
+        && (o.standard
+            || !has_torch_wheel(&kit.join("wheels"))
+            || !kit.join("wheels").join("requirements-lock.txt").is_file())
+    {
+        return Err(Stopped { code: EXIT_FULL_KIT, why: "This Alpha needs the full verified offline inference kit; online or standard-engine fallback is not supported.".into() });
+    }
     if plan.full_kit {
         let missing = kit_manifest_missing(kit);
         if let Some(first) = missing.first() {
@@ -946,8 +954,8 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             a.extend(["--no-cache-dir", "--disable-pip-version-check", "-r", &lock_s]);
             pip(&a, "installing the packages from the kit")?;
         } else {
-            let torch = "torch==2.9.1";
-            let torchaudio = "torchaudio==2.9.1";
+            let torch = "torch==2.10.0";
+            let torchaudio = "torchaudio==2.10.0";
             if offline {
                 let mut a = vec!["install"];
                 a.extend(&from);
@@ -982,8 +990,8 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             }
             let mut a = vec!["install"];
             a.extend(&from);
-            a.extend(["piper-tts==1.9.0", "pystray==0.19.5"]);
-            pip(&a, "installing piper-tts and pystray")?;
+            a.push("piper-tts==1.9.0");
+            pip(&a, "installing piper-tts")?;
         }
         // It says that all of it is there: on the disk too, after a power cut
         let _ = sys::flush_disk(&dir);

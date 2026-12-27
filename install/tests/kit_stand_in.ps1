@@ -88,7 +88,7 @@ with zipfile.ZipFile(Path(folder) / f"{dist}-{version}-py3-none-any.whl", "w") a
         z.writestr(p, t)
 '@
 # The PyTorch the probe asks: one card that can count
-$torch = 'class T:\n    def __mul__(self, n): return self\n    def sum(self): return 16.0\nclass cuda:\n    is_available = staticmethod(lambda: True)\n    get_device_name = staticmethod(lambda i: \"Stand-in RTX\")\ndef ones(n, device=None): return T()\n__version__ = \"2.9.1+cu128\"'
+$torch = 'class T:\n    def __mul__(self, n): return self\n    def sum(self): return 16.0\nclass cuda:\n    is_available = staticmethod(lambda: True)\n    get_device_name = staticmethod(lambda i: \"Stand-in RTX\")\ndef ones(n, device=None): return T()\n__version__ = \"2.10.0+cu128\"'
 # A server that only says it is ready
 $server = @'
 import json, sys
@@ -173,7 +173,7 @@ function New-FullKit([string]$Kit, [string]$Version, [hashtable]$Change = @{}, [
     $lock = @()
     foreach ($name in $pins.Keys) {
         $v = if ($Change[$name]) { $Change[$name] } else { $pins[$name] }
-        New-Wheel $wheels $name $v ($name -replace '-', '_') $(if ($name -eq 'torch') { $torch } else { "v = '$v'" })
+        New-Wheel $wheels $name $v ($name -replace '-', '_') $(if ($name -eq 'torch') { $torch.Replace('2.10.0+cu128', $v) } else { "v = '$v'" })
         $lock += "$name==$v"
     }
     [IO.File]::WriteAllLines((Join-Path $wheels 'requirements-lock.txt'), [string[]]$lock)
@@ -197,7 +197,7 @@ function New-FastArchive([string]$Version, [string]$Work, [string]$Out, [switch]
     [IO.File]::WriteAllText((Join-Path $Out 'KafkaTTS_update.zip.sha256'), "$hash  KafkaTTS_update.zip`n")
 }
 # A release: the full kit in parts with kit.json, and the fast update with its checksum, as kit.yml makes them
-function New-Release([string]$Version, [hashtable]$Change = @{}, [string]$Without = '') {
+function New-Release([string]$Version, [hashtable]$Change = @{}, [string]$Without = '', [switch]$FullOnly) {
     $out = Join-Path $releases "kit-$Version"
     $src = Join-Path $root "src-$Version"
     $full = Join-Path $src "KafkaTTS_$Version"
@@ -206,7 +206,7 @@ function New-Release([string]$Version, [hashtable]$Change = @{}, [string]$Withou
     Compress-Kit $full $zip
     & $Python (Join-Path $repo 'tools\kit.py') split $zip --out $out --part-bytes 12000000 --version $Version | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'kit.py split failed' }
-    New-FastArchive $Version $src $out
+    if (-not $FullOnly) { New-FastArchive $Version $src $out }
     Remove-Folder $src
     Remove-Item -LiteralPath $zip -Force
 }

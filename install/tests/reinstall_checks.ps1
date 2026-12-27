@@ -382,6 +382,13 @@ try {
     Remove-Item -LiteralPath (Join-Path $root 'half-venv\.kafka-ok')
     Copy-Item -LiteralPath (Join-Path $dir 'venv') (Join-Path $root 'orphan-venv') -Recurse
     Set-Content -LiteralPath (Join-Path $root 'orphan-venv\pyvenv.cfg') -Value 'home = C:\no\such\python'
+    # Matching pins must not hide a retired distribution (simulated metadata, no import/install).
+    foreach ($package in $VenvRetired) {
+        $retiredMetadata = Join-Path $dir ('venv\Lib\site-packages\' + ($package -replace '-', '_') + '-1.0.dist-info')
+        New-Item -ItemType Directory -Path $retiredMetadata | Out-Null
+        try { Check "Test-KeptVenv rejects matching pins with retired $package" (-not (Test-KeptVenv (Join-Path $dir 'venv'))) }
+        finally { Remove-Item -LiteralPath $retiredMetadata }
+    }
     $pinned = $VenvPins
     $VenvPins = [ordered]@{ 'pip' = '0.0.1' }
     $stale = Test-KeptVenv (Join-Path $dir 'venv')

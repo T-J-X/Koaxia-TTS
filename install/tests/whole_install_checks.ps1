@@ -109,7 +109,7 @@ function Invoke-VoiceTest([string]$InstallDir, [string]$VoiceName, [string]$User
     Write-Stub (Join-Path $root 'make_wheels.py') @'
 import base64, hashlib, pathlib, sys, zipfile
 out = pathlib.Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
-torch = '''__version__ = '2.9.1+cu128'
+torch = '''__version__ = '2.10.0+cu128'
 class _T:
     def __mul__(self, n): return self
     def sum(self): return 16.0

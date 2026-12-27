@@ -111,13 +111,14 @@ def test_program_files_counts_by_its_permissions():
     assert "$runs = @((Split-Path $venvDir), $venvDir," in GET_KAFKA
 
 
-def test_only_a_checkout_gets_packages_from_the_internet():
+def test_alpha_requires_the_full_offline_kit_for_runtime_replacement():
     small = function(COMMON, "Test-SmallKit")
     assert "'kit-version.txt'" in small and "'kit-manifest.txt'" in small and "Test-KitWheels $Kit" in small
-    early = INSTALL[INSTALL.index("$smallKit = Test-SmallKit $Kit"):INSTALL.index("Nothing was changed. $fullKitHow")]
+    early = INSTALL[INSTALL.index("$smallKit = Test-SmallKit $Kit"):INSTALL.index("$BaseModel = ")]
     assert "if ($smallKit) { $SkipPython = $true }" in early
-    for reason in ("Test-OnlyAdminsChange (Split-Path $keptVenv)", "Test-TrustedVenv $keptVenv", "$smallKit -and -not $keptVenv", "Test-KeptVenv $keptVenv"):
+    for reason in ("Test-OnlyAdminsChange (Split-Path $keptVenv)", "Test-TrustedVenv $keptVenv", "elseif (-not $keptVenv)", "elseif (-not (Test-KeptVenv $keptVenv))"):
         assert reason in early, reason
+    assert "full verified offline inference kit" in early and "requirements-lock.txt" in early
     # and once more where the environment is by then, before any pip
     again = INSTALL.index("if ($smallKit -and -not (Test-Path -LiteralPath $venvPython)) {")
     assert INSTALL.index("$marker = ") < again < INSTALL.index("Install-VCRuntime -Kit $Kit")
@@ -163,8 +164,10 @@ def test_python_as_administrator_is_checked_and_isolated():
     assert step3.index("Test-TrustedVenv $venv") < step3.index("Test-TrustedPython $Python") < step3.index("Test-VenvBase")
     assert step3.index("Test-TrustedPython $Python") < step3.index("Invoke-InstallerPython $Python")
     # a small update stops over it while everything is still in place
-    early = INSTALL.index("Nothing was changed. $fullKitHow")
-    assert INSTALL.index("Test-TrustedVenv $keptVenv") < early < INSTALL.index("Remove-EarlierKits -InstallDir")
+    full_kit = INSTALL.index("This Alpha needs the full verified offline inference kit")
+    trusted_venv = INSTALL.index("Test-TrustedVenv $keptVenv")
+    early = INSTALL.index('if ($why) { throw "$why Nothing was changed. $fullKitHow" }')
+    assert full_kit < trusted_venv < INSTALL.index("Test-KeptVenv $keptVenv") < early < INSTALL.index("Remove-EarlierKits -InstallDir")
 
 
 def test_nothing_is_looked_up_before_the_search_paths_are_windows_own():

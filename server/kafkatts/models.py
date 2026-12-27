@@ -250,6 +250,83 @@ def is_complete(folder: Path, spec: ModelSpec) -> bool:
     return True
 
 
+# Allow large legitimate indexes while bounding the bytes read and parsed from a local file.
+# Qwen's 235B sharded model index is about 3.3 MB; the supported bundled TTS models
+# use single weight files. This 32 MiB ceiling leaves ample room for larger maps.
+WEIGHT_INDEX_MAX_BYTES = 32 * 1024 * 1024
+
+
+def _unique_index_fields(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError("duplicate JSON field in weight index")
+        fields[key] = value
+    return fields
+
+
+def _invalid_index_constant(value):
+    raise ValueError(f"invalid JSON constant in weight index: {value}")
+
+
+def validate_local_weight_indexes(folder: Path) -> None:
+    """Reject unsafe local sharded weight manifests before a model loader reads them.
+
+    Shards are relative to the index's own directory, including nested speech
+    tokenizer models. This is a local preflight, not a sandbox against concurrent
+    modification of a user-writable model or an upstream dependency fix.
+    """
+    base = folder.resolve(strict=True)
+
+    def failed(error: OSError) -> None:
+        raise error
+
+    for root, dirs, files in os.walk(base, followlinks=False, onerror=failed):
+        parent = Path(root).resolve(strict=True)
+        if not parent.is_relative_to(base):
+            raise ValueError("weight index directory escapes the model")
+        for name in dirs[:]:
+            directory = Path(root) / name
+            resolved = directory.resolve(strict=True)
+            if not resolved.is_relative_to(base):
+                raise ValueError("model directory link escapes the model")
+            if directory.is_symlink() or getattr(directory, "is_junction", lambda: False)():
+                # The real in-tree directory is visited through its ordinary path.
+                dirs.remove(name)
+
+        for name in files:
+            if not name.endswith(".index.json"):
+                continue
+            index = Path(root) / name
+            if not index.resolve(strict=True).is_relative_to(parent) or not index.is_file():
+                raise ValueError(f"weight index is not a regular file in its directory: {name}")
+            with index.open("rb") as stream:
+                raw = stream.read(WEIGHT_INDEX_MAX_BYTES + 1)
+            if len(raw) > WEIGHT_INDEX_MAX_BYTES:
+                raise ValueError(f"weight index exceeds {WEIGHT_INDEX_MAX_BYTES} bytes: {name}")
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_index_fields,
+                              parse_constant=_invalid_index_constant)
+            weight_map = data.get("weight_map") if isinstance(data, dict) else None
+            if weight_map is None and not name.endswith((".safetensors.index.json", ".bin.index.json")):
+                continue  # unrelated JSON index, not a sharded checkpoint
+            if not isinstance(weight_map, dict) or not weight_map:
+                raise ValueError(f"invalid weight map: {name}")
+            checked = set()
+            for shard in weight_map.values():
+                if not isinstance(shard, str):
+                    raise ValueError(f"non-string weight shard: {name}")
+                if shard in checked:
+                    continue
+                checked.add(shard)
+                parts = shard.replace("\\", "/").split("/")
+                if any(not p or p in (".", "..") or ":" in p or p.endswith((" ", "."))
+                       or any(ord(c) < 32 for c in p) for p in parts):
+                    raise ValueError(f"unsafe weight shard path: {name}")
+                target = safe_dest_path(parent, shard).resolve(strict=True)
+                if not target.is_relative_to(parent) or not target.is_file() or target.stat().st_size <= 0:
+                    raise ValueError(f"weight shard missing or outside its directory: {name}")
+
+
 def is_hf_complete(folder: Path) -> bool:
     """Return True if `folder` holds a complete HF model (no in-flight markers/parts or missing shards)."""
     if not folder.is_dir():
@@ -275,20 +352,10 @@ def is_hf_complete(folder: Path) -> bool:
         except (OSError, ValueError):
             return False
 
-    for idx_path in folder.glob("*.index.json"):
-        try:
-            idx_data = json.loads(idx_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return False
-        weight_map = idx_data.get("weight_map") if isinstance(idx_data, dict) else None
-        if isinstance(weight_map, dict) and weight_map:
-            for shard in set(weight_map.values()):
-                try:
-                    shard_path = safe_dest_path(folder, str(shard))
-                except ValueError:
-                    return False
-                if not shard_path.is_file() or shard_path.stat().st_size <= 0:
-                    return False
+    try:
+        validate_local_weight_indexes(folder)
+    except (OSError, ValueError, RuntimeError):
+        return False
 
     for root, _dirs, files in os.walk(folder):
         for fname in files:
