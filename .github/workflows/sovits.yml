@@ -323,7 +323,7 @@ jobs:
             --directml (& $wheel onnxruntime_directml) --cuda (& $wheel onnxruntime_gpu) --vc-runtime (Split-Path $crt) `
             --python "$env:RUNNER_TEMP/pack-python" --public $HOME/gpt-sovits `
             --made-from (git rev-parse --short HEAD) --out "$env:RUNNER_TEMP/koaxia-starter-pack" `
-            --torch-files 'https://download.pytorch.org/whl/cu128/torch-2.9.1%2Bcu128-cp312-cp312-win_amd64.whl'
+            --torch-files 'https://download.pytorch.org/whl/cu128/torch-2.10.0%2Bcu128-cp312-cp312-win_amd64.whl'
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - uses: actions/upload-artifact@v7
         with:

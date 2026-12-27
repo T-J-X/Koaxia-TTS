@@ -85,8 +85,8 @@ pub const WEBVIEW2_CLIENT_ID: &str = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 pub const WEBVIEW2_BOOTSTRAPPER: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 /// The Python packages a kept venv must have, at these versions (`$VenvPins`).
 pub const VENV_PINS: [(&str, &str); 5] = [
-    ("torch", "2.9.1+cu128"),
-    ("torchaudio", "2.9.1+cu128"),
+    ("torch", "2.10.0+cu128"),
+    ("torchaudio", "2.10.0+cu128"),
     ("faster-qwen3-tts", "0.5.4"),
     ("transformers", "5.15.1"),
     ("piper-tts", "1.9.0"),

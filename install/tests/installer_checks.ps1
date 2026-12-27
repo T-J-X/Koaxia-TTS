@@ -161,7 +161,7 @@ function New-FakeKit {
     Remove-Item -Recurse -Force (Join-Path $kit 'install\tests')
     New-Item -ItemType Directory -Path (Join-Path $kit 'models\m'), (Join-Path $kit 'wheels') | Out-Null
     [IO.File]::WriteAllBytes((Join-Path $kit 'models\m\model.safetensors'), (New-Object byte[] 4096))
-    Set-Content -Path (Join-Path $kit 'wheels\requirements-lock.txt') -Value 'torch==2.9.1+cu128'
+    Set-Content -Path (Join-Path $kit 'wheels\requirements-lock.txt') -Value 'torch==2.10.0+cu128'
     Set-Content -Path (Join-Path $kit 'kit-version.txt') -Value 'ci-test'
     $lines = Get-ChildItem -LiteralPath $kit -Recurse -File | ForEach-Object {
         "$($_.Length) $($_.FullName.Substring($kit.Length + 1).Replace('\', '/'))" }

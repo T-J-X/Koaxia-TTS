@@ -444,7 +444,7 @@ try {
         if ($hasVenvOk) {
             # The installer keeps the venv only when its packages are the kit's pins (install\common.ps1
             # $VenvPins, Test-KeptVenv; this is its copy): an older one is made again, from the full kit's wheels.
-            $pins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+            $pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
             $probe = 'import importlib.metadata as m, sys; d = {x.metadata[''Name''].lower().replace(''_'', ''-''): x.version for x in m.distributions() if x.metadata[''Name'']}; print('';''.join(p + ''='' + d.get(p, '''') for p in sys.argv[1:]))'
             $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
             $said = "$(@(& (Join-Path $venvDir 'Scripts\python.exe') -c $probe @($pins.Keys) 2>$null) | Select-Object -Last 1)"

@@ -100,8 +100,8 @@ e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5       6299353  
 f1b49c82704d50f13ffae019c727b0fa4f6791a58f48f06a09c45face1be66da         32091  wheels/threadpoolctl-3.8.0-py3-none-any.whl
 c9ea31edff2968b44a88f97d784c2f16dc0729b8b143ed004699ebca91f05c48       2747786  wheels/tokenizers-0.22.2-cp39-abi3-win_amd64.whl
 592064ed85b40fa213469f81ac584f67a4f2992509a7c3ea2d632208623a3680         39310  wheels/tomlkit-0.14.0-py3-none-any.whl
-3a01f0b64c10a82d444d9fd06b3e8c567b1158b76b2764b8f51bfd8f535064b0    2862033275  wheels/torch-2.9.1+cu128-cp312-cp312-win_amd64.whl
-88896c7bfa486102439fab6c85ac834176617e9c06eb0be9074c07ee1183b47d       2216960  wheels/torchaudio-2.9.1+cu128-cp312-cp312-win_amd64.whl
+fbde8f6a9ec8c76979a0d14df21c10b9e5cab6f0d106a73ca73e2179bc597cae    2867409626  wheels/torch-2.10.0+cu128-cp312-cp312-win_amd64.whl
+9a890dfbc7a3301f5ce7930f3ce452841f0c34e51686609628e99ed52c5cc775       1952021  wheels/torchaudio-2.10.0+cu128-cp312-cp312-win_amd64.whl
 c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73         80199  wheels/tqdm-4.70.1-py3-none-any.whl
 b7cdf238ff583e3a58dbc7fa34da1aaf091ce063141f65a30538160bd5afe93f      11749582  wheels/transformers-5.15.1-py3-none-any.whl
 1fd37275046faecc86caa2e0e313978c10db71533fc0fe1a48f4e03a60efc23c        121082  wheels/typer-0.29.3-py3-none-any.whl

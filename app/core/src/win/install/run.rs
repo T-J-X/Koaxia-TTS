@@ -946,8 +946,8 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             a.extend(["--no-cache-dir", "--disable-pip-version-check", "-r", &lock_s]);
             pip(&a, "installing the packages from the kit")?;
         } else {
-            let torch = "torch==2.9.1";
-            let torchaudio = "torchaudio==2.9.1";
+            let torch = "torch==2.10.0";
+            let torchaudio = "torchaudio==2.10.0";
             if offline {
                 let mut a = vec!["install"];
                 a.extend(&from);

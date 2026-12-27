@@ -1235,13 +1235,13 @@ mod tests {
     #[test]
     fn pins_are_read_and_compared() {
         let have = parse_pins(
-            "torch=2.9.1+cu128;torchaudio=2.9.1+cu128;faster-qwen3-tts=0.5.4;transformers=5.15.1;piper-tts=1.9.0\r\n",
+            "torch=2.10.0+cu128;torchaudio=2.10.0+cu128;faster-qwen3-tts=0.5.4;transformers=5.15.1;piper-tts=1.9.0\r\n",
         );
         assert_eq!(pin_mismatch(&have, kit_pins()), None);
         let old = parse_pins("torch=2.8.0;torchaudio=;faster-qwen3-tts=0.5.4");
         assert_eq!(
             pin_mismatch(&old, kit_pins()),
-            Some(("torch", "2.8.0".into(), "2.9.1+cu128"))
+            Some(("torch", "2.8.0".into(), "2.10.0+cu128"))
         );
         assert_eq!(
             pin_mismatch(&HashMap::new(), &[("pip", "1")]),
@@ -1817,8 +1817,8 @@ mod dist_info_tests {
     #[test]
     fn package_folders_read_as_the_probe_reads_them() {
         assert_eq!(
-            dist_info_name("torch-2.9.1+cu128.dist-info"),
-            Some(("torch".into(), "2.9.1+cu128".into()))
+            dist_info_name("torch-2.10.0+cu128.dist-info"),
+            Some(("torch".into(), "2.10.0+cu128".into()))
         );
         assert_eq!(
             dist_info_name("faster_qwen3_tts-0.5.4.dist-info"),
@@ -1831,8 +1831,8 @@ mod dist_info_tests {
         assert_eq!(dist_info_name("torch"), None);
         assert_eq!(dist_info_name("x.dist-info"), None);
         let have: HashMap<String, String> = [
-            "torch-2.9.1+cu128.dist-info",
-            "torchaudio-2.9.1+cu128.dist-info",
+            "torch-2.10.0+cu128.dist-info",
+            "torchaudio-2.10.0+cu128.dist-info",
             "faster_qwen3_tts-0.5.4.dist-info",
             "transformers-5.15.1.dist-info",
             "piper_tts-1.9.0.dist-info",

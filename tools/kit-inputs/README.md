@@ -1,13 +1,14 @@
 # What the full kit carries besides this repository
 
 `tools/make_kit.sh --with-model <model> --offline <folder> --runtime <folder>` packs five things that are not in the
-repository. These files record exactly what kit v3 (built from 5498740) shipped, so that a kit can
-be built again from public downloads.
+repository. These files originated from kit v3 (built from 5498740) and now pin the current candidate's inputs, so that the kit can be built again from public downloads.
+
+The 2.10.0 CUDA 12.8 pair is a security qualification candidate, not a claim of completed voice/CUDA-graph or native lifecycle testing. The remaining dependency advisories must be resolved independently before any installer release.
 
 | Kit folder | What it is | Where it comes from |
 | --- | --- | --- |
 | `python/` | CPython 3.12.16 for Windows x86_64, relocatable (`python.exe`, `pythonw.exe`, `python312.dll`, with `.pdb` files) | python-build-standalone, `cpython-3.12.16+<date>-x86_64-pc-windows-msvc-install_only.tar.gz` |
-| `wheels/` | every package as a cp312 win_amd64 wheel, at the versions in `requirements-lock.txt` (installed as `wheels/requirements-lock.txt`) | PyPI; `torch` and `torchaudio` 2.9.1+cu128 from https://download.pytorch.org/whl/cu128 |
+| `wheels/` | every package as a cp312 win_amd64 wheel, at the versions in `requirements-lock.txt` (installed as `wheels/requirements-lock.txt`) | PyPI; `torch` and `torchaudio` 2.10.0+cu128 from https://download.pytorch.org/whl/cu128 |
 | `models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/` | the voice model (13 files, 4.5 GB) | https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base |
 | `app/onnxruntime.dll`, `app/DirectML.dll` | ONNX Runtime 1.24.4 and DirectML 1.15.4, which GPT-SoVITS runs on | PyPI, the wheel of `onnxruntime-directml` 1.24.4 |
 | `app/onnxruntime-licenses.txt` | their licences | that wheel, and `directml-licenses.txt` here |

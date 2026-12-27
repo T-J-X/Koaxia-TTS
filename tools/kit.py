@@ -692,8 +692,8 @@ def verify_zip(zip_path: Path, name: str | None = None, input_hashes: bool = Tru
               "Get-VoiceChecks" in install and "Get-VoiceChecks" in doctor
               and "install/kafka_tray.py" in files and "install/tray-helper.ps1" in files
               and "install/tutorial.html" in files)
-        c.add("fix 3: PyTorch is pinned to 2.9.1+cu128",
-              lock.get("torch") == "2.9.1+cu128" and lock.get("torchaudio") == "2.9.1+cu128" and "pystray" in lock,
+        c.add("fix 3: PyTorch is pinned to 2.10.0+cu128",
+              lock.get("torch") == "2.10.0+cu128" and lock.get("torchaudio") == "2.10.0+cu128" and "pystray" in lock,
               f"torch {lock.get('torch')}, torchaudio {lock.get('torchaudio')}, pystray {lock.get('pystray')}")
         c.add("fix 4: stopping a server that is already gone is not an error", "it may be gone by now" in common)
         c.add("fix 5: the server writes its output to server_console.log",

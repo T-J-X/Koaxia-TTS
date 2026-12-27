@@ -88,7 +88,7 @@ with zipfile.ZipFile(Path(folder) / f"{dist}-{version}-py3-none-any.whl", "w") a
         z.writestr(p, t)
 '@
 # The PyTorch the probe asks: one card that can count
-$torch = 'class T:\n    def __mul__(self, n): return self\n    def sum(self): return 16.0\nclass cuda:\n    is_available = staticmethod(lambda: True)\n    get_device_name = staticmethod(lambda i: \"Stand-in RTX\")\ndef ones(n, device=None): return T()\n__version__ = \"2.9.1+cu128\"'
+$torch = 'class T:\n    def __mul__(self, n): return self\n    def sum(self): return 16.0\nclass cuda:\n    is_available = staticmethod(lambda: True)\n    get_device_name = staticmethod(lambda i: \"Stand-in RTX\")\ndef ones(n, device=None): return T()\n__version__ = \"2.10.0+cu128\"'
 # A server that only says it is ready
 $server = @'
 import json, sys

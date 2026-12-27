@@ -73,7 +73,7 @@ param(
     [int]$Port = 41729,
     [string]$Python,
     [string]$TorchIndex = 'https://download.pytorch.org/whl/cu128',
-    [string]$TorchVersion = '2.9.1',   # what the server was tested with (faster-qwen3-tts's CUDA graphs)
+    [string]$TorchVersion = '2.10.0',   # pinned kit version; voice and CUDA graph qualification required before publishing
     [string]$User,
     [switch]$SkipPython,
     [switch]$Standard,
@@ -516,7 +516,7 @@ if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
     } else {
         $torch = @("torch==$TorchVersion", "torchaudio==$TorchVersion")
         if ($offline) {
-            # Pinned, so a newer PyTorch left by an older installer is replaced (2.9.1 matches the kit's 2.9.1+cu128).
+            # Pinned, so a newer PyTorch left by an older installer is replaced (2.10.0 matches the kit's 2.10.0+cu128).
             Invoke-InstallerPython $venvPython ($pip + $from + $torch); Assert-Exit "installing PyTorch from the kit"
         } else {
             Invoke-InstallerPython $venvPython ($pip + $torch + @('--index-url', $TorchIndex)); Assert-Exit "installing PyTorch from $TorchIndex (check the internet connection and run Install Kafka again)"

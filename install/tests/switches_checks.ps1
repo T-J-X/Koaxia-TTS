@@ -71,7 +71,7 @@ $port = 41729
 $voice = 'Spoken Players Kafka'
 $hkcu = 'HKCU:\SOFTWARE\KafkaTTS'
 $switches = [ordered]@{ 'ServerEngine' = 'rust'; 'Transport' = 'pipe'; 'InstallerEngine' = 'rust' }
-$pins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+$pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
 $model = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
 # What the test build reads. Set for the player's account too: the app is started by its task, which knows no other.
 $hooks = @{

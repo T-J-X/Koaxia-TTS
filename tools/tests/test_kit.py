@@ -196,7 +196,7 @@ def test_missing_layout_and_markers_fail(built, tmp_path):
     for fix in ("fix 2", "fix 4", "fix 5", "fix 6", "fix 7", "Piper fallback"):
         assert any(name.startswith(fix) for name in f), (fix, f)
     unpinned = rewrite(built, tmp_path / "unpinned.zip", replace={
-        "wheels/requirements-lock.txt": kit.LOCK.read_text().replace("torch==2.9.1+cu128", "torch==2.11.0").encode()})
+        "wheels/requirements-lock.txt": kit.LOCK.read_text().replace("torch==2.10.0+cu128", "torch==2.11.0").encode()})
     f = failed(unpinned)
     assert any(name.startswith("fix 3") for name in f)
     assert "every lock entry has its wheel, and no stray wheels" in f
@@ -310,11 +310,21 @@ def test_not_a_zip_fails(tmp_path):
 
 
 def test_lock_against_wheels():
-    lock = {"torch": "2.9.1+cu128", "six": "1.17.0"}
-    assert kit.check_lock_against_wheels(lock, ["torch-2.9.1+cu128-cp312-cp312-win_amd64.whl",
+    lock = {"torch": "2.10.0+cu128", "six": "1.17.0"}
+    assert kit.check_lock_against_wheels(lock, ["torch-2.10.0+cu128-cp312-cp312-win_amd64.whl",
                                                 "six-1.17.0-py2.py3-none-any.whl", "pip-26.3-py3-none-any.whl"]) == []
     problems = kit.check_lock_against_wheels(lock, ["torch-2.11.0-cp312-cp312-win_amd64.whl", "extra-1.0-py3-none-any.whl"])
     assert len(problems) == 3
+
+
+def test_alpha_torch_pair_matches_official_cu128_receipts():
+    lock = kit.read_lock()
+    files = kit.read_kit_files()
+    assert lock["torch"] == lock["torchaudio"] == "2.10.0+cu128"
+    assert files["wheels/torch-2.10.0+cu128-cp312-cp312-win_amd64.whl"] == (
+        "fbde8f6a9ec8c76979a0d14df21c10b9e5cab6f0d106a73ca73e2179bc597cae", 2867409626)
+    assert files["wheels/torchaudio-2.10.0+cu128-cp312-cp312-win_amd64.whl"] == (
+        "9a890dfbc7a3301f5ce7930f3ce452841f0c34e51686609628e99ed52c5cc775", 1952021)
 
 
 def test_kit_inputs_agree():

@@ -59,7 +59,7 @@ $programs = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Koaxia T
 $hkcu = 'HKCU:\SOFTWARE\KafkaTTS'
 $savedName = Get-RegValue $hkcu 'PlayerName'
 $pythonPathKey = 'HKCU:\Software\Python\PythonCore'
-$pins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+$pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
 $model = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
 $mock = $null
 
@@ -216,7 +216,7 @@ try {
     # ---- 3. A kit with other packages: the full kit, in parts, over a bad connection ----------------------------------
     Write-Host '==== 3. A kit that needs other packages'
     New-Release 'v0.99.2' @{ 'transformers' = '5.16.0' }
-    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.9.1+cu128;transformers=5.16.0'
+    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.10.0+cu128;transformers=5.16.0'
     $parts = @(Get-ChildItem -LiteralPath (Join-Path $releases 'kit-v0.99.2') -Filter '*.zip.0*' | Sort-Object Name | ForEach-Object { $_.Name })
     Check 'setup: the full kit has several parts' ($parts.Count -ge 2) "$($parts.Count)"
     Set-Faults (@{ drop = @($parts[1]) } | ConvertTo-Json)
@@ -272,7 +272,7 @@ try {
     $r = Invoke-Exe (Join-Path $fast "app\$exeName") @('--install', '--kit', $fast, '--fast-update', '--yes', '--no-launch', '--port', "$ServerPort")
     Check 'a fast update that cannot keep the Python environment asks for the full kit (exit 5)' ($r.Code -eq 5 -and $r.Said -match 'KAFKA_FULL_KIT') "exit $($r.Code) $($r.Said)"
     Check 'and nothing was changed' (Test-Untouched)
-    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.9.1+cu128;transformers=5.16.0'
+    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.10.0+cu128;transformers=5.16.0'
     # Its window closed, or the power gone, while the old kit is taken apart: there is an app to open wherever it ends
     $versionFile = Join-Path $home1 'kit-version.txt'
     foreach ($ms in 0, 100, 700) {
@@ -321,7 +321,7 @@ try {
     # The full kit of a later version, with a package missing among its wheels
     $wheel = 'transformers-5.17.0-py3-none-any.whl'
     New-Release 'v0.99.4' @{ 'transformers' = '5.17.0' } $wheel
-    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.9.1+cu128;transformers=5.17.0'
+    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.10.0+cu128;transformers=5.17.0'
     Reset-Requests
     # As a player has it: the app is open, and the installer waits for Enter once it has stopped
     $asked = $env:KAFKA_APP_TEST_INSTALL_ARGS
@@ -443,7 +443,7 @@ try {
     Check 'it is locked now' (Test-AdminOnlyAcl $custom) (Get-Acl -LiteralPath $custom).Sddl
     $open = @(Get-ChildItem -LiteralPath $custom -Recurse -Force | Where-Object { "$((Get-Acl -LiteralPath $_.FullName).Access | Where-Object { "$($_.IdentityReference)" -match 'Users$' -and "$($_.FileSystemRights)" -match 'Write|Modify|FullControl' })" })
     Check 'and everything in it' ($open.Count -eq 0) (@($open | Select-Object -First 5 | ForEach-Object { $_.FullName }) -join ', ')
-    Check 'its Python environment was made again, its other models are kept' ((Get-Installed $custom 'torch') -eq '2.9.1+cu128' -and
+    Check 'its Python environment was made again, its other models are kept' ((Get-Installed $custom 'torch') -eq '2.10.0+cu128' -and
         (Get-FileHash -LiteralPath (Join-Path $custom 'models\Another-Engine--voice\weights.bin')).Hash -eq $weights)
     Check 'an engine others could change is kept, turned off, and named' ((Test-Path (Join-Path $custom 'server\engines\mine\engine.json.off')) -and -not (Test-Path (Join-Path $custom 'server\engines\mine\engine.json')) -and
         (Get-Log) -match 'Your voice engines: kept but turned off: mine ')
