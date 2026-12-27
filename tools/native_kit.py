@@ -217,10 +217,11 @@ def check_reference() -> None:
         File.read(ROOT / name, pin)
 
 
-def public_voice(folder: Path) -> dict[str, File]:
+def public_voice(folder: Path, qualification_version=None) -> dict[str, File]:
     """Use the same reviewed pins in the export rehearsal and the final archive."""
     check_reference()
-    voice = pins("sovits-v2pro")
+    from beta_qualification import inventory
+    voice = inventory(pins, qualification_version)
     exact(folder, voice)
     files = {}
     changed = []
@@ -253,7 +254,7 @@ def check_public_source(source: Path) -> None:
             File.read(source / name, (digest, size))
 
 
-def export_voice(source: Path, out: Path) -> None:
+def export_voice(source: Path, out: Path, qualification_version=None) -> None:
     """Only for the kit builder. Keep the starter pack and player inference unchanged."""
     if linked(out) or out.exists():
         raise ValueError("The exported voice needs a new directory")
@@ -265,8 +266,13 @@ def export_voice(source: Path, out: Path) -> None:
     check_public_source(source)
     os.environ.update(OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
                       MKL_CBWR="COMPATIBLE", ATEN_CPU_CAPABILITY="default", TOKENIZERS_PARALLELISM="false")
+    if qualification_version is not None:
+        from beta_qualification import require_environment
+        require_environment()
     import torch
 
+    if qualification_version is not None and (torch.__version__ != "2.8.0+cpu" or torch.version.cuda is not None):
+        raise ValueError("Expected pinned CPU-only qualification exporter")
     torch.backends.mkldnn.enabled = False
     if torch.get_num_threads() != 1 or torch.backends.cpu.get_cpu_capability() != "NO AVX":
         raise ValueError("The build requires the single-threaded baseline x86 CPU kernels")
@@ -284,21 +290,27 @@ def export_voice(source: Path, out: Path) -> None:
           f"Python {platform.python_version()}, PyTorch {torch.__version__}")
     print(torch.__config__.parallel_info())
     import export_sovits_onnx
+    magnitude = None
+    if qualification_version is not None:
+        from beta_qualification import VERSION, candidate_magnitude
+        if qualification_version != VERSION:
+            raise ValueError("Unknown qualification version")
+        magnitude = candidate_magnitude
 
     if export_sovits_onnx.main(["--gpt-sovits", str(source), "--out", str(out),
                                 "--two-graphs", "--fp16", "--int8", "--verify"],
-                               diagnostic=public_stage_digest):
+                               diagnostic=public_stage_digest, magnitude=magnitude):
         raise ValueError("The exported graphs failed the PyTorch comparisons")
     voice = json.loads((out / "voice.json").read_text(encoding="utf-8"))
     for field in ("prompt", "ge"):
         value = voice[field]
         public_stage_digest(f"voice.{field}.json", (len(value),), "json",
                             json.dumps(value).encode("utf-8"))
-    files = public_voice(out)
+    files = public_voice(out, qualification_version)
     print(f"Verified {len(files)} public voice files against the reviewed hashes.")
 
 
-def payload(root: Path, app: Path) -> dict[str, File]:
+def payload(root: Path, app: Path, qualification_version=None) -> dict[str, File]:
     """Reopen every expected file. Unrelated material in the voice or binary directories is an error."""
     if bridge_dll.problems():
         raise ValueError("The committed bridge is stale or damaged")
@@ -316,7 +328,7 @@ def payload(root: Path, app: Path) -> dict[str, File]:
     for name, pin in pins("native-assets").items():
         path = "install/assets/" + name
         result[path] = File.read(ROOT / path, pin)
-    result.update(public_voice(root / "voice"))
+    result.update(public_voice(root / "voice", qualification_version))
     result.update(helper_files(root / "phonemes"))
     result.update(terms(root))
     return result
@@ -399,6 +411,7 @@ def main() -> int:
     voice = sub.add_parser("export-voice", help="build and check only the public voice in a fresh process")
     voice.add_argument("--source", type=Path, required=True)
     voice.add_argument("--out", type=Path, required=True)
+    voice.add_argument("--qualification-version", choices=["v0.100.1"])
     helper = sub.add_parser("bundle-helper", help="stage the standalone Windows helper with corresponding source")
     helper.add_argument("--helper", type=Path, required=True)
     helper.add_argument("--out", type=Path, required=True)
@@ -408,6 +421,7 @@ def main() -> int:
         command.add_argument("--app", type=Path, required=True)
         command.add_argument("--small", action="store_true", help="check a future native-to-native update locally")
         command.add_argument("--version", required=name == "build")
+        command.add_argument("--qualification-version", choices=["v0.100.1"])
         if name == "build":
             command.add_argument("--out", type=Path, required=True)
         else:
@@ -415,7 +429,7 @@ def main() -> int:
     args = cli.parse_args()
     try:
         if args.command == "export-voice":
-            export_voice(args.source, args.out)
+            export_voice(args.source, args.out, args.qualification_version)
             return 0
         if args.command == "bundle-helper":
             bundle_helper(args.helper, args.out)
@@ -425,7 +439,9 @@ def main() -> int:
             image(args.app, app=True)
             print("Checked the native build ID, Windows loader and absence of test hooks.")
             return 0
-        files = payload(args.inputs, args.app)
+        from beta_qualification import require_version
+        require_version(args.version, args.qualification_version)
+        files = payload(args.inputs, args.app, args.qualification_version)
         if args.command == "build":
             build(args.out, files, args.version, small=args.small)
             tag = args.version

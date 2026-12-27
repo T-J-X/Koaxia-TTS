@@ -1,6 +1,7 @@
 import hashlib, io, json, stat, tempfile, unittest, zipfile
 from pathlib import Path
 import sys
+from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verify_beta_artifact import verify, VERSION, ZIP, ROOT, HELPER, CRITICAL
 
@@ -13,7 +14,9 @@ def checked(path, expected, commit, bad_run=False, bad_artifact=False, bad_repo=
     if bad_repo: record["workflow_run"]["repository_id"]=456
     if bad_run: run["head_sha"]="0"*40
     if bad_artifact: record["workflow_run"]["id"]=2
-    return verify(path,expected,commit,run,record)
+    # Tiny format fixtures do not contain the multi-GB reviewed public voice.
+    with patch("verify_beta_artifact.require_candidate_voice"):
+        return verify(path,expected,commit,run,record)
 def sha(b): return hashlib.sha256(b).hexdigest()
 
 def artifact(path, *, wrong_stamp=False, bare=False, small=False, corrupt=False, bad_joiner=False, python=False, missing_binary=False, reserved=False, conflict=False, symlink=False, altered_inventory=False, duplicate=False):
