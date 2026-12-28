@@ -380,18 +380,10 @@ fn incomplete_or_inconsistent_records_cannot_vouch_for_package_files() {
 }
 
 #[test]
-fn the_pinned_six_and_annotated_doc_wheels_use_ordinary_and_empty_files() {
-    // The kit's six 1.17.0 and annotated-doc 0.0.7 wheel entries and their real hashes.
+fn the_pinned_annotated_doc_wheel_accepts_empty_files() {
+    // The kit still includes annotated-doc 0.0.7 and its empty py.typed marker.
     let alpha = Install::new();
     let packages = alpha.dir().join("venv/Lib/site-packages");
-    put(&packages.join("six-1.17.0.dist-info/top_level.txt"), b"six\n");
-    put(
-        &packages.join("six-1.17.0.dist-info/RECORD"),
-        concat!(
-            "six-1.17.0.dist-info/top_level.txt,sha256=_iVH_iYEtEXnD8nYGQYpYFUvkUW9sEO1GYbkeKSAais,4\n",
-            "six-1.17.0.dist-info/RECORD,,\n",
-        ),
-    );
     put(&packages.join("annotated_doc/py.typed"), b"");
     put(
         &packages.join("annotated_doc-0.0.7.dist-info/RECORD"),
@@ -403,6 +395,30 @@ fn the_pinned_six_and_annotated_doc_wheels_use_ordinary_and_empty_files() {
     let result = spoken(&alpha.dir());
     assert_eq!(result.removed.len(), 3);
     assert!(result.notes.is_empty());
+}
+
+#[test]
+fn a_retired_six_wheel_keeps_the_environment_and_interpreter() {
+    let alpha = Install::new();
+    let dir = alpha.dir();
+    let packages = dir.join("venv/Lib/site-packages");
+    put(&packages.join("six-1.17.0.dist-info/top_level.txt"), b"six\n");
+    put(
+        &packages.join("six-1.17.0.dist-info/RECORD"),
+        concat!(
+            "six-1.17.0.dist-info/top_level.txt,sha256=_iVH_iYEtEXnD8nYGQYpYFUvkUW9sEO1GYbkeKSAais,4\n",
+            "six-1.17.0.dist-info/RECORD,,\n",
+        ),
+    );
+    let result = spoken(&dir);
+    assert_eq!(result.removed, [alpha.qwen()]);
+    assert_eq!(
+        fs::read(packages.join("six-1.17.0.dist-info/top_level.txt")).unwrap(),
+        b"six\n"
+    );
+    assert!(dir.join("python/python.exe").is_file());
+    assert!(dir.join("venv/Scripts/python.exe").is_file());
+    assert!(!result.notes.is_empty());
 }
 
 #[test]

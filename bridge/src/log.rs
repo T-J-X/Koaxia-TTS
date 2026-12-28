@@ -64,28 +64,38 @@ pub fn write(message: &str) {
 mod tests {
     #[test]
     fn rotation_keeps_whole_lines_of_multibyte_text() {
+        const CHILD: &str = "KAFKA_BRIDGE_ROTATION_TEST_CHILD";
+        let line = "Kafka sagt Ã¤â†’Ã¼ ðŸŽ» ".repeat(40);
+        if std::env::var_os(CHILD).is_some() {
+            // This child runs only this test. Its log directory was set before process startup.
+            for _ in 0..1500 {
+                super::write(&line);
+            }
+            return;
+        }
+
         let dir = std::env::temp_dir().join(format!("kafka_log_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        // SAFETY: set before any other use of the log in this test process.
-        unsafe { std::env::set_var("KAFKA_TTS_LOG_DIR", &dir) };
-        let line = "Kafka sagt ä→ü 🎻 ".repeat(40);
-        for _ in 0..1500 {
-            super::write(&line);
-        }
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let test = format!("{module}::rotation_keeps_whole_lines_of_multibyte_text");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture"])
+            .env(CHILD, "1")
+            .env("KAFKA_TTS_LOG_DIR", &dir)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "child test failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let text = std::fs::read_to_string(dir.join("bridge.log")).unwrap();
         assert!(text.len() as u64 <= super::MAX_BYTES + 2 * line.len() as u64 + 200);
-        // Only this test's lines: other tests in this binary run at the same time and log their own lines into the
-        // same file. A cut that split a line would leave a line without its whole message, or a first line that
-        // does not start with a timestamp.
-        assert!(
-            text.lines()
-                .filter(|l| l.contains("Kafka sagt"))
-                .all(|l| l.ends_with(line.as_str()))
-        );
+        assert!(text.lines().all(|l| l.ends_with(line.as_str())));
         assert!(
             text.lines()
                 .next()
-                .is_some_and(|l| l.as_bytes().first().is_some_and(u8::is_ascii_digit) && l.contains("Z ["))
+                .is_some_and(|l| { l.as_bytes().first().is_some_and(u8::is_ascii_digit) && l.contains("Z [") })
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

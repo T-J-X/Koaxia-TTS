@@ -123,7 +123,9 @@ def test_the_venv_pins_agree_with_the_kit_lock_and_get_kafka():
     fast update only then (else the full kit)."""
     common = _pins(COMMON, r"\$VenvPins")
     get_kafka = _pins(text("get-kafka.ps1"), r"\$pins")
-    assert common == get_kafka and set(common) >= {"torch", "torchaudio", "faster-qwen3-tts", "piper-tts"}
+    assert common == get_kafka and set(common) >= {"torch", "torchaudio", "faster-qwen3-tts", "piper-tts", "qwen-tts-hf"}
+    assert common["qwen-tts-hf"] == "0.1.1.post1+koaxia.1"
+    assert common["accelerate"] == "1.12.0+koaxia.1"
     lock = dict(line.split("==", 1) for line in text("tools/kit-inputs/requirements-lock.txt").splitlines()
                 if "==" in line and not line.startswith("#"))
     for name, version in common.items():
@@ -131,6 +133,20 @@ def test_the_venv_pins_agree_with_the_kit_lock_and_get_kafka():
     # get-kafka.ps1 asks the venv's own Python (it runs as the player), so no double quote may be in that code
     probe = re.search(r"^\s*\$probe = '(.*)'$", text("get-kafka.ps1"), re.M).group(1)
     assert "importlib.metadata" in probe and '"' not in probe
+
+
+def test_retired_packages_cannot_survive_a_fast_update():
+    def ps_names(src, var):
+        return set(re.findall(r"'([^']+)'", re.search(var + r" = @\((.*?)\)", src).group(1)))
+    retired = ps_names(COMMON, r"\$VenvRetired")
+    assert retired == ps_names(text("get-kafka.ps1"), r"\$retired")
+    rust = text("app/core/src/install/names.rs")
+    assert retired == set(re.findall(r'"([^"]+)"', re.search(r"pub const VENV_RETIRED:.*?= \[(.*?)\];", rust, re.S).group(1)))
+    assert {"pillow", "pystray", "gradio", "orjson"} <= retired
+    assert not retired.intersection(line.split("==", 1)[0] for line in text("tools/kit-inputs/requirements-lock.txt").splitlines())
+    assert "$have.ContainsKey($name)" in function(COMMON, "Test-KeptVenv")
+    assert "$probe @(@($pins.Keys) + $retired)" in text("get-kafka.ps1")
+    assert "rules::retired_package(&have)" in text("app/core/src/win/install/python.rs")
 
 
 def test_code_is_removed_only_when_it_is_the_kits_and_never_through_a_junction():

@@ -3,6 +3,13 @@
 `tools/make_kit.sh --with-model <model> --offline <folder> --runtime <folder>` packs five things that are not in the
 repository. These files originated from kit v3 (built from 5498740) and now pin the current candidate's inputs, so that the kit can be built again from public downloads.
 
+The separately attributed `accelerate==1.12.0+koaxia.1` candidate comes from the exact official
+Apache-2.0 source plus `accelerate-backport.patch`. It validates sharded checkpoint paths/indexes
+before Accelerate's loader, including same-repository Hub snapshot blob links and non-regular files.
+The strict builder uses the already pinned Python 3.13.18 toolchain, canonicalizes only our built
+wheel and requires its exact manifest SHA-256 and size. The upstream advisory remains open;
+concurrent same-user filesystem modification and actual Qwen/voice compatibility are not proven.
+
 The 2.10.0 CUDA 12.8 pair is a security qualification candidate, not a claim of completed voice/CUDA-graph or native lifecycle testing. The remaining dependency advisories must be resolved independently before any installer release.
 
 | Kit folder | What it is | Where it comes from |
@@ -14,9 +21,28 @@ The 2.10.0 CUDA 12.8 pair is a security qualification candidate, not a claim of 
 | `app/onnxruntime-licenses.txt` | their licences | that wheel, and `directml-licenses.txt` here |
 | `vcredist/vc_redist.x64.exe` | the Visual C++ runtime installer | https://aka.ms/vs/17/release/vc_redist.x64.exe |
 
-Kit v4 adds four wheels to the lock: `pystray` and `six` for the tray icon, and `piper-tts` and
-`pathvalidate` for the Piper voice the server falls back to on the CPU. It also carries `piper/`
-from this repository (the Piper Kafka voice).
+Kit v4 added `pystray` and `six` for the former Python tray, and `piper-tts` and
+`pathvalidate` for the CPU voice. The current Alpha inference-only candidate retains Piper and
+uses the native Studio tray. It drops the retired Python tray dependency from the default venv;
+legacy scripts and artwork stay for migration and test coverage.
+
+The candidate uses separately versioned `qwen-tts-hf==0.1.1.post1+koaxia.1` from the exact upstream
+Apache-2.0 source archive and the reviewed `qwen-inference.patch`. `tools/qwen_inference.py` verifies
+the source, patch and both build-tool receipts, builds in an isolated directory, canonicalizes only
+the derived wheel's ZIP metadata and METADATA line endings, verifies RECORD, and accepts only the
+exact wheel hash and size in the kit inventory. Upstream inference and tokenizer source/assets remain
+unchanged; the upstream demo entry point is retained but Gradio is an optional extra requiring
+separate security qualification. No optional demo dependencies are installed in the default kit.
+This full-only candidate requires clean Windows venv, native tray and all engine qualification before
+release. It is not a claim of advisory closure.
+
+The separate Transformers serving-pin candidate retains the official 5.15.1 inference architecture
+and uses local version 5.15.1+koaxia.1. The exact reviewed upstream-derived patch and attribution notice
+are pinned. The wheel is built with Python 3.13.18 and pinned setuptools/wheel; the runtime remains
+Python 3.12, with the exact published upstream dependency requirements. The Python 3.12 build
+would add optional kenlm extras, so it is deliberately rejected. No dependency scanner exception
+or advisory closure is implied; the actual clean offline import and installer gates still apply.
+
 
 `directml-licenses.txt` holds Microsoft's terms for DirectML.dll and its third-party notices, word for word from the NuGet
 package `Microsoft.AI.DirectML` 1.15.4: the wheel has the file without them. They allow giving it out in an application for

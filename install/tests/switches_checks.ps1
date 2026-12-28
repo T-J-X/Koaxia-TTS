@@ -71,7 +71,7 @@ $port = 41729
 $voice = 'Spoken Players Kafka'
 $hkcu = 'HKCU:\SOFTWARE\KafkaTTS'
 $switches = [ordered]@{ 'ServerEngine' = 'rust'; 'Transport' = 'pipe'; 'InstallerEngine' = 'rust' }
-$pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+$pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1+koaxia.1'; 'piper-tts' = '1.9.0' }
 $model = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
 # What the test build reads. Set for the player's account too: the app is started by its task, which knows no other.
 $hooks = @{
@@ -308,7 +308,16 @@ try {
         Start-ScheduledTask -TaskName $TrayTaskName
         Check "$Published opened again runs the server in its exe, with the pipe" (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-Server).Count -eq 1 -and (Test-Ready) -and @(Get-Pipes).Count -eq 1 } 120) (Format-Processes (Get-Ours))
     }
+    # The historical kit above is deliberately unmodified. Simulate the secure full-kit runtime migration before testing
+    # a later small archive; the end-to-end full replacement and rollback are covered by update_checks.ps1 case 9.
     $publisheds = @(Get-Ours | ForEach-Object { [int]$_.ProcessId })
+    $pins['qwen-tts-hf'] = '0.1.1.post1+koaxia.1'
+    $pins['accelerate'] = '1.12.0+koaxia.1'
+    New-Wheel $wheels 'qwen-tts-hf' $pins['qwen-tts-hf'] 'qwen_tts_hf' "v = '$($pins['qwen-tts-hf'])'"
+    New-Wheel $wheels 'accelerate' $pins['accelerate'] 'accelerate' "v = '$($pins['accelerate'])'"
+    [void](Invoke-Native { & $venvPython -m pip uninstall -y @VenvRetired })
+    [void](Invoke-Native { & $venvPython @pip --no-deps (Join-Path $wheels "qwen_tts_hf-$($pins['qwen-tts-hf'])-py3-none-any.whl") (Join-Path $wheels "accelerate-$($pins['accelerate'])-py3-none-any.whl") })
+    Check 'the secure simulated runtime has the inference wheel and no retired packages' ((Get-Installed $home1 'qwen-tts-hf') -eq $pins['qwen-tts-hf'] -and (Get-Installed $home1 'accelerate') -eq $pins['accelerate'] -and @($VenvRetired | Where-Object { Get-Installed $home1 $_ }).Count -eq 0)
     if ($VoiceFolder) {
         # A voice of the player's own, where the starter pack leaves one: there before the update, as on their PC
         $madeVoices = -not (Test-Path -LiteralPath $voices)

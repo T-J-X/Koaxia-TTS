@@ -3567,7 +3567,7 @@ function Apply-PreviewPanel([string]$panelName) {
             '  STEP 01/07 | Pre-flight checks passed (RTX 3070 Ti, 8 GB VRAM, 262 GB free)'
             '  STEP 02/07 | Signed kafka_sapi.dll + 6 helper scripts with per-PC RSA-3072 cert'
             '  STEP 03/07 | Setting up Python 3.12 virtual environment in C:\Program Files\Koaxia TTS\venv'
-            '  Installing faster-qwen3-tts, qwen-tts-hf, piper-tts, pystray, pillow...'
+            '  Installing faster-qwen3-tts, qwen-tts-hf, piper-tts (inference runtime)...'
             '  Downloading torch-2.10.0+cu128-cp312-win_amd64.whl  [################--------] 68%  1.8/2.7 GB'
             '[server] supervisor listening on 127.0.0.1:41729 (piper backup ready)'
             '[qwen]   loading Qwen3-TTS-12Hz-1.7B-Base onto cuda:0...'

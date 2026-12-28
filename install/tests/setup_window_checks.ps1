@@ -40,7 +40,7 @@ $root = Join-Path $env:RUNNER_TEMP 'kafka setup & co'
 $exeName = 'Koaxia TTS.exe'
 $log = Join-Path $env:ProgramData 'KafkaTTS\install-live.log'
 $progress = Join-Path $env:ProgramData 'KafkaTTS\install-progress.json'
-$pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+$pins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1+koaxia.1'; 'piper-tts' = '1.9.0'; 'qwen-tts-hf' = '0.1.1.post1+koaxia.1'; 'accelerate' = '1.12.0+koaxia.1' }
 $model = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
 $hkcu = 'HKCU:\SOFTWARE\KafkaTTS'
 $savedName = Get-RegValue $hkcu 'PlayerName'
@@ -220,7 +220,7 @@ try {
     [void](Initialize-StandIn)
     $script:kit = Join-Path $root 'full\KafkaTTS_v0.99.0'
     $script:exe = Join-Path $kit "app\$exeName"
-    $wheel = 'transformers-5.15.1-py3-none-any.whl'
+    $wheel = 'transformers-5.15.1+koaxia.1-py3-none-any.whl'
     New-FullKit $kit 'v0.99.0' @{} $wheel   # (this one is not among its wheels yet)
     $env:KAFKA_APP_TEST_SKIP_GPU = '1'
     $env:KAFKA_APP_TEST_KIT_CONTENT = Get-KitContent $kit
@@ -264,7 +264,7 @@ try {
     $ended = $p.WaitForExit(900000)
     Show-Log
     Check 'it ends with 0 when the install is done' ($ended -and $p.ExitCode -eq 0) "ended $ended, code $($p.ExitCode)"
-    Check 'the kit is installed' ("$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt') -ErrorAction SilentlyContinue)" -like 'kit-v0.99.0*' -and (Get-Installed $home1 'transformers') -eq '5.15.1')
+    Check 'the kit is installed' ("$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt') -ErrorAction SilentlyContinue)" -like 'kit-v0.99.0*' -and (Get-Installed $home1 'transformers') -eq '5.15.1+koaxia.1')
     Check 'with the name that was typed' ((Get-RegValue $hkcu 'PlayerName') -eq 'Thrall') (Get-RegValue $hkcu 'PlayerName')
     Check 'and without the logon start that was turned off' (-not (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue))
 
