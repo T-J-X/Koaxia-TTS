@@ -244,6 +244,33 @@ fn a_voice_of_the_players_own_is_a_card_like_no_other() {
 }
 
 #[test]
+fn native_list_lets_the_player_return_to_the_included_voice_without_a_download() {
+    let mut list = json!([
+        {"id":"sovits-v2pro", "name":"GPT-SoVITS v2 Pro", "repo":"kit/sovits-v2pro", "installed":true},
+        {"id":"sovits-v2pro:123", "name":"Personal", "repo":"voices/sovits-v2pro:123", "installed":true, "active":true}
+    ]);
+    let panel = models_panel(Some(&list));
+    assert!(panel.sovits);
+    let included = &panel.cards[0];
+    assert_eq!(included.button, "USE MODEL");
+    assert!(included.enabled && !included.locked && !included.can_delete);
+    assert_eq!(own_voice_hint(Some(&list), true), None);
+    for id in ["sovits-v2pro", "sovits-v2pro:123"] {
+        assert!(may_use(id, Some(&list)));
+    }
+    for id in ["qwen-1.7b", "luxtts", "hf:some/model", "sovits-v2pro:gone"] {
+        assert!(!may_use(id, Some(&list)));
+    }
+    list[0]["installed"] = json!(false);
+    list[0]["download_error"] = json!("Reinstall the kit.");
+    assert!(!may_use("sovits-v2pro", Some(&list)));
+    let broken = card(&list[0]);
+    assert_eq!(broken.button, "INCOMPLETE");
+    assert!(!broken.enabled && !broken.locked && broken.spec.is_empty());
+    assert_eq!(broken.progress.unwrap().text, "Reinstall the kit.");
+}
+
+#[test]
 fn every_model_the_server_lists_gets_a_card() {
     // Engines are data (owner, 2026-12-14): a model the server adds gets its own card, in the server's order.
     let mut list = fixture()["models"]["models"].clone();

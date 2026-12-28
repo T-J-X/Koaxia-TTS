@@ -25,7 +25,7 @@ What a line needs (float32; the names are the Rust engine's contract):
   are 2 for a code, or int(2 * codes / speed) + 1 for GPT-SoVITS's speed_factor; left, right and part say which two of the
   2T content frames each frame lies between, and how far along.
 - vits_sound.onnx: latent (1, 192, F), ge, frames_real (1, 1, F) -> audio (1, 1, 640 F). A frame's sound comes from it,
-  the 10 before and the 10 after it. So a line can go through in windows that overlap by as much, and pieces of a line
+  the 11 before and the 11 after it. So a line can go through in windows that overlap by 22 frames, and pieces of a line
   that come one after the other join here without a seam: as latent, before there is any sound.
 - voice.json: what the reference clips come to: the semantic tokens of `--ref-wav` and its transcript, and the voice
   embedding (the timbre). With `--aux-wav` clips the embedding is averaged over those alone, as GPT-SoVITS's own window
@@ -100,7 +100,7 @@ STOPS = "，。？！,.?!~:：—…"
 VOICE_GRAPHS = ("hubert", "vq_encode", "sv", "ref_ge")
 TWO_GRAPHS = ("t2s_start", "t2s_step")
 DECODER = ("vits_latent", "vits_sound")
-HALF_GRAPHS = ("t2s_start_fp16", "t2s_step_fp16", "vits_latent_fp16", "vits_sound_fp16")
+HALF_GRAPHS = tuple(f"{g}_fp16" for g in (*TWO_GRAPHS, *DECODER))
 # What earlier versions of this tool wrote: the decoder in one graph.
 OLD_GRAPHS = ("vits", "vits_fp16")
 CONFIG = "sovits-onnx.json"
@@ -119,11 +119,11 @@ LONGEST = 250
 # Of a clip for the timbre, as in the Rust engine: the speaker model wants 13 GB for five minutes. In seconds.
 LONGEST_CLIP = 60
 # The phonemes are padded to a multiple of this in the two graphs' check.
-PADDED = 64
+PADDED = 128
 # On a graphics card, as in `app/sovits/src/decoder.rs`: the lengths a line's codes and phonemes are padded to, the frames
 # of a window of its sound, and how many of them at each inner edge are only there for the ones beside them.
-CODE_ROOMS, PHONE_ROOMS = (64, 128, 192, 256, 384, 512), (128, 256)
-WINDOW, LEAD = 128, 10
+DECODER_ROOMS = ((128, 128), (256, 128), (512, 256))
+WINDOW, LEAD = 128, 11
 # The lines of `tools/sovits_reference.py` as ARPAbet, the first of them (`LINE_TEXT`) the one most checks say, and the
 # kit's clip's transcript: "Before I joined the Stellaron Hunters, the nature of my work."
 LINE_TEXT = "Hello there, Trailblazer. Shall we take a little walk?"
@@ -327,7 +327,36 @@ def quantize(out: Path, seven_bits: bool = False) -> None:
 # Reference clips
 
 
-def read_clip(path: Path, rate: int, n_fft: int, hop: int) -> dict:
+def record_stage(diagnostic, stage: str, value) -> None:
+    # Only the explicitly opted-in, pinned public build supplies a callback.
+    if diagnostic is not None:
+        if torch.is_tensor(value):
+            value = value.detach().cpu().numpy()
+        array = np.ascontiguousarray(value)
+        diagnostic(stage, tuple(array.shape), array.dtype.str, array.tobytes(order="C"))
+
+
+def reference_magnitude(spec, diagnostic=None):
+    """Keep the original float32 operation sequence; optionally compare sqrt kernels on the pinned public clip."""
+    squared = torch.view_as_real(spec).pow(2)
+    summed = squared.sum(-1)
+    energy = summed + 1e-8
+    refer = torch.sqrt(energy)
+    if diagnostic is not None:
+        for name, value in (("squared", squared), ("sum", summed), ("energy", energy)):
+            record_stage(diagnostic, "clip.magnitude." + name, value)
+        array = energy.detach().cpu().contiguous().numpy()
+        baseline = refer.detach().cpu().contiguous().numpy()
+        numpy_sqrt = np.sqrt(array, dtype=np.float32)
+        scalar_sqrt = np.fromiter((math.sqrt(float(x)) for x in array.flat),
+                                  dtype=np.float32, count=array.size).reshape(array.shape)
+        for name, candidate in (("numpy_sqrt", numpy_sqrt), ("scalar_sqrt", scalar_sqrt)):
+            different = int(np.count_nonzero(candidate.view(np.uint32) != baseline.view(np.uint32)))
+            record_stage(diagnostic, f"clip.magnitude.{name}.different_count={different}", candidate)
+    return refer
+
+
+def read_clip(path: Path, rate: int, n_fft: int, hop: int, *, diagnostic=None, magnitude=None) -> dict:
     """A clip as GPT-SoVITS prepares it: what HuBERT hears (16 kHz, then 0.3 s of the model rate's count of zeros), the
     spectrogram at the model rate, and the Kaldi filterbank the speaker model reads."""
     import resampy
@@ -350,12 +379,16 @@ def read_clip(path: Path, rate: int, n_fft: int, hop: int) -> dict:
                       return_complex=True)
     low = torchaudio.transforms.Resample(rate, 16000)(full) if rate != 16000 else full
     fbank = torchaudio.compliance.kaldi.fbank(low, num_mel_bins=80, sample_frequency=16000, dither=0)
-    return {
+    result = {
         "wav16k": wav16k,
         "heard": torch.from_numpy(np.concatenate([wav16k, np.zeros(int(rate * 0.3), np.float32)])).unsqueeze(0),
-        "refer": torch.sqrt(torch.view_as_real(spec).pow(2).sum(-1) + 1e-8),
+        "refer": (reference_magnitude if magnitude is None else magnitude)(spec, diagnostic),
         "fbank": fbank.unsqueeze(0),
     }
+    if diagnostic is not None:
+        for name, value in (("mono", mono), ("full", full), ("low", low), ("stft", spec), *result.items()):
+            record_stage(diagnostic, "clip." + name, value)
+    return result
 
 
 TIMBRES = ("extra", "all")
@@ -369,14 +402,25 @@ def timbre_clips(clips: list, timbre: str) -> list:
     return clips[1:] if timbre == "extra" and len(clips) > 1 else clips
 
 
-def encode_voice(nets: Networks, clips: list[dict], transcript: str, timbre: str = "extra") -> dict:
+def encode_voice(nets: Networks, clips: list[dict], transcript: str, timbre: str = "extra", *, diagnostic=None) -> dict:
     """voice.json: the first clip's tokens and transcript, and the voice embedding averaged over `timbre_clips`. A voice
     of more than one clip says which way it was made; one of a single clip is written as it always was."""
     seconds = len(clips[0]["wav16k"]) / 16000
     if not 3 <= seconds <= 10:
         raise SystemExit(f"the reference clip is {seconds:.2f} s: GPT-SoVITS wants 3 to 10 s")
-    prompt = nets.sovits.prompt(nets.hubert(clips[0]["heard"]))[0]
-    ge = torch.stack([nets.sovits.voice(c["refer"], nets.speaker(c["fbank"])) for c in timbre_clips(clips, timbre)]).mean(0)
+    features = nets.hubert(clips[0]["heard"])
+    prompt = nets.sovits.prompt(features)[0]
+    record_stage(diagnostic, "voice.hubert", features)
+    record_stage(diagnostic, "voice.prompt", prompt)
+    embeddings = []
+    for i, c in enumerate(timbre_clips(clips, timbre)):
+        speaker = nets.speaker(c["fbank"])
+        ge_clip = nets.sovits.voice(c["refer"], speaker)
+        record_stage(diagnostic, f"voice.speaker.{i}", speaker)
+        record_stage(diagnostic, f"voice.ge_clip.{i}", ge_clip)
+        embeddings.append(ge_clip)
+    ge = torch.stack(embeddings).mean(0)
+    record_stage(diagnostic, "voice.ge", ge)
     voice = {"format": 1, "transcript": transcript, "clips": len(clips), "prompt": prompt.tolist(),
              "ge": ge.flatten().tolist()}
     return {**voice, "timbre": timbre} if len(clips) > 1 else voice
@@ -463,8 +507,9 @@ def write_text_data(text: Path, symbols: list[str], out: Path) -> None:
 LICENSES = """The files in this folder, and where they come from. This is a list, not the licences: whoever passes the
 folder on has to add their full texts and copyright lines.
 
-- t2s.onnx, vits.onnx, vq_encode.onnx, ref_ge.onnx, voice.json: converted from GPT-SoVITS v2 Pro weights
-  (RVC-Boss/GPT-SoVITS; lj1995/GPT-SoVITS on Hugging Face), MIT, or from weights trained with it.
+- t2s.onnx, t2s_start.onnx, t2s_step.onnx, vits_latent.onnx, vits_sound.onnx, their int8 or fp16 variants,
+  vq_encode.onnx, ref_ge.onnx and voice.json come from GPT-SoVITS v2 Pro or v2 Pro Plus weights
+  (RVC-Boss/GPT-SoVITS and lj1995/GPT-SoVITS on Hugging Face), MIT, or from weights trained with it.
 - hubert.onnx (only with --voice-graphs): chinese-hubert-base (TencentGameMate), MIT.
 - sv.onnx (only with --voice-graphs): ERes2NetV2 (3D-Speaker), Apache-2.0.
   Changed in all of them: converted to ONNX; the decoder's noise and speed made inputs; the GPT's cache made an input.
@@ -614,13 +659,25 @@ PARAMETERS = {"ConstantOfShape": 0, "Range": 0, "CumSum": 1, "Expand": 1, "OneHo
               **{f"Reduce{kind}": 1 for kind in ("L1", "L2", "LogSum", "LogSumExp", "Max", "Mean", "Min", "Prod", "SumSquare")}}
 
 
+def verification_options():
+    """Verification holds several sessions open together. No idle graph should spin while the next runs."""
+    import onnxruntime as ort
+
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 1
+    opts.inter_op_num_threads = 1
+    opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    opts.add_session_config_entry("session.inter_op.allow_spinning", "0")
+    return opts
+
+
 def settled(path: Path, lengths: dict[str, int]):
     """The graph at `path` with the lengths its inputs have, and what follows from those alone worked out: a shape made of
     them is then a constant, as it is the same constant at every call with inputs of these lengths."""
     import onnx
     import onnxruntime as ort
 
-    opts = ort.SessionOptions()
+    opts = verification_options()
     opts.log_severity_level = 3
     opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
     for name, length in lengths.items():
@@ -678,13 +735,43 @@ def noise_for(tokens: int, speed: float, channels: int, seed: int = 1234) -> tor
     return torch.randn(1, channels, frames_for(tokens, speed))
 
 
+def decoder_room(codes: int, phones: int, speed: float) -> tuple[int, int, int]:
+    """Rust's room_for in app/sovits/src/decoder.rs. Larger sentences keep their own lengths."""
+    for t, n in DECODER_ROOMS:
+        if codes <= t and phones <= n:
+            return t, n, frames_for(t, 0.8 if speed >= 0.8 else 0.5)
+    return codes, phones, frames_for(codes, speed)
+
+
+def decoder_shapes(name: str) -> list[dict[str, int]]:
+    """Every padded shape in the Rust engine, including the slower speed range."""
+    if name.startswith("vits_sound"):
+        return [{"F": WINDOW}]
+    return [dict(zip(("T", "N", "L"), decoder_room(t, n, speed)))
+            for t, n in DECODER_ROOMS for speed in (0.8, 0.5)]
+
+
+def sound_context(model: dict) -> int:
+    """How many neighbouring latent frames can affect one frame's sound in sovits_arch.Generator."""
+    # Each residual block applies a dilated convolution then an ordinary one for each dilation.
+    # The blocks run in parallel, so the longest path decides how far the layer reaches.
+    radius = max((k // 2) * sum(d + 1 for d in ds)
+                 for k, ds in zip(model["resblock_kernel_sizes"], model["resblock_dilation_sizes"]))
+    # Trace the samples of frame 0 back past conv_post (kernel 7), then through the upsampling layers.
+    first, last = -3, math.prod(model["upsample_rates"]) - 1 + 3
+    for stride, width in reversed(list(zip(model["upsample_rates"], model["upsample_kernel_sizes"]))):
+        # An input at i contributes to [i * stride - pad, i * stride - pad + width - 1].
+        pad = (width - stride) // 2
+        first = math.ceil((first - radius + pad - width + 1) / stride)
+        last = (last + radius + pad) // stride
+    return max(-first, last) + 3  # conv_pre also has kernel 7.
+
+
 def decoded(latent, sound, line: dict, speed: float, on_card: bool) -> np.ndarray:
     """A line through the decoder's two graphs: with its own lengths and in one go, or as a graphics card gets it, padded to
     lengths that come again and its sound in windows. `line`: codes, phones, ge, noise and noise_scale."""
     codes, phones, frames = line["codes"].shape[1], line["phones"].shape[1], line["noise"].shape[2]
-    wide = [next((room for room in rooms if on_card and room >= real), real)
-            for rooms, real in ((CODE_ROOMS, codes), (PHONE_ROOMS, phones))]
-    wide.append(frames_for(wide[0], speed))
+    wide = decoder_room(codes, phones, speed) if on_card else (codes, phones, frames)
 
     def fill(x, room):
         return np.pad(x, [(0, 0)] * (x.ndim - 1) + [(0, room - x.shape[-1])])
@@ -723,7 +810,7 @@ def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, sym
     import onnxruntime as ort
 
     def session(name):
-        return ort.InferenceSession(str(out / f"{name}.onnx"), providers=["CPUExecutionProvider"])
+        return ort.InferenceSession(str(out / f"{name}.onnx"), verification_options(), providers=["CPUExecutionProvider"])
 
     report = Report(f"{', '.join(names)} against PyTorch, the largest errors:")
     if "hubert" in names:
@@ -770,11 +857,11 @@ def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, sym
         report.check("int8: the share of those tokens it would not pick", share, 0.2)
         report.check("int8: its logits' distance, as a share of their size", drift, INT8_DRIFT)
 
-    lengths = {"T": CODE_ROOMS[0], "N": PHONE_ROOMS[0], "L": frames_for(CODE_ROOMS[0], 0.95), "F": WINDOW}
     for name in (n for n in names if n.startswith(DECODER)):
-        found = rebuilds(settled(out / f"{name}.onnx", lengths), lengths)
-        print("".join(f"    {what}\n" for what in found[:5]), end="")
-        report.check(f"{name}: what DirectML would build again for", len(found), 0)
+        for lengths in decoder_shapes(name):
+            found = rebuilds(settled(out / f"{name}.onnx", lengths), lengths)
+            print("".join(f"    {what}\n" for what in found[:5]), end="")
+            report.check(f"{name} {lengths}: what DirectML would build again for", len(found), 0)
     ge, channels = torch.tensor(voice["ge"]).view(1, -1, 1), nets.sovits.model["inter_channels"]
     full = [session(name) for name in DECODER]
     half = [session(f"{name}_fp16") for name in DECODER if f"{name}_fp16" in names]
@@ -787,11 +874,11 @@ def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, sym
         for on_card, how in ((False, ""), (True, ", padded and in windows")):
             report.check(f"audio at speed {speed:g}{how}, as a share of its RMS ({rms:.3f})",
                          apart(decoded(*full, said, speed, on_card), audio) / max(rms, 1e-9), 0.01)
-        if half:
-            made = decoded(*half, said, speed, True)
-            far = float(np.sqrt(((made - audio) ** 2).mean())) if made.shape == audio.shape else math.inf
-            report.check(f"half precision: audio at speed {speed:g}, its error's RMS as a share of the audio's",
-                         far / max(rms, 1e-9), FP16_AUDIO)
+            if half:
+                made = decoded(*half, said, speed, on_card)
+                far = float(np.sqrt(((made - audio) ** 2).mean())) if made.shape == audio.shape else math.inf
+                report.check(f"half precision: audio at speed {speed:g}{how}, its error's RMS as a share of the audio's",
+                             far / max(rms, 1e-9), FP16_AUDIO)
     report.check("silent lines", float(rms < 1e-3), 0)
     return report
 
@@ -872,7 +959,33 @@ def checkout_around(folder: Path) -> Path | None:
     return next((f for f in (folder, *folder.parents) if (f / "tools" / "make_kit.sh").is_file()), None)
 
 
-def main(argv: list[str] | None = None) -> int:
+def engine_config(nets: Networks) -> dict:
+    """Fail before writing graphs if the player cannot read this model. See SovitsConfig::load."""
+    data, model, gpt = nets.sovits.data, nets.sovits.model, nets.gpt
+    if data["win_length"] != data["filter_length"]:
+        raise SystemExit("this SoVITS checkpoint's window is not its FFT's length")
+    if (data["sampling_rate"] != 32000 or data["hop_length"] != 640
+            or not 640 <= data["filter_length"] <= 8192):
+        raise SystemExit("v2 Pro and Plus need 32 kHz audio with 640 samples per frame and a supported FFT length")
+    if math.prod(model["upsample_rates"]) != data["hop_length"]:
+        raise SystemExit("this SoVITS checkpoint's generator does not match its hop length")
+    if (context := sound_context(model)) > LEAD:
+        raise SystemExit(f"this SoVITS decoder needs {context} frames on each side, the engine provides {LEAD}")
+    if not (2 <= gpt.vocab <= 4096 and 1 <= len(gpt.layers) <= 64 and 1 <= gpt.heads <= 64
+            and 1 <= gpt.width <= 2048 and gpt.width % gpt.heads == 0 and len(gpt.layers) * gpt.width <= 2 * 24 * 512
+            and 1 <= model["inter_channels"] <= 512 and 1 <= model["gin_channels"] <= 4096
+            and 1 <= gpt.max_sec <= 3600):
+        raise SystemExit("the voice engine does not support these model dimensions")
+    return {
+        "format": 3, "version": nets.version, "sample_rate": data["sampling_rate"],
+        "filter_length": data["filter_length"], "hop_length": data["hop_length"], "win_length": data["win_length"],
+        "vocab": gpt.vocab, "layers": len(gpt.layers), "heads": gpt.heads, "hidden": gpt.width,
+        "inter_channels": model["inter_channels"], "gin_channels": model["gin_channels"], "max_sec": gpt.max_sec,
+        "noise_scale": 0.5,
+    }
+
+
+def main(argv: list[str] | None = None, *, diagnostic=None, magnitude=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--gpt-sovits", type=Path, required=True, help="a GPT-SoVITS install or checkout, for its data")
     ap.add_argument("--weights", type=Path, help="the pretrained folder (default: GPT_SoVITS/pretrained_models in it)")
@@ -895,6 +1008,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fixtures", type=Path, help="write the Rust parity test's fixtures there")
     ap.add_argument("--reference", type=Path, help="hold these networks to a run of tools/sovits_reference.py")
     args = ap.parse_args(argv)
+    if diagnostic is not None and (args.ref_wav != KIT_CLIP or args.ref_text != KIT_WORDS or args.aux_wav
+                                   or args.weights or args.gpt or args.sovits):
+        raise SystemExit("The public reference diagnostic accepts no alternate clip or model")
     for folder in filter(None, (args.out, args.fixtures)):
         if checkout := checkout_around(folder):
             raise SystemExit(f"{folder} is inside {checkout}, a checkout of a public repository: a trained voice is "
@@ -915,9 +1031,8 @@ def main(argv: list[str] | None = None) -> int:
     torch.set_grad_enabled(False)
     weights = args.weights or args.gpt_sovits / "GPT_SoVITS" / "pretrained_models"
     nets = Networks.load(weights, args.gpt or weights / "s1v3.ckpt", args.sovits or weights / "v2Pro" / "s2Gv2Pro.pth")
-    data, model = nets.sovits.data, nets.sovits.model
-    if data["win_length"] != data["filter_length"]:
-        raise SystemExit("this SoVITS checkpoint's window is not its FFT's length")
+    config = engine_config(nets)
+    data = nets.sovits.data
 
     # Everything a wrong path or file could stop, before anything of an earlier export goes.
     text = args.gpt_sovits / "GPT_SoVITS" / "text"
@@ -929,9 +1044,10 @@ def main(argv: list[str] | None = None) -> int:
     if len(symbols) != known:
         raise SystemExit(f"the symbol table has {len(symbols)} entries; the weights were trained on {known}")
 
-    clips = [read_clip(p, data["sampling_rate"], data["filter_length"], data["hop_length"])
+    clips = [read_clip(p, data["sampling_rate"], data["filter_length"], data["hop_length"], diagnostic=diagnostic, magnitude=magnitude)
              for p in [args.ref_wav, *args.aux_wav]]
-    voice = encode_voice(nets, clips, args.ref_text.read_text(encoding="utf-8").strip(), args.timbre)
+    voice = encode_voice(nets, clips, args.ref_text.read_text(encoding="utf-8").strip(), args.timbre,
+                         diagnostic=diagnostic)
     checked = voice
     if args.verify and args.verify_with:
         checked = {**voice, "prompt": json.loads(args.verify_with.read_text(encoding="utf-8"))["prompt"]}
@@ -968,13 +1084,6 @@ def main(argv: list[str] | None = None) -> int:
     if failed:
         print(f"FAILED, so no {CONFIG} is written and the engine will not load {args.out}: {'; '.join(failed)}")
         return 1
-    config = {
-        "format": 3, "version": nets.version, "sample_rate": data["sampling_rate"],
-        "filter_length": data["filter_length"], "hop_length": data["hop_length"], "win_length": data["win_length"],
-        "vocab": nets.gpt.vocab, "layers": len(nets.gpt.layers), "heads": nets.gpt.heads, "hidden": nets.gpt.width,
-        "inter_channels": model["inter_channels"], "gin_channels": model["gin_channels"], "max_sec": nets.gpt.max_sec,
-        "noise_scale": 0.5,
-    }
     (args.out / CONFIG).write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(f"{CONFIG}: {nets.version}, ready for the engine")
     return 0

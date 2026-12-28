@@ -71,7 +71,9 @@ $port = 41729
 $voice = 'Spoken Players Kafka'
 $hkcu = 'HKCU:\SOFTWARE\KafkaTTS'
 $switches = [ordered]@{ 'ServerEngine' = 'rust'; 'Transport' = 'pipe'; 'InstallerEngine' = 'rust' }
-$pins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+# The default published kit's exact historical pins (f1882d2), not this source tree's new pins.
+$publishedPins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+$pins = $VenvPins
 $model = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
 # What the test build reads. Set for the player's account too: the app is started by its task, which knows no other.
 $hooks = @{
@@ -261,11 +263,14 @@ try {
     $venvPython = Join-Path $home1 'venv\Scripts\python.exe'
     [void](Invoke-Native { & (Join-Path $home1 'python\python.exe') -m venv (Join-Path $home1 'venv') })
     $wheels = Join-Path $root 'wheels'
-    foreach ($name in 'torch', 'torchaudio', 'faster-qwen3-tts', 'transformers') { New-Wheel $wheels $name $pins[$name] ($name -replace '-', '_') $(if ($name -eq 'torch') { $torch } else { "v = '$($pins[$name])'" }) }
+    foreach ($name in 'torch', 'torchaudio', 'faster-qwen3-tts', 'transformers') {
+        $version = $publishedPins[$name]
+        New-Wheel $wheels $name $version ($name -replace '-', '_') $(if ($name -eq 'torch') { $torch.Replace($pins['torch'], $version) } else { "v = '$version'" })
+    }
     $pip = @('-m', 'pip', 'install', '--quiet', '--disable-pip-version-check')
     $said = Invoke-Native { & $venvPython @pip --no-deps (Get-ChildItem -LiteralPath $wheels -Filter '*.whl' | ForEach-Object { $_.FullName }) }
-    $said += Invoke-Native { & $venvPython @pip numpy scipy psutil "piper-tts==$($pins['piper-tts'])" 'pystray==0.19.5' }
-    Check 'setup: a Python environment with the packages the kit pins' (@($pins.Keys | Where-Object { (Get-Installed $home1 $_) -ne $pins[$_] }).Count -eq 0) ($said -join '; ')
+    $said += Invoke-Native { & $venvPython @pip numpy scipy psutil "piper-tts==$($publishedPins['piper-tts'])" 'pystray==0.19.5' }
+    Check 'setup: a Python environment with the published kit pins' (@($publishedPins.Keys | Where-Object { (Get-Installed $home1 $_) -ne $publishedPins[$_] }).Count -eq 0) ($said -join '; ')
     Set-Content -LiteralPath (Join-Path $home1 'venv\.kafka-ok') -Value 'installed 2026-12-15T10:00:00, kit kit-v0.13.3 (abc1234)'
     New-Model $home1
     New-Item -ItemType Directory -Force -Path (Join-Path $home1 'piper'), (Join-Path $home1 'server') | Out-Null
@@ -308,7 +313,23 @@ try {
         Start-ScheduledTask -TaskName $TrayTaskName
         Check "$Published opened again runs the server in its exe, with the pipe" (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-Server).Count -eq 1 -and (Test-Ready) -and @(Get-Pipes).Count -eq 1 } 120) (Format-Processes (Get-Ours))
     }
+    # The historical kit above is deliberately unmodified. Simulate the secure full-kit runtime migration before testing
+    # a later small archive; the end-to-end full replacement and rollback are covered by update_checks.ps1 case 9.
     $publisheds = @(Get-Ours | ForEach-Object { [int]$_.ProcessId })
+    $migrationWheels = Join-Path $root 'migration-wheels'
+    $changed = @($pins.Keys | Where-Object { (Get-Installed $home1 $_) -ne $pins[$_] })
+    foreach ($name in $changed) {
+        $version = $pins[$name]
+        New-Wheel $migrationWheels $name $version ($name -replace '-', '_') $(if ($name -eq 'torch') { $torch.Replace($pins['torch'], $version) } else { "v = '$version'" })
+    }
+    [void](Invoke-Native { & $venvPython -m pip uninstall -y @VenvRetired })
+    if ($changed.Count) {
+        [void](Invoke-Native { & $venvPython @pip --no-index --no-deps (Get-ChildItem -LiteralPath $migrationWheels -Filter '*.whl' | ForEach-Object { $_.FullName }) })
+    }
+    $secure = @($pins.Keys | Where-Object { (Get-Installed $home1 $_) -ne $pins[$_] }).Count -eq 0 -and
+        @($VenvRetired | Where-Object { Get-Installed $home1 $_ }).Count -eq 0
+    Check 'the secure simulated runtime has every current pin and no retired packages' $secure
+    if (-not $secure) { throw 'the secure stand-in runtime migration failed' }
     if ($VoiceFolder) {
         # A voice of the player's own, where the starter pack leaves one: there before the update, as on their PC
         $madeVoices = -not (Test-Path -LiteralPath $voices)
@@ -511,6 +532,7 @@ try {
     Write-Host $_.ScriptStackTrace
     $failed++
 } finally {
+    Remove-WindowProbe
     if ($failed) { foreach ($f in 'app.log', 'server.log', 'bridge.log') { Show-Log (Join-Path $logs $f) } }
     foreach ($p in $mock, $line) { if ($p) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { } } }
     foreach ($n in 'KAFKA_KIT_TEST', 'KAFKA_KIT_API', 'KAFKA_KIT_DIR', 'KAFKA_KIT_NONINTERACTIVE') { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }

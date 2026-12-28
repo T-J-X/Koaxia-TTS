@@ -73,13 +73,14 @@ param(
     [int]$Port = 41729,
     [string]$Python,
     [string]$TorchIndex = 'https://download.pytorch.org/whl/cu128',
-    [string]$TorchVersion = '2.9.1',   # what the server was tested with (faster-qwen3-tts's CUDA graphs)
+    [string]$TorchVersion = '2.10.0',   # pinned kit version; voice and CUDA graph qualification required before publishing
     [string]$User,
     [switch]$SkipPython,
     [switch]$Standard,
     [switch]$NoTask,             # the app does not start with Windows
     [switch]$StartWithWindows,   # it does; with neither, as it was before
-    [switch]$Yes
+    [switch]$Yes,
+    [switch]$NoReopen            # the installer's window opens the app again when this is over (installer-ui.ps1)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -256,6 +257,9 @@ foreach ($earlier in $moveFrom) { Write-Host "  earlier install: $earlier (it mo
 $fullKitHow = "Get the full kit, which makes it again: in PowerShell, run `$env:KAFKA_FULL_KIT = '1' and then the one-line installer."
 $smallKit = Test-SmallKit $Kit
 if ($smallKit) { $SkipPython = $true }
+if (-not $SkipPython -and ($Standard -or -not (Test-KitWheels $Kit) -or -not (Test-Path -LiteralPath (Join-Path $Kit 'wheels\requirements-lock.txt') -PathType Leaf))) {
+    throw "This Alpha needs the full verified offline inference kit; online or standard-engine fallback is not supported. Nothing was changed. $fullKitHow"
+}
 if ($SkipPython) {
     # (a whole one before what is left of another, which gives way to it: common.ps1 Clear-VenvPlaces)
     $venvs = @(@($InstallDir) + $moveFrom | ForEach-Object { Join-Path $_ 'venv' } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'Scripts\python.exe') })
@@ -263,9 +267,9 @@ if ($SkipPython) {
     $why = ''
     if ($keptVenv -and (-not (Test-OnlyAdminsChange (Split-Path $keptVenv)) -or -not (Test-TrustedVenv $keptVenv))) {
         $why = "Programs without administrator rights could change the Python environment in $keptVenv, and the installer runs it as administrator."
-    } elseif ($smallKit -and -not $keptVenv) {
+    } elseif (-not $keptVenv) {
         $why = 'This is the small update: it has no Python in it, and there is none here to keep.'
-    } elseif ($smallKit -and -not (Test-KeptVenv $keptVenv)) {
+    } elseif (-not (Test-KeptVenv $keptVenv)) {
         $why = "The Python environment in $keptVenv is not the one this version needs."
     }
     if ($why) { throw "$why Nothing was changed. $fullKitHow" }
@@ -318,6 +322,16 @@ if ($dll -like '*\bridge\dist\kafka_sapi.dll' -and (Test-Path -LiteralPath $dllS
 # event), and opened again at the end; the old tray goes too (their speak lines hold the bridge DLL).
 $studioWasOpen = $false
 try { $studioWasOpen = Stop-VoiceStudio } catch { }
+$openAppAgain = {
+    param([string[]]$Dirs)
+    # The app this install closed opens again, and ends up in front. With -NoReopen the installer's window does that when
+    # this is over (it finds this line): it has the foreground to give, and what is to be read stays in front alone until
+    # the player closes it. A game in front keeps its place.
+    if ($NoReopen) { Write-Host '  Open again: Koaxia TTS was open, and the installer''s window opens it.'; return }
+    if (Test-GameInFront) { Write-Host '  Koaxia TTS was open. World of Warcraft is in front: open the app from the Koaxia K by the clock, or the Start menu.'; return }
+    Write-Host '  Opening Koaxia TTS again (it was open when the update started).'
+    [void](Open-AppInFront $Dirs)   # (whether it started is not asked here, and must not be printed into the log)
+}
 Stop-KafkaTray
 # The bridge DLL still in use (WoW or another program speaking with the voice) would stop the copy below (or the
 # move of an earlier install folder) after the clean reinstall had begun: checked now, while nothing has been removed.
@@ -326,7 +340,7 @@ foreach ($dllFolder in @($InstallDir) + $moveFrom) {
     if (-not (Test-Path -LiteralPath $dllInUse)) { continue }
     try { [IO.File]::Open($dllInUse, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None).Dispose() } catch {
         # Nothing was removed: the app it closed opens again (from where it is installed now)
-        if ($studioWasOpen) { try { Start-VoiceStudio (@($InstallDir) + $moveFrom) } catch { } }
+        if ($studioWasOpen) { try { & $openAppAgain (@($InstallDir) + $moveFrom) } catch { } }
         throw "kafka_sapi.dll is in use (WoW, or another program speaking with the voice, is still running?): close it and run Install Kafka again. Nothing was removed."
     }
 }
@@ -505,7 +519,7 @@ if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
     } else {
         $torch = @("torch==$TorchVersion", "torchaudio==$TorchVersion")
         if ($offline) {
-            # Pinned, so a newer PyTorch left by an older installer is replaced (2.9.1 matches the kit's 2.9.1+cu128).
+            # Pinned, so a newer PyTorch left by an older installer is replaced (2.10.0 matches the kit's 2.10.0+cu128).
             Invoke-InstallerPython $venvPython ($pip + $from + $torch); Assert-Exit "installing PyTorch from the kit"
         } else {
             Invoke-InstallerPython $venvPython ($pip + $torch + @('--index-url', $TorchIndex)); Assert-Exit "installing PyTorch from $TorchIndex (check the internet connection and run Install Kafka again)"
@@ -519,8 +533,8 @@ if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
             Invoke-Quiet { Invoke-InstallerPython $venvPython ($unpip + @('faster-qwen3-tts', 'qwen-tts-hf')) } | Out-Null
             Invoke-InstallerPython $venvPython ($pip + @('-r', (Join-Path $InstallDir 'server\requirements.txt'))); Assert-Exit "installing qwen-tts"
         }
-        # The Piper fallback voice and the tray icon.
-        Invoke-InstallerPython $venvPython ($pip + $from + @('piper-tts==1.9.0', 'pystray==0.19.5')); Assert-Exit "installing piper-tts and pystray"
+        # The Piper fallback voice; the Rust app owns the tray.
+        Invoke-InstallerPython $venvPython ($pip + $from + @('piper-tts==1.9.0')); Assert-Exit "installing piper-tts"
     }
     Set-AdminOwner $venv
     Set-Content -LiteralPath $marker -Value "installed $(Get-Date -Format s), kit $kitVersion"
@@ -827,8 +841,7 @@ if ($leftNote) { Write-Host "  Earlier folder: $leftNote" -ForegroundColor Yello
 $asideNote = Get-MovedAsideNote $InstallDir
 if ($asideNote) { Write-Host "  Set aside: $asideNote" -ForegroundColor Yellow }
 if ($studioWasOpen) {
-    Write-Host '  Opening Koaxia TTS again (it was open when the update started).'
-    try { Start-VoiceStudio $InstallDir } catch { Write-Warning "could not open Koaxia TTS again ($($_.Exception.Message)): it is in the Start menu" }
+    try { & $openAppAgain $InstallDir } catch { Write-Warning "could not open Koaxia TTS again ($($_.Exception.Message)): it is in the Start menu" }
 }
 $finished = $true
 
@@ -847,7 +860,7 @@ if ($interactiveInstall) {
             $guide = Join-Path $InstallDir 'tutorial.html'
             Open-AsUser $guide   # as the signed-in user, not in an administrator's browser
         } elseif ($next -eq '2') {
-            Start-VoiceStudio $InstallDir
+            [void](Start-VoiceStudio $InstallDir)
         } elseif ($next -eq '3') {
             [void](Start-KitWindow $User $InstallDir 'test-voice.ps1' $VoiceName '-Interactive')   # in a window of the player's
         } elseif ($next -eq '4') {

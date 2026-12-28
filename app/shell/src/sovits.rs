@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use kafka_app_core::launch::SpeedTrial;
 use kafka_app_core::server::cli::Options;
 use kafka_app_core::server::frames::SAMPLE_RATE;
 use kafka_app_core::server::phrase_cache::content_of;
@@ -18,10 +19,6 @@ use kafka_sovits::{Device, EngineOptions, Error, Provider, SovitsEngine, Stop, W
 
 /// Goes up when a change to the engine changes what a voice sounds like: lines said before are then made anew.
 const SOUND: u32 = 1;
-/// The most seconds of work for a second of speech with which a long sentence is heard while the rest of it is made. A
-/// piece is made together with the tokens before it, which costs up to three times as much: a slower card would have it
-/// ready no sooner than the whole sentence.
-const EARLY_UNDER: f64 = 0.3;
 
 struct Sovits {
     engine: SovitsEngine,
@@ -50,7 +47,9 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
     }
     let folder = Path::new(options.get("--checkpoint").ok_or("the server named no voice folder")?);
     let words = |e: Error| e.to_string();
+    let trial = speed_trial();
     let opts = EngineOptions {
+        padded_decoder: trial.padding,
         provider: match options.get("--device") {
             Some("cpu") => Provider::Cpu,
             _ => Provider::DirectMl, // also with Qwen's "cuda:0"
@@ -62,10 +61,13 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
     };
     let voice = kafka_sovits::Voice::read(&folder.join(VOICE_FILE)).map_err(words)?;
     let mut picked = pick(folder, &voice, &opts).map_err(words)?;
-    picked.engine.early = early(picked.way.device, picked.cost);
-    if let Err(e) = picked.engine.warm_decoder() {
-        // It is tried again when a line needs it, and what is wrong then is that line's answer.
-        eprintln!("GPT-SoVITS: the decoder is not ready for long sentences yet ({e})");
+    // The picker limits padding to DirectML. Keep just the session the test line needed in graphics memory.
+    picked.engine.early = trial.chunks && picked.way.device != Device::Cpu;
+    if trial != SpeedTrial::default() {
+        eprintln!(
+            "GPT-SoVITS: requested {trial:?}, active {:?}",
+            active_trial(&picked.engine)
+        );
     }
     let refused: Vec<String> = picked
         .refused
@@ -82,23 +84,16 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
     whys.dedup();
     // Into the worker's console log, whatever was picked in the end.
     eprintln!(
-        "GPT-SoVITS speaks on {} ({:.2} s of work for a second of speech{}); not taken: {refused:?}",
+        "GPT-SoVITS speaks on {} ({:.2} s of work for a second of speech); not taken: {refused:?}",
         picked.way.name(),
-        picked.cost,
-        if picked.engine.early {
-            ", long sentences are heard while they are made"
-        } else {
-            ""
-        }
+        picked.cost
     );
-    let files: Vec<PathBuf> = files(
+    let files = files(
+        folder,
         picked.way,
         picked.engine.fixed_cache(),
-        picked.engine.config().decoder(),
-    )
-    .iter()
-    .map(|f| folder.join(f))
-    .collect();
+        picked.engine.config().decoder_files(picked.way.fp16),
+    );
     let content = content_of(&files).map_err(|e| format!("the voice's files cannot be read again: {e}"))?;
     let device_reason = (picked.way.device == Device::Cpu && !whys.is_empty()).then(|| whys.join("; "));
     Ok(Box::new(Sovits {
@@ -113,14 +108,37 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
     }))
 }
 
-/// Whether a long sentence is heard while the rest of it is made: on a card that is far ahead of the speech. Once its
-/// first piece plays, the rest has to come faster than it is heard, and the processor has a game to run.
-fn early(device: Device, cost: f64) -> bool {
-    device != Device::Cpu && cost < EARLY_UNDER
+/// What the player's `SpeedTrial` says (`kafka_app_core::launch::speed_trial`). Nothing, where there is no registry.
+#[cfg(windows)]
+fn speed_trial() -> SpeedTrial {
+    kafka_app_core::win::settings::speed_trial()
+}
+
+#[cfg(not(windows))]
+fn speed_trial() -> SpeedTrial {
+    SpeedTrial::default()
+}
+
+/// Old single-graph models always decode whole sentences, even when a trial was requested.
+fn active_trial(engine: &SovitsEngine) -> SpeedTrial {
+    SpeedTrial {
+        padding: engine.padded_decoder(),
+        chunks: engine.early_enabled(),
+    }
+}
+
+/// A voice's identity with the trial it speaks with. A line said with a trial on is another take: it is never played
+/// for the same line without it, nor the other way round. Without one the identity is what it was before there were
+/// trials, so nobody's saved lines are made anew.
+fn with_trial(identity: String, trial: SpeedTrial) -> String {
+    if trial == SpeedTrial::default() {
+        return identity;
+    }
+    format!("{identity} {trial:?}")
 }
 
 /// ONNX Runtime from the install folder, by its full path only: never one that PATH or a variable names.
-fn runtime(exe: Option<&Path>) -> Result<PathBuf, String> {
+pub(super) fn runtime(exe: Option<&Path>) -> Result<PathBuf, String> {
     let name = if cfg!(windows) {
         "onnxruntime.dll"
     } else {
@@ -144,19 +162,24 @@ fn worth_another_try(card_mb: Option<u64>) -> bool {
     card_mb.is_some_and(|mb| mb >= 2000)
 }
 
-/// What a line's sound comes from: the graphs that run (`decoder`: the names of its own), the voice, and the front end's
-/// data.
-fn files(way: Way, fixed_cache: bool, decoder: &[&str]) -> Vec<String> {
+/// What a line's sound comes from: the graphs that run, the voice, and the front end's data.
+fn files(folder: &Path, way: Way, fixed_cache: bool, decoder: Vec<String>) -> Vec<PathBuf> {
     let gpt: &[&str] = match (way.fp16, fixed_cache, way.int8) {
         (true, ..) => &["t2s_start_fp16.onnx", "t2s_step_fp16.onnx"],
         (_, true, _) => &["t2s_start.onnx", "t2s_step.onnx"],
         (.., true) => &["t2s_int8.onnx"],
         _ => &["t2s.onnx"],
     };
-    let end = if way.fp16 { "_fp16.onnx" } else { ".onnx" };
-    let decoder = decoder.iter().map(|graph| format!("{graph}{end}"));
-    let others = gpt.iter().chain(&["sovits-onnx.json", VOICE_FILE]).chain(&FILES);
-    decoder.chain(others.map(|file| file.to_string())).collect()
+    gpt.iter()
+        .map(|f| folder.join(f))
+        .chain(decoder.iter().map(|f| folder.join(f)))
+        .chain(
+            ["sovits-onnx.json", VOICE_FILE]
+                .iter()
+                .chain(&FILES)
+                .map(|f| folder.join(f)),
+        )
+        .collect()
 }
 
 impl Voice for Sovits {
@@ -181,15 +204,11 @@ impl Voice for Sovits {
     }
 
     fn identity(&self) -> String {
-        // A sentence that is heard while it is made is another take: never played for the one made whole.
-        format!(
-            "sovits {SOUND} {:?} {:?} {:?} {}{}",
-            self.way,
-            self.seed,
-            self.engine.settings,
-            self.content,
-            if self.engine.early { " early" } else { "" }
-        )
+        let identity = format!(
+            "sovits {SOUND} {:?} {:?} {:?} {}",
+            self.way, self.seed, self.engine.settings, self.content
+        );
+        with_trial(identity, active_trial(&self.engine))
     }
 
     fn tune(&mut self, tuning: Tuning) {
@@ -197,13 +216,19 @@ impl Voice for Sovits {
         self.engine.settings.fragment_interval = tuning.pause;
     }
 
-    fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<Spoken, SayError> {
+    fn say(
+        &mut self,
+        text: &str,
+        playback: f64,
+        over: &Arc<AtomicBool>,
+        sound: &mut dyn FnMut(&[f32]),
+    ) -> Result<Spoken, SayError> {
         // A sentence that comes in pieces is resampled as one sound: each piece alone would be wrong at its ends.
         let mut resampler = Resampler::new(self.engine.config().sample_rate, SAMPLE_RATE);
         let mut spoken = Spoken::Whole;
         let said = self
             .engine
-            .say_streaming(text, &Stop::watching(over.clone()), &mut |fragment| {
+            .say_streaming_at(text, playback, &Stop::watching(over.clone()), &mut |fragment| {
                 if fragment.cut {
                     spoken = Spoken::Cut;
                 }
@@ -266,11 +291,26 @@ mod tests {
         assert!(!worth_another_try(Some(128)) && !worth_another_try(None));
     }
 
+    #[cfg(not(windows))]
     #[test]
-    fn only_a_fast_card_is_heard_before_a_sentence_is_whole() {
-        assert!(early(Device::DirectMl, 0.13) && early(Device::Cuda, 0.29));
-        assert!(!early(Device::DirectMl, 0.3) && !early(Device::DirectMlSoftware, 4.0));
-        assert!(!early(Device::Cpu, 0.1), "the game needs it");
+    fn no_registry_means_no_speed_trial() {
+        assert_eq!(speed_trial(), SpeedTrial::default());
+    }
+
+    #[test]
+    fn lines_said_before_are_kept_unless_a_trial_is_on() {
+        let before = "sovits 1 Way { .. } Some(1234) Settings { .. } 0123abcd".to_string();
+        assert_eq!(with_trial(before.clone(), SpeedTrial::default()), before);
+        let padded = SpeedTrial {
+            padding: true,
+            chunks: false,
+        };
+        let pieces = SpeedTrial {
+            padding: false,
+            chunks: true,
+        };
+        let (a, b) = (with_trial(before.clone(), padded), with_trial(before.clone(), pieces));
+        assert!(a != before && b != before && a != b && a.starts_with(&before));
     }
 
     #[test]
@@ -281,30 +321,29 @@ mod tests {
     #[test]
     fn another_model_file_is_another_voice() {
         let way = |device, fp16, int8| Way { device, fp16, int8 };
-        let has = |way, fixed, decoder: &[&str], names: &[&str]| {
-            let files = files(way, fixed, decoder);
-            files.len() == names.len() + 2 + FILES.len()
-                && names.iter().all(|name| files.iter().any(|file| file == name))
-                && files.iter().any(|file| file == VOICE_FILE)
-        };
-        let two = ["vits_latent", "vits_sound"];
-        let graphs = [
-            "t2s_start_fp16.onnx",
-            "t2s_step_fp16.onnx",
-            "vits_latent_fp16.onnx",
-            "vits_sound_fp16.onnx",
-        ];
-        assert!(has(way(Device::DirectMl, true, false), true, &two, &graphs));
-        let graphs = ["t2s_start.onnx", "t2s_step.onnx", "vits_latent.onnx", "vits_sound.onnx"];
-        assert!(has(way(Device::DirectMl, false, false), true, &two, &graphs));
-        let cpu = |int8| way(Device::Cpu, false, int8);
-        assert!(has(
-            cpu(false),
-            false,
-            &two,
-            &["t2s.onnx", "vits_latent.onnx", "vits_sound.onnx"]
-        ));
-        // The decoder has no int8 version; and a folder of the format before has it in one graph.
-        assert!(has(cpu(true), false, &["vits"], &["t2s_int8.onnx", "vits.onnx"]));
+        let folder = Path::new("model");
+        let gpt = |way, fixed| files(folder, way, fixed, vec![])[0].clone();
+        assert_eq!(
+            gpt(way(Device::DirectMl, true, false), true),
+            folder.join("t2s_start_fp16.onnx")
+        );
+        assert_eq!(
+            gpt(way(Device::DirectMl, false, false), true),
+            folder.join("t2s_start.onnx")
+        );
+        assert_eq!(gpt(way(Device::Cpu, false, true), false), folder.join("t2s_int8.onnx"));
+        assert_eq!(gpt(way(Device::Cpu, false, false), false), folder.join("t2s.onnx"));
+        for graphs in [vec!["vits.onnx"], vec!["vits_latent.onnx", "vits_sound.onnx"]] {
+            let paths = files(
+                folder,
+                way(Device::Cpu, false, true),
+                false,
+                graphs.iter().map(|s| s.to_string()).collect(),
+            );
+            assert_eq!(paths.len(), 1 + graphs.len() + 2 + FILES.len());
+            for name in graphs.into_iter().chain(["sovits-onnx.json", VOICE_FILE]).chain(FILES) {
+                assert!(paths.contains(&folder.join(name)), "{name}");
+            }
+        }
     }
 }

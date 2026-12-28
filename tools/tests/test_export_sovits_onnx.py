@@ -47,6 +47,24 @@ def no_grad():
         yield
 
 
+def test_reference_magnitude_diagnostics_keep_original_and_log_only_hashes(capsys):
+    from native_kit import public_stage_digest
+    import re
+
+    spec = torch.tensor([[[3 + 4j, 0 + 0j], [1 + 1j, -0.25 + 0.75j]]], dtype=torch.complex64)
+    baseline = torch.sqrt(torch.view_as_real(spec).pow(2).sum(-1) + 1e-8)
+    assert torch.equal(tool.reference_magnitude(spec), baseline)
+    assert capsys.readouterr().out == ""
+    assert torch.equal(tool.reference_magnitude(spec, public_stage_digest), baseline)
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 5
+    expected = ("squared", "sum", "energy", "numpy_sqrt.different_count=[0-4]",
+                "scalar_sqrt.different_count=[0-4]")
+    for line, stage in zip(lines, expected):
+        assert re.fullmatch(r"Public reference stage: clip\.magnitude\." + stage
+                            + r" shape=\([0-9, ]+\) dtype=<f4 sha256=[0-9a-f]{64}", line)
+
+
 def gpt_checkpoint(net) -> dict:
     """The network's tensors under GPT-SoVITS's names."""
     names = {"text.weight": "ar_text_embedding.word_embeddings.weight", "text_alpha": "ar_text_position.alpha",
@@ -128,6 +146,22 @@ def test_a_checkpoint_gives_back_the_networks(tiny, nets):
     assert nets.version == "v2Pro"
 
 
+def test_the_player_can_read_the_exports_dimensions(nets, monkeypatch):
+    assert tool.engine_config(nets)["hop_length"] == 640
+    with monkeypatch.context() as patch:
+        patch.setitem(nets.sovits.data, "sampling_rate", 32003)
+        with pytest.raises(SystemExit, match="32 kHz"):
+            tool.engine_config(nets)
+    with monkeypatch.context() as patch:
+        patch.setitem(nets.sovits.model, "inter_channels", 65536)
+        with pytest.raises(SystemExit, match="model dimensions"):
+            tool.engine_config(nets)
+    with monkeypatch.context() as patch:
+        patch.setattr(nets.gpt, "heads", 0)
+        with pytest.raises(SystemExit, match="model dimensions"):
+            tool.engine_config(nets)
+
+
 def test_fine_tuned_weights_with_their_settings_object_load(tiny, tmp_path, monkeypatch):
     # GPT-SoVITS saves a trained SoVITS with its settings as utils.HParams objects, and its version over the zip's "PK".
     _, _, sovits = tiny
@@ -202,6 +236,81 @@ def test_a_gpt_of_another_kind_is_refused(tiny):
 
 def test_the_graphs_match_pytorch(nets, exported):
     assert tool.verify(nets, GRAPHS, None, voice(), SYMBOLS, exported).failed == []
+
+
+def test_decoder_checks_the_rooms_the_engine_uses():
+    assert tool.decoder_room(1, 1, 0.95) == (128, 128, 321)
+    assert tool.decoder_room(128, 128, 2.0) == (128, 128, 321)
+    assert tool.decoder_room(129, 20, 0.8) == (256, 128, 641)
+    assert tool.decoder_room(20, 129, 0.95) == (512, 256, 1281)
+    assert tool.decoder_room(128, 1, 0.79) == (128, 128, 513)
+    assert tool.decoder_room(1, 257, 1.0) == (1, 257, 2)
+    assert tool.decoder_room(513, 42, 1.0) == (513, 42, 1026)
+    assert tool.decoder_shapes("vits_sound_fp16") == [{"F": 128}]
+    assert [s["L"] for s in tool.decoder_shapes("vits_latent")] == [321, 513, 641, 1025, 1281, 2049]
+
+
+@pytest.mark.parametrize("kernel", [16, 20])
+def test_sound_windows_keep_the_complete_context_for_both_pro_models(kernel):
+    model = {"upsample_rates": [10, 8, 2, 2, 2], "upsample_kernel_sizes": [kernel, 16, 8, 2, 2],
+             "resblock_kernel_sizes": [3, 7, 11], "resblock_dilation_sizes": [[1, 3, 5]] * 3}
+    assert tool.sound_context(model) == tool.LEAD == 11
+    model["resblock_dilation_sizes"][-1] = [1, 5, 9]
+    assert tool.sound_context(model) > tool.LEAD
+
+
+@pytest.mark.parametrize("precision", ["", "_fp16"])
+def test_decoder_masks_ignore_every_padded_input(exported, precision):
+    """Change only the spare places. Real frames and samples must stay the same, and the spare outputs zero."""
+    import onnxruntime as ort
+
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 1
+    latent, sound = (ort.InferenceSession(str(exported / f"{g}{precision}.onnx"), opts, providers=["CPUExecutionProvider"])
+                     for g in tool.DECODER)
+    mask = lambda n: np.array([[[1.0] * n + [0.0] * 7]], np.float32)
+    codes, phones, frames = 14, 11, 28
+    rng = np.random.default_rng(9)
+    floats = lambda *shape: rng.standard_normal(shape).astype(np.float32)
+    feed = {"codes": rng.integers(0, 1024, (1, codes + 7), dtype=np.int64),
+            "phones": rng.integers(0, len(SYMBOLS), (1, phones + 7), dtype=np.int64),
+            "ge": floats(1, 12, 1), "noise": floats(1, 8, frames + 7), "noise_scale": np.array(0.5, np.float32),
+            "codes_real": mask(codes), "phones_real": mask(phones), "frames_real": mask(frames),
+            "left": np.arange(frames + 7, dtype=np.int64), "right": np.arange(frames + 7, dtype=np.int64),
+            "part": np.zeros((1, 1, frames + 7), np.float32)}
+    expected = latent.run(None, feed)[0]
+    for key in ("codes", "phones", "noise", "left", "right", "part"):
+        feed[key][..., -7:] = 1
+    actual = latent.run(None, feed)[0]
+    assert not np.any(actual[..., frames:])
+    np.testing.assert_array_equal(actual, expected)
+    to_sound = {"latent": actual, "ge": feed["ge"], "frames_real": mask(frames)}
+    expected = sound.run(None, to_sound)[0]
+    to_sound["latent"][..., frames:] = floats(1, 8, 7)
+    actual = sound.run(None, to_sound)[0]
+    assert not np.any(actual[..., frames * 640:])
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_decoder_windows_agree_with_a_whole_sentence_at_the_inner_edges(nets, exported):
+    import onnxruntime as ort
+
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 1
+    graphs = [ort.InferenceSession(str(exported / f"{g}.onnx"), opts, providers=["CPUExecutionProvider"])
+              for g in tool.DECODER]
+    # A window exactly full, then a window short by one frame, then several windows at a slower speed.
+    for count, speed in [(64, 1.0), (64, 0.999), (129, 0.75)]:
+        codes = torch.arange(count).unsqueeze(0)
+        phones = torch.arange(13).unsqueeze(0)
+        noise = tool.noise_for(count, speed, 8)
+        ge = torch.randn(1, 12, 1)
+        args = (codes, phones, ge, noise, torch.tensor(0.5))
+        line = dict(zip(("codes", "phones", "ge", "noise", "noise_scale"), (a.numpy() for a in args)))
+        target = nets.sovits.decode(*args).numpy()
+        got = tool.decoded(*graphs, line, speed, True)
+        assert got.shape == (1, 1, 640 * noise.shape[-1])
+        np.testing.assert_allclose(got, target, atol=1e-5)
 
 
 def test_graphs_of_other_weights_fail(nets, exported):

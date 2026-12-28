@@ -2,7 +2,7 @@
 //! `LuxTTSBackend.load` uses it) and the inverse STFT that ends Vocos (`torch.istft`).
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
@@ -199,12 +199,50 @@ pub fn resample(x: &[f32], orig: u32, new: u32) -> Vec<f32> {
         return x.to_vec();
     }
     let (orig, new, width) = steps(orig, new);
+    let kernels = sinc_kernels(orig, new, width);
+    convolve(x, orig, width, &kernels, |kernel, chunk| dot(kernel, chunk))
+}
+
+/// The backup voice supplies finite, peak-normalised 22,050 Hz samples. Cache only this rate pair.
+/// In the kit's 160 phases just 12 or 13 of 161 taps survive rounding to f32. Drop only exact
+/// zeroes at the edges of the same torchaudio kernels, keeping the alignment and sum order.
+pub(crate) fn resample_backup_22050(x: &[f32]) -> Vec<f32> {
+    struct Phase {
+        full: Vec<f32>,
+        active: std::ops::Range<usize>,
+    }
+    static PHASES: LazyLock<Vec<Phase>> = LazyLock::new(|| {
+        let (orig, new, width) = steps(22_050, SAMPLE_RATE);
+        sinc_kernels(orig, new, width)
+            .into_iter()
+            .map(|full| {
+                let first = full.iter().position(|&k| k != 0.0).unwrap_or(0);
+                let end = full.iter().rposition(|&k| k != 0.0).map_or(full.len(), |i| i + 1);
+                Phase {
+                    full,
+                    active: first..end,
+                }
+            })
+            .collect()
+    });
+    if x.is_empty() {
+        return Vec::new();
+    }
+    let (orig, _, width) = steps(22_050, SAMPLE_RATE);
+    convolve(x, orig, width, &PHASES, |phase, chunk| {
+        let y = dot(&phase.full[phase.active.clone()], &chunk[phase.active.clone()]);
+        // Even adding zero can change the sign bit of a zero result.
+        if y == 0.0 { dot(&phase.full, chunk) } else { y }
+    })
+}
+
+fn sinc_kernels(orig: usize, new: usize, width: usize) -> Vec<Vec<f32>> {
     let lowpass_width = LOWPASS_WIDTH;
     let base = orig.min(new) as f64 * 0.99;
     let taps = 2 * width + orig;
     let scale = base / orig as f64;
     // One kernel per output phase, as torchaudio's `_get_sinc_resample_kernel`.
-    let kernels: Vec<Vec<f32>> = (0..new)
+    (0..new)
         .map(|phase| {
             (0..taps)
                 .map(|k| {
@@ -217,7 +255,16 @@ pub fn resample(x: &[f32], orig: u32, new: u32) -> Vec<f32> {
                 })
                 .collect()
         })
-        .collect();
+        .collect()
+}
+
+fn dot(kernel: &[f32], chunk: &[f32]) -> f32 {
+    kernel.iter().zip(chunk).map(|(k, s)| k * s).sum()
+}
+
+fn convolve<T>(x: &[f32], orig: usize, width: usize, kernels: &[T], sample: impl Fn(&T, &[f32]) -> f32) -> Vec<f32> {
+    let new = kernels.len();
+    let taps = 2 * width + orig;
     // Zero padding of `width` before and `width + orig` after, then a strided convolution.
     let mut padded = vec![0f32; width];
     padded.extend_from_slice(x);
@@ -227,8 +274,8 @@ pub fn resample(x: &[f32], orig: u32, new: u32) -> Vec<f32> {
     let mut out = Vec::with_capacity(frames * new);
     for f in 0..frames {
         let chunk = &padded[f * orig..f * orig + taps];
-        for kernel in &kernels {
-            out.push(kernel.iter().zip(chunk).map(|(k, s)| k * s).sum());
+        for kernel in kernels {
+            out.push(sample(kernel, chunk));
         }
     }
     out.truncate(target);
@@ -641,6 +688,44 @@ mod tests {
         assert_eq!(resample(&x[..10], 44_100, 24_000).len(), 6); // ceil(10 * 80 / 147)
         assert_eq!(resample(&x[..100], 24_000, 24_000), x[..100].to_vec());
         assert_eq!(resample(&x[..48_000.min(x.len())], 48_000, 24_000).len(), 22_050);
+    }
+
+    #[test]
+    fn backup_resampling_matches_every_bit_and_keeps_the_phase() {
+        fn check(input: &[f32]) {
+            let expected = resample(input, 22_050, 24_000);
+            let actual = resample_backup_22050(input);
+            assert_eq!(actual.len(), (input.len() * 160).div_ceil(147));
+            assert_eq!(actual.len(), expected.len());
+            for (i, (a, b)) in actual.iter().zip(expected).enumerate() {
+                assert_eq!(a.to_bits(), b.to_bits(), "sample {i} for input length {}", input.len());
+            }
+        }
+        // The padding, input step and first half-second frame can all end inside a kernel.
+        let tone: Vec<_> = (0..11_026).map(|i| (i as f32 * 0.37).sin()).collect();
+        for n in [0, 1, 6, 7, 8, 146, 147, 148, 159, 160, 161, 294, 11_025, 11_026] {
+            check(&tone[..n]);
+        }
+        check(&[0.0; 320]);
+        check(&[-0.0; 320]);
+        check(&[f32::from_bits(1), -f32::from_bits(1), -0.0, 0.0].repeat(80));
+        // At phase 80 of the second step, every active product is -0 and the omitted ones are +0.
+        let (orig, new, width) = steps(22_050, 24_000);
+        let mut signed = vec![0.0; orig - width];
+        signed.extend(
+            sinc_kernels(orig, new, width)[80]
+                .iter()
+                .map(|&k| 0.0_f32.copysign(if k == 0.0 { k } else { -k })),
+        );
+        check(&signed);
+        for i in [0, 146, 147, 148, 293] {
+            let mut impulse = [0.0; 294];
+            impulse[i] = 1.0;
+            check(&impulse);
+            if i == 147 {
+                assert_eq!(resample_backup_22050(&impulse)[160], 0.99);
+            }
+        }
     }
 
     #[test]

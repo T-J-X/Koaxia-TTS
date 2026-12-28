@@ -43,11 +43,32 @@ const PHONEMES: [&str; 70] = [
     "P", "R", "S", "SH", "T", "TH", "UH0", "UH1", "UH2", "UW", "UW0", "UW1", "UW2", "V", "W", "Y", "Z", "ZH",
 ];
 
-fn matvec(w: &[f32], x: &[f32], b: &[f32], out: &mut [f32]) {
-    let n = x.len();
-    for (i, o) in out.iter_mut().enumerate() {
-        let row = &w[i * n..(i + 1) * n];
-        *o = row.iter().zip(x).map(|(a, b)| a * b).sum::<f32>() + b[i];
+/// All three matrices have 256 columns, checked when loading the GRU. Work on eight independent
+/// rows at once, keeping each dot product in input order so rounding cannot change the next phoneme.
+fn matvec(w: &[f32], x: &[f32], bias: &[f32], out: &mut [f32]) {
+    const _: () = assert!(EMB == HID);
+    let (groups, last_rows) = w.as_chunks::<HID>().0.as_chunks::<8>();
+    let (outputs, tail) = out.as_chunks_mut::<8>();
+    for ([a, b, c, d, e, f, g, h], result) in groups.iter().zip(outputs) {
+        let mut sums = [-0.0; 8];
+        for (i, &v) in x.iter().enumerate() {
+            sums[0] += a[i] * v;
+            sums[1] += b[i] * v;
+            sums[2] += c[i] * v;
+            sums[3] += d[i] * v;
+            sums[4] += e[i] * v;
+            sums[5] += f[i] * v;
+            sums[6] += g[i] * v;
+            sums[7] += h[i] * v;
+        }
+        *result = sums;
+    }
+    // The 74 phoneme classes leave two rows.
+    for (row, result) in last_rows.iter().zip(tail) {
+        *result = row.iter().zip(x).map(|(a, b)| a * b).sum();
+    }
+    for (o, &b) in out.iter_mut().zip(bias) {
+        *o += b;
     }
 }
 
@@ -538,6 +559,27 @@ impl EnglishG2p {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gate_and_output_scores_match_scalar_products_bit_for_bit() {
+        let values = |n: usize| {
+            (0..n)
+                .map(|i| ((i * 37 % 101) as f32 - 50.0) / 53.0)
+                .collect::<Vec<_>>()
+        };
+        let x = values(HID);
+        for rows in [3 * HID, PHONEME_CLASSES] {
+            let weights = values(rows * HID);
+            let bias = values(rows);
+            let mut actual = vec![f32::NAN; rows];
+            matvec(&weights, &x, &bias, &mut actual);
+            for (i, &value) in actual.iter().enumerate() {
+                let row = &weights[i * HID..(i + 1) * HID];
+                let expected = row.iter().zip(&x).map(|(a, b)| a * b).sum::<f32>() + bias[i];
+                assert_eq!(value.to_bits(), expected.to_bits(), "row {i} of {rows}");
+            }
+        }
+    }
 
     #[test]
     fn tokens_as_tweet_tokenizer() {

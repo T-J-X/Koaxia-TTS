@@ -43,6 +43,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from hygiene import is_weights
+import qwen_inference
+import transformers_backport
+import accelerate_backport
 
 ROOT = Path(__file__).resolve().parent.parent
 INPUTS = ROOT / "tools" / "kit-inputs"
@@ -228,7 +231,7 @@ def wheel_sources(kit_files: dict[str, tuple[str, int]]) -> dict[str, tuple[str,
     for path in sorted(p for p in kit_files if p.startswith("wheels/")):
         filename = path.split("/", 1)[1]
         name, version = wheel_name_version(filename)
-        if name in SDIST_BUILT:
+        if name in SDIST_BUILT or name in (qwen_inference.PACKAGE, transformers_backport.PACKAGE, accelerate_backport.PACKAGE):
             continue  # built in fetch, from its source
         if name in TORCH_PACKAGES:
             if not torch_links.get(filename):
@@ -293,6 +296,33 @@ def cmd_check_remote(args) -> int:
         filename = path.split("/", 1)[1]
         name, version = wheel_name_version(filename)
         try:
+            if name == accelerate_backport.PACKAGE:
+                report((filename, digest, size) == accelerate_backport.WHEEL_RECEIPT, filename,
+                       "derived Accelerate shard-validation backport wheel receipt")
+                report(accelerate_backport.inputs_digest_ok(), "Accelerate backport patch", "exact SHA-256")
+                for package, version, source_name, source_sha, source_size in accelerate_backport.INPUTS:
+                    _, remote, remote_size = pypi_file(package, version, source_name)
+                    report((remote, remote_size) == (source_sha, source_size), source_name,
+                           "pinned Accelerate source/build input")
+                continue
+            if name == transformers_backport.PACKAGE:
+                report((filename, digest, size) == transformers_backport.WHEEL_RECEIPT, filename,
+                       "derived Transformers serving backport wheel receipt")
+                report(transformers_backport.inputs_digest_ok(), "Transformers backport patch and notice", "exact SHA-256")
+                for package, version, source_name, source_sha, source_size in transformers_backport.INPUTS:
+                    _, remote, remote_size = pypi_file(package, version, source_name)
+                    report((remote, remote_size) == (source_sha, source_size), source_name,
+                           "pinned Transformers source/build input")
+                continue
+            if name == qwen_inference.PACKAGE:
+                report((filename, digest, size) == qwen_inference.WHEEL_RECEIPT, filename,
+                       "derived inference-only wheel receipt")
+                report(qwen_inference.patch_digest_ok(), "Qwen inference source patch", "exact SHA-256")
+                for package, version, source_name, source_sha, source_size in qwen_inference.INPUTS:
+                    _, remote, remote_size = pypi_file(package, version, source_name)
+                    report((remote, remote_size) == (source_sha, source_size), source_name,
+                           "pinned Qwen source/build input")
+                continue
             if name in SDIST_BUILT:
                 sdist, want, want_size = SDIST_BUILT[name]
                 _, remote, remote_size = pypi_file(name, version, sdist)
@@ -381,7 +411,23 @@ def cmd_fetch(args) -> int:
         digest, size = kit_files[path]
         fetch_checked(url, out / path, digest, size, path)
     for path in wheels:
-        if wheel_name_version(path)[0] in SDIST_BUILT:
+        name = wheel_name_version(path)[0]
+        if name == qwen_inference.PACKAGE:
+            try:
+                qwen_inference.build(out / path, kit_files[path])
+            except (OSError, RuntimeError, ValueError) as exc:
+                failures.append(f"Qwen inference-only wheel: {exc}")
+        elif name == accelerate_backport.PACKAGE:
+            try:
+                accelerate_backport.build(out / path, kit_files[path])
+            except (OSError, RuntimeError, ValueError) as exc:
+                failures.append(f"Accelerate shard-validation backport wheel: {exc}")
+        elif name == transformers_backport.PACKAGE:
+            try:
+                transformers_backport.build(out / path, kit_files[path])
+            except (OSError, RuntimeError, ValueError) as exc:
+                failures.append(f"Transformers serving backport wheel: {exc}")
+        elif name in SDIST_BUILT:
             build_from_sdist(path, kit_files[path], out, failures)
     shutil.copyfile(LOCK, out / "locked.txt")  # make_kit.sh --offline installs it as wheels/requirements-lock.txt
     resolve_lock(out / "wheels", out / "locked.txt", failures)
@@ -692,9 +738,15 @@ def verify_zip(zip_path: Path, name: str | None = None, input_hashes: bool = Tru
               "Get-VoiceChecks" in install and "Get-VoiceChecks" in doctor
               and "install/kafka_tray.py" in files and "install/tray-helper.ps1" in files
               and "install/tutorial.html" in files)
-        c.add("fix 3: PyTorch is pinned to 2.9.1+cu128",
-              lock.get("torch") == "2.9.1+cu128" and lock.get("torchaudio") == "2.9.1+cu128" and "pystray" in lock,
-              f"torch {lock.get('torch')}, torchaudio {lock.get('torchaudio')}, pystray {lock.get('pystray')}")
+        c.add("fix 3: PyTorch is pinned to 2.10.0+cu128",
+              lock.get("torch") == "2.10.0+cu128" and lock.get("torchaudio") == "2.10.0+cu128"
+              and lock.get(qwen_inference.PACKAGE) == qwen_inference.VERSION
+              and lock.get(transformers_backport.PACKAGE) == transformers_backport.VERSION
+              and lock.get(accelerate_backport.PACKAGE) == accelerate_backport.VERSION
+              and not qwen_inference.RETIRED_PACKAGES.intersection(lock),
+              f"torch {lock.get('torch')}, torchaudio {lock.get('torchaudio')}, "
+              f"qwen {lock.get(qwen_inference.PACKAGE)}, Transformers {lock.get(transformers_backport.PACKAGE)}, "
+              f"Accelerate {lock.get(accelerate_backport.PACKAGE)}, retired {sorted(qwen_inference.RETIRED_PACKAGES.intersection(lock))}")
         c.add("fix 4: stopping a server that is already gone is not an error", "it may be gone by now" in common)
         c.add("fix 5: the server writes its output to server_console.log",
               "server_console.log" in texts.get("server/kafka_server.py", ""))
@@ -728,12 +780,19 @@ def cmd_verify(args) -> int:
 
 # ---- split ----------------------------------------------------------------------------------------
 
-def joiner_cmd(zip_name: str, parts: list[tuple[str, int]], zip_sha256: str, zip_size: int) -> str:
+def joiner_cmd(zip_name: str, parts: list[tuple[str, int]], zip_sha256: str, zip_size: int,
+               *, native_unpacked: int | None = None) -> str:
     """Join-Kafka-kit.cmd: checks every part's size, joins them with copy /b, checks the SHA-256
     with certutil, and says what to do next. Sizes are compared as text: cmd's numbers stop at 2 GB."""
     join_gb = zip_size // 1024 ** 3 + 1
-    # Joining needs room for the zip; extracting it needs as much again, installing about 13 GB more.
-    total_gb = 2 * join_gb + 13
+    if native_unpacked is None:
+        # Alpha installs its own Python environment and models.
+        total_gb = 2 * join_gb + 13
+    else:
+        # Allow one extracted tree and one fresh copy in Program Files,
+        # plus the installer's extra GiB for staging and runtime setup.
+        tree_gb = (native_unpacked + (1 << 30) - 1) >> 30
+        total_gb = join_gb + 2 * tree_gb + 1
     n = len(parts)
     lines = [
         "@echo off",
@@ -883,11 +942,37 @@ def one_line_paragraphs(text: str) -> str:
 
 
 def release_notes(zip_name: str, parts: list[tuple[str, int]], zip_sha256: str, zip_size: int, version: str) -> str:
+    from kit_release import is_beta, title
+
     join_gb = zip_size // 1024 ** 3 + 1
     rows = "\n".join(f"| `{p}` | {s / 1024 ** 3:.2f} GB |" for p, s in parts)
-    number = version.lstrip("vV")
-    shown = f"Alpha {number}" if number.startswith("0.") else number  # docs/VERSIONING.md
-    return one_line_paragraphs(f"""# Koaxia TTS {shown}
+    heading = title(version)
+    if is_beta(version):
+        return one_line_paragraphs(f"""# {heading}
+
+This full kit brings the SoVITS voice and its runtime together. There is no small update for this trial.
+The Beta runs without Python. Qwen3-TTS, LuxTTS and Python voice engines are available in the earlier Alpha kits.
+
+## Trying the kit
+
+1. Use a Windows test machine. Save a snapshot first so you can restore the Alpha after the trial.
+2. Extract the dry-run artifact into an empty folder. Keep every numbered part with `{JOINER}`.
+3. Run `{JOINER}` to check the parts and join them into `{zip_name}`.
+4. Choose **Extract All** on that zip. Close World of Warcraft before running the installer in the extracted folder.
+
+The filenames use `{version}` so older updaters recognise a newer kit. Apps up to 0.13.7 may show
+`Alpha {version.removeprefix("kit-").removeprefix("v")}` in the update card. The optional Rust updater
+in 0.13.6 and 0.13.7 expects the old repository address. For this trial, use the full kit above.
+
+## Files
+
+| File | Size |
+| --- | --- |
+{rows}
+
+The SHA-256 of `{zip_name}` ({zip_size} bytes) is `{zip_sha256}`.
+""")
+    return one_line_paragraphs(f"""# {heading}
 
 World of Warcraft's chat, read aloud in Kafka's voice, made on your own NVIDIA graphics card. For the
 [Spoken Players - Chat TTS](https://www.curseforge.com/wow/addons/spoken-players-chat-tts) addon. By TJX.
@@ -955,7 +1040,14 @@ SHA-256 of `{zip_name}` ({zip_size} bytes):
 
 
 def cmd_split(args) -> int:
+    from kit_release import check_beta_zip, is_beta
+
     src = Path(args.zip).resolve()
+    try:
+        check_beta_zip(src, args.version)
+    except (OSError, ValueError, zipfile.BadZipFile) as error:
+        print(f"Cannot split the Beta kit. {error}", file=sys.stderr)
+        return 1
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     part_bytes = args.part_bytes or args.part_mb * 1024 * 1024
@@ -992,18 +1084,19 @@ def cmd_split(args) -> int:
     if zip_size != src.stat().st_size:
         print("the parts do not add up to the zip", file=sys.stderr)
         return 1
-    joiner = joiner_cmd(src.name, parts, zip_sha256, zip_size)
-    (out / JOINER).write_bytes(joiner.encode("ascii"))
-    sums.insert(0, (zip_sha256, src.name))
-    sums.append((hashlib.sha256(joiner.encode("ascii")).hexdigest(), JOINER))
-    (out / "SHA256SUMS.txt").write_text("".join(f"{d}  {n}\n" for d, n in sums))
-    (out / "release-notes.md").write_text(release_notes(src.name, parts, zip_sha256, zip_size, args.version))
     # For get-kafka.ps1: the zip's and every part's size and SHA-256, and the room the kit takes unpacked.
     try:
         with zipfile.ZipFile(src) as z:
             unpacked = sum(i.file_size for i in z.infolist())
     except zipfile.BadZipFile:  # the tests split plain bytes
         unpacked = zip_size
+    joiner = joiner_cmd(src.name, parts, zip_sha256, zip_size,
+                        native_unpacked=unpacked if is_beta(args.version) else None)
+    (out / JOINER).write_bytes(joiner.encode("ascii"))
+    sums.insert(0, (zip_sha256, src.name))
+    sums.append((hashlib.sha256(joiner.encode("ascii")).hexdigest(), JOINER))
+    (out / "SHA256SUMS.txt").write_text("".join(f"{d}  {n}\n" for d, n in sums))
+    (out / "release-notes.md").write_text(release_notes(src.name, parts, zip_sha256, zip_size, args.version))
     kit_json = {"version": args.version, "zip": src.name, "size": zip_size, "sha256": zip_sha256, "unpacked": unpacked,
                 "parts": [{"name": n, "size": s, "sha256": d} for (n, s), (d, _) in zip(parts, sums[1:])]}
     (out / "kit.json").write_text(json.dumps(kit_json, indent=1) + "\n")

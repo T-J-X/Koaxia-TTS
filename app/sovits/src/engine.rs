@@ -61,9 +61,12 @@ impl Default for Settings {
 #[derive(Debug, Clone, Default)]
 pub struct Fragment {
     pub audio: Vec<f32>,
-    /// More of this sentence's sound follows: this is one piece of it ([`SovitsEngine::early`]), and only `audio` is
-    /// filled in. The last piece, which has the pause, says whether the sentence was `cut`.
+    /// More of this sentence's sound follows. This piece has only `audio` filled in. The last piece, which
+    /// has the pause, says whether the sentence was `cut`.
     pub more: bool,
+    /// Overlaps where the decoder blended successive predictions, in sample offsets
+    /// from the start of this sentence. A handoff to the player can be elsewhere.
+    pub blends: Vec<std::ops::Range<usize>>,
     pub phones: Phones,
     pub tokens: Vec<i64>,
     /// The voice did not end it: it stops at the most tokens it may take.
@@ -125,8 +128,8 @@ pub struct SovitsEngine {
     device: Device,
     pub settings: Settings,
     /// Whether a long sentence that a listener waits for is heard while it is still being made (`crate::decoder`), where
-    /// the folder's format allows it. It is another take than the sentence made whole, with the same words, pace and
-    /// noise. Off unless whoever holds the engine switches it on.
+    /// the folder's format allows it. It is another take, with the same tokens but only partial context and
+    /// noise drawn frame by frame. Off unless whoever holds the engine switches it on.
     pub early: bool,
     seed: Option<u64>,
     lines: u64,
@@ -176,6 +179,12 @@ pub(crate) fn f32_out(outputs: &SessionOutputs<'_>, name: &str) -> Result<(Vec<i
 fn in_pieces(phones: usize, before: f64) -> bool {
     let most = ROOMS[ROOMS.len() - 1].1;
     phones > LONG && phones <= most && before < COVER * phones as f64
+}
+
+/// At WoW's fastest rate, one second's audio lasts only 400 ms. Keep at least the
+/// ordinary margin even at slower rates, where the stretcher can wait for a window.
+fn covers_next(samples: usize, rate: u32, playback: f64, next: f64) -> bool {
+    samples as f64 / f64::from(rate) > MARGIN * next * playback.max(1.0)
 }
 
 impl SovitsEngine {
@@ -233,6 +242,16 @@ impl SovitsEngine {
         self.gpt.is_fixed()
     }
 
+    /// Whether the decoder uses masked padding. Always false for a format 2 voice.
+    pub fn padded_decoder(&self) -> bool {
+        self.decoder.padded()
+    }
+
+    /// Whether a long sentence may be handed over in pieces. A format 2 voice always speaks whole sentences.
+    pub fn early_enabled(&self) -> bool {
+        self.early && self.decoder.can_be_early()
+    }
+
     /// What the GPT took of a line that was stopped: its first call, and each token after it.
     pub fn unfinished(&self) -> (Duration, &[Duration]) {
         (self.gpt.pace.0, &self.gpt.pace.1)
@@ -260,17 +279,31 @@ impl SovitsEngine {
     }
 
     /// [`SovitsEngine::say`], handing each fragment to `each` as soon as it is made, so playback can start
-    /// after the first. It ends within one token once `stop` is told ([`Error::Stopped`]; the fragments handed over by
-    /// then are whole), or while the decoder runs, right after it. A line without a word is [`Error::NothingToSay`].
+    /// after the first. A stop ([`Error::Stopped`]) is checked between tokens and decoder calls.
+    /// A line without a word is [`Error::NothingToSay`].
     ///
-    /// With [`SovitsEngine::early`] a long sentence is handed over in pieces ([`Fragment::more`]), and a line that is
-    /// stopped may end in the middle of one.
+    /// With [`SovitsEngine::padded_decoder`] each window goes out as soon as its sound is ready. With
+    /// [`SovitsEngine::early`] a long sentence may start playing even before its last tokens are known.
+    /// In either case [`Fragment::more`] marks a piece that is followed by more of this sentence.
     pub fn say_streaming(&mut self, text: &str, stop: &Stop, each: &mut dyn FnMut(&Fragment)) -> Result<Synthesis> {
+        self.say_streaming_at(text, 1.0, stop, each)
+    }
+
+    /// Like [`Self::say_streaming`], with a consumer that will play the audio at `playback`
+    /// times its ordinary pace. It affects when the first piece is handed over. Which sentences
+    /// get made in pieces, the tokens and the audio are independent of the playback clock.
+    pub fn say_streaming_at(
+        &mut self,
+        text: &str,
+        playback: f64,
+        stop: &Stop,
+        each: &mut dyn FnMut(&Fragment),
+    ) -> Result<Synthesis> {
         let t0 = Instant::now();
         let seed = self.line_seed();
         let rate = self.cfg.sample_rate;
         let pause = (self.settings.fragment_interval.clamp(0.0, 5.0) * rate as f32) as usize;
-        let early = self.early && self.decoder.can_be_early();
+        let early = self.early_enabled();
         let mut out = Synthesis {
             sample_rate: rate,
             ..Synthesis::default()
@@ -286,31 +319,38 @@ impl SovitsEngine {
             let seed = seed.wrapping_add(i as u64);
             // What of the sentence went out before its last piece: nothing, unless it is said in pieces.
             let mut gone = Vec::new();
-            let (made, mut last, vits_time) = if early && in_pieces(phones.ids.len(), out.seconds()) {
-                self.say_in_pieces(&phones.ids, seed, stop, &mut |piece| {
-                    if !std::mem::replace(&mut heard, true) {
-                        out.first_audio = t0.elapsed();
-                    }
-                    gone.extend_from_slice(&piece);
-                    each(&Fragment {
-                        audio: piece,
-                        more: true,
-                        ..Fragment::default()
-                    });
-                })?
+            let partial = early && in_pieces(phones.ids.len(), out.seconds());
+            let mut sending = Duration::ZERO;
+            let mut emit = |piece: Vec<f32>| {
+                let t = Instant::now();
+                if !std::mem::replace(&mut heard, true) {
+                    out.first_audio = t0.elapsed();
+                }
+                gone.extend_from_slice(&piece);
+                each(&Fragment {
+                    audio: piece,
+                    more: true,
+                    ..Fragment::default()
+                });
+                sending += t.elapsed();
+            };
+            let mut blends = Vec::new();
+            let (made, mut last, vits_time) = if partial {
+                self.say_in_pieces(&phones.ids, seed, playback, stop, &mut blends, &mut emit)?
             } else {
                 let made = self.generate(&phones.ids, seed, stop)?;
                 stop.check()?;
                 let t = Instant::now();
                 let (said, decoder) = self.sentence(&phones.ids, seed);
-                let audio = decoder.whole(&said, &made.tokens, stop)?;
-                (made, audio, t.elapsed())
+                let audio = decoder.whole(&said, &made.tokens, stop, Some(&mut emit))?;
+                (made, audio, t.elapsed().saturating_sub(sending))
             };
             stop.check()?;
             last.resize(last.len() + pause, 0.0);
             let mut fragment = Fragment {
                 audio: last,
                 more: false,
+                blends,
                 phones,
                 tokens: made.tokens,
                 cut: made.cut,
@@ -345,7 +385,9 @@ impl SovitsEngine {
         &mut self,
         line_ids: &[i64],
         seed: u64,
+        playback: f64,
         stop: &Stop,
+        blends: &mut Vec<std::ops::Range<usize>>,
         early: &mut dyn FnMut(Vec<f32>),
     ) -> Result<(Generated, Vec<f32>, Duration)> {
         let phones = [&self.transcript_ids[..], line_ids].concat();
@@ -376,10 +418,11 @@ impl SovitsEngine {
                 };
                 let took = t.elapsed();
                 decoding += took;
+                blends.push(pieces.pending_blend());
                 held.extend(piece);
                 let a_token = (began.elapsed() - decoding) / tokens.len() as u32;
                 let next = (a_token * NEXT as u32 + took).as_secs_f64();
-                playing = playing || held.len() as f64 / f64::from(self.cfg.sample_rate) > MARGIN * next;
+                playing = playing || covers_next(held.len(), self.cfg.sample_rate, playback, next);
                 if playing {
                     early(std::mem::take(&mut held));
                 }
@@ -390,15 +433,14 @@ impl SovitsEngine {
         let t = Instant::now();
         let last = if pieces.begun() {
             if made.cut {
+                // Upstream discards the first of the limit + 1 tokens. It was already heard here, so drop
+                // the last (not yet heard) instead. Keep the same limit and report exactly what was said.
+                made.tokens.pop();
                 made.tokens.insert(0, first);
             }
-            let last = pieces.rest(decoder, &made.tokens, stop)?;
-            if made.cut {
-                made.tokens.remove(0);
-            }
-            last
+            pieces.rest(decoder, &made.tokens, stop)?
         } else {
-            decoder.whole(&said, &made.tokens, stop)?
+            decoder.whole(&said, &made.tokens, stop, None)?
         };
         held.extend(last);
         Ok((made, held, decoding + t.elapsed()))
@@ -408,12 +450,6 @@ impl SovitsEngine {
     /// Gives the seconds of work it took for a second of speech.
     pub fn warm_up(&mut self, stop: &Stop) -> Result<f64> {
         Ok(self.say_warm_up(stop)?.cost())
-    }
-
-    /// Makes the decoder ready for sentences of up to 10 s on a device that gets them at fixed lengths, so that the first
-    /// long one does not wait for DirectML to build its program.
-    pub fn warm_decoder(&mut self) -> Result<()> {
-        self.decoder.warm(self.settings.speed)
     }
 
     pub(crate) fn say_warm_up(&mut self, stop: &Stop) -> Result<Synthesis> {
@@ -445,12 +481,38 @@ impl SovitsEngine {
             .generate(&phones, &self.voice.prompt, limit, &self.settings.sampling, seed, stop)
     }
 
+    /// The tokens to expect in the player from an uncapped greedy PyTorch fixture. A trained model
+    /// can repeat a word for much longer than the player's safety limit. In that case check the
+    /// **complete** upstream sequence first, without playing it, before checking the shorter take.
+    /// Returns a slice of the supplied fixture, never a way to play past the limit.
+    pub fn greedy_reference<'a>(&mut self, line_ids: &[i64], expected: &'a [i64], stop: &Stop) -> Result<&'a [i64]> {
+        let limit = token_limit(line_ids.len());
+        if expected.len() <= limit {
+            return Ok(expected);
+        }
+        let phones = [&self.transcript_ids[..], line_ids].concat();
+        let greedy = Sampling {
+            top_k: 1,
+            ..Sampling::default()
+        };
+        let full = self
+            .gpt
+            .generate(&phones, &self.voice.prompt, expected.len(), &greedy, 1, stop)?;
+        if full.cut || full.tokens != expected {
+            return Err(Error::Runtime(
+                "the complete greedy reference differs before the player limit is applied".into(),
+            ));
+        }
+        // The generator discards the first token on reaching its limit and keeps the next 'limit'.
+        Ok(&expected[1..=limit])
+    }
+
     /// Upstream's `SynthesizerTrn.decode`: semantic tokens and the fragment's phonemes to 32 kHz audio, with
     /// the noise `torch.manual_seed(seed)` would draw. Samples past full scale are scaled back, as
     /// `TTS.audio_postprocess` does.
     pub fn vocode(&mut self, tokens: &[i64], line_ids: &[i64], seed: u64) -> Result<Vec<f32>> {
         let (said, decoder) = self.sentence(line_ids, seed);
-        decoder.whole(&said, tokens, &Stop::new())
+        decoder.whole(&said, tokens, &Stop::new(), None)
     }
 
     /// What a sentence is said with, and the decoder that says it.
@@ -485,6 +547,14 @@ mod tests {
     }
 
     #[test]
+    fn the_first_piece_has_time_to_cover_the_next_at_the_listeners_speed() {
+        assert!(covers_next(32000, 32000, 1.0, 0.5));
+        assert!(!covers_next(32000, 32000, 2.5, 0.5));
+        assert!(covers_next(64000, 32000, 2.5, 0.5));
+        assert!(!covers_next(16000, 32000, 0.4, 0.5));
+    }
+
+    #[test]
     fn only_a_long_sentence_that_is_waited_for_comes_in_pieces() {
         assert!(in_pieces(33, 0.0) && in_pieces(256, 0.0));
         assert!(!in_pieces(32, 0.0), "a short one is there at once");
@@ -507,6 +577,8 @@ mod tests {
         }
         let opts = EngineOptions {
             provider: crate::Provider::Cpu,
+            // Keep every session within the same CPU budget as the other model-backed parity tests.
+            threads: 2,
             fixed_cache: Some(true),
             ..EngineOptions::default()
         };

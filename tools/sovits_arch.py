@@ -480,7 +480,8 @@ class Generator(nn.Module):
         self.conv_post = nn.Conv1d(c, 1, 7, padding=3, bias=False)
 
     def forward(self, x, voice, real=None):
-        x = only(self.conv_pre(x) + self.cond(voice), real)
+        # The first convolution, too, looks across the edge of the sentence.
+        x = only(self.conv_pre(only(x, real)) + self.cond(voice), real)
         for i, up in enumerate(self.ups):
             if real is not None:
                 real = real.repeat_interleave(up.stride[0], dim=2)
@@ -633,8 +634,8 @@ class Sovits(nn.Module):
 
     def sound(self, latent, voice, frames_real):
         """The other half: frames (1, inter_channels, F), zeros where frames_real (1, 1, F) is 0, to samples
-        (1, 1, 640 F). It reads a frame together with the ten before and the ten after it and no others, so a line in
-        windows that overlap by that much is the line in one go."""
+        (1, 1, 640 F). Both v2 Pro models need eleven neighbours on each side. The export checks this from the
+        checkpoint so the Rust engine can keep the right part of each window."""
         kind = self.codebook.weight.dtype
         return self.dec(latent.to(kind), voice.to(kind), frames_real.to(kind)).float()
 

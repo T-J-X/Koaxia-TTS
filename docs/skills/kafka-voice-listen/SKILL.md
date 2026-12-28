@@ -90,20 +90,20 @@ Read `kafka-onnx-voice` first (exporting, speed, devices, private voices). This 
 ### 6. Shapes: padding and masks
 - In the tree today: on DirectML the GPT's phonemes are padded to a multiple of 128 (`PADDED`, `app/sovits/src/gpt.rs`)
   and the step graph reads a mask for the places that count. `--verify` holds both layouts to PyTorch, every token.
-- Not in the tree yet: the decoder's `codes` and `phones` padded to fixed lengths. When that code is in the tree,
-  padding without a correct mask is a suspect. Sounds like: a wrong or smeared end of a sentence, a tail of noise.
-- Check: `--cache fixed` against `--cache growing`, one device, `--top-k 1`: equal tokens (check 7). For a padded
-  decoder: the same tokens decoded padded and not, compared over the true length (check 6). Draw the noise for the
-  true length (`vocode` draws `channels x frames`), or the two differ for that reason alone.
-- Change: padding off, all else the same. Decides: the numbers. A padded graph says what the unpadded one says.
+- Format 2 has one decoder. Format 3 can pad codes, phonemes and frames with explicit masks. Compare
+  `--pad-decoder` with whole decoding at identical precision, prompt, tokens and speed. Check the effective
+  `padded_decoder` field. A request against an old export leaves it false.
+- Check the true frames only and test the masked tail separately. Keep the noise draw identical over the real
+  length. `app/sovits/tests/parity.rs` compares the collected samples with the ones handed to the player.
 
 ### 7. Chunked streaming
-- In the tree today the decoder makes a sentence in one go (`vocode`), and a line plays sentence by sentence. Not in
-  the tree yet: a sentence decoded in chunks that are crossfaded. When that code is in the tree it is a suspect: the
-  decoder was trained on whole sentences, and a chunk does not see its neighbours.
-- Sounds like: clicks, or steps in loudness or timbre at a steady beat (a chunk of 24 tokens, as described, is 0.96 s).
-- Check: check 4 at the chunk edges; check 6 between a sentence whole and in chunks, same tokens and noise. Change:
-  chunks off; then their length or overlap, one at a time. Decides: the numbers for clicks, the owner for steps.
+- Compare the whole line with `--early` alone, then both trials. Confirm the effective `early` field and
+  `joins_s` in the report. A sentence can be short enough that it has no joins.
+- With padding alone the generator receives windows of a complete sentence. With early playback the decoder
+  commits latent frames with limited future context, blends their overlap and sends each sample once.
+  The latter can change a held vowel even when the words and total length match.
+- Run `tools/sovits_compare.py` on matching reports and WAVs. Listen blind to the same line and seed. Check
+  clicks, repeated or dropped syllables, pitch, changes of level and sentence endings. See `docs/SOVITS_COMPARE.md`.
 
 ### 8. After the engine
 - Each sentence is resampled from 32 to 24 kHz (`kafka_lux::dsp::resample` in `app/shell/src/sovits.rs`), stretched
@@ -120,7 +120,9 @@ Read `kafka-onnx-voice` first (exporting, speed, devices, private voices). This 
 
 ## Checks that need no ear
 
-Scratch scripts with numpy and soundfile, outside the repository. No tool in the tree does 1 to 5.
+Use [the clip check](../../../app/sovits/REFERENCE_CLIPS.md) for 2 with the original rate known, and
+for 3. [Compare paired takes](../../SOVITS_COMPARE.md) for 4 to 7. Keep any other analysis of private
+recordings in scratch outside the repository.
 
 1. **Bandwidth.** Average the power spectra of Hann windows (2048 samples, half overlapping), in dB under the peak.
    Real content falls off slowly up to half the rate. A raised clip has a cliff at half its old rate (8 kHz for
@@ -129,9 +131,9 @@ Scratch scripts with numpy and soundfile, outside the repository. No tool in the
    floor there; more, shaped like the band below turned over, is images. Proves a poor upsampler, not that it is heard.
 3. **Clipping and noise.** Count samples at 0.999 of full scale or more, and runs of three or more equal samples at
    the file's own peak (clipped, then scaled down). For noise, the level of the quietest tenth of 20 ms windows
-   against the loudest tenth. Proves clipping, hiss or hum; not reverb, and not that it is heard.
+   against the loudest tenth. These are warning signs. Quantization can also leave flat peaks. Confirm by listening.
 4. **Clicks.** The jump between neighbouring samples at each chunk edge, over the median jump in the 20 ms around it;
-   the same ratio at a hundred places away from edges. Edges that stand out are clicks. Proves breaks, not steps.
+   the same ratio at a hundred places away from edges. Check the edges that stand out by ear. A consonant can have a sharp onset too.
 5. **Pitch movement.** Autocorrelation of 40 ms windows every 10 ms; the strongest lag between 70 and 400 Hz, voiced
    when over half of lag 0. In semitones around the median, report the 10th to 90th percentile spread. Much less
    spread than the original recordings is flat, and flat reads as robotic. It says nothing of a metallic timbre.
@@ -143,8 +145,8 @@ Scratch scripts with numpy and soundfile, outside the repository. No tool in the
 
 ## Preparing clips
 
-- Use the original recording at its own rate. Never raise the rate. Only when a rate is refused ("save it at 32000,
-  44100 or 48000": a rate outside `RATES`), resample once to 32 000 with a good band-limited resampler.
+- Use the original recording at its own rate. Never raise the rate. When the rate is outside `RATES`,
+  resample once to a supported rate with a good band-limited resampler. The engine accepts 24 000 Hz.
 - Trim in pauses, never inside a word. Leave the level alone: never normalise into clipping.
 - One main clip of about 5 to 6 s at a natural pace, not slow or breathy, with its exact words in a text file.
 - 2 to 3 more clips of the same voice for the timbre. WAV files (`sovits-say --ref` reads nothing else).
@@ -163,7 +165,7 @@ takes are by what changed, write "not heard" for all of it, and say what stays o
 
 - Nothing here has been heard on the owner's voice. Why it sounds robotic is not known.
 - Whether the raised clips are the cause, and whether the training lines were raised too.
-- Padding the decoder to fixed lengths, chunked overlap-add and a new GPT loop are described for a work branch
-  (`wip/sovits-speed`) and are not in this tree. Read that code before using suspects 6 and 7 on it.
+- #177 brought the speed experiments from `wip/speed-pipelines` behind `SpeedTrial`. Record the effective
+  settings and graph format for suspects 6 and 7. Compare whole and streamed output separately from padding.
 - How any precision sounds on a real card (R6, "Not measured"), and which settings the owner's own take used.
 - What each fault "sounds like", and every threshold in the checks, is an expectation, not a measurement.

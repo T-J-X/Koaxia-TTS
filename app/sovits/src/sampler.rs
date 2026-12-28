@@ -29,6 +29,8 @@ impl Default for Sampling {
 pub struct Sampler {
     rng: Mt19937,
     seen: Vec<bool>,
+    scaled: Vec<f32>,
+    order: Vec<usize>,
 }
 
 impl Sampler {
@@ -36,6 +38,8 @@ impl Sampler {
         Sampler {
             rng: Mt19937::new(seed),
             seen: vec![false; vocab],
+            scaled: Vec::with_capacity(vocab),
+            order: Vec::with_capacity(vocab),
         }
     }
 
@@ -70,43 +74,54 @@ impl Sampler {
                 }
             }
         }
-        if s.top_p < 1.0 {
-            let mut order: Vec<usize> = (0..n).collect();
-            order.sort_by(|&a, &b| logits[b].total_cmp(&logits[a]));
-            let max = logits[order[0]];
+        // Top-p removes a suffix of the ranked logits. A positive temperature cannot reverse
+        // their order. Find the top-k boundary first, including ties after scaling. Only that
+        // prefix needs sorting, but the top-p denominator still includes the entire vocabulary.
+        let t = s.temperature.max(1e-5);
+        let pivot = if s.top_k > 0 && s.top_k < n {
+            self.scaled.clear();
+            self.scaled.extend(logits.iter().map(|v| v / t));
+            *self.scaled.select_nth_unstable_by(s.top_k - 1, |a, b| b.total_cmp(a)).1
+        } else {
+            f32::NEG_INFINITY
+        };
+        if s.top_p < 1.0 && n > 0 {
+            let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
             let total: f64 = logits.iter().map(|&v| ((v - max) as f64).exp()).sum();
+            self.order.clear();
+            self.order.extend((0..n).filter(|&i| logits[i] / t >= pivot));
+            // Preserve the original stable sort's token order even for equal logits.
+            self.order
+                .sort_unstable_by(|&a, &b| logits[b].total_cmp(&logits[a]).then(a.cmp(&b)));
             let mut cum = 0f64;
-            let mut remove = Vec::new();
-            for (rank, &i) in order.iter().enumerate() {
+            for (rank, &i) in self.order.iter().enumerate() {
                 cum += ((logits[i] - max) as f64).exp() / total;
                 if rank > 0 && cum > s.top_p as f64 {
-                    remove.push(i);
+                    logits[i] = f32::NEG_INFINITY;
                 }
-            }
-            for i in remove {
-                logits[i] = f32::NEG_INFINITY;
             }
         }
-        let t = s.temperature.max(1e-5);
-        logits.iter_mut().for_each(|v| *v /= t);
-        if s.top_k > 0 && s.top_k < n {
-            let mut sorted: Vec<f32> = logits.to_vec();
-            sorted.sort_by(|a, b| b.total_cmp(a));
-            let pivot = sorted[s.top_k - 1];
-            logits.iter_mut().for_each(|v| {
-                if *v < pivot {
-                    *v = f32::NEG_INFINITY
-                }
-            });
+        for v in &mut *logits {
+            *v /= t;
+            if *v < pivot {
+                *v = f32::NEG_INFINITY;
+            }
         }
         let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        let sum: f64 = logits.iter().map(|&v| ((v - max) as f64).exp()).sum();
         if s.top_k == 1 {
             // A single survivor (or a tie): the arg max, as PyTorch's draw always picks it.
             return (0..n).find(|&i| logits[i] == max).unwrap_or(0);
         }
+        let sum: f64 = logits
+            .iter()
+            .filter(|&&v| v != f32::NEG_INFINITY)
+            .map(|&v| ((v - max) as f64).exp())
+            .sum();
         let mut best = (0usize, f64::NEG_INFINITY);
         for (i, &v) in logits.iter().enumerate() {
+            if v == f32::NEG_INFINITY {
+                continue;
+            }
             let p = ((v - max) as f64).exp() / sum;
             if p <= 0.0 {
                 continue;
@@ -137,6 +152,57 @@ mod tests {
         // A negative logit is pushed further down: -1.0 * 1.35 < -1.2.
         assert_eq!(s.sample(&mut [-1.0, -1.2, -5.0, -5.0], &[0], &g), 1);
         assert_eq!(s.sample(&mut [-1.0, -1.4, -5.0, -5.0], &[0], &g), 0);
+    }
+
+    #[test]
+    fn the_recipe_keeps_the_draws_of_the_full_sort() {
+        // Recorded before the partial selection. Many ties at the boundary and the end token
+        // joining the vocabulary must leave the next draw in the same place in the stream.
+        let mut sampler = Sampler::new(1234, 1025);
+        let recipe = Sampling {
+            top_k: 15,
+            top_p: 0.85,
+            temperature: 0.85,
+            repetition_penalty: 1.35,
+        };
+        for (n, expected) in [
+            (
+                1024,
+                [
+                    903, 194, 703, 814, 717, 14, 725, 325, 935, 535, 741, 739, 137, 349, 656, 963,
+                ],
+            ),
+            (
+                1025,
+                [
+                    903, 497, 305, 208, 818, 109, 1022, 723, 531, 30, 337, 341, 137, 848, 145, 660,
+                ],
+            ),
+        ] {
+            let mut history = vec![77, 88, 880, 124, 12, 282];
+            for (i, want) in expected.into_iter().enumerate() {
+                let mut logits = (0..n)
+                    .map(|k| ((k * 17 + i * 33) % 101) as f32 * 0.1 - 5.0)
+                    .collect::<Vec<_>>();
+                let got = sampler.sample(&mut logits, &history, &recipe);
+                assert_eq!(got, want);
+                history.push(got as i64);
+            }
+        }
+    }
+
+    #[test]
+    fn top_p_counts_the_tail_and_breaks_ties_in_token_order() {
+        let mut sampler = Sampler::new(1, 8);
+        let mut logits = [0.0; 8];
+        let opts = Sampling {
+            top_k: 3,
+            top_p: 0.25,
+            ..Sampling::default()
+        };
+        sampler.sample(&mut logits, &[], &opts);
+        assert_eq!(&logits[..2], &[0.0; 2]);
+        assert_eq!(&logits[2..], &[f32::NEG_INFINITY; 6]);
     }
 
     #[test]

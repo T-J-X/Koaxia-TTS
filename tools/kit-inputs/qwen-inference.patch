@@ -1,0 +1,71 @@
+--- a/MANIFEST.in
++++ b/MANIFEST.in
+@@ -6,0 +7 @@
++include NOTICE
+--- a/README.md
++++ b/README.md
+@@ -1373,0 +1374,15 @@
++
++
++## Koaxia inference-only packaging candidate
++
++Koaxia inference-only packaging candidate (0.1.1.post1+koaxia.1)
++Derived from qwen-tts-hf 0.1.1.post1 (official PyPI source SHA-256:
++00481bf9379164e2049be0e3cfbb7286c9fe2359b1ef089c583c1b93fdda2875).
++Original authors: Alibaba Qwen Team. Upstream compatibility maintainer: Andres Marafioti.
++Upstream source and existing copyright/license notices are retained under Apache-2.0.
++Koaxia packaging modifications: local version and explicit provenance; Gradio moved
++from base requirements to optional demo extra; demo entry point retained with a
++message when the optional dependency is absent. Inference implementation and assets
++are unchanged. Unqualified security candidate; not a published release or claim of
++advisory closure. The optional web demo requires separate dependency qualification.
++No upstream endorsement is implied.
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -7,2 +7,2 @@
+-version = "0.1.1.post1"
+-description = "Unofficial Qwen-TTS compatibility build for Transformers 5"
++version = "0.1.1.post1+koaxia.1"
++description = "Koaxia inference-only packaging candidate based on the unofficial Qwen-TTS Transformers 5 compatibility build"
+@@ -19 +19 @@
+-license-files = ["LICENSE"]
++license-files = ["LICENSE", "NOTICE"]
+@@ -26 +25,0 @@
+-  "gradio",
+@@ -33,0 +33,4 @@
++
++[project.optional-dependencies]
++# The demo is intentionally absent from the default inference installation.
++demo = ["gradio"]
+--- a/qwen_tts/__init__.py
++++ b/qwen_tts/__init__.py
+@@ -28 +28 @@
+-__version__ = "0.1.1.post1"
++__version__ = "0.1.1.post1+koaxia.1"
+--- a/qwen_tts/cli/demo.py
++++ b/qwen_tts/cli/demo.py
+@@ -26 +26,9 @@
+-import gradio as gr
++try:
++    import gradio as gr
++except ModuleNotFoundError as exc:
++    if exc.name != "gradio":
++        raise
++    raise SystemExit(
++        "The upstream Qwen web demo is optional in this Koaxia inference build. "
++        "Use a separately security-qualified demo environment; the Koaxia app does not need Gradio."
++    ) from exc
+--- /dev/null
++++ b/NOTICE
+@@ -0,0 +1,11 @@
++Koaxia inference-only packaging candidate (0.1.1.post1+koaxia.1)
++Derived from qwen-tts-hf 0.1.1.post1 (official PyPI source SHA-256:
++00481bf9379164e2049be0e3cfbb7286c9fe2359b1ef089c583c1b93fdda2875).
++Original authors: Alibaba Qwen Team. Upstream compatibility maintainer: Andres Marafioti.
++Upstream source and existing copyright/license notices are retained under Apache-2.0.
++Koaxia packaging modifications: local version and explicit provenance; Gradio moved
++from base requirements to optional demo extra; demo entry point retained with a
++message when the optional dependency is absent. Inference implementation and assets
++are unchanged. Unqualified security candidate; not a published release or claim of
++advisory closure. The optional web demo requires separate dependency qualification.
++No upstream endorsement is implied.

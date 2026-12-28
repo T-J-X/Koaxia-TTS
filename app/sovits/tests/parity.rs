@@ -75,6 +75,7 @@ fn rust_matches_pytorch() {
 
     let opts = EngineOptions {
         provider: Provider::Cpu,
+        threads: 2,
         ..EngineOptions::default()
     };
     let encodes = model.join("hubert.onnx").is_file();
@@ -106,6 +107,7 @@ fn rust_matches_pytorch() {
         let fixed = *fixed;
         let opts = EngineOptions {
             fixed_cache: Some(fixed),
+            padded_decoder: fixed,
             ..opts.clone()
         };
         let mut engine = SovitsEngine::load_with_voice(&model, voice.clone(), &opts).unwrap();
@@ -127,8 +129,18 @@ fn rust_matches_pytorch() {
             let symbols: Vec<String> = serde_json::from_value(line["symbols"].clone()).unwrap();
             assert_eq!(phones.symbols, symbols, "line {i}: the phonemes of {}", line["text"]);
             let theirs = ints(&line["semantic"]);
+            let expected = engine.greedy_reference(&phones.ids, &theirs, &Stop::new()).unwrap();
+            let cut = expected.len() < theirs.len();
+            if cut {
+                eprintln!(
+                    "line {i}: all {} greedy tokens match, the player keeps {}",
+                    theirs.len(),
+                    expected.len()
+                );
+            }
             let made = engine.generate(&phones.ids, 1, &Stop::new()).unwrap();
-            assert_eq!(made.tokens, theirs, "line {i}: greedy tokens");
+            assert_eq!(made.cut, cut, "line {i}: generation limit");
+            assert!(made.tokens == expected, "line {i}: greedy tokens differ");
             let seed = summary["seed"].as_u64().unwrap();
             let audio = engine.vocode(&theirs, &phones.ids, seed).unwrap();
             let far = apart("audio", &audio, &floats(reference.join(format!("line{i}.f32"))));
@@ -139,7 +151,7 @@ fn rust_matches_pytorch() {
                 } else {
                     "caches that grow"
                 },
-                theirs.len(),
+                expected.len(),
                 1e3 * made.steps.iter().sum::<Duration>().as_secs_f64() / made.steps.len() as f64
             );
             assert!(far < 5e-3, "line {i}: the audio drifted by {far}");
@@ -150,7 +162,7 @@ fn rust_matches_pytorch() {
             let e = engine.generate(&phones.ids, 1, &Stop::at(Instant::now() + time)).err();
             assert!(matches!(e, Some(kafka_sovits::Error::Stopped)), "{e:?}");
             let (start, steps) = engine.unfinished();
-            assert!(steps.len() < theirs.len());
+            assert!(steps.len() < expected.len());
             if let Some((_, before)) = steps.split_last() {
                 assert!(
                     start + before.iter().sum::<Duration>() <= time,
@@ -158,7 +170,14 @@ fn rust_matches_pytorch() {
                 );
             }
             let again = engine.generate(&phones.ids, 1, &Stop::new()).unwrap();
-            assert_eq!(again.tokens, theirs, "line {i}: after a line that was stopped");
+            assert_eq!(
+                again.cut, cut,
+                "line {i}: generation limit after a line that was stopped"
+            );
+            assert!(
+                again.tokens == expected,
+                "line {i}: tokens differ after a line that was stopped"
+            );
         }
         // Short, usual, too long for the usual cache, and short again: the two layouts say the same in every cache.
         let long = LONG.join(", ");
@@ -224,10 +243,11 @@ fn a_card_says_the_same_line_and_a_long_sentence_comes_early() {
     // The second sentence is long as well, but the first leaves the time to make it whole.
     let line = "Imagine getting accepted like that, and strolling into work in a dress. Meet me at the inn in Stormwind \
                 after the raid. Of course.";
-    let engine = |fixed| {
+    let engine = |padded_decoder| {
         let opts = EngineOptions {
             provider: Provider::Cpu,
-            fixed_cache: Some(fixed),
+            padded_decoder,
+            threads: 2,
             ..EngineOptions::default()
         };
         SovitsEngine::load(&model, &opts).unwrap()
@@ -244,10 +264,28 @@ fn a_card_says_the_same_line_and_a_long_sentence_comes_early() {
         assert!(all == said.audio, "the pieces are not the line");
         assert_eq!(handed.iter().filter(|f| !f.more).count(), 3);
         assert!(!handed.last().unwrap().more && said.audio.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+        if !early {
+            assert_eq!(handed.iter().any(|f| f.more), engine.padded_decoder());
+            if engine.padded_decoder() {
+                // Collect the very same windows, this time without any handoffs. The last piece adds the pause.
+                let first = &said.fragments[0];
+                let collected = engine.vocode(&first.tokens, &first.phones.ids, 1234).unwrap();
+                assert_eq!(
+                    first.audio.len(),
+                    collected.len() + (engine.settings.fragment_interval * said.sample_rate as f32) as usize
+                );
+                assert_eq!(
+                    apart("delivered windows", &first.audio[..collected.len()], &collected),
+                    0.0
+                );
+            }
+        }
         said
     };
     let (mut plain, mut card) = (engine(false), engine(true));
-    card.warm_decoder().unwrap();
+    let split = card.config().decoder().len() == 2;
+    assert_eq!(card.padded_decoder(), split);
+    assert!(!plain.padded_decoder() && !plain.early_enabled());
     let (whole, on_a_card) = (say(&mut plain, false), say(&mut card, false));
     let (early, early_on_a_card) = (say(&mut plain, true), say(&mut card, true));
     for (i, whole) in whole.fragments.iter().enumerate() {
@@ -271,7 +309,7 @@ fn a_card_says_the_same_line_and_a_long_sentence_comes_early() {
         );
         // Made in pieces it is another take, of the same length. The others are made whole, and nothing changes.
         assert!(
-            if i == 0 {
+            if split && i == 0 {
                 other > 5e-3 && alike > 0.9
             } else {
                 other < 5e-3

@@ -47,7 +47,7 @@ $quoted = @(Get-ChildItem -Path $install -Filter *.ps1 -Recurse | Where-Object {
 Check 'no python -c code with a double quote in the scripts' ($quoted.Count -eq 0) ($quoted -join ', ')
 # PowerShell names ignore case: Doctor's '$clsid = <registry value>' overwrote common.ps1's $Clsid, so
 # it compared the value with itself and always said the voice was ours.
-$settings = 'Clsid', 'TaskName', 'TrayTaskName', 'VoicesTokens', 'SettingsKey', 'BackupRoot', 'PythonProbe', 'TorchProbe', 'PackagesProbe', 'VenvPins', 'GpuLinePattern',
+$settings = 'Clsid', 'TaskName', 'TrayTaskName', 'VoicesTokens', 'SettingsKey', 'BackupRoot', 'PythonProbe', 'TorchProbe', 'PackagesProbe', 'VenvPins', 'VenvRetired', 'GpuLinePattern',
     'AppOtherModes', 'AppServerModes', 'VoiceTestTaskName', 'TrustedSids', 'ChangeRights'
 $clashes = @(Get-ChildItem -Path $install -Filter *.ps1 | Where-Object { $_.Name -ne 'common.ps1' } | ForEach-Object {
     $file = $_
@@ -161,7 +161,7 @@ function New-FakeKit {
     Remove-Item -Recurse -Force (Join-Path $kit 'install\tests')
     New-Item -ItemType Directory -Path (Join-Path $kit 'models\m'), (Join-Path $kit 'wheels') | Out-Null
     [IO.File]::WriteAllBytes((Join-Path $kit 'models\m\model.safetensors'), (New-Object byte[] 4096))
-    Set-Content -Path (Join-Path $kit 'wheels\requirements-lock.txt') -Value 'torch==2.9.1+cu128'
+    Set-Content -Path (Join-Path $kit 'wheels\requirements-lock.txt') -Value 'torch==2.10.0+cu128'
     Set-Content -Path (Join-Path $kit 'kit-version.txt') -Value 'ci-test'
     $lines = Get-ChildItem -LiteralPath $kit -Recurse -File | ForEach-Object {
         "$($_.Length) $($_.FullName.Substring($kit.Length + 1).Replace('\', '/'))" }

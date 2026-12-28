@@ -1,4 +1,44 @@
-# What is next, from the handover of 24 December
+# Current work and historical handover
+
+## Current status — 28 December 2026
+
+This dated checkpoint takes precedence over the historical handover below wherever it describes a different
+next step. It records evidence, not permission to ship or relax any release gate.
+
+- **Source integration:** main at 37bcf6763fd6a2ffcac2be1f7ea13422ab1be91f contains the Alpha and Beta
+  integrations. Its app check exposed a duplicate Rust import; [PR #205](https://github.com/T-J-X/Koaxia-TTS/pull/205)
+  is the one-file correction. Require the fresh checks before advancing the source baseline.
+- **Alpha 0.14.1:** [the release](https://github.com/T-J-X/Koaxia-TTS/releases/tag/kit-v0.14.1) is a
+  prerelease on the exact 36dd5998bcdf4a5b8377170fb690153dad8c59ea tag, with seven release assets
+  (four kit parts, join script, kit manifest and checksums). The tag is independent of later main
+  changes. Leave its identity and Alpha updater/security rules unchanged. For subsequent Alpha work use
+  [ALPHA_TODO.md](ALPHA_TODO.md), including its exact-commit validation and owner-only live checks.
+- **Beta 0.1.1 candidate:** continue the separate qualification described by
+  [PR #201](https://github.com/T-J-X/Koaxia-TTS/pull/201), [BETA_TASKS.md](BETA_TASKS.md) and
+  [BETA_PLAN.md](BETA_PLAN.md). The isolated deterministic export experiment in
+  [PR #199](https://github.com/T-J-X/Koaxia-TTS/pull/199) established matching candidate output across
+  AMD and Intel, not a finished Beta release. Require the exact current candidate's strict public voice
+  inventory, full kit and Windows native lifecycle receipts, and remaining voice-quality/owner gates.
+  kit-v0.100.1 is the internal qualification version, not permission to publish or expose it to Alpha
+  updaters. Keep the approved legacy voice inventory separate from the deterministic candidate.
+- **GitHub handoff:** continue from the current verified source in the existing project lanes, not old
+  worktree diffs. Deliver small, validated source checkpoints with exact parent/tree, test evidence and
+  owner-signing handoff; keep moving on independent work when GPG is unavailable. Preserve signed
+  history and archived research; do not repeat already integrated work or push generated outputs.
+  Read [AGENTS.md](../AGENTS.md) and the relevant skills before work. Never treat the old merge paste
+  below as a current command sequence.
+- **Historical decisions:** T3 records an old shared-memory experiment; the current worker transport
+  direction is the checked socket in [RUST_PLAN.md](RUST_PLAN.md), section 3. Do not revive the removed
+  experiment as part of routine release work. T5 is an old repository migration proposal, not an
+  approved operation: keep the current repository and separate Alpha/Beta lanes unless the owner
+  explicitly approves a future migration. Do not change tags, visibility, updater policy or release
+  channels on the strength of historical notes.
+
+## Historical handover — 24 December 2026
+
+The following is retained for provenance, with explicit historical labels. It is not a new queue and
+its older progress boxes are not current release sign-offs.
+
 
 The tasks that came out of the handover from the owner's PC (`docs/CONTEXT.md`, section 5), made ready to do. Beta
 0.1.0's own tasks are in `docs/BETA_TASKS.md` and are not repeated here: a task below says which of them it feeds.
@@ -6,35 +46,17 @@ The tasks that came out of the handover from the owner's PC (`docs/CONTEXT.md`, 
 A task is done when its "Done when" is true on the exact commit. Each task is one thread, with its own branch and
 pull request. Tick it in the pull request that finishes it.
 
-## The owner's two pastes
+## The owner's paste
 
-Both are for Windows PowerShell 5.1, in the repository's folder on the PC. Paste one line at a time. If a line prints
-an error, stop and send what it printed.
+**T0. Bring the work from the PC to GitHub.**
 
-**T0. Bring the work from the PC to GitHub.** Two branches: what was tested, and what was not.
+- [x] Done, 24 December. It came as one branch, `wip/speed-pipelines` (68d2837, one commit on `main` 0e51302): the
+  SoVITS speed work in four files of `app/sovits` and `app/shell`, and the ring in `app/core/src/server/shm.rs`. The
+  branch is not merged as it is. T1 and T3 take from it what holds.
 
-- [ ] Done
-
-```powershell
-git fetch origin
-git status --short
-git switch -c wip/sovits-speed
-git add app/sovits/src/gpt.rs app/sovits/src/engine.rs app/sovits/src/bin/sovits_say.rs app/shell/src/sovits.rs
-git commit -m "WIP: SoVITS speed work as tested on the RTX card"
-git push -u origin wip/sovits-speed
-git switch -c wip/kafka-shm
-git add app/core app/Cargo.toml app/Cargo.lock
-git commit -m "WIP: KafkaShm shared-memory ring, unfinished, never compiled"
-git push -u origin wip/kafka-shm
-git status --short
-git switch main
-```
-
-The last `git status --short` shows what is still only on the PC. Voice files, clips and takes must be in that list
-and stay there: they are never added. Nothing here touches `main`.
-
-**The merge paste.** When a thread says its pull request is green, this puts it into `main` as one commit, signed with
-your key. Put the branch and the title in.
+**Historical merge paste (do not execute as current instructions).** When a thread says its pull request is green, this puts it into `main` as one commit, signed with
+your key. It is for Windows PowerShell 5.1, in the repository's folder on the PC. Paste one line at a time, with the
+branch and the title put in. If a line prints an error, stop and send what it printed.
 
 ```powershell
 git fetch origin
@@ -51,9 +73,13 @@ the commit's id.
 ## T1. Land the speed work
 
 - [ ] Done
-- **After:** T0. **Feeds:** B1.10 and gate A (`docs/BETA_TASKS.md`).
-- **What:** the decoder's inputs padded to fixed lengths with a warm-up for each, sound in chunks with crossfades,
-  the GPT's loop without allocation. As it comes from `wip/sovits-speed`, reviewed, with tests that hold it.
+- **Progress:** #177 (2608bd5) put padding and chunks behind `SpeedTrial`, off by default. The original
+  `wip/speed-pipelines` changes cannot be applied wholesale. The handover at 764459f reports that padding
+  changed the sound and joins dipped in level. Compare the masked decoder and split export on
+  `voice/real-lengths` (1982405, b8a0fe6) against the unpadded baseline before adopting either.
+- **Feeds:** B1.10 and gate A (`docs/BETA_TASKS.md`).
+- **What:** keep fixed shapes without changing real frames, stream without audible joins and check allocations
+  in the GPT loop. Measure each change independently.
 - **Files:** `app/sovits/src/{gpt,engine}.rs`, `app/sovits/src/bin/sovits_say.rs`, `app/shell/src/sovits.rs`,
   `app/sovits/tests/parity.rs`, `docs/R6_SOVITS_ONNX.md`.
 - **Skills:** `kafka-onnx-voice`, `kafka-hot-path`, `kafka-voice-listen`, `kafka-rust-review`, `kafka-windows-ci`.
@@ -72,7 +98,7 @@ the commit's id.
 ## T2. The robotic voice
 
 - [ ] Done
-- **After:** nothing for the clips. T0 for the three suspects that are only on the PC.
+- **After:** nothing. Keep clips and takes private. Test the T1 changes separately.
 - **What the owner hears:** the trained voice, made with seven clips, sounds robotic in English. The owner raised
   the sample rate of the original lines "for SoVITS" and suspects that.
 - **Skill:** `kafka-voice-listen` has the order of suspects and the checks that need no ear. In short:
@@ -86,9 +112,8 @@ the commit's id.
   6. **After the engine:** WoW's speech-rate setting stretches the sound in the server
      (`app/core/src/server/stretch.rs`). Compare `sovits-say`'s own file with what WoW plays, at the game's normal
      rate.
-- **Candidate fix in the tree:** the refusal for an unusual rate says "save it at 32000, 44100 or 48000". Reword it
-  so that nobody raises the rate of a clip that already has a common one, and say in the starter pack's words that
-  the original recording is the best clip.
+- **Progress:** both the unusual-rate message and starter pack recommend the original recordings.
+  A 24 kHz input is already supported. That advice alone does not identify the cause of the robotic sound.
 - **Rust only.** Scripts that measure a clip are for finding the cause and stay in scratch. If a check turns out to
   be worth having for every voice (a clip whose rate was raised, a clip that clips), it is written in Rust in
   `app/sovits`, where `Clip::prepare` already reads the clip, and it says what it found in words a player can act on.
@@ -97,21 +122,20 @@ the commit's id.
 - **Who can finish it:** the clips, the numbers and the pictures: a cloud session, if the owner gives it the files.
   The verdict: the owner's ear.
 
-## T3. `KafkaShm`: decide by a number, then finish or drop
+## T3. `KafkaShm`: decide by a number, then finish or drop (historical)
 
 - [ ] Done
-- **After:** T0, T1.
-- **First:** `docs/RUST_PLAN.md` section 3 says not to build a shared-memory ring: the sound is 48 KB a second, and
-  the whole path cost 3 to 6 ms a line when it was measured. T1's chunks may have changed that: many small pieces
-  are the one case the plan names. So measure the path with chunks on, piece by piece, on the owner's PC. If the
-  transport is not where the time goes, the ring is not merged, and that is a good result.
-- **The open question:** which link it replaces (the voice worker to the server, or the server to the bridge). The
-  HTTP API and the guard do not change, and the frame format of `app/core/src/server/frames.rs` is the contract.
-- **Files, if it goes on:** `shm.rs` from `wip/kafka-shm`, `app/core/src/win/`, `app/core/src/server/{worker,
-  voice_worker,supervisor}.rs`.
+- **Progress:** #171 defines the gate in `docs/RUST_PLAN.md` section 3. #176 (d8cb4c5) brought in the
+  benchmark from #172 and a ring for comparison. Only Windows unit tests build the ring. Two Windows
+  runners passed the gate with the checked socket kept open between lines. Section 3 has the numbers.
+- **Next:** measure on the owner's PC with T1 chunks on, using the thresholds already agreed.
+- **Scope:** the native voice worker to the server. Keep the HTTP API, guard and
+  `app/core/src/server/frames.rs` contract. Leave the production path alone unless measurements justify a change.
+- **Files:** `app/core/src/win/shm.rs`, `app/core/src/server/voice_worker/tests/link.rs`,
+  `app/core/src/win/` and `app/core/src/server/{worker,voice_worker,supervisor}.rs`.
 - **Skills:** `kafka-shm-ring`, `kafka-voice-worker`, `kafka-rust-review`, `kafka-windows-ci`, `kafka-hot-path`.
-- **Done when:** either a note in `docs/RUST_PLAN.md` with the measured numbers and the branch left as it is; or
-  the ring in, with its logic tested on Linux, two real processes on Windows CI, hostile header values refused, a
+- **Done when:** either a note in `docs/RUST_PLAN.md` with the measured numbers and the ring out of production, or
+  the ring in production, with its logic tested on Linux, two real processes on Windows CI, hostile header values refused, a
   dead peer survived, and the same numbers taken again showing what it won.
 - **Who can finish it:** a cloud session for the code and its tests. The numbers: the owner's PC.
 
@@ -119,6 +143,7 @@ the commit's id.
 
 - [ ] Done
 - **After:** nothing.
+- **Progress:** draft #174. Verify both installer paths once the T3 timing check passes on Windows.
 - **What the owner saw:** a PowerShell window during an update; and at the end of an install the app opened behind
   the setup window.
 - **Where:** `InstallerEngine` is `ps` by default, so the app's Download update starts PowerShell
@@ -133,7 +158,7 @@ the commit's id.
   can try are on the list in `docs/ALPHA_TODO.md`, section 10.
 - **Who can finish it:** a cloud session with Windows CI. A real consent prompt and WoW: the owner's PC.
 
-## T5. A fresh repository for Beta 0.1.0
+## T5. A fresh repository for Beta 0.1.0 (historical proposal)
 
 - [ ] Done
 - **After:** B6.6 is ready (`docs/BETA_TASKS.md`), and D5, the licence.
@@ -153,10 +178,17 @@ the commit's id.
 
 ## T6. Documents that are behind the code
 
-- [ ] Done
-- **After:** nothing. Small.
-- `docs/ALPHA_TODO.md` ("Start here" and section 2) and the status table of `docs/PHASE2_DECISIONS.md` say that work
-  goes into the phase branch, and that `ServerEngine` and `Transport` default to `python` and `http`. Since 0.13.8
-  there is no phase branch, and the defaults are `rust` and `pipe` (commit 9fe0069).
+- [x] Updated `docs/ALPHA_TODO.md` and the status table in `docs/PHASE2_DECISIONS.md` for the defaults
+  shipped in 0.13.8 (9fe0069) and the move to pull requests against `main`.
 - **Done when:** both say what the code does, and section 10's steps for the Rust build no longer ask the owner to
   switch on what is on already.
+
+## T7. Compare GPT-SoVITS V5 and v2 Pro
+
+- [ ] The processor comparison is in `docs/R6_SOVITS_ONNX.md` (#178 and 24daaa2 for #179).
+  Record the owner's listening verdict on the paired takes. V2 Pro remains the Beta voice.
+
+## T8. The Setup Guide and README
+
+- [ ] The Stage README (#173) and Setup Guide (#175) landed. Check the screenshots and text tests against
+  the release candidate, including narrow screens, reduced motion and the guide without scripts.
