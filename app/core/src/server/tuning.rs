@@ -7,8 +7,6 @@ use std::sync::Mutex;
 
 use serde::Deserialize;
 
-use serde::Deserialize;
-
 use super::pyjson::Json;
 
 pub const FILE_NAME: &str = "own-voice.json";
