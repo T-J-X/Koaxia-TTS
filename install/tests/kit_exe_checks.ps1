@@ -36,10 +36,20 @@ function Get-Answer([string]$Place, [string]$Kit) {
 $name = 'Koaxia TTS.exe'
 $other = '*did not come with that kit*'
 $next = '*cannot install: kafka_sapi.dll in the kit is missing*'
+$needsFull = '^\[5\] .*cannot install: This Alpha needs the full verified offline inference kit;'
 $code = 'kit-version.txt', 'server\kafka_server.py'
 try {
     $kit = Join-Path $root 'kit'
     New-Kit $kit $code
+    # A thin own kit now stops at Alpha's full-offline guard, before it checks the bridge.
+    $says = Get-Answer (Join-Path $kit "app\$name") $kit
+    Check 'a thin own kit needs the full offline kit' ($says -match $needsFull) $says
+    New-Kit $kit 'wheels\torch-2.10.0+cu128-cp312-cp312-win_amd64.whl'
+    $says = Get-Answer (Join-Path $kit "app\$name") $kit
+    Check 'an own kit with a wheel marker but no lock needs the full kit' ($says -match $needsFull) $says
+    # Presence-only scratch markers permit reaching the next guard. They are not valid artifacts:
+    # --check stops at the intentionally missing bridge and never installs or opens the wheel.
+    New-Kit $kit 'wheels\requirements-lock.txt'
     # (this one has no voice engine: the next question after whose kit it is)
     $says = Get-Answer (Join-Path $kit "app\$name") $kit
     Check "a kit's own exe goes on to the next question" ($says -like $next) $says

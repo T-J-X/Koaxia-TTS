@@ -1849,10 +1849,24 @@ mod dist_info_tests {
             "transformers-5.15.1+koaxia.1.dist-info",
             "piper_tts-1.9.0.dist-info",
             "qwen_tts_hf-0.1.1.post1+koaxia.1.dist-info",
+            "accelerate-1.12.0+koaxia.1.dist-info",
         ]
         .iter()
         .filter_map(|f| dist_info_name(f))
         .collect();
+        assert_eq!(have.len(), kit_pins().len());
         assert_eq!(pin_mismatch(&have, kit_pins()), None);
+
+        let mut stale = have.clone();
+        stale.remove("accelerate");
+        assert_eq!(
+            pin_mismatch(&stale, kit_pins()),
+            Some(("accelerate", "".into(), "1.12.0+koaxia.1"))
+        );
+        stale.insert("accelerate".into(), "1.12.0".into());
+        assert_eq!(
+            pin_mismatch(&stale, kit_pins()),
+            Some(("accelerate", "1.12.0".into(), "1.12.0+koaxia.1"))
+        );
     }
 }

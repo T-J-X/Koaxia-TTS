@@ -102,7 +102,18 @@ impl From<String> for Problem {
 // agree with the manifest. Some files (eSpeak dictionaries) have no size pin.
 type Expected = BTreeMap<String, Option<(String, Option<u64>)>>;
 
+const QUALIFICATION_STAMP: &str = "v0.100.1\n";
+const QUALIFICATION_STAMP_SHA: &str = "190E0F4F6ABEB34E7388BD7DAF75BB29B3AA8DEF6833A0E716C8AA0E7BB276A2";
+
+fn qualification_stamp(version: &str) -> bool {
+    version == QUALIFICATION_STAMP
+}
+
 fn expected() -> Expected {
+    expected_for_profile(false)
+}
+
+fn expected_for_profile(qualification: bool) -> Expected {
     let mut files = Expected::new();
     for name in [
         STAMP,
@@ -130,7 +141,14 @@ fn expected() -> Expected {
             "install/assets/",
             include_str!("../../../../tools/kit-inputs/native-assets.sha256"),
         ),
-        (VOICE, include_str!("../../../../tools/kit-inputs/sovits-v2pro.sha256")),
+        (
+            VOICE,
+            if qualification {
+                include_str!("../../../../tools/kit-inputs/sovits-v2pro-beta-0.1.1-qualification.sha256")
+            } else {
+                include_str!("../../../../tools/kit-inputs/sovits-v2pro.sha256")
+            },
+        ),
         (
             "notices/",
             include_str!("../../../../tools/kit-inputs/native-terms.sha256"),
@@ -167,6 +185,13 @@ fn expected() -> Expected {
         BRIDGE.into(),
         Some((sha256_from_text(bridge).unwrap_or_default(), None)),
     );
+    if qualification {
+        // The selected inventory and canonical version stamp are inseparable.
+        files.insert(
+            STAMP.into(),
+            Some((QUALIFICATION_STAMP_SHA.into(), Some(QUALIFICATION_STAMP.len() as u64))),
+        );
+    }
     files
 }
 
@@ -271,10 +296,15 @@ fn beta_stamp(version: &str) -> bool {
     major == 0 && minor >= 100 && minor % 100 == 0 && version == format!("v0.{minor}.{patch}\n")
 }
 
-fn completed_install(install: &Path, files: &Expected) -> Result<(), String> {
+fn completed_install(install: &Path, files: &Expected, qualification: bool) -> Result<(), String> {
+    let version = text(install, STAMP)?;
+    if qualification_stamp(&version) != qualification {
+        // A voice inventory transition cannot reuse files via a small update.
+        return Err("The previous Beta uses a different voice inventory.".into());
+    }
     let old = parse(&text(install, PARTS)?, files)?;
     let stamp = old.iter().find(|p| p.name == STAMP).ok_or("Missing kit stamp.")?;
-    if !beta_stamp(&text(install, STAMP)?) {
+    if !beta_stamp(&version) {
         return Err("The last installation did not finish.".into());
     }
     stamp.verify(&regular(install, STAMP)?)?;
@@ -284,17 +314,19 @@ fn completed_install(install: &Path, files: &Expected) -> Result<(), String> {
     }
 }
 
-fn check(root: &Path, install: &Path, small: bool, files: &Expected) -> Result<Kit, Problem> {
+fn check(root: &Path, install: &Path, small: bool, files: &Expected, qualification: bool) -> Result<Kit, Problem> {
     let manifest = text(root, PARTS)?;
     let parts = parse(&manifest, files)?;
     let version = text(root, STAMP)?;
-    if !beta_stamp(&version) {
-        return Err("The native kit needs a Beta version number.".to_string().into());
+    if !beta_stamp(&version) || qualification_stamp(&version) != qualification {
+        return Err("The native kit version changed or needs a Beta version number."
+            .to_string()
+            .into());
     }
     if small {
         // The previous inventory, its own completed Beta stamp and the
         // reusable bytes must all agree before skipping a full install.
-        completed_install(install, files)
+        completed_install(install, files, qualification)
             .map_err(|why| Problem::Full(format!("{why} This PC needs the full Beta kit.")))?;
     }
     let mut sizes = BTreeMap::from([(PARTS.to_owned(), manifest.len() as u64)]);
@@ -325,14 +357,29 @@ fn check(root: &Path, install: &Path, small: bool, files: &Expected) -> Result<K
 /// The updater has checked the archive against the release. Check the extracted
 /// files and the shipped model and runtime pins before touching an earlier kit.
 pub fn preflight(root: &Path, install: &Path, small: bool) -> Result<Kit, Problem> {
-    check(root, install, small, &expected())
+    let version = text(root, STAMP)?;
+    if !beta_stamp(&version) {
+        return Err("The native kit needs a Beta version number.".to_string().into());
+    }
+    let qualification = qualification_stamp(&version);
+    check(
+        root,
+        install,
+        small,
+        &expected_for_profile(qualification),
+        qualification,
+    )
 }
 
 /// Quick estimate for the setup window. It does not authorize any changes.
 /// The elevated installer always runs the full preflight, including hashes.
 pub fn space_gb(root: &Path, small: bool) -> Option<u64> {
     let manifest = text(root, PARTS).ok()?;
-    let parts = parse(&manifest, &expected()).ok()?;
+    let version = text(root, STAMP).ok()?;
+    if !beta_stamp(&version) {
+        return None;
+    }
+    let parts = parse(&manifest, &expected_for_profile(qualification_stamp(&version))).ok()?;
     Some(Kit { parts, small, manifest }.space_gb())
 }
 
@@ -363,7 +410,13 @@ pub fn native_layout(root: &Path) -> bool {
 /// The installed manifest can decide ownership only for paths this build
 /// already knows. Edited files, extra voice folders and links are preserved.
 pub fn unchanged(root: &Path) -> Result<Vec<String>, String> {
-    unchanged_with(root, &expected())
+    // Only an exact completed stamp, or the installer's exact interrupted
+    // marker, can select qualification pins. A missing/unknown stamp retains
+    // legacy behaviour and cannot authorize removal of the candidate voice.
+    let qualification = text(root, STAMP).is_ok_and(|version| {
+        qualification_stamp(&version) || version == format!("{}\r\nv0.100.1\r\n", crate::version::UNFINISHED)
+    });
+    unchanged_with(root, &expected_for_profile(qualification))
 }
 
 fn unchanged_with(root: &Path, files: &Expected) -> Result<Vec<String>, String> {
@@ -451,7 +504,7 @@ mod tests {
         }
 
         fn read(&self, small: bool) -> Result<Kit, Problem> {
-            check(&self.kit, &self.install, small, &self.pins)
+            check(&self.kit, &self.install, small, &self.pins, false)
         }
     }
 
@@ -516,6 +569,91 @@ mod tests {
     }
 
     #[test]
+    fn qualification_pins_are_exact_versioned_and_do_not_relax_legacy() {
+        let legacy = expected();
+        let candidate = expected_for_profile(true);
+        assert_eq!(legacy.keys().collect::<Vec<_>>(), candidate.keys().collect::<Vec<_>>());
+        let changed = legacy
+            .iter()
+            .filter(|(name, pin)| candidate.get(*name) != Some(*pin))
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(changed, [STAMP, "voices/sovits-v2pro/voice.json"]);
+        assert_eq!(
+            legacy["voices/sovits-v2pro/voice.json"],
+            Some((
+                "CA1780866A093927F5E9B21A38F6C99AECD290A375F0EBAA133AC91AE69B2905".to_ascii_uppercase(),
+                Some(21848)
+            ))
+        );
+        assert_eq!(
+            candidate["voices/sovits-v2pro/voice.json"],
+            Some((
+                "82EC26E0E75C7D7E48F532C8572CEE5F9B861DEACB81D4915103C2EAADC05D5A".into(),
+                Some(21840)
+            ))
+        );
+        assert_eq!(candidate[STAMP], Some((QUALIFICATION_STAMP_SHA.into(), Some(9))));
+        for version in [
+            "v0.100.0\n",
+            "v0.100.2\n",
+            "v0.200.1\n",
+            "v0.100.1",
+            "v0.100.1\r\n",
+            "beta-v0.1.1\n",
+        ] {
+            assert!(!qualification_stamp(version), "{version:?}");
+        }
+        assert!(qualification_stamp(QUALIFICATION_STAMP));
+        let manifest = |files: &Expected| -> String {
+            files
+                .iter()
+                .map(|(name, pin)| {
+                    let (hash, size) = pin.clone().unwrap_or_else(|| ("A".repeat(64), Some(1)));
+                    format!("{} {} {name}\n", hash.to_ascii_lowercase(), size.unwrap_or(1))
+                })
+                .collect()
+        };
+        let prior = manifest(&legacy);
+        let trial = manifest(&candidate);
+        assert!(parse(&prior, &legacy).is_ok());
+        assert!(parse(&trial, &candidate).is_ok());
+        assert!(parse(&trial, &legacy).is_err());
+        assert!(parse(&prior, &candidate).is_err());
+        let wrong_stamp = trial.replace(QUALIFICATION_STAMP_SHA.to_ascii_lowercase().as_str(), &"b".repeat(64));
+        assert!(parse(&wrong_stamp, &candidate).is_err());
+        let wrong_size = trial.replace(
+            "21840 voices/sovits-v2pro/voice.json",
+            "21841 voices/sovits-v2pro/voice.json",
+        );
+        assert!(parse(&wrong_size, &candidate).is_err());
+        let t = Trial::new("qualification-stamp", false);
+        fs::write(t.kit.join(STAMP), QUALIFICATION_STAMP).unwrap();
+        assert!(matches!(t.read(false), Err(Problem::Bad(_))));
+    }
+
+    #[test]
+    fn a_small_update_cannot_cross_the_qualification_inventory_boundary() {
+        let t = Trial::new("qualification-boundary", true);
+        let old = t.install.join(STAMP);
+        fs::write(&old, QUALIFICATION_STAMP).unwrap();
+        let sha = file_sha256(&old).unwrap().to_lowercase();
+        let prior = fs::read_to_string(t.kit.join(PARTS)).unwrap();
+        let prior = prior
+            .lines()
+            .map(|line| {
+                if line.ends_with(STAMP) {
+                    format!("{sha}{}\n", &line[64..])
+                } else {
+                    format!("{line}\n")
+                }
+            })
+            .collect::<String>();
+        fs::write(t.install.join(PARTS), prior).unwrap();
+        assert!(matches!(t.read(true), Err(Problem::Full(_))));
+    }
+
+    #[test]
     fn full_kit_is_independent_of_the_previous_servers_state() {
         let t = Trial::new("full", false);
         fs::create_dir(t.install.join("server")).unwrap();
@@ -552,7 +690,7 @@ mod tests {
     fn the_old_stamp_must_match_its_own_inventory_not_the_new_version() {
         let t = Trial::new("advance", true);
         let old = t.install.join(STAMP);
-        fs::write(&old, "v0.100.1\n").unwrap();
+        fs::write(&old, "v0.200.0\n").unwrap();
         let sha = file_sha256(&old).unwrap().to_lowercase();
         let prior = fs::read_to_string(t.kit.join(PARTS)).unwrap();
         let prior = prior
