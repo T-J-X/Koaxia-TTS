@@ -356,7 +356,7 @@ def reference_magnitude(spec, diagnostic=None):
     return refer
 
 
-def read_clip(path: Path, rate: int, n_fft: int, hop: int, *, diagnostic=None) -> dict:
+def read_clip(path: Path, rate: int, n_fft: int, hop: int, *, diagnostic=None, magnitude=None) -> dict:
     """A clip as GPT-SoVITS prepares it: what HuBERT hears (16 kHz, then 0.3 s of the model rate's count of zeros), the
     spectrogram at the model rate, and the Kaldi filterbank the speaker model reads."""
     import resampy
@@ -382,7 +382,7 @@ def read_clip(path: Path, rate: int, n_fft: int, hop: int, *, diagnostic=None) -
     result = {
         "wav16k": wav16k,
         "heard": torch.from_numpy(np.concatenate([wav16k, np.zeros(int(rate * 0.3), np.float32)])).unsqueeze(0),
-        "refer": reference_magnitude(spec, diagnostic),
+        "refer": (reference_magnitude if magnitude is None else magnitude)(spec, diagnostic),
         "fbank": fbank.unsqueeze(0),
     }
     if diagnostic is not None:
@@ -985,7 +985,7 @@ def engine_config(nets: Networks) -> dict:
     }
 
 
-def main(argv: list[str] | None = None, *, diagnostic=None) -> int:
+def main(argv: list[str] | None = None, *, diagnostic=None, magnitude=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--gpt-sovits", type=Path, required=True, help="a GPT-SoVITS install or checkout, for its data")
     ap.add_argument("--weights", type=Path, help="the pretrained folder (default: GPT_SoVITS/pretrained_models in it)")
@@ -1044,7 +1044,7 @@ def main(argv: list[str] | None = None, *, diagnostic=None) -> int:
     if len(symbols) != known:
         raise SystemExit(f"the symbol table has {len(symbols)} entries; the weights were trained on {known}")
 
-    clips = [read_clip(p, data["sampling_rate"], data["filter_length"], data["hop_length"], diagnostic=diagnostic)
+    clips = [read_clip(p, data["sampling_rate"], data["filter_length"], data["hop_length"], diagnostic=diagnostic, magnitude=magnitude)
              for p in [args.ref_wav, *args.aux_wav]]
     voice = encode_voice(nets, clips, args.ref_text.read_text(encoding="utf-8").strip(), args.timbre,
                          diagnostic=diagnostic)

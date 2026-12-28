@@ -29,6 +29,14 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def require_candidate_voice(hashes):
+    path = Path(__file__).resolve().parent / "kit-inputs" / "sovits-v2pro-beta-0.1.1-qualification.sha256"
+    expected = {"voices/sovits-v2pro/" + n: (h, str(int(s)))
+                for h, s, n in (line.split(None, 2) for line in path.read_text(encoding="ascii").splitlines())}
+    actual = {n: v for n, v in hashes.items() if n.startswith("voices/sovits-v2pro/")}
+    require(len(expected) == 20 and actual == expected, "wrong Beta 0.1.1 qualification voice inventory")
+
+
 def verify(artifact, expected_digest, commit, run, record):
     require(re.fullmatch(r"[0-9a-f]{40}", commit), "full source SHA required")
     require(run["head_sha"] == commit and run["head_branch"] == "main" and run["path"].split("@")[0] == ".github/workflows/kit.yml" and run["event"] == "workflow_dispatch" and run["status"] == "completed" and run["conclusion"] == "success", "wrong source run provenance")
@@ -115,6 +123,7 @@ def verify(artifact, expected_digest, commit, run, record):
                     target[m.groups()[-1]] = m.groups()[:-1]
             require(set(hashes) == set(infos) - {"native-files.sha256", "kit-manifest.txt"} and
                     set(sizes) == set(infos) - {"kit-manifest.txt"}, "native inventory layout mismatch")
+            require_candidate_voice(hashes)
             for name, info in infos.items():
                 if name in sizes:
                     require(int(sizes[name][0]) == info.file_size, "native size mismatch")
