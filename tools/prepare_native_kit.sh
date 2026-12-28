@@ -5,6 +5,12 @@ usage() {
     echo "usage: $0 NEW_INPUTS WINDOWS_HELPER_BUNDLE | --check-voice NEW_INPUTS" >&2
     exit 2
 }
+qualification=()
+if [[ ${1:-} == --qualify-beta-0.1.1 ]]; then
+    qualification=(--qualification-version v0.100.1)
+    shift
+    [[ ${1:-} != --check-voice ]] || usage
+fi
 [[ $# == 2 ]] || usage
 cd "$(dirname "$0")/.."
 helper=''
@@ -34,7 +40,7 @@ py="$stage/build/bin/python"
 "$py" -m pip install --only-binary=:all: --no-deps g2p_en==2.1.0 wordsegment==1.3.1
 "$py" -I tools/fetch_sovits_weights.py --v2pro-only "$stage/public"
 # Fail on any changed byte before fetching or packaging runtime files.
-"$py" -u tools/native_kit.py export-voice --source "$stage/public" --out "$inputs/voice"
+"$py" -u tools/native_kit.py export-voice --source "$stage/public" --out "$inputs/voice" "${qualification[@]}"
 if [[ -z $helper ]]; then
     exit 0
 fi

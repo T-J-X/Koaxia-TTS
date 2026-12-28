@@ -22,6 +22,10 @@ on:
         description: "Build and keep the checked kit for three days without tags or release. False stages a reviewed Alpha draft only."
         type: boolean
         default: true
+      beta_qualification_v1:
+        description: "Explicit Beta 0.1.1 qualification trial only; not release approval."
+        type: boolean
+        default: false
       expected_commit:
         description: "Exact reviewed 40-character commit SHA (required to stage a draft or opt into Alpha smoke)."
         type: string
@@ -70,6 +74,7 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           DRY_RUN: ${{ inputs.dry_run }}
           ALPHA_SMOKE: ${{ inputs.alpha_inference_smoke }}
+          BETA_QUALIFICATION: ${{ inputs.beta_qualification_v1 }}
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
           SMALL_UPDATE: ${{ inputs.small_update }}
         run: |
@@ -84,6 +89,15 @@ jobs:
           if [[ "$ALPHA_SMOKE" == true ]]; then
             [[ "$DRY_RUN" == true && "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ && "$EXPECTED_COMMIT" == "$GITHUB_SHA" ]] && grep -qx 'beta=false' "$GITHUB_OUTPUT" || {
               echo "Alpha inference smoke requires an Alpha dry run of the exact reviewed commit." >&2; exit 1; }
+          fi
+          if [[ "$BETA_QUALIFICATION" == true ]]; then
+            [[ "$DRY_RUN" == true && "$CHANNEL" == alpha && "$SMALL_UPDATE" == false && "$EXPECTED_COMMIT" =~ ^[a-f0-9]{40}$ && "$EXPECTED_COMMIT" == "$GITHUB_SHA" ]] || exit 1
+            [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/review/beta-0.1.1-qualification-* ]] || exit 1
+            grep -qx 'version=v0.100.1' "$GITHUB_OUTPUT" || exit 1
+            test "$(gh api "repos/{owner}/{repo}/git/ref/${GITHUB_REF#refs/}" --jq .object.sha)" = "$GITHUB_SHA"
+            test "$(gh api "repos/{owner}/{repo}/commits/$GITHUB_SHA" --jq .commit.verification.verified)" = true
+          elif grep -qx 'version=v0.100.1' "$GITHUB_OUTPUT"; then
+            echo "Beta 0.1.1 requires explicit qualification." >&2; exit 1
           fi
           if grep -qx 'small_update=true' "$GITHUB_OUTPUT"; then
             echo "Alpha Python lock migration is full-kit only; clear small_update." >&2
@@ -182,7 +196,7 @@ jobs:
           python-version: "3.13.18"
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: ${{ inputs.beta_qualification_v1 && '3.12.16' || '3.12' }}
       - name: Room on /mnt (inputs ~8 GB, the zip ~8 GB, its parts ~8 GB)
         run: |
           sudo mkdir -p "$WORK"
@@ -245,17 +259,27 @@ jobs:
         if: needs.plan.outputs.beta == 'true'
         run: |
           rustup component add rust-docs
-          bash tools/prepare_native_kit.sh "$WORK/inputs" "$RUNNER_TEMP/helper-bundle"
+          prepare_args=()
+          native_args=()
+          if [[ "${{ inputs.beta_qualification_v1 }}" == true ]]; then
+            prepare_args=(--qualify-beta-0.1.1)
+            native_args=(--qualification-version v0.100.1)
+          fi
+          bash tools/prepare_native_kit.sh "${prepare_args[@]}" "$WORK/inputs" "$RUNNER_TEMP/helper-bundle"
           python tools/native_kit.py build --version "$VERSION" --inputs "$WORK/inputs" \
-            --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" --out "$WORK/KafkaTTS_${VERSION}.zip"
-          python tools/native_kit.py verify "$WORK/KafkaTTS_${VERSION}.zip" --inputs "$WORK/inputs" \
-            --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe"
+            --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" --out "$WORK/KafkaTTS_${VERSION}.zip" "${native_args[@]}"
+          python tools/native_kit.py verify "$WORK/KafkaTTS_${VERSION}.zip" --version "$VERSION" --inputs "$WORK/inputs" \
+            --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" "${native_args[@]}"
       - name: Check both layouts with the Rust installer before splitting the full kit
         if: needs.plan.outputs.beta == 'true'
         run: |
-          # The small archive exercises the next update. Only the full kit goes to Alpha players.
+          # Private small fixture only; the qualification full kit is manual opt-in.
+          native_args=()
+          if [[ "${{ inputs.beta_qualification_v1 }}" == true ]]; then
+            native_args=(--qualification-version v0.100.1)
+          fi
           python tools/native_kit.py build --version "$VERSION" --inputs "$WORK/inputs" \
-            --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" --out "$WORK/small.zip" --small
+            --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" --out "$WORK/small.zip" --small "${native_args[@]}"
           unzip -q "$WORK/KafkaTTS_${VERSION}.zip" -d "$WORK/trial"
           unzip -q "$WORK/small.zip" -d "$WORK/trial"
           cargo run --locked --release --manifest-path app/Cargo.toml -p kafka_app_core --example kit_preflight -- \
