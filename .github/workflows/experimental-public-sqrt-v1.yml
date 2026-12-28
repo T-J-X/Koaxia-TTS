@@ -1,0 +1,237 @@
+name: Experimental public sqrt v1 (receipt only)
+
+# Explicit same-repository owner label only. This is not a release workflow.
+on:
+  pull_request:
+    types: [labeled]
+    branches: [main]
+    paths:
+      - ".github/workflows/experimental-public-sqrt-v1.yml"
+      - "tools/public_voice_sqrt_candidate.py"
+      - "tools/tests/test_public_voice_sqrt_candidate.py"
+      - "tools/experimental_public_voice_export.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: experimental-public-sqrt-v1-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    if: >-
+      github.event.label.name == 'qualify-experimental-sqrt-v1' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.sender.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_SHA: 46c7a0bd3849eaafc7b4d6590810b3f5998a27a2
+      EXPECTED_BASE_TREE: d4440a3e8096d5744977118f69dc394c95922828
+      EXPECTED_CANDIDATE_TREE: a24ce449ec49e89ee2b4419d5f41cb0b9bd679bb
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      CUDA_VISIBLE_DEVICES: ""
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - name: Checkout exact labeled head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate-pr
+          persist-credentials: false
+      - name: Checkout exact approved base separately
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 46c7a0bd3849eaafc7b4d6590810b3f5998a27a2
+          path: approved-base
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12.16"
+      - name: Verify both trees and copy only the three reviewed additions
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git -C candidate-pr rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git -C approved-base rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git -C approved-base rev-parse 'HEAD^{tree}')" = "$EXPECTED_BASE_TREE"
+          python -I -B - <<'PY'
+          import hashlib
+          from pathlib import Path
+          import subprocess
+
+          expected = {
+              "tools/public_voice_sqrt_candidate.py": "a0a3dbf0738a63c93aaa629b6dff2d3fca1606aed644cf7c65f8e18c845ee0fc",
+              "tools/tests/test_public_voice_sqrt_candidate.py": "80ae7e50f0f72c6fc93f9c3125fc9137c3e9090afc11103ee650abab139bdec3",
+              "tools/experimental_public_voice_export.py": "47f08e9fa1d1144948405e4276105687b81d14c1163650e8a87aa857ff047f94",
+          }
+          def entries(repo):
+              raw = subprocess.check_output(["git", "-C", repo, "ls-tree", "-rz", "HEAD"])
+              return dict((name.decode("utf-8"), info.decode("ascii"))
+                          for info, name in (line.split(b"\t", 1)
+                                             for line in raw.split(b"\0") if line))
+          base, head = entries("approved-base"), entries("candidate-pr")
+          allowed = set(expected) | {".github/workflows/experimental-public-sqrt-v1.yml"}
+          if set(head)-set(base) != allowed or set(base)-set(head) or any(head[k] != v for k,v in base.items()):
+              raise SystemExit("candidate PR contains unexpected base changes")
+          if any(not head[name].startswith("100644 blob ") for name in allowed):
+              raise SystemExit("candidate additions must be ordinary files")
+          for name, digest in expected.items():
+              src = Path("candidate-pr") / name
+              dst = Path("approved-base") / name
+              if src.is_symlink() or not src.is_file() or dst.exists() or dst.is_symlink():
+                  raise SystemExit("unsafe candidate path")
+              content = src.read_bytes()
+              if hashlib.sha256(content).hexdigest() != digest:
+                  raise SystemExit(f"unexpected reviewed candidate bytes: {name}")
+              with dst.open("xb") as output:
+                  output.write(content)
+          PY
+          git -C approved-base add -- tools/public_voice_sqrt_candidate.py tools/tests/test_public_voice_sqrt_candidate.py tools/experimental_public_voice_export.py
+          test "$(git -C approved-base write-tree)" = "$EXPECTED_CANDIDATE_TREE"
+          python -I -B approved-base/tools/tests/test_public_voice_sqrt_candidate.py
+      - name: Provision exact CPU export dependencies (no weights yet)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(python -c 'import platform; print(platform.python_version())')" = 3.12.16
+          python -m venv "$RUNNER_TEMP/experimental-venv"
+          py="$RUNNER_TEMP/experimental-venv/bin/python"
+          "$py" -m pip --isolated install --dry-run --ignore-installed --report "$RUNNER_TEMP/core-resolve.json" --only-binary=:all: \
+            --index-url https://pypi.org/simple --extra-index-url https://download.pytorch.org/whl/cpu \
+            torch==2.8.0+cpu torchaudio==2.8.0+cpu numpy==2.5.5 scipy==1.18.1 onnx==1.24.0 onnxruntime==1.32.0 \
+            transformers==4.57.6 huggingface-hub==0.36.2 tokenizers==0.22.2 safetensors==0.8.0 resampy==0.4.3 \
+            soundfile==0.14.0 numba==0.68.1 llvmlite==0.50.0 cabarchive==0.2.5
+          "$py" -m pip --isolated install --dry-run --ignore-installed --report "$RUNNER_TEMP/text-resolve.json" \
+            --only-binary=:all: --no-deps --index-url https://pypi.org/simple g2p_en==2.1.0 wordsegment==1.3.1
+          # Resolve wheel hashes from official sources; never cross-check against arbitrary mirrors.
+          "$py" -I -B - "$RUNNER_TEMP" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+          from urllib.parse import urlsplit, unquote
+          from urllib.request import urlopen
+
+          root = Path(sys.argv[1])
+          for group in ("core", "text"):
+              data = json.loads((root / f"{group}-resolve.json").read_text())
+              lines = []
+              for item in data["install"]:
+                  name, version = item["metadata"]["name"], item["metadata"]["version"]
+                  info = item["download_info"]
+                  url = info["url"]
+                  if urlsplit(url).scheme != "https" or urlsplit(url).hostname not in {
+                      "files.pythonhosted.org", "download.pytorch.org", "download-r2.pytorch.org"
+                  }:
+                      raise SystemExit("unexpected wheel source")
+                  sha = info.get("archive_info", {}).get("hashes", {}).get("sha256")
+                  if name.lower() not in {"torch", "torchaudio"}:
+                      filename = unquote(urlsplit(url).path.rsplit("/", 1)[-1]).lower()
+                      with urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=20) as reply:
+                          published = json.load(reply)
+                      matches = [x for x in published["urls"] if x["filename"].lower() == filename]
+                      if len(matches) != 1 or (sha and sha != matches[0]["digests"]["sha256"]):
+                          raise SystemExit(f"official wheel hash mismatch: {name}")
+                      url, sha = matches[0]["url"], matches[0]["digests"]["sha256"]
+                      if urlsplit(url).scheme != "https" or urlsplit(url).hostname != "files.pythonhosted.org":
+                          raise SystemExit("unexpected official Python wheel host")
+                  if not sha or len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+                      raise SystemExit(f"missing wheel hash: {name}")
+                  lines.append(f"{name} @ {url} --hash=sha256:{sha}\n")
+              (root / f"{group}-wheels.txt").write_text("".join(lines), encoding="utf-8")
+          PY
+          "$py" -m pip --isolated install --only-binary=:all: --no-deps --no-index --require-hashes --no-cache-dir -r "$RUNNER_TEMP/core-wheels.txt"
+          "$py" -m pip check
+          # Same data-only text packages as the existing kit export; no runtime-only deps.
+          "$py" -m pip --isolated install --only-binary=:all: --no-deps --no-index --require-hashes --no-cache-dir -r "$RUNNER_TEMP/text-wheels.txt"
+          "$py" -m pip list --format=json > "$RUNNER_TEMP/candidate-dependencies.json"
+      - name: Fetch pinned public v2 Pro once and run candidate once
+        shell: bash
+        working-directory: approved-base
+        run: |
+          set -euo pipefail
+          py="$RUNNER_TEMP/experimental-venv/bin/python"
+          # The fetch helper uses pinned public revisions and validates every file.
+          "$py" -I -B tools/fetch_sovits_weights.py --v2pro-only "$RUNNER_TEMP/experimental-public-inputs"
+          "$py" -I -B tools/experimental_public_voice_export.py \
+            --candidate public-reference-sqrt-rne-v1 --source "$RUNNER_TEMP/experimental-public-inputs"
+      - name: Collect only exact diagnostic receipt and dependency manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/experimental-venv/bin/python" -I -B - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          receipts = list(Path("/tmp").glob("koaxia-experimental-sqrt-rne-v1-*/EXPERIMENTAL-RECEIPT.json"))
+          if len(receipts) != 1 or receipts[0].is_symlink():
+              raise SystemExit("missing or ambiguous candidate receipt")
+          data = receipts[0].read_bytes()
+          receipt = json.loads(data)
+          approved = {}
+          for line in Path("approved-base/tools/kit-inputs/sovits-v2pro.sha256").read_text().splitlines():
+              sha, size, name = line.split(None, 2)
+              approved[name] = (sha, int(size))
+          if (receipt["candidate"] != "public-reference-sqrt-rne-v1"
+              or receipt["approved_base"] != os.environ["BASE_SHA"]
+              or receipt["classification"] != "EXPERIMENTAL_ONLY_NOT_APPROVED_NOT_FOR_UPDATER"
+              or receipt["energy_sha256"] != "0fffde8370aba68909766b50af4a467ff94af86039e8e22c46f61396cf8e6e88"
+              or receipt["magnitude_sha256"] != "1110c05b86025104ff990679086975f524bd65b1d90ca1f00442957593b5bea8"
+              or len(approved) != 20 or set(receipt["files"]) != set(approved)
+              or "voice.json" not in receipt["files"]):
+              raise SystemExit("unexpected experimental receipt")
+          for name, metadata in receipt["files"].items():
+              sha, size = metadata["sha256"], metadata["size"]
+              if (len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha)
+                  or type(size) is not int or size <= 0
+                  or metadata["matches_legacy"] is not ((sha, size) == approved[name])
+                  or (name != "voice.json" and not metadata["matches_legacy"])):
+                  raise SystemExit("invalid experimental file receipt")
+          if len(receipt["voice_ge_sha256"]) != 64 or any(c not in "0123456789abcdef" for c in receipt["voice_ge_sha256"]):
+              raise SystemExit("unexpected experimental receipt")
+          root = Path(os.environ["RUNNER_TEMP"])
+          dst = root / "experimental-receipt-only"
+          dst.mkdir()
+          (dst / "EXPERIMENTAL-RECEIPT.json").write_bytes(data)
+          cpu = Path("/proc/cpuinfo").read_text().splitlines()
+          vendor = next(line.split(":", 1)[1].strip() for line in cpu if line.startswith("vendor_id"))
+          if vendor not in ("GenuineIntel", "AuthenticAMD"):
+              raise SystemExit("unqualified runner CPU vendor")
+          manifest = {
+              "classification": "EXPERIMENTAL_ONLY_NOT_APPROVED_NOT_FOR_UPDATER",
+              "head_sha": os.environ["HEAD_SHA"],
+              "head_tree": subprocess.check_output(["git", "-C", "candidate-pr", "rev-parse", "HEAD^{tree}"], text=True).strip(),
+              "base_sha": os.environ["BASE_SHA"],
+              "base_tree": os.environ["EXPECTED_BASE_TREE"],
+              "candidate_tree": os.environ["EXPECTED_CANDIDATE_TREE"],
+              "vendor_id": vendor,
+              "cpu": receipt["cpu"],
+              "dependencies": json.loads((root / "candidate-dependencies.json").read_text()),
+              "wheel_hashes": {group: [
+                  {"name": line.split(" @ ", 1)[0], "sha256": line.rsplit("sha256:", 1)[1]}
+                  for line in (root / f"{group}-wheels.txt").read_text().splitlines()]
+                  for group in ("core", "text")},
+              "receipt_sha256": hashlib.sha256(data).hexdigest(),
+          }
+          (dst / "manifest.json").write_text(json.dumps(manifest, indent=2)+"\n")
+          print("Experimental receipt only; actual CPU vendor:", vendor)
+          PY
+          cd "$RUNNER_TEMP/experimental-receipt-only"
+          sha256sum EXPERIMENTAL-RECEIPT.json manifest.json > SHA256SUMS
+      - name: Retain diagnostic receipt only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: experimental-public-sqrt-v1-receipt-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/experimental-receipt-only/EXPERIMENTAL-RECEIPT.json
+            ${{ runner.temp }}/experimental-receipt-only/manifest.json
+            ${{ runner.temp }}/experimental-receipt-only/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 3

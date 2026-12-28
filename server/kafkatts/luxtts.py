@@ -262,7 +262,7 @@ class LuxTTSBackend(Backend):
 
         cfg = json.loads((root / "config.json").read_text(encoding="utf-8"))
         model = ZipVoiceDistill(**cfg["model"], vocab_size=len(token2id), pad_id=token2id["_"])
-        # weights_only: tensors and plain containers only, so a changed file cannot run code when it is read. Both
+        # Restrict deserialization to weights and plain containers. This is defense in depth, not a security boundary. Both
         # files at the pinned commit (models.py CATALOG) hold just an OrderedDict of float tensors.
         ckpt = torch.load(str(root / "model.pt"), map_location="cpu", weights_only=True)
         sd_m = ckpt["model"] if isinstance(ckpt, dict) and "model" in ckpt else ckpt

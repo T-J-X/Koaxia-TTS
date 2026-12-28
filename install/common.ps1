@@ -19,7 +19,8 @@ $TorchProbe = 'import sys, torch; ok = torch.cuda.is_available(); print(sys.vers
 $GpuLinePattern = '^[^,]+,\s*\d+(\.\d+)+\s*,'
 # What a kept venv must have, exactly (Alpha 0.13.0's pins: tools/kit-inputs/requirements-lock.txt). get-kafka.ps1
 # keeps its own copy for choosing a fast update; install/tests/test_clean_reinstall.py checks the three agree.
-$VenvPins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+$VenvPins = [ordered]@{ 'torch' = '2.10.0+cu128'; 'torchaudio' = '2.10.0+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1+koaxia.1'; 'piper-tts' = '1.9.0'; 'qwen-tts-hf' = '0.1.1.post1+koaxia.1'; 'accelerate' = '1.12.0+koaxia.1' }
+$VenvRetired = @('brotli', 'fastapi', 'gradio', 'gradio-client', 'groovy', 'hf-gradio', 'opentelemetry-api', 'orjson', 'pandas', 'pillow', 'pydub', 'pystray', 'python-dateutil', 'python-multipart', 'pytz', 'safehttpx', 'semantic-version', 'six', 'starlette', 'tomlkit', 'tzdata', 'uvicorn')
 $PackagesProbe = 'import importlib.metadata as m; print('', ''.join(p + '' '' + m.version(p) for p in (''faster-qwen3-tts'', ''qwen-tts-hf'', ''transformers'', ''numpy'')))'
 
 $ProjectName = 'Koaxia TTS'
@@ -1268,12 +1269,95 @@ function Start-VoiceStudio([string[]]$InstallDir) {
     # As the signed-in user, never as administrator (Open-AsUser): the Start menu entry when there is one, else the exe
     # from the install folder: the first of the folders given that has it, by today's name or an earlier kit's (an
     # install that stopped before it moved).
+    # $true when there was one to open, $false when there is none (a kit without the app, an install that stopped half
+    # way). A caller that does not ask takes it with [void]: left alone it is printed, into the install's log too.
     $open = @(Join-Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName) $AppShortcutName)
     foreach ($dir in @($InstallDir | Where-Object { $_ })) {
         foreach ($name in @($AppExeName) + $LegacyAppExeNames) { $open += Join-Path $dir $name }
     }
     $first = @($open | Where-Object { Test-Path -LiteralPath $_ }) | Select-Object -First 1
-    if ($first) { Open-AsUser $first }
+    if (-not $first) { return $false }
+    Open-AsUser $first
+    return $true
+}
+
+# ---- One window in front at the end (docs/R3_INSTALLER.md) -----------------------------------------------------------
+# Windows lets a program take the foreground only when the one that has it says so. The installer's window has it at the
+# end of an install: it says so, opens the app and goes once the app's window is there. A game in front keeps its place.
+
+$script:FrontCalls = $null
+function Initialize-FrontCalls {
+    # The process that owns the foreground must grant it. WPF has no public API for that grant.
+    # Bind exactly these three calls in memory, using Windows' own user32 and no kit DLL or compiler.
+    if ($null -ne $script:FrontCalls) { return [bool]$script:FrontCalls }
+    try {
+        if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return $false }
+        $user32 = [IO.Path]::Combine([Environment]::SystemDirectory, 'user32.dll')
+        $name = [Reflection.AssemblyName]::new('KoaxiaInstallerForeground')
+        $run = [Reflection.Emit.AssemblyBuilderAccess]::Run
+        $assembly = if ($PSVersionTable.PSVersion.Major -eq 5) {
+            [AppDomain]::CurrentDomain.DefineDynamicAssembly($name, $run)
+        } else {
+            [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly($name, $run)
+        }
+        $module = $assembly.DefineDynamicModule('Foreground')
+        $api = $module.DefineType('WindowOwner', [Reflection.TypeAttributes]'Public, Abstract, Sealed')
+        $flags = [Reflection.MethodAttributes]'Public, Static, PinvokeImpl'
+        $managed = [Reflection.CallingConventions]::Standard
+        $winapi = [Runtime.InteropServices.CallingConvention]::Winapi
+        $charset = [Runtime.InteropServices.CharSet]::None
+        $window = $api.DefinePInvokeMethod('GetForegroundWindow', $user32, $flags, $managed,
+            [IntPtr], [Type[]]@(), $winapi, $charset)
+        $owner = $api.DefinePInvokeMethod('GetWindowThreadProcessId', $user32, $flags, $managed,
+            [uint32], [Type[]]@([IntPtr], [uint32].MakeByRefType()), $winapi, $charset)
+        $grant = $api.DefinePInvokeMethod('AllowSetForegroundWindow', $user32, $flags, $managed,
+            [int], [Type[]]@([uint32]), $winapi, $charset)
+        foreach ($method in $window, $owner, $grant) {
+            $method.SetImplementationFlags($method.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+        }
+        $script:FrontCalls = $api.CreateType()
+        return $true
+    } catch {
+        # A restricted host may refuse interop. Leave the normal open-as-player path available.
+        $script:FrontCalls = $false
+        return $false
+    }
+}
+
+function Get-FrontProcess {
+    # The process whose window is in front; $null when no window is, or Windows does not say
+    if (-not (Initialize-FrontCalls)) { return $null }
+    $id = [uint32]0
+    $api = $script:FrontCalls
+    try {
+        $window = $api::GetForegroundWindow()
+        if ($window -eq [IntPtr]::Zero) { return $null }
+        [void]$api::GetWindowThreadProcessId($window, [ref]$id)
+    } catch { return $null }
+    if (-not $id) { return $null }
+    return Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue
+}
+
+function Test-GameInFront {
+    # World of Warcraft is in front: the player is in the game, and nothing opens over it by itself
+    $front = Get-FrontProcess
+    return [bool]($front -and ($WowProcessNames -contains $front.ProcessName))
+}
+
+function Test-AppInFront {
+    $front = Get-FrontProcess
+    return [bool]($front -and ((@($AppExeName) + $LegacyAppExeNames) -contains "$($front.ProcessName).exe"))
+}
+
+function Open-AppInFront([string[]]$InstallDir) {
+    # Start-VoiceStudio, and whichever program asks next may take the foreground (ASFW_ANY): the app does when it shows
+    # its window. Windows hears that only from the program in front, which this one is while the player looks at it.
+    # $true when the app was started, as Start-VoiceStudio says.
+    if (Initialize-FrontCalls) {
+        $api = $script:FrontCalls
+        try { [void]$api::AllowSetForegroundWindow([uint32]::MaxValue) } catch { }
+    }
+    return (Start-VoiceStudio $InstallDir)
 }
 
 function Install-AppExe([string]$Kit, [string]$InstallDir) {
@@ -2512,6 +2596,9 @@ function Test-KeptVenv([string]$Venv) {
     # before the folder is made admin-only (Protect-InstallFolder), and anyone may have changed it until then.
     if (-not (Test-WholeVenv $Venv)) { return $false }
     $have = Get-VenvPackages $Venv
+    foreach ($name in $VenvRetired) {
+        if ($have.ContainsKey($name)) { Write-Host "  the Python environment has retired package ${name}: it is made again"; return $false }
+    }
     foreach ($name in @($VenvPins.Keys)) {
         if ($have[$name] -ne $VenvPins[$name]) {
             Write-Host "  the Python environment has $name $(if ($have[$name]) { $have[$name] } else { '(none)' }), this kit needs $($VenvPins[$name]): it is made again"

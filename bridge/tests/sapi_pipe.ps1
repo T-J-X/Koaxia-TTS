@@ -65,6 +65,24 @@ function Stop-Server {
     $script:server = $null
 }
 function Get-LinesSaid { [int](Invoke-RestMethod "$Url/health" -TimeoutSec 3).lines_by_voice.qwen }
+# Ask for the running worker, then check the arguments Worker::start gave it. Log text can
+# change between models and a previous worker may have left its port in the log.
+function Get-WorkerPort {
+    $workerId = [int](Invoke-RestMethod "$Url/health" -TimeoutSec 3).worker.pid
+    if ($workerId -le 0) { throw 'the ready server reported no worker pid' }
+    $worker = Get-CimInstance Win32_Process -Filter "ProcessId = $workerId"
+    if (-not $worker -or $worker.ParentProcessId -ne $script:server.Id) {
+        throw "worker $workerId is no longer a child of this server"
+    }
+    if ($worker.CommandLine -notmatch '\s--port\s+([0-9]{1,5})\s+--parent-pid\s+([0-9]+)\s*$') {
+        throw "worker $workerId has no launch port and parent pid"
+    }
+    $workerPort = [int]$Matches[1]
+    if ($workerPort -lt 1 -or $workerPort -gt 65535 -or $Matches[2] -ne [string]$script:server.Id) {
+        throw "worker $workerId has an invalid launch port or parent pid"
+    }
+    return $workerPort
+}
 # The HTTP status of a request over TCP, to the server's port or another one.
 function Get-TcpStatus([string]$method, [string]$route, [int]$to = $Port) {
     try {
@@ -103,7 +121,7 @@ try {
 
     # The model worker behind the server has a port of its own, which every account on the PC can reach as well.
     Try-Check 'the model worker answers only its server' {
-        $workerPort = [int](@(Select-String -Path $ServerLog -Pattern 'started the Qwen3-TTS worker \(pid \d+, port (\d+)\)')[-1].Matches[0].Groups[1].Value)
+        $workerPort = Get-WorkerPort
         $got = @((Get-TcpStatus 'GET' '/health' $workerPort), (Get-TcpStatus 'POST' '/speak' $workerPort), (Get-TcpStatus 'POST' '/unload' $workerPort))
         Check 'the model worker answers only its server' (($got -join ',') -eq '403,403,403') "GET /health, POST /speak, POST /unload on port ${workerPort}: $($got -join ', ')"
     }

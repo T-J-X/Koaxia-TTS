@@ -1,23 +1,90 @@
-# What is next, from the handover of 24 December
+# Current work and historical handover
+
+## Current status — 28 December 2026
+
+This dated checkpoint takes precedence over the historical handover below wherever it describes a different
+next step. It records evidence, not permission to ship or relax any release gate.
+
+- **Source integration:** main at 37bcf6763fd6a2ffcac2be1f7ea13422ab1be91f contains the Alpha and Beta
+  integrations. Its app check exposed a duplicate Rust import; [PR #205](https://github.com/T-J-X/Koaxia-TTS/pull/205)
+  is the one-file correction. Require the fresh checks before advancing the source baseline.
+- **Alpha 0.14.1:** [the release](https://github.com/T-J-X/Koaxia-TTS/releases/tag/kit-v0.14.1) is a
+  prerelease on the exact 36dd5998bcdf4a5b8377170fb690153dad8c59ea tag, with seven release assets
+  (four kit parts, join script, kit manifest and checksums). The tag is independent of later main
+  changes. Leave its identity and Alpha updater/security rules unchanged. For subsequent Alpha work use
+  [ALPHA_TODO.md](ALPHA_TODO.md), including its exact-commit validation and owner-only live checks.
+- **Beta 0.1.1 candidate:** continue the separate qualification described by
+  [PR #201](https://github.com/T-J-X/Koaxia-TTS/pull/201), [BETA_TASKS.md](BETA_TASKS.md) and
+  [BETA_PLAN.md](BETA_PLAN.md). The isolated deterministic export experiment in
+  [PR #199](https://github.com/T-J-X/Koaxia-TTS/pull/199) established matching candidate output across
+  AMD and Intel, not a finished Beta release. Require the exact current candidate's strict public voice
+  inventory, full kit and Windows native lifecycle receipts, and remaining voice-quality/owner gates.
+  kit-v0.100.1 is the internal qualification version, not permission to publish or expose it to Alpha
+  updaters. Keep the approved legacy voice inventory separate from the deterministic candidate.
+- **GitHub handoff:** continue from the current verified source in the existing project lanes, not old
+  worktree diffs. Deliver small, validated source checkpoints with exact parent/tree, test evidence and
+  owner-signing handoff; keep moving on independent work when GPG is unavailable. Preserve signed
+  history and archived research; do not repeat already integrated work or push generated outputs.
+  Read [AGENTS.md](../AGENTS.md) and the relevant skills before work. Never treat the old merge paste
+  below as a current command sequence.
+- **Historical decisions:** T3 records an old shared-memory experiment; the current worker transport
+  direction is the checked socket in [RUST_PLAN.md](RUST_PLAN.md), section 3. Do not revive the removed
+  experiment as part of routine release work. T5 is an old repository migration proposal, not an
+  approved operation: keep the current repository and separate Alpha/Beta lanes unless the owner
+  explicitly approves a future migration. Do not change tags, visibility, updater policy or release
+  channels on the strength of historical notes.
+
+## Work in hand, 28 December 2026
+
+The owner asked for V5 turbo in the app, the full Rust installer, and better READMEs (`docs/PHASE2_DECISIONS.md`, the entry
+of 28 December). Each job is one session with its own branch and draft pull request. The releases named above stay with the
+work on the owner's PC.
+
+### T9. GPT-SoVITS V5 turbo in the app, to test (`voice/v5-turbo`)
+
+- [ ] Done
+- **What:** a card "V5 turbo (test)" on the Models tab that speaks through the Rust engine on a graphics card. V2 Pro stays
+  the default. Speed and pause work for both.
+- **First:** a small pack that the owner pastes on their PC and that says how long V5's networks take on that card. No part
+  of V5 has run on a graphics card yet (`docs/R6_SOVITS_ONNX.md`, "GPT-SoVITS V5 beside v2 Pro").
+- **Then:** the export, the engine, the voice folder made on the owner's PC, and the licence text for the part that comes
+  from F5-TTS.
+- **Skills:** `kafka-onnx-voice`, `kafka-hot-path`, `kafka-voice-worker`, `kafka-voice-listen`, `kafka-rust-review`,
+  `kafka-windows-ci`.
+- **Done when:** the export matches the makers' code, the engine matches the export (`app/sovits/tests/parity.rs`), v2 Pro's
+  takes are the same byte for byte, the card's time is known, and the owner has heard it.
+
+### T10. The Rust installer for everyone (`installer/rust-for-everyone`)
+
+- [ ] Done
+- **What:** one pasted line, and from then on `Koaxia TTS.exe` downloads, installs, updates and uninstalls in its own window.
+  No PowerShell window appears.
+- **Order:** `InstallerEngine` becomes `rust` by default. The first download moves into the exe's window. The standard voice
+  that came back after an update from inside the app is reproduced and fixed. `get-kafka.ps1` changes last, in a pull
+  request of its own, together with the kit that needs it.
+- **Skills:** `kafka-installer-ux`, `kafka-rust-app`, `kafka-windows-ci`, `kafka-rust-review`, `kafka-ui-review`, and the
+  platform's security review.
+- **Done when:** `install/tests/reinstall_checks.ps1` and `install/tests/migration_checks.ps1` pass with `-Engine rust` and
+  with none named, updates from 0.13.8 and 0.14.1 are tried, and the owner has made one real update without seeing a
+  PowerShell window.
+
+### T11. A README of this kind for every repository (`docs/readme` in each)
+
+- [ ] Done
+- **Here:** the install line first, one story in place of Alpha and Beta side by side, v2 Pro with the speed and pause
+  controls, and new pictures for the three that show the older setup. T8 keeps the Setup Guide.
+- **Skills:** `kafka-ui-review`, and the platform's design and accessibility reviews.
+- **Done when:** each page was seen as GitHub shows it, light, dark and at phone width, every command in it was run on a clean
+  clone, and a reader who had not seen the work got through it from the top.
+
+## Historical handover — 24 December 2026
+
+The following is retained for provenance, with explicit historical labels. It is not a new queue and
+its older progress boxes are not current release sign-offs.
+
 
 The tasks that came out of the handover from the owner's PC (`docs/CONTEXT.md`, section 5), made ready to do. Beta
-0.1.0's own tasks are in `docs/BETA_TASKS.md` and are not repeated here: a task below says which of them it feeds. T7
-and T8 came from the owner later the same day.
-
-Where they stand on 25 December. The owner merges a green pull request with GitHub's button; the merge paste below is
-the other way.
-
-| Task | State | Pull requests |
-| :-- | :-- | :-- |
-| T0. The work from the PC | Done | |
-| T1. The speed work | In `main`, with both changes to the sound off. Two designs that keep the sound are being built on the branch `voice/real-lengths` | #177 |
-| T2. The robotic voice | The cause is found. The fix is being built with T1's, the owner has takes to listen to, and the verdict is open | |
-| T3. The shared-memory ring | Closed: today's link costs too little for a ring to win anything | #171, #176. #172, an earlier measurement, is open and not needed any more |
-| T4. The installer's windows | A draft | #174 |
-| T5. A fresh repository | Not begun: it waits for B6.6 and D5 | |
-| T6. Documents behind the code | Done | |
-| T7. GPT-SoVITS V5 | Measured on a processor. The owner has the takes, and the verdict is open | #178, #179 |
-| T8. The Setup Guide and the README | Done | #173, #175 |
+0.1.0's own tasks are in `docs/BETA_TASKS.md` and are not repeated here: a task below says which of them it feeds.
 
 A task is done when its "Done when" is true on the exact commit. Each task is one thread, with its own branch and
 pull request. Tick it in the pull request that finishes it.
@@ -28,17 +95,15 @@ pull request. Tick it in the pull request that finishes it.
 
 - [x] Done, 24 December. It came as one branch, `wip/speed-pipelines` (68d2837, one commit on `main` 0e51302): the
   SoVITS speed work in four files of `app/sovits` and `app/shell`, and the ring in `app/core/src/server/shm.rs`. The
-  branch is not merged as it is. T1 takes from it what holds; the ring was measured and is out (T3).
+  branch is not merged as it is. T1 and T3 take from it what holds.
 
-**The merge.** When a thread says its pull request is green, you merge it; no thread does. There are two ways, and both
-are fine.
+**How a pull request gets into `main`.** When its session says that every check is green, the owner merges it with
+GitHub's button; no session does. "Squash and merge" makes one commit, which GitHub signs. "Create a merge commit" brings
+the branch's own commits along, and GitHub does not show those as verified.
 
-- **GitHub's button,** on the pull request's page: "Squash and merge". It makes one commit on `main`, which GitHub
-  signs, and it closes the pull request. "Create a merge commit" brings the branch's own commits into `main` as well,
-  and GitHub does not show those as verified (#173).
-- **The merge paste,** on your PC. It makes one commit, signed with your key. It is for Windows PowerShell 5.1, in the
-  repository's folder. Paste one line at a time, with the branch and the title put in. If a line prints an error, stop
-  and send what it printed.
+**Historical merge paste (do not execute as current instructions).** When a thread says its pull request is green, this puts it into `main` as one commit, signed with
+your key. It is for Windows PowerShell 5.1, in the repository's folder on the PC. Paste one line at a time, with the
+branch and the title put in. If a line prints an error, stop and send what it printed.
 
 ```powershell
 git fetch origin
@@ -55,109 +120,92 @@ the commit's id.
 ## T1. Land the speed work
 
 - [ ] Done
+- **Progress:** #177 (2608bd5) put padding and chunks behind `SpeedTrial`, off by default. The original
+  `wip/speed-pipelines` changes cannot be applied wholesale. The handover at 764459f reports that padding
+  changed the sound and joins dipped in level. Compare the masked decoder and split export on
+  `voice/real-lengths` (1982405, b8a0fe6) against the unpadded baseline before adopting either.
 - **Feeds:** B1.10 and gate A (`docs/BETA_TASKS.md`).
-- **What:** the three parts of `wip/speed-pipelines` in `app/sovits`: fixed shapes for the decoder on DirectML, sound
-  in pieces, and the GPT's loop. Off for every player until the owner has heard it.
-- **In `main` since 24 December (#177):** all three, reworked. The first two change the sound, and are off unless
-  `SpeedTrial` asks for them (`docs/R6_SOVITS_ONNX.md`, "Speed work behind a switch").
+- **What:** keep fixed shapes without changing real frames, stream without audible joins and check allocations
+  in the GPT loop. Measure each change independently.
 - **Files:** `app/sovits/src/{gpt,engine}.rs`, `app/sovits/src/bin/sovits_say.rs`, `app/shell/src/sovits.rs`,
-  `tools/sovits_arch.py`, `tools/export_sovits_onnx.py`, `app/sovits/tests/parity.rs`, `docs/R6_SOVITS_ONNX.md`.
+  `app/sovits/tests/parity.rs`, `docs/R6_SOVITS_ONNX.md`.
 - **Skills:** `kafka-onnx-voice`, `kafka-hot-path`, `kafka-voice-listen`, `kafka-rust-review`, `kafka-windows-ci`.
-- **What is wrong with it as it came** (measured on the processor on 24 December, with a trained voice and with the
-  public one; not heard):
-  - **The padding changes the sound.** The decoder's graph has no masks (`tools/sovits_arch.py`: "no padding, so there
-    are no masks"), and the branch fills the phonemes up with id 0, which is "!". Of the real frames' attention over the
-    phonemes, 41% lands on that filling, and 57% inside the text encoder. With the same tokens and the same noise the
-    sound moves by 3.7 to 5.9 dB (log-mel distance); a whole new noise seed moves it by 3.9 to 4.2 dB. The noise was
-    also drawn for the padded length, so the real frames got other noise than they would alone: put right with #177.
-  - **The pieces do not meet in phase.** Nothing lines two pieces up before the fade: of 16 joins inside speech, 12
-    had a correlation under 0.5, and the level dips by 2.4 dB in the middle one and 4.8 dB in the worst.
-- **Two designs that hold**, tried in PyTorch with a trained voice. They are being built on `voice/real-lengths`, and
-  `SpeedTrial` goes when they are in and the owner has heard them.
-  - **A decoder that knows the real lengths.** The engine hands in masks for the phonemes, the content and the frames,
-    and the place each frame reads its content from. Every shape stays fixed. Padded and alone then differ by -92 to
-    -105 dB, and past the end there is exact silence.
-  - **Pieces joined inside the decoder.** Cut it in two graphs: up to the latents, and the generator. The latents are
-    committed piece by piece on the line's own grid of frames, with the line's own noise, and the generator runs on over
-    them. It sees 10 frames either way: run in pieces with 10 frames of context it equals one go to -117 dB. There is
-    no join left in the sound, and no crossfade. How much a piece's latents need to see of what was said before is a
-    trade against time: with 6 tokens, as on the branch, they are nearly as far from the line decoded whole as another
-    noise seed is (6.7 of 6.8 dB); with everything said so far and 8 tokens ahead, 3.8 dB.
-- **Done when:** a test holds the padded decode to the one without padding, and pieces to one go; parity passes on
-  Linux and Windows; `sovits-say` reports first sound and the time for a second of speech with each part on and off;
-  `docs/R6_SOVITS_ONNX.md` has the owner's numbers, taken again from the merged commit; and nothing of it is on for a
-  player before the owner has heard it.
+- **Questions the review has to answer:**
+  - Padding: is what the decoder gives for a padded line the same as for the line alone, inside the written limits?
+    Are the padded places masked wherever the decoder attends over the phonemes?
+  - Chunks: the decoder was trained on whole sentences. Is a line in chunks the same sound as the line in one piece,
+    away from the joins? What do the joins do to a held vowel?
+  - Is chunking off wherever nobody asked for it, so that the parity test still compares like with like?
+- **Done when:** parity passes on Linux and Windows with the padding on; a test compares a chunked line with the
+  same line in one piece; `sovits-say` reports first sound and the time for a second of speech with and without
+  each of the three changes; and `docs/R6_SOVITS_ONNX.md` has the owner's numbers, taken again from the merged commit.
 - **Who can finish it:** a cloud session up to the green pull request (processor only). The card's numbers and the
   sound: the owner's PC.
 
 ## T2. The robotic voice
 
 - [ ] Done
-- **What the owner heard:** the trained voice, made with seven clips, sounded robotic in English. The owner had raised
-  the sample rate of the original lines "for SoVITS" and suspected that.
-- **The cause** (measured on a processor on 24 and 25 December, not heard):
-  - **The speed work.** What the owner heard had both parts of T1 in it. Padding makes another take of a sentence, and
-    the pieces do not meet in phase: the numbers are under T1.
-  - **The clips.** The ones that set the timbre also set how lively the voice is, and calm ones make it flat
-    (`docs/SOVITS_V2PRO.md`, section 5).
-- **The fix:** T1's two designs, and a voice made again from ten to fifteen clips in the speaker's normal range.
-- **The takes** are with the owner, outside the repository. The verdict is open.
-- **Still to do in the tree:** the starter pack's words. It asks for two or three more clips: it is to ask for ten to
-  fifteen, and to say that the original recording is the best clip. The refusal for an unusual rate says "save it at
-  32000, 44100 or 48000": reword it so that nobody raises the rate of a clip that already has a common one.
-- **Skill:** `kafka-voice-listen` has the suspects in their order and the checks that need no ear.
+- **After:** nothing. Keep clips and takes private. Test the T1 changes separately.
+- **What the owner hears:** the trained voice, made with seven clips, sounds robotic in English. The owner raised
+  the sample rate of the original lines "for SoVITS" and suspects that.
+- **Skill:** `kafka-voice-listen` has the order of suspects and the checks that need no ear. In short:
+  1. **The clips.** A clip never needs a higher rate: `Clip::prepare` in `app/sovits/src/voice.rs` takes the common
+     rates, 24 000 among them, and resamples by itself. Raising the rate elsewhere adds nothing above the old band,
+     and a poor tool leaves mirror images there. Make the voice again from the original lines and compare.
+  2. **Which clips set the timbre**, and how many: `voice.json` says (`"timbre"`).
+  3. **The epochs** (`docs/SOVITS_V2PRO.md`, section 4).
+  4. **Half precision against full**, on the same line with the same seed.
+  5. **The padding and the chunks** of T1: each off, then on.
+  6. **After the engine:** WoW's speech-rate setting stretches the sound in the server
+     (`app/core/src/server/stretch.rs`). Compare `sovits-say`'s own file with what WoW plays, at the game's normal
+     rate.
+- **Progress:** both the unusual-rate message and starter pack recommend the original recordings.
+  A 24 kHz input is already supported. That advice alone does not identify the cause of the robotic sound.
 - **Rust only.** Scripts that measure a clip are for finding the cause and stay in scratch. If a check turns out to
   be worth having for every voice (a clip whose rate was raised, a clip that clips), it is written in Rust in
   `app/sovits`, where `Clip::prepare` already reads the clip, and it says what it found in words a player can act on.
 - **Done when:** the cause is named with its number and its picture, the fix is in, and the owner has heard the
   line before and after and says it is her.
-- **Who can finish it:** the fix and the takes: a cloud session. The verdict: the owner's ear.
+- **Who can finish it:** the clips, the numbers and the pictures: a cloud session, if the owner gives it the files.
+  The verdict: the owner's ear.
 
-## T3. `KafkaShm`: a number first
+## T3. `KafkaShm`: decide by a number, then finish or drop (historical)
 
-- [x] Done, 25 December. The number says no: today's link from the server to its voice worker costs too little for a
-  ring to win anything a player hears. The task is closed and the ring is out of the app. That also ends the session's
-  reading of 24 December (`docs/PHASE2_DECISIONS.md`), to finish it behind a switch whatever the link costs.
-- **What came:** `app/core/src/server/shm.rs` on `wip/speed-pipelines`: a ring of shared memory for that link, in place
-  of the connection each line makes. Nothing in the app ever called it.
-- **The gate**, written before anything was measured: the ring is worth finishing only if today's link costs more than
-  10 ms for 95 of 100 first sounds, a piece more than 20 ms for 99 of 100, or more than 10 ms of processor time for a
-  second of speech.
-- **Measured** on Windows in CI, in four runs of 1110 lines each: first sound after 1.1 to 1.6 ms in the middle and 2.1
-  to 3.8 ms for 95 of 100; at the worst shape of a line, 1.7 to 5.0 ms for 99 of 100 pieces and 4.5 to 8.2 ms of
-  processor time for a second of speech. A ring takes 0.03 to 0.6 ms to the first sound. On the owner's card that sound
-  comes after about 160 ms, so a ring could win 1 to 3 ms of it. `docs/RUST_PLAN.md` section 3 has both links side by
-  side, and where the time went.
-- **What stays:** the measurement of today's link, as a stopwatch with the gate's numbers as its limits (`link_overhead`
-  in the `windows` job of `app.yml`), and the skill `kafka-shm-ring` for the next memory two processes share.
-- **Where the ring is:** on the branches `t3-shm-decision` and `wip/speed-pipelines`.
-- **Not measured:** the owner's PC.
+- [ ] Done
+- **Progress:** #171 defines the gate in `docs/RUST_PLAN.md` section 3. #176 (d8cb4c5) brought in the
+  benchmark from #172 and a ring for comparison. Only Windows unit tests build the ring. Two Windows
+  runners passed the gate with the checked socket kept open between lines. Section 3 has the numbers.
+- **Next:** measure on the owner's PC with T1 chunks on, using the thresholds already agreed.
+- **Scope:** the native voice worker to the server. Keep the HTTP API, guard and
+  `app/core/src/server/frames.rs` contract. Leave the production path alone unless measurements justify a change.
+- **Files:** `app/core/src/win/shm.rs`, `app/core/src/server/voice_worker/tests/link.rs`,
+  `app/core/src/win/` and `app/core/src/server/{worker,voice_worker,supervisor}.rs`.
+- **Skills:** `kafka-shm-ring`, `kafka-voice-worker`, `kafka-rust-review`, `kafka-windows-ci`, `kafka-hot-path`.
+- **Done when:** either a note in `docs/RUST_PLAN.md` with the measured numbers and the ring out of production, or
+  the ring in production, with its logic tested on Linux, two real processes on Windows CI, hostile header values refused, a
+  dead peer survived, and the same numbers taken again showing what it won.
+- **Who can finish it:** a cloud session for the code and its tests. The numbers: the owner's PC.
 
 ## T4. The installer: no PowerShell window, and the app in front
 
 - [ ] Done
-- **Where it stands:** a draft, #174. It has to be green on Windows before it goes to the owner.
+- **After:** nothing.
+- **Progress:** draft #174. Verify both installer paths once the T3 timing check passes on Windows.
 - **What the owner saw:** a PowerShell window during an update; and at the end of an install the app opened behind
   the setup window.
-- **Why:**
-  - The window is there on purpose. `sys::run_update` in `app/shell/src/commands/update.rs` starts `get-kafka.ps1` with
-    a new console whenever `InstallerEngine` is not `rust`, or the updater in the exe cannot be used. Hiding it alone
-    would hang an update that stops: the script then waits for a key.
-  - With the PowerShell installer the app is started while the installer's own window stays open on "Done"
-    (`Start-VoiceStudio` in `install/common.ps1`). With the one in the exe, `reopen_app` runs before the window is told
-    that the install is done, and the window then stays 4 more seconds (`DONE_FOR` in `app/shell/src/setup.rs`). Both
-    windows are centred and the same size, and nothing hands the foreground on (`AllowSetForegroundWindow`).
-  - Nothing looks whether a game is running before a window takes the foreground.
+- **Where:** `InstallerEngine` is `ps` by default, so the app's Download update starts PowerShell
+  (`app/shell/src/commands/update.rs`). The end of an install: `reopen_app` in `app/core/src/win/install/run.rs`,
+  `Start-VoiceStudio` in `install/common.ps1`, and `DONE_FOR` in `app/shell/src/setup.rs`.
 - **Skills:** `kafka-installer-ux`, `kafka-ui-review`, `kafka-rust-review`, `kafka-windows-ci`; the platform's
   security review, because it changes how a process is started.
 - **Not part of it without the owner's word:** changing the default of `InstallerEngine`. The task may make that
   change ready, with what the decisions log asks for first.
 - **Done when:** the Windows checks show setup gone or behind when the app opens, with either installer; no console
-  window is shown by the app's own update, and a stopped update still says why; a running game never loses the
-  foreground; and the steps only the owner can try are on the list in `docs/ALPHA_TODO.md`, section 10.
+  window is shown by the app's own update; a running game never loses the foreground; and the steps only the owner
+  can try are on the list in `docs/ALPHA_TODO.md`, section 10.
 - **Who can finish it:** a cloud session with Windows CI. A real consent prompt and WoW: the owner's PC.
 
-## T5. A fresh repository for Beta 0.1.0
+## T5. A fresh repository for Beta 0.1.0 (historical proposal)
 
 - [ ] Done
 - **After:** B6.6 is ready (`docs/BETA_TASKS.md`), and D5, the licence.
@@ -177,40 +225,17 @@ the commit's id.
 
 ## T6. Documents that are behind the code
 
-- [x] Done, 25 December. `docs/ALPHA_TODO.md` ("Start here", sections 1, 2 and 10) and the status table of
-  `docs/PHASE2_DECISIONS.md` said that work goes into the phase branch, and that `ServerEngine` and `Transport` default
-  to `python` and `http`. Since 0.13.8 there is no phase branch, and the defaults are `rust` and `pipe` (commit
-  9fe0069).
+- [x] Updated `docs/ALPHA_TODO.md` and the status table in `docs/PHASE2_DECISIONS.md` for the defaults
+  shipped in 0.13.8 (9fe0069) and the move to pull requests against `main`.
 - **Done when:** both say what the code does, and section 10's steps for the Rust build no longer ask the owner to
   switch on what is on already.
 
-## T7. GPT-SoVITS V5 beside v2 Pro
+## T7. Compare GPT-SoVITS V5 and v2 Pro
 
-- [ ] Done
-- **Why:** owner, 24 December: "Don't forget we did plan to test I believe Sovits V5 tts that released recently would be
-  nice to see". Until then it was "a later matter" (`docs/PHASE2_DECISIONS.md`). Its weights came out in October 2026.
-- **Where it stands:** turbo and dev are measured beside v2 Pro on a processor (#178, #179: `docs/R6_SOVITS_ONNX.md`,
-  "GPT-SoVITS V5 beside v2 Pro"), where V5 is far too slow for the game. The takes are with the owner. Left: the owner's
-  ear, a number from a graphics card, and the next step.
-- **What the owner listens for:** likeness. Of Qwen3-TTS from one clip: it "sounds great but it's bright" and "doesn't
-  sound exactly like her"; of SoVITS: "it's my king".
-- **What:** V5 in PyTorch, in scratch, on the same lines and the same clip as v2 Pro: likeness by the speaker model,
-  brightness, the time, the memory, the licence of the weights, whether it can be trained on a speaker's clips, and what
-  an ONNX export would need. No player gets anything from this task.
-- **Skills:** `kafka-onnx-voice`, `kafka-voice-listen`, `kafka-hot-path`.
-- **Done when:** `docs/R6_SOVITS_ONNX.md` says what V5 is and what was measured, takes of both are in the owner's hands,
-  and the next step is named: stay, or a plan for V5 in Rust.
-- **Who can finish it:** a cloud session for the comparison on the processor. Which one is her: the owner's ear.
+- [ ] The processor comparison is in `docs/R6_SOVITS_ONNX.md` (#178 and 24daaa2 for #179).
+  Record the owner's listening verdict on the paired takes. V2 Pro remains the Beta voice.
 
-## T8. The Setup Guide and the README
+## T8. The Setup Guide and README
 
-- [x] Done, 24 December: the README with #173, the Setup Guide with #175.
-- **Why:** owner, 24 December: the guide page should look "unreal", and the one on GitHub is "alright" but not yet
-  "insane"; and "this is Koaxia tts not just for Kafka".
-- **What:** `install/tutorial.html` and `README.md`, in the Stage look. Koaxia TTS is the product, and Kafka is the
-  first voice in it. Every claim is true for the kit a player gets on that day.
-- **Skills:** `kafka-ui-review`, `kafka-installer-ux` for the words about installing; the design and accessibility
-  reviews of `SKILLS.md`.
-- **Done when:** both read well on a small and a wide screen, in light and dark where that applies, with reduced motion
-  and without scripts; the screenshots are in the pull request; and the kit's text checks pass.
-- **Who can finish it:** a cloud session.
+- [ ] The Stage README (#173) and Setup Guide (#175) landed. Check the screenshots and text tests against
+  the release candidate, including narrow screens, reduced motion and the guide without scripts.

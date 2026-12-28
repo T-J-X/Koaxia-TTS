@@ -5,7 +5,7 @@
  * UI without Windows, WebView2 or a running server.
  *
  *   node tools/shot_app.js [--state ready|loading|piper|offline|all] [--tab voice|wow|health|models|all]
- *                          [--out DIR] [--scale N]
+ *                          [--out DIR] [--scale N] [--native]
  *
  * Defaults: every state and every tab, 1224x700 (the window), scale 1, DIR .ui-shots/app under the repo root
  * (git-ignored). Each picture is DIR/<state>-<tab>.png. The Voice tab also gets DIR/<state>-voice-chat.png (a
@@ -21,6 +21,9 @@
  * (DIR/<state>-wow-copied.png).
  * The Models tab also gets DIR/<state>-models-search.png (the search as it is once the host allows Hugging Face,
  * all rows), and its buttons are pressed: DIR/ready-models-actions.png, DIR/piper-models-refused.png.
+ * --native runs just the included voice scenes, with and without a personal voice, on a graphics card,
+ * on the processor, loading, resting, on backup, needing repair and offline before or after reading the catalog.
+ * With SoVITS selected, DIR/ready-models-tuning.png shows a changed speed and pause before reset.
  * The frame's own scenes run on the Voice tab: DIR/<state>-frame-voices.png (the voice picker, with a rail hint)
  * and DIR/<state>-frame-settings.png; the update card gets a picture ready, starting, downloading and declined. In every
  * picture the shell's corners must not look like the magenta desktop tools/app_window_check.ps1 tests with.
@@ -69,7 +72,7 @@ const TYPES = {
 
 function usage(code) {
   const text = 'usage: node tools/shot_app.js [--state ready|loading|piper|offline|all] ' +
-    '[--tab voice|wow|health|models|all] [--out DIR] [--scale N]';
+    '[--tab voice|wow|health|models|all] [--out DIR] [--scale N] [--native]';
   (code ? console.error : console.log)(text);
   process.exit(code);
 }
@@ -87,6 +90,8 @@ function parseArgs(argv) {
       const v = next();
       if (v !== 'all' && !TABS.includes(v)) usage(2);
       opts.tabs = v === 'all' ? TABS : [v];
+    } else if (arg === '--native') {
+      opts.native = true;
     } else if (arg === '--out') {
       const v = next();
       if (!v) usage(2);
@@ -154,7 +159,8 @@ async function main() {
   async function shoot(state, tab, mode) {
     const update = mode === 'update' || mode === 'update-rust';
     const penthouse = mode === 'penthouse';
-    const own = mode && mode.startsWith('own-') ? mode.slice(4) : '';
+    const native = mode?.startsWith('native-');
+    const own = native ? mode : mode?.startsWith('own-') ? mode.slice(4) : '';
     const tray = mode === 'menu' || mode === 'confirm';
     const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-${mode}` : penthouse || own ? `${state}-${tab}-${mode}` : `${state}-${tab}`;
     const context = await browser.newContext({
@@ -220,11 +226,13 @@ async function main() {
       } else if (stage.motion) problems.push(`[${label}] the hero stage moves in a screenshot run`);
       const scene = tab === 'voice' ? (penthouse ? VOICE_SCENES.penthouse : VOICE_SCENES.microphone) : `studio_${tab}`;
       if (stage && stage.scene !== scene) problems.push(`[${label}] the stage shows ${stage.scene}, not ${scene}`);
+      // Native variants use the same scene. Check its geometry and pacing once per tab.
+      const measureHero = state === 'ready' && (!native || mode === 'native-card');
       // The threads round her must show at rest (owner: they visibly intertwine with her): each lights at least
       // half the pixels it would light drawn over her for its whole length (what she and her props hide, it
       // does not light). A layout with both WoW rings behind the chair back scored 36%; now every ring is 63%
       // or more. Measured once per scene, in the ready state.
-      if (state === 'ready') {
+      if (measureHero) {
         const threads = await page.evaluate(() => window.__kafkaHero.threads());
         for (const t of threads) {
           if (t.body && t.visible < 0.5) {
@@ -236,7 +244,7 @@ async function main() {
 
       // The depth order: the stretches of the threads round her drawn under her are partly hidden by her, the
       // ones drawn over her not at all (each against the same stretches drawn over everything)
-      if (state === 'ready') {
+      if (measureHero) {
         const depth = await page.evaluate(() => window.__kafkaHero.depth());
         if (!depth || depth.near === null || depth.far === null) problems.push(`[${label}] no thread round her to measure the depth order on`);
         else if (!(depth.near >= 0.9)) problems.push(`[${label}] threads drawn over her are hidden (${JSON.stringify(depth)})`);
@@ -248,7 +256,7 @@ async function main() {
       // more of the stage than at rest. The frame pacing (the real scheduler against made-up refreshes,
       // owner 2026-12-14): one frame per refresh at 60, 75, 120 and 144 Hz, at rest and speaking, never
       // capped; 30 a second once capped; a renderer that cannot keep up (frames 35 or 40 ms apart) caps.
-      if (state === 'ready' && tab === 'voice' && !penthouse) {
+      if (measureHero && tab === 'voice' && !penthouse) {
         const rest = await page.evaluate(() => window.__kafkaHero.light(0));
         const loud = await page.evaluate(() => window.__kafkaHero.light(0.8));
         if (!(rest > 0)) problems.push(`[${label}] the threads light nothing to measure`);
@@ -280,6 +288,9 @@ async function main() {
         }
         console.log(`${label}: threads light ${rest} px at rest, ${loud} px speaking; ${seen.join('; ')}`);
       }
+      if (own && tab === 'health' && own !== 'native-cold' && (native || own === 'processor')) {
+        await page.waitForFunction(() => document.querySelector('[data-tier="qwen"] .tier-text').textContent.includes('SoVITS'), null, { timeout: 10000 });
+      }
       if (own && tab === 'models') {   // the readout comes round again once the page knows the server's state
         await page.waitForFunction(() => /Model |not running/.test(document.getElementById('live-model').textContent), null, { timeout: 5000 });
       }
@@ -294,22 +305,33 @@ async function main() {
         if (cards.some((text) => /\b0 GB/.test(text))) problems.push(`[${label}] a card says 0 GB: ${cards.join(' | ')}`);
         const fit = await fitOf(page, tab);
         if (fit.over > 0 || fit.cut.length) problems.push(`[${label}] the tab does not fit: ${JSON.stringify(fit)}`);
-        if (own === 'processor') {   // no page names the graphics card then, its hints included
+        if (own === 'processor' || own === 'native-processor') {
+          if (tab === 'health') {
+            const title = await page.textContent('#tier-qwen-title');
+            const detail = await page.textContent('[data-tier="qwen"] .tier-text');
+            if (title !== 'Kafka (CPU)' || !detail.includes('on the processor')) problems.push(`[${label}] ${title}: ${detail}`);
+          }
+          // No page names the graphics card then, its hints included.
           const names = await page.evaluate(() => [...document.querySelectorAll('body, body *')].filter((n) => n.checkVisibility()).flatMap((n) =>
             [...n.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent)
               .concat(['title', 'data-tip', 'aria-label', 'aria-description'].map((a) => n.getAttribute(a) || ''))).filter((t) => /RTX|NVIDIA/.test(t)));
           if (names.length) problems.push(`[${label}] it names the card: ${names.join(' | ')}`);
         }
+        if (native) await nativeScene(page, label, tab, own);
         const picked = !['offered', 'incomplete', 'python'].includes(own);
         if (tab === 'models') {
           const row = await page.evaluate(() => ({ off: [...document.querySelectorAll('[data-kind="stability"]')].every((b) => b.disabled),
             on: Boolean(document.querySelector('[data-kind="stability"][aria-pressed="true"]')), free: document.getElementById('btn-free-vram').textContent }));
           const want = picked ? { off: true, on: false, free: 'Unload now' } : { off: false, on: true, free: 'Free VRAM now' };
           if (JSON.stringify(row) !== JSON.stringify(want)) problems.push(`[${label}] Voice stability and Unload: ${JSON.stringify(row)}`);
+          if (await page.isVisible('.tuning-line') !== picked) problems.push(`[${label}] speed and pause must follow the selected model`);
+          if (own === 'card' || own === 'offline') await tuningScenes(page, label, own === 'card');
         }
         if (own === 'offered') {
           await page.locator('.model-card').last().getByRole('button', { name: 'Use model' }).click();
           await page.waitForFunction(() => document.querySelector('.model-card:last-child').dataset.state === 'active', null, { timeout: 5000 });
+          await page.waitForFunction(() => document.getElementById('tuning-speed').textContent === '0.95×', null, { timeout: 5000 });
+          if (!await page.isVisible('.tuning-line')) problems.push(`[${label}] speed and pause missing after switching to SoVITS`);
         }
         return;
       }
@@ -428,6 +450,10 @@ async function main() {
     b = await banner();
     if (b.state !== 'ready') problems.push(`[${label}] a check by hand on the stable channel: ${JSON.stringify(b)}`);
     await still();
+    // Keep the preview at Connecting through the screenshot and the automatic check. On a busy runner the
+    // screenshot alone can take longer than the preview's two seconds before it moves on to Downloading.
+    const at = (progress) => page.evaluate((p) => { window.__kafkaMock.progress = p; }, progress);
+    await at({ percent: 2, stage: 1, label: 'Connecting' });
     // By keyboard: the button rests, and the keyboard stays on the card (not on <body>)
     await page.focus('#update-download');
     await page.keyboard.press('Enter');
@@ -463,7 +489,6 @@ async function main() {
       problems.push(`[${label}] a check on its own offered Download again while the update starts: ${JSON.stringify(same)}`);
     }
     // While it downloads the pill says how far it is, and so does its name.
-    const at = (progress) => page.evaluate((p) => { window.__kafkaMock.progress = p; }, progress);
     await at({ percent: 35, stage: 2, label: 'Downloading', bytes: [1_420_000_000, 3_330_000_000] });
     await page.waitForFunction(() => /35%/.test(document.getElementById('update-word').textContent), null, { timeout: 5000 })
       .catch(() => problems.push(`[${label}] the pill does not follow the download`));
@@ -652,9 +677,16 @@ async function main() {
     c = await card();
     if ((await asked()) < waits + 2 || c.title !== 'Close World of Warcraft to install' || c.offered) problems.push(`[${label}] an update that waits for the game for half an hour: ${JSON.stringify(c)}`);
     // The full kit after all, and a connection that is gone: the amount is still there to read.
-    for (const words of ['Full kit', 'Reconnecting']) {
-      await host({ percent: 100, bytes: [7.3e9, 7.3e9], label: words });
-      await until(`"${words}" is not shown`, () => /7\.3 of 7\.3 GB/.test(document.getElementById('update-step').textContent));
+    for (const [words, size, amount] of [
+      ['Full kit', 7.3e9, '7.3 of 7.3 GB'], ['Reconnecting', 7.3e9, '7.3 of 7.3 GB'],
+      ['Reconnecting', 999.9e6, '999.9 of 999.9 MB'],
+    ]) {
+      await host({ percent: 100, bytes: [size, size], label: words });
+      // The amount can stay the same through a reconnect. Wait for the new stage before measuring its text.
+      await page.waitForFunction(([stage, count]) => {
+        const line = document.getElementById('update-step').textContent;
+        return line.startsWith(stage) && line.includes(count);
+      }, [words, amount], { timeout: 5000 }).catch(() => problems.push(`[${label}] "${words}" with ${amount} is not shown`));
       const cut = await page.evaluate(() => { const el = document.getElementById('update-step'); return el.scrollWidth > el.clientWidth; });
       if (cut) problems.push(`[${label}] the line of the download is cut after "${words}"`);
     }
@@ -1152,6 +1184,104 @@ async function main() {
     check(failed.every((t) => t === 0), 'the reason a check failed cannot be reached by keyboard');
   }
 
+  async function nativeScene(page, label, tab, scene) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const text = await page.locator('body').innerText();
+    check(await page.textContent('#logo-version') === '0.1.0', 'wrong kit badge in the Beta preview');
+    check(!/Qwen|LuxTTS|ServerEngine|Python|Hugging Face|Voice stability/i.test(text), 'controls or names from the Alpha are visible');
+    if (tab === 'voice') check(/^Kafka \d+/.test(await page.textContent('#stats-line')), 'the count does not name Kafka');
+    if (tab === 'health') check((await page.textContent('#pipeline')).includes('(Kafka / Piper)'), 'wrong voice path');
+    if (scene === 'native-cold' && tab === 'health') {
+      check(await page.textContent('#tier-qwen-title') === 'Kafka', 'offline the app claims a device before it is known');
+    }
+    if (tab !== 'models') return;
+    const rows = page.locator('.model-card');
+    if (scene === 'native-cold') {
+      check(await rows.count() === 0, 'claims to know the voice list before the first read');
+      check(await page.locator('[data-kind="idle"]:enabled, #btn-free-vram:enabled').count() === 0, 'can change unloading offline');
+      await tuningScenes(page, label, false);
+      return;
+    }
+    const first = rows.first();
+    check(await rows.count() === (scene === 'native-only' ? 1 : 2), 'wrong number of voices');
+    check(await first.getAttribute('data-id') === 'sovits-v2pro', 'the included voice is not first');
+    check(await first.locator('.model-badge').textContent() === 'Included', 'no Included badge');
+    check(await page.locator('.model-remove:visible, .model-act.has-icon:visible, .hf-card:visible, #hf-locked:visible').count() === 0,
+      'a local voice offers search, removal or download');
+    check(await page.isVisible('[data-kind="idle"]'), 'idle unloading disappeared');
+    if (scene === 'native-repair') check(/Reinstall Koaxia TTS/.test(await first.innerText()), 'missing repair advice');
+    if (scene === 'native-offline') {
+      check(await page.locator('.model-act:enabled, [data-kind="idle"]:enabled, #btn-free-vram:enabled').count() === 0,
+        'a server control is enabled offline');
+      await tuningScenes(page, label, false);
+      check((await page.textContent('#pipeline')).includes('(Kafka / Piper)'), 'the cached catalog lost the voice path');
+      check(/^Kafka \d+/.test(await page.textContent('#stats-line')), 'the cached catalog lost the count label');
+    }
+    if (scene === 'native-card') {
+      await tuningScenes(page, label, false);
+      for (const row of [rows.last(), first]) {
+        await row.getByRole('button', { name: 'Use model' }).press('Enter');
+        await row.locator('.model-act:disabled').waitFor({ timeout: 5000 });
+        check(await row.getAttribute('data-state') === 'active', 'the selected voice did not take over');
+        check(await page.isVisible('.tuning-line'), 'switching hid the speed and pause controls');
+      }
+    }
+    const calls = await page.evaluate(() => window.__kafkaMock.calls);
+    check(!calls.some((name) => name.startsWith('hf_') || name === 'model_remove'), 'the tab used a legacy model action');
+  }
+
+  // SoVITS keeps speed and pause in a separate local file. Test the two together, through the keyboard too.
+  async function tuningScenes(page, label, card) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const button = (change) => page.locator(`[data-tune="${change}"]`);
+    const disabled = async (change) => (await button(change).getAttribute('aria-disabled')) === 'true';
+    const values = (speed, pause) => page.waitForFunction(([s, p]) =>
+      document.getElementById('tuning-speed').textContent === s && document.getElementById('tuning-pause').textContent === p,
+    [speed, pause], { timeout: 5000 });
+    await values('0.95×', '0.3 s');
+    check(await disabled('recipe'), 'reset is on before any change');
+    await button('faster').press('Enter');
+    await values('1.00×', '0.3 s');
+    await button('longer').click();
+    await values('1.00×', '0.4 s');
+    check(!await disabled('recipe'), 'reset stayed off after a change');
+    const fit = await fitOf(page, 'models');
+    check(fit.over <= 0 && !fit.cut.length, `a change does not fit: ${JSON.stringify(fit)}`);
+    if (card) {
+      const shot = path.join(opts.out, 'ready-models-tuning.png');
+      await page.mouse.move(700, 660);
+      await page.screenshot({ path: shot, animations: 'disabled', omitBackground: true });
+      saved.push(shot);
+      await page.evaluate(() => { window.__kafkaMock.tuningError = 'Could not save speed and pause.'; });
+      await button('shorter').click();
+      await page.waitForFunction(() => /Could not save/.test(document.getElementById('settings-status').textContent), null, { timeout: 5000 });
+      await values('1.00×', '0.4 s');
+      await page.evaluate(() => { window.__kafkaMock.tuningError = 'Could not read speed and pause.'; });
+      await page.keyboard.press('F5');
+      await page.waitForFunction(() => /Could not read/.test(document.getElementById('settings-status').textContent), null, { timeout: 5000 });
+      await page.evaluate(() => { delete window.__kafkaMock.tuningError; });
+      await page.keyboard.press('F5');
+      await page.waitForFunction(() => document.getElementById('settings-status').hidden, null, { timeout: 5000 });
+      await values('1.00×', '0.4 s');
+      // Fast presses must all count. The final press reaches a limit without dropping the keyboard.
+      await button('shorter').focus();
+      await page.evaluate(() => {
+        for (const key of ['slower', 'slower', 'shorter', 'shorter', 'shorter', 'shorter']) {
+          document.querySelector(`[data-tune="${key}"]`).click();
+        }
+      });
+      await values('0.90×', '0.0 s');
+      check(await disabled('shorter') && await button('shorter').evaluate((b) => b === document.activeElement),
+        'the zero pause is not a keyboard-safe limit');
+    }
+    await button('recipe').press('Space');
+    await values('0.95×', '0.3 s');
+    check(await disabled('recipe'), 'reset stayed on at the recipe');
+    const forbidden = await page.evaluate(() => window.__kafkaMock.calls.filter((c) =>
+      ['restart_server', 'set_stability', 'set_idle_unload', 'free_vram'].includes(c)));
+    check(!forbidden.length, `tuning changed other settings: ${forbidden}`);
+  }
+
   // The Models tab: with the kit's models it fits the window (no scrolling, nothing cut short), and Find more
   // voices, which only the kit's voices leave greyed out for now (owner, 2026-12-15), is one line in the tab
   // order with its hint, which sends nothing. Then the search as it is once the host allows Hugging Face.
@@ -1574,7 +1704,7 @@ async function main() {
     }
   }
 
-  try {
+  async function alphaScenes() {
     for (const state of opts.states) {
       for (const tab of opts.tabs) await shoot(state, tab);
       if (opts.tabs.includes('voice')) await shoot(state, 'voice', 'penthouse');
@@ -1594,6 +1724,29 @@ async function main() {
     await stillWithoutGpu();
     await scenesTakeTurns();
     await heroRecovers();
+  }
+
+  try {
+    if (!opts.native) await alphaScenes();
+    const together = ['models', 'health', 'voice'];
+    for (const [state, scene, tabs] of [
+      ['ready', 'only', ['models']],
+      ['ready', 'card', together],
+      ['ready', 'processor', together],
+      ['ready', 'personal', ['models']],
+      ['ready', 'resting', ['models']],
+      ['loading', 'loading', together],
+      ['piper', 'backup', together],
+      ['piper', 'repair', ['models']],
+      ['offline', 'offline', ['models']],
+      ['offline', 'cold', together],
+    ]) {
+      if (opts.states.includes(state)) {
+        for (const tab of tabs) {
+          if (opts.tabs.includes(tab)) await shoot(state, tab, `native-${scene}`);
+        }
+      }
+    }
   } finally {
     await browser.close();
   }

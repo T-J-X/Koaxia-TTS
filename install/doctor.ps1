@@ -112,7 +112,7 @@ if (Test-Path -LiteralPath $venvPython) {
     } else {
         $parts = ("$($out | Select-Object -Last 1)").Split(' ', 5)
         Info "Python $($parts[0]), PyTorch $($parts[1]) (CUDA $($parts[2]))"
-        if ($parts[1] -notlike '2.9.1*') { Bad "PyTorch $($parts[1]) is not 2.9.1, the version the voice was tested with" $reinstall }
+        if ($parts[1] -notlike '2.10.0*') { Bad "PyTorch $($parts[1]) is not 2.10.0, the pinned kit version" $reinstall }
         if ($parts[3] -ne 'True') { Bad 'PyTorch sees no CUDA GPU: the voice cannot run' 'update the NVIDIA driver (nvidia.com/drivers), restart the PC' }
         else { Good "PyTorch uses the GPU: $($parts[4])" }
     }

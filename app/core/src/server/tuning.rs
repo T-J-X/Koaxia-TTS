@@ -4,7 +4,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::SystemTime;
+
+use serde::Deserialize;
 
 use super::pyjson::Json;
 
@@ -13,6 +14,17 @@ pub const FILE_NAME: &str = "own-voice.json";
 /// The least and the most of each, and one press of its button.
 pub const SPEED: (f32, f32, f32) = (0.7, 1.3, 0.05);
 pub const PAUSE: (f32, f32, f32) = (0.0, 1.0, 0.1);
+
+/// The Models tab sends one button press, never a path or a replacement settings file.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
+    Slower,
+    Faster,
+    Shorter,
+    Longer,
+    Recipe,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tuning {
@@ -48,7 +60,31 @@ impl Tuning {
 
 /// What the file says; the recipe for what it lacks or what cannot be read.
 pub fn load(state_dir: &Path) -> Tuning {
-    std::fs::read(state_dir.join(FILE_NAME)).map_or(Tuning::RECIPE, |raw| parse(&raw))
+    read(state_dir).unwrap_or(Tuning::RECIPE)
+}
+
+/// A missing file means the recipe. A read error must not reset the other control when a button is pressed.
+pub fn read(state_dir: &Path) -> std::io::Result<Tuning> {
+    match std::fs::read(state_dir.join(FILE_NAME)) {
+        Ok(raw) => Ok(parse(&raw)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Tuning::RECIPE),
+        Err(e) => Err(e),
+    }
+}
+
+/// Read the current pair on every press. A change to the speed keeps the pause and vice versa.
+pub fn change(state_dir: &Path, action: Change) -> std::io::Result<Tuning> {
+    let current = read(state_dir)?;
+    let (speed, pause) = (f64::from(current.speed), f64::from(current.pause));
+    let next = match action {
+        Change::Slower => Tuning::of(speed - f64::from(SPEED.2), pause),
+        Change::Faster => Tuning::of(speed + f64::from(SPEED.2), pause),
+        Change::Shorter => Tuning::of(speed, pause - f64::from(PAUSE.2)),
+        Change::Longer => Tuning::of(speed, pause + f64::from(PAUSE.2)),
+        Change::Recipe => Tuning::RECIPE,
+    };
+    save(state_dir, next)?;
+    Ok(next)
 }
 
 fn parse(raw: &[u8]) -> Tuning {
@@ -74,37 +110,31 @@ pub fn save(state_dir: &Path, tuning: Tuning) -> std::io::Result<()> {
     std::fs::rename(&tmp, &path)
 }
 
-/// The file as the worker reads it: again when it changed, which costs a look at its time before each line.
+/// Read the small pair before trusting a cached line. Two quick presses can
+/// replace the file with another of the same size and timestamp.
 pub struct TuningFile {
-    path: Option<PathBuf>,
-    read: Mutex<(Option<SystemTime>, Tuning)>,
+    dir: Option<PathBuf>,
+    last: Mutex<Tuning>,
 }
 
 impl TuningFile {
     pub fn new(state_dir: Option<&Path>) -> TuningFile {
         TuningFile {
-            path: state_dir.map(|dir| dir.join(FILE_NAME)),
-            read: Mutex::new((None, Tuning::RECIPE)),
+            dir: state_dir.map(Path::to_owned),
+            last: Mutex::new(Tuning::RECIPE),
         }
     }
 
     pub fn get(&self) -> Tuning {
-        let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(path) = &self.path else {
-            return read.1;
+        let Some(dir) = &self.dir else {
+            return Tuning::RECIPE;
         };
-        match std::fs::metadata(path).and_then(|m| m.modified()) {
-            Ok(changed) if read.0 == Some(changed) => {}
-            // One that cannot be read just now is read on the next line.
-            Ok(changed) => {
-                if let Ok(raw) = std::fs::read(path) {
-                    *read = (Some(changed), parse(&raw));
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => *read = (None, Tuning::RECIPE),
-            Err(_) => {}
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        // A missing file restores the recipe. Retry a transient read error next line.
+        if let Ok(current) = read(dir) {
+            *last = current;
         }
-        read.1
+        *last
     }
 }
 
@@ -154,5 +184,59 @@ mod tests {
             Tuning::RECIPE
         );
         assert_eq!(Tuning::of(f64::NAN, f64::INFINITY), Tuning::RECIPE);
+    }
+
+    #[test]
+    fn a_repeated_timestamp_cannot_hide_a_pause_change() {
+        let dir = std::env::temp_dir().join(format!("kafka-pause-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join(FILE_NAME);
+        let worker = TuningFile::new(Some(&dir));
+        let first = change(&dir, Change::Longer).unwrap();
+        assert_eq!(worker.get(), first);
+        let when = path.metadata().unwrap().modified().unwrap();
+        let second = change(&dir, Change::Longer).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+        assert_ne!(first, second);
+        assert_eq!(worker.get(), second);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(worker.get(), second); // a transient read error
+        std::fs::remove_dir(&path).unwrap();
+        assert_eq!(worker.get(), Tuning::RECIPE);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_buttons_move_only_their_control_and_reset_both() {
+        let dir = std::env::temp_dir().join(format!("kafka-tuning-buttons-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let worker = TuningFile::new(Some(&dir));
+        let press = |action| change(&dir, action).unwrap();
+        assert_eq!(press(Change::Faster), Tuning::of(1.0, 0.3));
+        assert_eq!(press(Change::Longer), Tuning::of(1.0, 0.4));
+        assert_eq!(worker.get(), Tuning::of(1.0, 0.4));
+        for _ in 0..15 {
+            press(Change::Shorter);
+            press(Change::Slower);
+        }
+        assert_eq!(read(&dir).unwrap(), Tuning { speed: 0.7, pause: 0.0 });
+        for _ in 0..15 {
+            press(Change::Faster);
+            press(Change::Longer);
+        }
+        assert_eq!(read(&dir).unwrap(), Tuning { speed: 1.3, pause: 1.0 });
+        assert_eq!(press(Change::Recipe), Tuning::RECIPE);
+        assert_eq!(worker.get(), Tuning::RECIPE);
+        assert!(!dir.join(FILE_NAME).exists());
+        std::fs::create_dir(dir.join(FILE_NAME)).unwrap();
+        assert!(change(&dir, Change::Slower).is_err());
+        assert!(serde_json::from_str::<Change>(r#""other""#).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

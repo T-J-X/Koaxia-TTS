@@ -43,8 +43,8 @@ otherwise.
 6. `docs/RUST_PLAN.md`: why the Rust app and server look the way they do.
 7. `docs/BETA_PLAN.md` and `docs/BETA_TASKS.md`: what Beta 0.1.0 is (SoVITS in Rust, no Python), its order, gates and
    tasks.
-8. `docs/TASKS.md`: what came out of the handover from the owner's PC (24 December), and the two ways the owner
-   merges a pull request.
+8. `docs/TASKS.md`: the work in hand, what came out of the handover from the owner's PC (24 December), and how a
+   pull request gets into `main`.
 9. `docs/CONTEXT.md`: the whole picture for a session that starts from a clone. It decides nothing.
 
 What a feature must do comes from `install/helper-ui.ps1`, which the app was ported from. How everything looks, the
@@ -98,8 +98,12 @@ code now, not the look to copy.
   heard", names the takes to compare and what differs between them, and leaves the verdict open
   (`kafka-voice-listen`). Trained weights, clips and takes stay on the owner's PC or in scratch outside the checkout.
 - No reward-driven, self-scoring or evaluator-loop prompt optimisation.
-- Push your branch at least hourly (WIP commits as TJX are fine): a usage-limit stop or a reclaimed container
-  must not lose work.
+- Push after every commit, as a step of its own: `git push -u origin <your branch>` (owner, 2026-12-28: "Work should be
+  sent to GitHub often"). Open the draft pull request with the first commit. A usage-limit stop or a reclaimed container
+  loses whatever is not pushed. Leave a pushed commit as it is and add a new one, so that no push has to be forced.
+- One session leads: it hands out the jobs in `docs/TASKS.md`, "Work in hand", and tells the owner which pull request is
+  ready. Each job has its own session, branch and pull request. The releases belong to the work on the owner's PC, and a
+  session stays out of them unless its job says otherwise.
 - Scratch files go outside the repo. The model worker needs `NUMBA_CACHE_DIR` set or it hangs importing
   `librosa`.
 
@@ -116,6 +120,16 @@ A session in the cloud runs Linux and bash. A session on the owner's PC follows 
   the same day (`docs/TASKS.md`, T0): work that exists on one PC only is one disk failure from gone.
 - That PC is the only place with a real graphics card, WoW and the owner's ear. Say exactly what was run there and
   what was heard, so that a session elsewhere does not have to guess.
+
+## Linux cloud setup
+
+- From the root, `bash .agents/setup.sh` prepares the CPU tests with Python 3.12 and venv. For screenshots
+  add `bash .agents/setup.sh browser`. Run `source .agents/activate.sh` in each Bash shell. Worktrees share
+  `koaxia` under `XDG_CACHE_HOME` (default `~/.cache`). Supply SoX for audio conversion and MinGW for Windows builds.
+- Run `bash .agents/setup.sh refs` to fetch `origin/*` and `kit-v*` tags even in single-branch clones.
+  A conflicting tag stops the fetch. Check `git worktree list` and `git branch -a` before starting a task.
+  Resume in its worktree, or use `git worktree add --no-track -b "$branch" "$folder" refs/remotes/origin/main`
+  with a new branch and scratch folder outside the checkout.
 
 ## Commands
 

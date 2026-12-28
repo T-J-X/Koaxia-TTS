@@ -581,6 +581,7 @@ try {
     Write-Host "::error::$($_.Exception.Message)"
     throw
 } finally {
+    Remove-WindowProbe
     if ($failed) {
         Write-Host "---- app.log ----"
         Write-Host (Read-Log)

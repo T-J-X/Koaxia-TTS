@@ -84,12 +84,39 @@ pub const CERT_SUBJECT: &str = "CN=Kafka TTS voice (signed on this PC only)";
 pub const WEBVIEW2_CLIENT_ID: &str = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 pub const WEBVIEW2_BOOTSTRAPPER: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 /// The Python packages a kept venv must have, at these versions (`$VenvPins`).
-pub const VENV_PINS: [(&str, &str); 5] = [
-    ("torch", "2.9.1+cu128"),
-    ("torchaudio", "2.9.1+cu128"),
+pub const VENV_PINS: [(&str, &str); 7] = [
+    ("torch", "2.10.0+cu128"),
+    ("torchaudio", "2.10.0+cu128"),
     ("faster-qwen3-tts", "0.5.4"),
-    ("transformers", "5.15.1"),
+    ("transformers", "5.15.1+koaxia.1"),
     ("piper-tts", "1.9.0"),
+    ("qwen-tts-hf", "0.1.1.post1+koaxia.1"),
+    ("accelerate", "1.12.0+koaxia.1"),
+];
+/// Packages removed from the default inference runtime; never reuse an old environment containing them.
+pub const VENV_RETIRED: [&str; 22] = [
+    "brotli",
+    "fastapi",
+    "gradio",
+    "gradio-client",
+    "groovy",
+    "hf-gradio",
+    "opentelemetry-api",
+    "orjson",
+    "pandas",
+    "pillow",
+    "pydub",
+    "pystray",
+    "python-dateutil",
+    "python-multipart",
+    "pytz",
+    "safehttpx",
+    "semantic-version",
+    "six",
+    "starlette",
+    "tomlkit",
+    "tzdata",
+    "uvicorn",
 ];
 /// The scripts and tools the install folder holds beside the exe (install.ps1 step 2's copy list).
 pub const KIT_TOOL_FILES: [&str; 12] = [

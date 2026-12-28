@@ -340,22 +340,30 @@ function setState(colour) {
   }
 }
 
+// A server that is offline cannot name its engine. Keep the last known voice family for the counters.
+let countKafka = false;
+function showCounts(status) {
+  const counts = countKafka && !status.online ? status.stats_line.replace(/^Qwen\b/, 'Kafka') : status.stats_line;
+  setText('stats-line', counts);
+}
+
 function applyStatus(answer) {
   const { status } = answer;
+  if (answer.health) countKafka = status.sovits;
   lastStatus = status;
   if (!serverBusy) document.body.classList.remove('is-starting-server');
   // While the host starts the server (app://server, begin to done) the state line says so; the next answer
   // after it takes over.
   if (serverBusy) {
     setState(status.colour);
-    setText('stats-line', status.stats_line);
+    showCounts(status);
     $('btn-start').hidden = status.online;   // (offline her greeting names it; it stays off until the host is done)
     fire('kafka:status', answer);
     return;
   }
   setState(status.colour);
   setStateLine(status.state_line);
-  setText('stats-line', status.stats_line);
+  showCounts(status);
   const server = $('btn-server');
   setText('btn-server', status.server_button);
   server.classList.toggle('is-start', !status.online);
@@ -602,6 +610,10 @@ function wireTooltips() {
 async function boot() {
   hero.init($('stage'));
   sysstats.init();
+  window.addEventListener('kafka:catalog', (e) => {
+    countKafka = e.detail.native || e.detail.sovits;
+    if (lastStatus) showCounts(lastStatus);
+  });
   wireTabs();
   wirePopovers();
   wireSettings();
@@ -620,7 +632,11 @@ async function boot() {
     return { player_name: '', voice_name: '', token_key: '' };
   });
   wireVoices(voiceInfo);
-  const frameApi = { call, refresh, savePlayerName, voiceInfo, notify };
+  const appInfo = call('app_info').catch((err) => {
+    console.warn('app_info', err);
+    return {};
+  });
+  const frameApi = { call, refresh, savePlayerName, voiceInfo, appInfo, notify };
   for (const tab of TABS) tab.module.mount($(`panel-${tab.module.id}`), frameApi);
   wirePanelCues();
 
@@ -631,15 +647,15 @@ async function boot() {
   else startBurst();
   if (inApp) await visibility;
 
-  const info = await voiceInfo;
+  const [info, app] = await Promise.all([voiceInfo, appInfo]);
   playerName = info.player_name || '';
   $('player-name').value = playerName;
   fire('kafka:name', { name: playerName });
 
-  call('app_info').then((app) => {
-    kitVersion = app.kit_version || '';
-    showCaption();
-  }).catch((err) => console.warn('app_info', err));
+  kitVersion = app.kit_version || '';
+  showCaption();
+  // The installed kit identifies itself even when the server has never answered.
+  if (app.native) fire('kafka:catalog', { native: true });
 
   await Promise.all([refresh(), document.fonts.ready, hero.setScene(sceneOf(TABS[current]))]);
   if (awake) schedulePoll();

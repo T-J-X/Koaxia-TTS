@@ -37,7 +37,7 @@ const SUB_TEXT_SOVITS = 'Hot-swap Kafka models. Switching unloads the old one.';
 const PILL_CHARS = 26;
 // (it stands under both settings, so it says which one it is about)
 const STABILITY_HINT = 'Voice stability is for Qwen3-TTS models. A change reloads the voice; Piper speaks until it is back.';
-const STABILITY_RESTS = 'Voice stability rests: this voice keeps the settings it was tuned with.';
+const STABILITY_RESTS = 'Voice stability is fixed. Speed and pause apply to all SoVITS voices.';
 const HF_LOCKED_TEXT = "Find more voices on Hugging Face (only the kit's voices for now)";
 // Phosphor icons (regular, MIT): a download arrow, a lock.
 const ICON_DOWNLOAD = '<svg viewBox="0 0 256 256" aria-hidden="true"><path fill="currentColor" d="M224,144v64a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V144a8,8,0,0,1,16,0v56H208V144a8,8,0,0,1,16,0Zm-101.66,5.66a8,8,0,0,0,11.32,0l40-40a8,8,0,0,0-11.32-11.32L136,124.69V32a8,8,0,0,0-16,0v92.69L93.66,98.34a8,8,0,0,0-11.32,11.32Z"/></svg>';
@@ -76,7 +76,9 @@ let cardsKey = null;       // cardsKeyOf the /health the cards were last read wi
 let cardsAt = 0;
 let lastStats = null;
 let settings = null;         // the stability and memory rows as last read
+let native = false;          // the included voice is the first card in a kit without Python
 let sovits = false;          // the voice in use is SoVITS (the panel says so)
+let tuningCalls = Promise.resolve();   // file reads and button presses keep their order
 const inflight = new Set();
 let cardSerial = 0;          // DOM ids for the cards' names (model ids may hold any character)
 const confirming = new Map();   // card id -> timer while its Remove waits for a second press
@@ -213,6 +215,18 @@ function chipRow(items, label, kind) {
   return row;
 }
 
+function tuningControl(key, name, less, more) {
+  const value = make('span', { class: 'tuning-value', id: `tuning-${key}`, text: '–' });
+  const step = (symbol, [action, label]) => make('button', {
+    type: 'button', class: 'icon-btn', text: symbol, title: label, ariaLabel: label,
+    ariaDescribedby: value.id, dataTune: action, ariaDisabled: 'true',
+  });
+  const down = step('−', less);
+  const up = step('+', more);
+  el[key] = { value, down, up };
+  return make('div', { class: 'seg-track tuning-control', role: 'group', ariaLabel: name }, down, value, up);
+}
+
 export function mount(panel, frameApi) {
   api = frameApi;
   el = { meters: {}, cards: new Map() };
@@ -240,8 +254,18 @@ export function mount(panel, frameApi) {
   el.idleRow = chipRow(IDLE, 'Unload when idle', 'idle');
   el.setStatus = make('p', { class: 'k-meta settings-line', id: 'settings-status', role: 'status', text: '' });
   el.setHint = make('p', { class: 'k-meta settings-line tone-muted', id: 'settings-hint', text: STABILITY_HINT });
-  const settings = make('section', { class: 'models-sec settings-card', ariaLabel: 'Voice stability and memory' },
-    make('div', { class: 'set-line' }, make('h3', { class: 'set-key', text: 'Voice stability' }), el.stabilityRow),
+  el.recipe = make('button', { type: 'button', class: 'btn btn-sm btn-quiet', text: 'Back to the recipe',
+    dataTune: 'recipe', ariaDisabled: 'true', title: 'Restore the original speed and sentence pause' });
+  el.tuning = make('div', { class: 'set-line tuning-line', hidden: true },
+    make('h3', { class: 'set-key', text: 'Speech speed' }),
+    tuningControl('speed', 'Speech speed', ['slower', 'Decrease speech speed'], ['faster', 'Increase speech speed']),
+    make('h3', { class: 'set-key', text: 'Pause' }),
+    tuningControl('pause', 'Sentence pause', ['shorter', 'Shorten the pause after each sentence'], ['longer', 'Lengthen the pause after each sentence']),
+    el.recipe);
+  el.stability = make('div', { class: 'set-line' }, make('h3', { class: 'set-key', text: 'Voice stability' }), el.stabilityRow);
+  const settings = make('section', { class: 'models-sec settings-card', ariaLabel: 'Voice settings and memory' },
+    el.stability,
+    el.tuning,
     make('div', { class: 'set-line' }, make('h3', { class: 'set-key idle-label', text: 'Unload when idle' }), el.idleRow, el.freeVram),
     el.setStatus, el.setHint);
 
@@ -347,6 +371,10 @@ function cardsKeyOf(h) {
 function refreshAll(force) {
   if (!shown || !awake) return;
   readCards();
+  if (sovits) {
+    if (force) sayStatus(null);
+    tune();
+  }
   readExtras(force);
 }
 
@@ -371,6 +399,7 @@ function readExtras(force) {
     settingsAt = 0;
     drawSettings(null);
   }
+  if (native) return;
   if (health && (health.downloading_model || hfDownloading)) readHfStatus();
   if (searched && activeId !== renderedActive) {
     once('hf-view', async () => drawView(await call('hf_view', { activeId }))).catch((err) => console.warn('hf_view', err));
@@ -382,7 +411,9 @@ async function readCards() {
     cardsKey = cardsKeyOf(health);   // (here: a read already out is from before this status)
     cardsAt = Date.now();
     try {
-      drawCards(await call('models_panel'));
+      const panel = await call('models_panel');
+      // On the first offline read the host has no cached cards yet.
+      drawCards(panel, !panel.online && !panel.cards.length && (await api.appInfo).native);
     } catch (err) {
       console.warn('models_panel', err);
     }
@@ -430,13 +461,14 @@ function drawLive() {
   drawMeter('gpu', g ? g.busy_pct : null, g ? g.busy_text : '--');
   drawMeter('vram', g ? g.vram_pct : null, g && g.vram_text ? g.vram_text : '--');
   const m = known ? stats.model : { state: 'checking', name: '', detail: 'Checking the TTS server...' };
-  const place = m.on_processor ? 'On the processor' : g ? g.name : 'No GPU counters';
+  const waiting = native && m.state !== 'loaded';
+  const place = waiting ? '' : m.on_processor ? 'On the processor' : g ? g.name : 'No GPU counters';
   setText(el.gpuName, place);
   el.modelDot.dataset.state = m.state;
   setText(el.modelName, modelWords(m));
   // Its hint: the GPU's whole name (it may be cut short), what the model is doing, and this PC's line, which names the
   // graphics card too.
-  hint(el.live, (m.on_processor ? [m.detail, stats.gpu_error] : [place, stats.gpu_error, m.detail, hardwareText])
+  hint(el.live, (waiting || m.on_processor ? [m.detail, stats.gpu_error] : [place, stats.gpu_error, m.detail, hardwareText])
     .filter(Boolean).map((part) => part.trim().replace(/[^.!?)]$/, '$&.')).join(' '));
 }
 
@@ -449,17 +481,39 @@ function setHardware(text) {
 
 // ---- The cards ----
 
-function drawCards(panel) {
+function drawCards(panel, nativeKit = false) {
+  const included = nativeKit || panel.cards[0]?.id === 'sovits-v2pro';
+  if (native !== included) {
+    native = included;
+    el.panel.classList.toggle('is-native', native);
+    el.stability.hidden = native;
+    if (shown) drawLive();
+    window.dispatchEvent(new CustomEvent('kafka:catalog', { detail: { native, sovits: panel.sovits } }));
+  }
   cardsDownloading = panel.downloading;
   lockHf(panel.hf_locked);
   // The kit's models fit the window by design, and one more (a voice of the player's own) with the rows a little
   // closer; with more, or with the search, the tab scrolls.
-  el.panel.classList.toggle('is-long', !panel.hf_locked || panel.cards.length > 4);
-  el.panel.classList.toggle('is-four', Boolean(panel.hf_locked) && panel.cards.length === 4);
+  const searchVisible = !native && !panel.hf_locked;
+  el.panel.classList.toggle('is-long', searchVisible || panel.cards.length > 4);
+  el.panel.classList.toggle('is-four', !searchVisible && panel.cards.length === 4);
   if (failedOn !== null && failedOn !== activeId) failedOn = null;
-  sovits = panel.sovits;
-  setText(el.sub, panel.hint || (sovits ? SUB_TEXT_SOVITS : SUB_TEXT));
+  // A personal export being rebuilt can temporarily vanish from the list.
+  const tuned = native || panel.sovits;
+  if (sovits !== tuned) {
+    sovits = tuned;
+    el.panel.classList.toggle('has-tuning', sovits);
+    el.tuning.hidden = !sovits;
+    sayStatus(null);
+    if (sovits) tune();
+  }
+  const intro = native ? 'Choose the included voice or a voice you trained.' : sovits ? SUB_TEXT_SOVITS : SUB_TEXT;
+  setText(el.sub, panel.hint || intro);
   setText(el.freeVram, (sovits ? UNLOAD : FREE).text);
+  // Speed and pause are local. The server must be running to change its idle time or unload a voice.
+  const offline = native && !panel.online;
+  el.freeVram.disabled = offline;
+  for (const button of el.idleRow.querySelectorAll('button')) button.disabled = offline;
   restStability();
   if (!inflight.has('card-act') && !confirming.size && failedOn === null) setNote(panel.note);
   // What each model holds in VRAM is the VRAM meter's hint; the meter takes the keyboard for it.
@@ -614,7 +668,9 @@ function setStanding(view) {
   if (view && !sovits && !view.stability && !/^Now: *$/.test(view.stability_now.text)) odd.push(view.stability_now.text);
   if (view && view.idle == null && view.memory_note.text) odd.push(view.memory_note.text);
   const said = odd.map((t) => `${t.replace(/\.+$/, '')}.`).join(' ');
-  setText(el.setHint, view ? [said, sovits ? STABILITY_RESTS : STABILITY_HINT].filter(Boolean).join(' ') : 'TTS server offline. Start it to change these.');
+  const offline = sovits ? 'Speed and pause are saved locally. Start the TTS server to change unloading.' : 'TTS server offline. Start it to change these.';
+  const hint = native ? 'Speed and pause apply to all your SoVITS voices.' : sovits ? STABILITY_RESTS : STABILITY_HINT;
+  setText(el.setHint, view ? [said, hint].filter(Boolean).join(' ') : offline);
 }
 
 function drawSettings(view) {
@@ -632,9 +688,39 @@ function restStability() {
   setPressed(el.stabilityRow, sovits ? null : settings && settings.stability);
   for (const b of el.stabilityRow.querySelectorAll('button')) b.disabled = sovits;
   if (settings || !online) setStanding(online ? settings : null);
+  else if (native) setText(el.setHint, 'Reading voice settings...');
+}
+
+/** The worker reads these two settings before each line. Let each press finish before the next reads the file.
+ *  Keep the last saved numbers on a failure, and the keyboard on the button even when it reaches a limit. */
+function tune(change = null) {
+  tuningCalls = tuningCalls.then(async () => {
+    try {
+      const v = await call('voice_tuning', { change });
+      if (!sovits) return;
+      for (const key of ['speed', 'pause']) {
+        const [min, max] = v[`${key}_range`];
+        setText(el[key].value, key === 'speed' ? `${v.speed.toFixed(2)}×` : `${v.pause.toFixed(1)} s`);
+        setBusy(el[key].down, v[key] <= min);
+        setBusy(el[key].up, v[key] >= max);
+      }
+      setBusy(el.recipe, v.recipe);
+      if (change) {
+        const prefix = change === 'recipe' ? 'Recipe restored. ' : '';
+        sayStatus({ text: `${prefix}Next SoVITS line at ${el.speed.value.textContent} speed with a ${el.pause.value.textContent} pause.`, tone: 'ok' });
+      }
+    } catch (err) {
+      if (sovits) sayStatus({ text: errorText(err), tone: 'bad' });
+    }
+  });
 }
 
 function onSettingsClick(e) {
+  const tuneButton = e.target.closest('button[data-tune]');
+  if (tuneButton && sovits && tuneButton.getAttribute('aria-disabled') !== 'true') {
+    tune(tuneButton.dataset.tune);
+    return;
+  }
   const chip = e.target.closest('button[data-kind]');
   if (!chip) return;
   if (chip.dataset.kind === 'stability') setStability(chip.dataset.value, chip.textContent);
@@ -760,13 +846,13 @@ function row(r) {
 function lockHf(tip) {
   hfLock = tip || null;
   const lock = Boolean(hfLock);
-  el.hfLocked.hidden = !lock;
+  el.hfLocked.hidden = native || !lock;
   if (lock) setTip(el.hfLocked, hfLock);
-  el.hfCard.hidden = lock;
+  el.hfCard.hidden = native || lock;
 }
 
 async function search() {
-  if (hfLock) return;
+  if (native || hfLock) return;
   await once('hf-search', async () => {
     setBusy(el.search, true);
     newAction();

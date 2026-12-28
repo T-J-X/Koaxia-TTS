@@ -51,7 +51,7 @@ def test_the_rust_catalog_has_the_same_pins():
             assert re.search(rf'\("{re.escape(name)}","{digest}",?\)', RUST_FLAT), (spec.id, name)
 
 
-def test_luxtts_weights_are_read_without_running_code():
+def test_luxtts_weights_use_restricted_deserialization():
     lux = (ROOT / "server" / "kafkatts" / "luxtts.py").read_text(encoding="utf-8")
     loads = [line for line in lux.splitlines() if "torch.load(" in line]
     assert len(loads) == 2 and all("weights_only=True" in line for line in loads), loads

@@ -1,0 +1,2 @@
+tools/kit-inputs/transformers-serve-pin.patch text eol=lf whitespace=-blank-at-eol
+tools/kit-inputs/transformers-backport-NOTICE.txt -text whitespace=cr-at-eol

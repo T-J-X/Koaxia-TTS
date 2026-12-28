@@ -6,15 +6,14 @@
 //!   FirstAudioMs (DWORD, default 6000): no audio by then and the line goes to the fallback,
 //!   StartCommand: run (hidden) when the server is down, at most once every 30 s,
 //!   FallbackToken: the full registry id of the voice token that speaks when the server cannot.
-//! and, like the app, `Transport` and `ServerEngine` under HKCU then HKLM `SOFTWARE\KafkaTTS` (R2):
-//! unless the first says `http` or the second `python`, every run goes over the TTS server's named
-//! pipe (pipe.rs).
+//! At Speak, read the transport and, only where both servers are possible, the choice of server.
 //!
 //! WoW creates an engine and sets its token for every line, so SetObjectToken only reads those
-//! values; nothing touches the network until Speak.
+//! values. Checking the installed files and reaching the server both wait for Speak.
 
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Component, PathBuf, Prefix};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -28,10 +27,11 @@ use windows::core::{GUID, PCWSTR, PWSTR, Ref, Result, implement, w};
 
 use windows::Win32::Foundation::ERROR_MORE_DATA;
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    RegGetValueW,
 };
 
-use crate::client::{self, AudioSink, Outcome, SAMPLE_RATE, ServerConfig, Transport};
+use crate::client::{self, AudioSink, Outcome, SAMPLE_RATE, ServerConfig};
 use crate::fallback;
 use crate::log;
 use crate::parts::{self, Frag, Group, Part, Plan};
@@ -45,9 +45,8 @@ pub const SPDFID_WAVEFORMATEX: GUID = GUID::from_u128(0xc31adbae_527f_4ff5_a230_
 pub struct Settings {
     pub name: String,
     pub server: ServerConfig,
-    /// The server is the Rust one (`ServerEngine` does not say python): should it fail, the Python one
-    /// takes its place.
-    pub rust_server: bool,
+    /// On Alpha only, give the Python supervisor time to replace a failed Rust one.
+    hand_over: bool,
     pub start_command: Option<String>,
     pub fallback_token: Option<String>,
 }
@@ -81,21 +80,17 @@ fn settings(token: &ISpObjectToken) -> Settings {
     if let Some(ms) = token_dword(token, w!("FirstAudioMs")).filter(|ms| *ms >= 500) {
         server.first_audio_timeout = Duration::from_millis(ms as u64);
     }
-    let (transport, rust_server) = switches();
-    server.transport = transport;
     Settings {
         name: token_string(token, PCWSTR::null()).unwrap_or_else(|| "Kafka".into()),
         server,
-        rust_server,
+        hand_over: false,
         start_command: token_string(token, w!("StartCommand")),
         fallback_token: token_string(token, w!("FallbackToken")),
     }
 }
 
-/// A string value under `SOFTWARE\KafkaTTS` in `root`, read as the app reads it (any length,
-/// `REG_SZ` or `REG_EXPAND_SZ`).
-fn setting(root: HKEY, name: PCWSTR) -> Option<String> {
-    let kinds = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
+/// A string value under `SOFTWARE\KafkaTTS` in `root`.
+fn setting(root: HKEY, name: PCWSTR, kinds: REG_ROUTINE_FLAGS) -> Option<String> {
     // SAFETY: the first call asks the size; the second writes at most `size` bytes into a buffer of
     // that many. The value can grow in between: then it is asked again.
     unsafe {
@@ -126,15 +121,43 @@ fn setting(root: HKEY, name: PCWSTR) -> Option<String> {
     }
 }
 
-/// The two switches as they are now: how the lines go to the server, and whether that is the Rust one.
-fn switches() -> (Transport, bool) {
-    let read = |name| (setting(HKEY_CURRENT_USER, name), setting(HKEY_LOCAL_MACHINE, name));
-    let (transport, engine) = (read(w!("Transport")), read(w!("ServerEngine")));
-    let engine = (engine.0.as_deref(), engine.1.as_deref());
-    (
-        client::transport_for((transport.0.as_deref(), transport.1.as_deref()), engine),
-        client::engine_is_rust(engine),
-    )
+/// Never probe a path supplied by the player or a network drive from inside the game.
+fn install_dir() -> Option<PathBuf> {
+    let dir = PathBuf::from(setting(
+        HKEY_LOCAL_MACHINE,
+        w!("InstallDir"),
+        RRF_RT_REG_SZ | RRF_NOEXPAND,
+    )?);
+    let Component::Prefix(prefix) = dir.components().next()? else {
+        return None;
+    };
+    let Prefix::Disk(letter) = prefix.kind() else {
+        return None;
+    };
+    if !dir.is_absolute() {
+        return None;
+    }
+    let root = [u16::from(letter), b':' as u16, b'\\' as u16, 0];
+    const DRIVE_REMOVABLE: u32 = 2;
+    const DRIVE_FIXED: u32 = 3;
+    const DRIVE_RAMDISK: u32 = 6;
+    // SAFETY: root is a terminated drive root and lives for the call.
+    let drive = unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(PCWSTR(root.as_ptr())) };
+    matches!(drive, DRIVE_FIXED | DRIVE_REMOVABLE | DRIVE_RAMDISK).then_some(dir)
+}
+
+fn switches() -> crate::route::Route {
+    let kinds = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
+    let read = |name| {
+        (
+            setting(HKEY_CURRENT_USER, name, kinds),
+            setting(HKEY_LOCAL_MACHINE, name, kinds),
+        )
+    };
+    let (user, machine) = read(w!("Transport"));
+    crate::route::choose(install_dir().as_deref(), (user.as_deref(), machine.as_deref()), || {
+        read(w!("ServerEngine"))
+    })
 }
 
 /// The addon's group map, shared by every engine instance (one per line) in the process.
@@ -162,10 +185,11 @@ pub fn wake_server(settings: &Settings) {
     {
         return;
     }
-    let (server, rust) = (settings.server.clone(), settings.rust_server);
+    let server = settings.server.clone();
+    let patience = if settings.hand_over { HAND_OVER } else { Duration::ZERO };
     let _ = std::thread::Builder::new()
         .name("kafka server start".into())
-        .spawn(move || start_unless_running(&server, &command, if rust { HAND_OVER } else { Duration::ZERO }));
+        .spawn(move || start_unless_running(&server, &command, patience));
 }
 
 /// How long the Python server may take to be there after a Rust one that failed. Whichever started that one (the app,
@@ -347,7 +371,10 @@ fn preview(text: &str) -> String {
 
 impl Engine_Impl {
     fn speak(&self, frags: Vec<Frag>, site: &ISpTTSEngineSite) -> Result<()> {
-        let settings = self.settings.lock().map_err(|_| E_FAIL)?.clone().ok_or(E_FAIL)?;
+        let mut settings = self.settings.lock().map_err(|_| E_FAIL)?.clone().ok_or(E_FAIL)?;
+        let route = switches();
+        settings.server.transport = route.transport;
+        settings.hand_over = route.hand_over;
         let base_rate = unsafe { site.GetRate() }.unwrap_or(0);
         let base_volume = unsafe { site.GetVolume() }.unwrap_or(100).min(100) as u32;
         match parts::plan(parts::parts(&frags), base_volume, group(), &settings.name) {

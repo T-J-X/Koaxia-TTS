@@ -563,6 +563,13 @@ class QwenBackend(Backend):
             self._build_fast_graphs(self.fast, rebuild_talker=True)
 
     def load(self) -> None:
+        # Model-manager downloads and both supervisors converge here. Validate
+        # local shard paths again before either Qwen loader reads the index.
+        checkpoint = Path(self.checkpoint)
+        if checkpoint.is_dir():
+            from .models import validate_local_weight_indexes
+            validate_local_weight_indexes(checkpoint)
+
         import torch
 
         from .streaming import StreamingDecoder

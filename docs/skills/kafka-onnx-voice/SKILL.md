@@ -1,6 +1,6 @@
 ---
 name: kafka-onnx-voice
-description: Export, check, measure and change the Koaxia TTS voices that run on ONNX Runtime from Rust (GPT-SoVITS v2 Pro in app/sovits, LuxTTS in app/lux, and Piper's model once task B3.2 moves it to Rust; today Python runs it, server/kafkatts/piper_proc.py). Use before touching those crates or an export tool, when a voice is slow or sounds wrong, when choosing between DirectML, CUDA and the processor, and whenever voice files or trained weights are handled.
+description: Export, check, measure and change Koaxia voices running on ONNX Runtime from Rust, including GPT-SoVITS v2 Pro, LuxTTS and the native backup. Use before touching voice crates or an export tool, measuring performance, choosing devices or handling weights and voice files.
 ---
 
 # Voices on ONNX Runtime
@@ -11,11 +11,42 @@ description: Export, check, measure and change the Koaxia TTS voices that run on
   kit. Nor do their file names or the folders they are in.
 - Every export and every take is written outside the checkout. The export tool and `sovits-say` refuse a folder inside
   one: do not work around that.
-- The guards (`tools/hygiene.py`, `.gitignore`, `tools/make_kit.sh`, `tools/kit.py verify`) know a voice by its file
-  name and let a file through by its path. `kit.py` compares hashes only for the folders it is told to. So a public
-  voice needs its files in `kit-files.sha256` **and** its folder among those whose hashes are compared. Never loosen a
-  pattern.
+- Keep the filename and path guards in `tools/hygiene.py` and `.gitignore`.
+  In Alpha, `tools/kit.py verify` checks only the selected folders against
+  `kit-files.sha256`. The native builder verifies its own inventories below.
 - CI and pull requests use the public weights only (`tools/fetch_sovits_weights.py`, pinned by SHA-256).
+- Record the model source and licence, rights to the reference, intended use
+  and distribution terms separately. Verify consent and commercial rights
+  for any optional voice or integration before including it in an offer.
+  Keep optional files and permissions separate from the core installation.
+
+## Native Beta public export
+
+Use Python 3.12 and `tools/prepare_native_kit.sh` as in
+`.github/workflows/public-voice.yml`. Its CPU torch and torchaudio pair is
+`2.8.0+cpu`. The general `.agents/setup.sh` environment and `sovits.yml`
+serve different tests. The latter also generates fixtures and extra graphs.
+Keep them out of the kit export.
+
+After checking rights, capacity and upstream pins, the online command
+`bash tools/prepare_native_kit.sh --check-voice "$S/fresh"` creates a build
+environment, downloads the public inputs and writes `$S/fresh/voice`.
+Use an existing private scratch parent outside every checkout. For an
+offline readback of an existing export, run from the repo root instead.
+
+```sh
+python -IB -c 'import sys, pathlib; sys.path.insert(0,"tools"); import native_kit; print(len(native_kit.public_voice(pathlib.Path(sys.argv[1]))), "pinned files")' "$KAFKA_SOVITS_MODEL"
+```
+
+Check both reference pins and the entire `tools/kit-inputs/sovits-v2pro.sha256`
+inventory, including `voice.json`. Report all 20 file checks separately
+from the 35 numerical checks in the current export.
+Record source tree, input digests, wheel hashes, CPU, thread policy and
+fresh process results. Repeat on independent processor families before
+claiming portability. Stop at any byte mismatch. Preserve the rejected
+digest and follow B5.4. If comparable stage evidence exists, identify the
+first recorded difference. Otherwise leave the cause open. Never add a second
+accepted hash to accommodate drift.
 
 ## Where things are
 
@@ -23,11 +54,12 @@ description: Export, check, measure and change the Koaxia TTS voices that run on
 | :-- | :-- |
 | `app/sovits` (`kafka_sovits`) | Text to phonemes, the GPT's loop, the decoder. `Settings::default()` is the owner's recipe. `Sampling::default()` alone is not |
 | `app/lux` (`kafka_lux`) | LuxTTS, and what both share: the ONNX Runtime loader, devices, `dsp::resample`, the error type |
+| `app/lux/src/backup.rs`, `app/shell/src/backup.rs` | Native backup inference in Rust with phonemisation in a separate process. Alpha's Python worker has its own tests |
 | `tools/sovits_arch.py`, `tools/export_sovits_onnx.py` | The networks written for this repository, and the export. They run none of GPT-SoVITS's code |
 | `docs/R6_SOVITS_ONNX.md`, `docs/R4_LUXTTS_ONNX.md` | What was measured, and how. New numbers go there |
 
-A voice folder is ready when `sovits-onnx.json` is in it: the export writes that last, after its own check.
-`onnx_status` says what is missing.
+The exporter writes `sovits-onnx.json` last. Use `onnx_status` for missing
+runtime files and the full inventory above for kit identity.
 
 ## Changing a graph or the loop
 

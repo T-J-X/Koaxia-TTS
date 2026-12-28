@@ -480,7 +480,8 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
     the product and Kafka is the first voice in it: what is new takes the voice as something that can change. The names
     that players' PCs already know stay (`SOFTWARE\KafkaTTS`, the DLL). For the shared-memory ring the session took it
     as: finish it behind a switch that is off, and let the numbers decide the default (`docs/TASKS.md`, T3). That
-    reading is the session's own. (Closed 2026-12-25: the numbers said no, and the ring is out of the app.)
+    reading is the session's own. (The numbers said no since: only tests build the ring, `docs/RUST_PLAN.md`,
+    section 3.)
   - The Setup Guide should look "unreal", and the README on GitHub is "alright" but not yet "insane": T8.
   - "Don't forget we did plan to test I believe Sovits V5 tts that released recently would be nice to see". So the
     "later matter" above is tested now, beside v2 Pro and without anything for players: T7.
@@ -499,6 +500,20 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
     range of commits that holds one of them fails. A pull request against `main` never does: they are on `main` already.
   - **A session never pushes to `main` and never merges,** in any way. It opens a draft pull request, gets every check
     green and says so. The check cannot see who pressed the button, so this rule is the session's own to keep.
+- **2026-12-26. Pipeline research.** The owner prioritises likeness to Kafka, natural delivery, low latency
+  and low graphics memory use alongside the game. Explore custom pipelines, protocols and alternative models.
+  Compare them to v2 Pro with the same lines and a listening test before choosing what ships.
+- **2026-12-28. Three jobs, the Rust installer for everyone, and work that reaches GitHub.** The owner, after the work on
+  Alpha 0.14.1 and the Beta 0.1.1 trial on their PC:
+  - "the app is okay but it's lacking Sovits v5 turbo to test , full rust installer, it's sounding alright thought with v2
+    pro and the little custom speed and pauses section". So V5 turbo comes into the app as a test beside v2 Pro. V2 Pro
+    stays the default, and the two controls stay (`docs/TASKS.md`, T9).
+  - **The Rust installer becomes the default for the Alpha too.** This is the approval that `docs/ALPHA_TODO.md`,
+    section 2, asks for. The line that players paste stays PowerShell (14 December), `get-kafka.ps1` changes last, and
+    every kit still needs its own OK (T10).
+  - "what I need is a much better read me for every single repo" (T11).
+  - "Work should be sent to GitHub often I don't understand why it never is". Finished work had waited three days on a
+    session's machine. A session now pushes after every commit and opens its draft pull request with the first one.
 
 ## Rulings between clusters
 
@@ -545,21 +560,27 @@ Settled from the plan and this log, without the owner.
 - 2026-12-24. A player's own voice is looked for in "Koaxia voices" in their own user folder, one folder for each voice.
   The starter pack puts a finished voice there, so nothing has to be copied, and no update or uninstall touches it. This
   replaces `%LOCALAPPDATA%\KafkaTTS\voices` in `docs/BETA_PLAN.md` and in task B4.2.
+- **2026-12-26. D5: MIT OR Apache-2.0.** The owner chose both alternatives for the original source code and
+  original documentation for which TJX can grant rights. Users may choose either licence, as recorded in
+  `LICENSE.md`. The separate GPL phoneme helper and other third-party terms stand. This grants no rights to
+  artwork, branding, recordings, reference clips, voices or model weights, and is no approval of any kit or release.
+  The file-specific distribution review and the signed release workflow remain required.
 
 ## Status
 
-Last check: 2026-12-25. Alpha 0.13.8 is the last release, published on 24 December from `main` 0e51302; what it has is
-in `docs/ALPHA_TODO.md`, section 1. The phase branch is merged into `main` and gone: work goes into a branch and a pull
-request against `main`. Beta 0.1.0, task by task: `docs/BETA_TASKS.md`. What the handover from the owner's PC left to
-do: `docs/TASKS.md`.
+Last check: 2026-12-26. Alpha 0.13.8 is published from `main` 0e51302 (14:19 UTC); what it has is in
+`docs/ALPHA_TODO.md`, section 1. The phase branch is merged into `main` and gone: work goes into a branch and a pull
+request against `main`. In 0.13.8 the Rust server and the pipe are the default (9fe0069, the first step of B2.12); the
+installer's default is still `ps`.
+Beta 0.1.0, task by task: `docs/BETA_TASKS.md`. What the handover from the owner's PC left to do: `docs/TASKS.md`.
 
 | Part | State | PR | Next |
 | :-- | :-- | :-- | :-- |
 | C1 to C8, the app in Rust | Shipped since 0.13.0 | #12 | - |
 | The Stage look | Shipped: finished in 0.13.5, the penthouse in 0.13.6. A third arm in two pictures is gone since 0.13.7 | #95, #109, #120 | - |
-| R1 and R2: the server in Rust and the pipe | The default for everyone since Alpha 0.13.8; a saved `python` or `http` is kept (`ServerEngine`, `Transport`) | #45, #94, #99, #105, #162 | The owner's check with WoW, and what players report (B2.12) |
-| R3: the installer in the exe | In the kit, switched off (`InstallerEngine`), with a window of its own since 0.13.8 | #102, #104, #116, #118, #121, #139 | No console window in an update, and the app in front at the end (#174). The owner's check, then on for everyone in Alpha 0.14.0 |
+| R1 and R2: the server in Rust and the pipe | Default since 0.13.8 (`rust`, `pipe`). Saved settings still apply | #45, #94, #99, #105, #162 | Check with WoW and fix player reports (B2.12) |
+| R3: the installer in the exe | Shipped with its window. `InstallerEngine` defaults to `ps` | #102, #104, #116, #118, #121, #139 | Test both installers with WoW and get owner approval before changing the default |
 | R4: LuxTTS in Rust | The engine is in the tree (`app/lux`), not in the app: LuxTTS still runs in the Python worker | #39 | GPU numbers from the owner's PC; wiring it in comes after R6 |
 | R5: a fast CPU voice in Rust | Not started; may fold into R6 | - | - |
-| R6: SoVITS v2 Pro in Rust, now Beta 0.1.0 | Going. The engine, the voice worker, the own voice as a card in the Models tab and ONNX Runtime are in 0.13.8. Only a player with a voice of their own hears it | #83, #125, #127, #129 to #131, #140, #144, #146, #147, #149, #150, #152, #159, #177 | Gate B on 0.13.8. Then the backup voice without Python (B3), the kit without Python (B5), the proof (B6) |
+| R6: SoVITS v2 Pro | Engine, worker, own voice card and runtime in 0.13.8. The starter pack is separate | #125, #127, #129 to #131, #140, #144, #146, #147, #149, #150 | Gates A and B, backup voice (B3), kit without Python (B5), release proof (B6) |
 | Qwen3-TTS | Stays in the Python worker: there is no Rust version of it | - | - |

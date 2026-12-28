@@ -7,6 +7,20 @@
 
 </div>
 
+**Have the Beta kit?** Follow the [Beta setup instructions](install/native/README.txt).
+Close WoW and run `Install.cmd` from the extracted kit. Beta includes GPT-SoVITS v2 Pro
+and a Piper backup. Both can run on the processor without an NVIDIA card.
+
+The setup steps, samples, screenshots and hardware requirements below describe the **Alpha kit**.
+
+### GPT-SoVITS v2 Pro · native ONNX voice engine
+
+**[Alpha 0.14.1](https://github.com/T-J-X/Koaxia-TTS/releases/tag/kit-v0.14.1)** supports GPT-SoVITS v2 Pro voices through the native Rust ONNX engine. Bring your own compatible English voice export and select it in **Models**. It can run on a supported GPU or the CPU; a locally imported voice is not bundled with Alpha, and its weights stay on your PC. Qwen3-TTS and LuxTTS remain available in the Alpha architecture, with Piper as a fallback.
+
+- **Your voice:** put the compatible ONNX export in `%USERPROFILE%\Koaxia voices\<name>\`.
+- **Tuning:** set speech speed and sentence pause on the Models tab; saved settings apply to the next SoVITS line.
+- **Engine details:** [GPT-SoVITS v2 Pro ONNX export and runtime](docs/R6_SOVITS_ONNX.md). See the separate Beta setup above for the native-only kit.
+
 ```powershell
 irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
 ```
@@ -50,6 +64,8 @@ irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
 
 ## Set it up
 
+For Beta, use the [instructions in the full kit](install/native/README.txt). The steps and sizes here are for Alpha.
+
 <picture>
   <source media="(max-width: 820px)" srcset="docs/design/readme/steps-narrow.svg" />
   <img src="docs/design/readme/steps.svg" width="100%" alt="Three steps. One: paste the line into Windows PowerShell and press Enter. Two: let it install, about 8 GB to download, on a PC with an NVIDIA card. Three: in World of Warcraft type /sp and choose Spoken Players Kafka." />
@@ -76,20 +92,24 @@ irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
 
 Still quiet? Open the **Health** tab and press **Kafka Doctor**. It runs the checks and saves `KafkaDoctor.txt` to your Desktop. The file holds recent chat lines: take out what you want kept private before you post it in an [issue](https://github.com/T-J-X/Koaxia-TTS/issues). If you install or update the Voicepack later, install Koaxia TTS again afterwards.
 
-A line is never left unsaid:
+**Fallback deadlines, not a speed ranking.** If the selected voice worker has not returned audio within the supervisor's default 4.8-second watchdog, the supervisor can hand the line to Piper. If the SAPI bridge has still received no audio by its default 6-second deadline, it can use the Windows or Voicepack backup. These are time limits, not measured synthesis speeds. Piper may start much sooner; warm models, cold loading, cached speech, sentence length and available hardware all affect first-audio time.
+
+The illustration below is the earlier Qwen3-TTS example, not a GPT-SoVITS benchmark:
 
 <picture>
   <source media="(max-width: 820px)" srcset="docs/design/readme/voices-narrow.svg" />
-  <img src="docs/design/readme/voices.svg" width="100%" alt="Who says a line. Her voice, Qwen3-TTS on your graphics card, starts about 0.2 seconds after the line arrives when the card is free. If she has made no sound by 4.8 seconds, Piper, her voice on the processor, takes the line. If the server has brought no sound by 6 seconds, the Windows or Voicepack backup voice inside the bridge speaks." />
+  <img src="docs/design/readme/voices.svg" width="100%" alt="Historical Qwen3-TTS first-audio example and fallback deadlines: 0.2 seconds was one earlier observation, 4.8 seconds is the supervisor watchdog, and 6 seconds is the bridge default deadline. These are not comparative voice-engine speeds." />
 </picture>
 
-<sub>4.8 s and 6 s are the limits in the code. 0.2 s is her first sound as reported on an RTX 3070 Ti with the card free; in a busy fight it comes later.</sub>
+<sub>Historical Qwen3-TTS example only. The 0.2 s marker was an earlier reported first-audio observation on an otherwise free RTX 3070 Ti; it is not a current SoVITS, Piper or Qwen performance guarantee. The 4.8 s and 6 s markers are default fallback deadlines.</sub>
 
 ## Under the hood
 
+World of Warcraft → Spoken Players → 64-bit SAPI 5 → Rust voice bridge → Rust TTS server → the selected voice worker. For a compatible GPT-SoVITS v2 Pro voice, the worker is `Koaxia TTS.exe` itself (Rust and ONNX Runtime); Alpha can also launch the Python worker for Qwen3-TTS and LuxTTS. The older Qwen/Piper diagram below illustrates the bridge and fallback path, not the complete current engine catalogue.
+
 <picture>
   <source media="(max-width: 820px)" srcset="docs/design/readme/path-narrow.svg" />
-  <img src="docs/design/readme/path.svg" width="100%" alt="The way a line of chat takes. World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the voice bridge written in Rust and signed on your PC. The bridge sends the line over a named pipe, 0.03 milliseconds a line in CI, to Koaxia TTS.exe, the TTS server in Rust. The server speaks with her voice, Qwen3-TTS on the graphics card, or with Piper on the processor. If the server is off or silent for 6 seconds, the bridge speaks with the Windows or Voicepack backup voice." />
+  <img src="docs/design/readme/path.svg" width="100%" alt="Earlier Qwen3-TTS and Piper path: Spoken Players sends chat through 64-bit SAPI 5 and the Rust voice bridge over a named pipe to the Rust TTS server, with a bridge backup voice. The current SoVITS worker path is explained above." />
 </picture>
 
 <picture>
@@ -97,12 +117,12 @@ A line is never left unsaid:
   <img src="docs/design/readme/memory.svg" width="100%" alt="Graphics memory by voice model. Piper and the bridge: none, they run on the processor. LuxTTS Turbo: about 0.5 GB. Qwen3-TTS 0.6B: about 2.2 GB. Qwen3-TTS 1.7B, which comes with the kit: about 4.2 GB." />
 </picture>
 
-<sub>Graphics memory by voice model, from the app's own list. Pick a model on the <strong>Models</strong> tab. Her voice leaves the card after 10 minutes of quiet; you can make that never, 5 or 30.</sub>
+<sub>Earlier catalogue estimates for the models shown, not measured SoVITS memory use. Actual memory depends on the voice, export, device and workload. Pick a model on the <strong>Models</strong> tab and use the app's idle-unload settings.</sub>
 
 <details>
 <summary><strong>Your own voice</strong></summary>
 
-A GPT-SoVITS v2 Pro voice you trained, exported to ONNX, goes in `%USERPROFILE%\Koaxia voices\<name>\`. It shows on the **Models** tab as "Your voice" and speaks English, on the graphics card when it can and on the processor when it cannot. No such voice comes with the kit. How to export one: [docs/R6_SOVITS_ONNX.md](docs/R6_SOVITS_ONNX.md). A voice engine of your own: [docs/ADD_AN_ENGINE.md](docs/ADD_AN_ENGINE.md).
+A GPT-SoVITS v2 Pro voice you trained, exported to ONNX, goes in `%USERPROFILE%\Koaxia voices\<name>\`. It shows on the **Models** tab as "Your voice" and speaks English, on the graphics card when it can and on the processor when it cannot. No such voice comes with the Alpha kit. How to export one: [docs/R6_SOVITS_ONNX.md](docs/R6_SOVITS_ONNX.md). A voice engine of your own: [docs/ADD_AN_ENGINE.md](docs/ADD_AN_ENGINE.md).
 
 </details>
 
@@ -132,9 +152,9 @@ Speech is made on your PC. There is no account, and no chat leaves the PC. The n
 </details>
 
 <details>
-<summary><strong>What is in the kit today</strong></summary>
+<summary><strong>What is in the Alpha kit</strong></summary>
 
-Alpha 0.13.8. The voice bridge (`kafka_sapi.dll`), the app and its TTS server (`Koaxia TTS.exe`) are Rust. Her voice (Qwen3-TTS), LuxTTS and Piper still run in a Python worker that the installer sets up and the server starts and stops. The installer signs the bridge, the app and its scripts with a certificate made on your PC, then deletes the key.
+Alpha 0.14.1. The voice bridge (`kafka_sapi.dll`), the app and its TTS server (`Koaxia TTS.exe`) are Rust. The kit supports the native GPT-SoVITS v2 Pro ONNX voice worker; compatible personal voice exports are imported separately. Alpha retains its Python worker for Qwen3-TTS and LuxTTS and its processor-based Piper fallback. The installer signs the bridge, the app and its scripts with a certificate made on your PC, then deletes the key.
 
 </details>
 

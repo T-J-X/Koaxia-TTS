@@ -1,42 +1,115 @@
 name: Build the full kit
 
-# Builds the full Kafka kit from public downloads (Python, every wheel, the voice model, the VC++
-# runtime) on a GitHub runner, checks it, cuts it into parts under 2 GB and attaches them to a
-# release. Started by hand: Actions > "Build the full kit" > Run workflow.
-# The first job, app, builds the Rust app (cargo's true_kafka_tts.exe) on Windows the way app.yml does, without
-# the test hooks; the kit job carries it as app\Koaxia TTS.exe, in the kit and in the update zip.
+# Started by hand. Check the release number before building the Windows app, check the full kit, then split it
+# into parts under 2 GB. Dry run is the default; Beta remains dry-run only until gates B through D.
+# Non-dry-run Alpha stages a fresh draft for a reviewed main SHA; publication is separate.
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "The new version as 0.MINOR.PATCH, e.g. 0.14.0 (it reads as Alpha 0.14.0; 0.100.0 as Beta 0.1.0, docs/VERSIONING.md): the release is kit-v0.14.0, the kit folder KafkaTTS_v0.14.0. A version that is already published is overwritten"
+        description: "Use a newer tag number, such as 0.14.0 for Alpha 0.14.0 or 0.100.0 for Beta 0.1.0."
         required: true
+        type: string
       channel:
-        description: "Release channel (alpha publishes as a GitHub pre-release; stable publishes as Latest)"
+        description: "Release channel. Alpha/Beta use alpha; only reviewed Alpha drafts can be staged here."
         type: choice
         default: "alpha"
         options:
           - alpha
           - stable
       dry_run:
-        description: "Dry run: build and check everything, but do not publish a release"
+        description: "Build and keep the checked kit for three days without tags or release. False stages a reviewed Alpha draft only."
+        type: boolean
+        default: true
+      beta_qualification_v1:
+        description: "Explicit Beta 0.1.1 qualification trial only; not release approval."
+        type: boolean
+        default: false
+      expected_commit:
+        description: "Exact reviewed 40-character commit SHA (required to stage a draft or opt into Alpha smoke)."
+        type: string
+        required: false
+        default: ""
+      small_update:
+        description: "Reserved for qualified Alpha migration; currently full kit only. Beta always uses the full kit only."
+        type: boolean
+        default: false
+      alpha_inference_smoke:
+        description: "Opt-in Alpha dry-run only: verify clean offline Windows package inventory/imports without models or GPU."
         type: boolean
         default: false
       model_revision:
         description: "Hugging Face revision of Qwen/Qwen3-TTS-12Hz-1.7B-Base (its files must match kit v3's hashes)"
         default: "main"
         required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: kit-build
   cancel-in-progress: false
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      title: ${{ steps.plan.outputs.title }}
+      beta: ${{ steps.plan.outputs.beta }}
+      small_update: ${{ steps.plan.outputs.small_update }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check release order, channel and layout
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_INPUT: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          ALPHA_SMOKE: ${{ inputs.alpha_inference_smoke }}
+          BETA_QUALIFICATION: ${{ inputs.beta_qualification_v1 }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          SMALL_UPDATE: ${{ inputs.small_update }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$DRY_RUN" != true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main && "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ && "$EXPECTED_COMMIT" == "$GITHUB_SHA" && "$CHANNEL" == alpha ]] || {
+              echo "Stage only an Alpha draft from the exact reviewed main SHA." >&2; exit 1; }
+            test "$(gh api 'repos/{owner}/{repo}/commits/main' --jq .sha)" = "$GITHUB_SHA"
+          fi
+          python tools/kit_release.py --version="$VERSION_INPUT" --channel "$CHANNEL" \
+            --dry-run "$DRY_RUN" --small-update "$SMALL_UPDATE" --output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$ALPHA_SMOKE" == true ]]; then
+            [[ "$DRY_RUN" == true && "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ && "$EXPECTED_COMMIT" == "$GITHUB_SHA" ]] && grep -qx 'beta=false' "$GITHUB_OUTPUT" || {
+              echo "Alpha inference smoke requires an Alpha dry run of the exact reviewed commit." >&2; exit 1; }
+          fi
+          if [[ "$BETA_QUALIFICATION" == true ]]; then
+            [[ "$DRY_RUN" == true && "$CHANNEL" == alpha && "$SMALL_UPDATE" == false && "$EXPECTED_COMMIT" =~ ^[a-f0-9]{40}$ && "$EXPECTED_COMMIT" == "$GITHUB_SHA" ]] || exit 1
+            [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/review/beta-0.1.1-qualification-* ]] || exit 1
+            grep -qx 'version=v0.100.1' "$GITHUB_OUTPUT" || exit 1
+            test "$(gh api "repos/{owner}/{repo}/git/ref/${GITHUB_REF#refs/}" --jq .object.sha)" = "$GITHUB_SHA"
+            test "$(gh api "repos/{owner}/{repo}/commits/$GITHUB_SHA" --jq .commit.verification.verified)" = true
+          elif grep -qx 'version=v0.100.1' "$GITHUB_OUTPUT"; then
+            echo "Beta 0.1.1 requires explicit qualification." >&2; exit 1
+          fi
+          if grep -qx 'small_update=true' "$GITHUB_OUTPUT"; then
+            echo "Alpha Python lock migration is full-kit only; clear small_update." >&2
+            exit 1
+          fi
+          if [[ "$DRY_RUN" != true ]] && ! grep -Eq '^version=v0\.([1-9]|[1-9][0-9])\.[0-9]+$' "$GITHUB_OUTPUT"; then
+            echo "Only Alpha drafts can be staged; use dry_run for Beta or stable review." >&2
+            exit 1
+          fi
+
   app:
+    needs: plan
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -81,41 +154,49 @@ jobs:
           name: true-kafka-tts-exe-kit
           path: ${{ runner.temp }}/app-exe/Koaxia TTS.exe
           retention-days: 3
+      - name: Build the separate GPL helper and check its reference pairs
+        if: needs.plan.outputs.beta == 'true'
+        shell: powershell
+        run: ./tools/build_phonemes.ps1 -Out "$env:RUNNER_TEMP\phonemes"
+      - name: Include the matching helper source and third-party licences
+        if: needs.plan.outputs.beta == 'true'
+        shell: powershell
+        run: |
+          rustup component add rust-docs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/native_kit.py bundle-helper --helper "$env:RUNNER_TEMP\phonemes" --out "$env:RUNNER_TEMP\helper-bundle"
+      - uses: actions/upload-artifact@v7
+        if: needs.plan.outputs.beta == 'true'
+        with:
+          name: koaxia-phonemes-windows
+          path: ${{ runner.temp }}/helper-bundle/
+          if-no-files-found: error
+          retention-days: 3
 
   kit:
-    needs: app
+    needs: [plan, app]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
       WORK: /mnt/kafka-kit
-      VERSION_INPUT: ${{ inputs.version }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      TITLE: ${{ needs.plan.outputs.title }}
+      SMALL_UPDATE: ${{ needs.plan.outputs.small_update }}
+      CHANNEL: ${{ inputs.channel }}
+      EXPECTED_COMMIT: ${{ inputs.expected_commit }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        id: transformers-build-python
+        with:
+          python-version: "3.13.18"
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
-      - name: Check the version (0.MINOR.PATCH; the release is kit-v0.MINOR.PATCH)
-        run: |
-          v="${VERSION_INPUT#v}"; v="${v#kit-v}"
-          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must be MAJOR.MINOR.PATCH, like 0.12.0 (got '$VERSION_INPUT')"; exit 1; }
-          echo "VERSION=v$v" >> "$GITHUB_ENV"
-          echo "kit version v$v: release kit-v$v" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Tag the commit now, while its workflows still match main's
-        # GitHub refuses (403) a GITHUB_TOKEN that creates a ref whose .github/workflows differ from main's. Tagged
-        # at the end of a two-hour build, that broke a publish after main moved on; tagged now, it cannot, and the
-        # release step below only attaches to this tag (--verify-tag). A re-run moves the tag to the commit it built.
-        # It runs once the app job has built the exe: still early, long before the kit's two hours.
-        if: ${{ !inputs.dry_run }}
-        run: |
-          tag="kit-${VERSION}"
-          git fetch -q --depth=1 origin main
-          git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- .github/workflows || {
-            echo "main's workflows changed since $GITHUB_SHA: start the kit again from main's head"; exit 1; }
-          if [ "$(git ls-remote --tags origin "refs/tags/$tag" | cut -f1)" != "$GITHUB_SHA" ]; then
-            git tag -f "$tag" "$GITHUB_SHA"
-            git push -f origin "refs/tags/$tag"
-          fi
-          echo "tag $tag at $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          python-version: ${{ inputs.beta_qualification_v1 && '3.12.16' || '3.12' }}
       - name: Room on /mnt (inputs ~8 GB, the zip ~8 GB, its parts ~8 GB)
         run: |
           sudo mkdir -p "$WORK"
@@ -131,11 +212,31 @@ jobs:
         with:
           name: true-kafka-tts-exe-kit
           path: ${{ runner.temp }}/app-exe
-      - name: Download and check the inputs
+      - name: Download and check the Alpha inputs
+        if: needs.plan.outputs.beta == 'false'
         env:
           MODEL_REVISION: ${{ inputs.model_revision }}
+          KOAXIA_TRANSFORMERS_BUILD_PYTHON: ${{ steps.transformers-build-python.outputs.python-path }}
         run: python tools/kit.py fetch --out "$WORK/inputs" --model-revision "$MODEL_REVISION"
-      - name: Build the kit
+      - name: Record checked Alpha wheel-only smoke inputs
+        if: inputs.dry_run && inputs.alpha_inference_smoke && needs.plan.outputs.beta == 'false'
+        run: python tools/alpha_inference_smoke.py record "$WORK/inputs"
+      - name: Keep the pinned Python and wheels for the isolated Windows import check
+        if: inputs.dry_run && inputs.alpha_inference_smoke && needs.plan.outputs.beta == 'false'
+        uses: actions/upload-artifact@v7
+        with:
+          name: alpha-inference-smoke-inputs
+          path: |
+            ${{ env.WORK }}/inputs/alpha-smoke-python.tar.gz
+            ${{ env.WORK }}/inputs/alpha-smoke-kit-files.sha256
+            ${{ env.WORK }}/inputs/alpha-smoke-receipt.json
+            ${{ env.WORK }}/inputs/locked.txt
+            ${{ env.WORK }}/inputs/wheels/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - name: Build the Alpha kit
+        if: needs.plan.outputs.beta == 'false'
         run: |
           KIT_NAME="KafkaTTS_${VERSION}" KIT_VERSION="${VERSION} ($(git rev-parse --short HEAD))" \
             bash tools/make_kit.sh --with-model "$WORK/inputs/model" --offline "$WORK/inputs" \
@@ -144,11 +245,59 @@ jobs:
           mv "$WORK/inputs/runtime" "$WORK/runtime"
           rm -rf "$WORK/inputs"
           df -h /mnt
-      - name: Check the kit
+      - name: Check the Alpha kit
+        if: needs.plan.outputs.beta == 'false'
         run: python tools/kit.py verify "$WORK/KafkaTTS_${VERSION}.zip" --name "KafkaTTS_${VERSION}"
+      # The native build has its own inputs and verifier. A missing helper, voice or verifier stops the trial.
+      - name: Get the Windows phoneme helper and English data
+        if: needs.plan.outputs.beta == 'true'
+        uses: actions/download-artifact@v7
+        with:
+          name: koaxia-phonemes-windows
+          path: ${{ runner.temp }}/helper-bundle
+      - name: Build and check the native Beta kit
+        if: needs.plan.outputs.beta == 'true'
+        run: |
+          rustup component add rust-docs
+          prepare_args=()
+          native_args=()
+          if [[ "${{ inputs.beta_qualification_v1 }}" == true ]]; then
+            prepare_args=(--qualify-beta-0.1.1)
+            native_args=(--qualification-version v0.100.1)
+          fi
+          bash tools/prepare_native_kit.sh "${prepare_args[@]}" "$WORK/inputs" "$RUNNER_TEMP/helper-bundle"
+          python tools/native_kit.py build --version "$VERSION" --inputs "$WORK/inputs" \
+            --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" --out "$WORK/KafkaTTS_${VERSION}.zip" "${native_args[@]}"
+          python tools/native_kit.py verify "$WORK/KafkaTTS_${VERSION}.zip" --version "$VERSION" --inputs "$WORK/inputs" \
+            --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" "${native_args[@]}"
+      - name: Check both layouts with the Rust installer before splitting the full kit
+        if: needs.plan.outputs.beta == 'true'
+        run: |
+          # Private small fixture only; the qualification full kit is manual opt-in.
+          native_args=()
+          if [[ "${{ inputs.beta_qualification_v1 }}" == true ]]; then
+            native_args=(--qualification-version v0.100.1)
+          fi
+          python tools/native_kit.py build --version "$VERSION" --inputs "$WORK/inputs" \
+            --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" --out "$WORK/small.zip" --small "${native_args[@]}"
+          unzip -q "$WORK/KafkaTTS_${VERSION}.zip" -d "$WORK/trial"
+          unzip -q "$WORK/small.zip" -d "$WORK/trial"
+          cargo run --locked --release --manifest-path app/Cargo.toml -p kafka_app_core --example kit_preflight -- \
+            "$WORK/trial/KafkaTTS_${VERSION}" "$WORK/trial/KafkaTTS_update"
+          (cd "$WORK" && sha256sum small.zip > small.zip.sha256)
       - name: Cut it into parts
         run: |
           python tools/kit.py split "$WORK/KafkaTTS_${VERSION}.zip" --out "$WORK/release" --version "$VERSION" --remove-zip
+      - name: Keep the corresponding source beside the native trial
+        if: needs.plan.outputs.beta == 'true'
+        run: |
+          cp "$WORK/inputs/koaxia-phonemes-source.zip" "$WORK/release/"
+          cd "$WORK/release"
+          sha256sum --check "$WORK/inputs/notices/Source.sha256"
+          cat "$WORK/inputs/notices/Source.sha256" >> SHA256SUMS.txt
+      - name: Make the optional small update
+        if: needs.plan.outputs.small_update == 'true' && needs.plan.outputs.beta == 'false'
+        run: |
           # Lightweight fast-update archive (about 35 MB: the code, the app, and ONNX Runtime with DirectML) for PCs that already have Python, PyTorch, Piper & Qwen3-TTS 1.7B installed.
           UPD="$WORK/upd/KafkaTTS_update"
           mkdir -p "$UPD/bridge/dist" "$UPD/app"
@@ -158,58 +307,127 @@ jobs:
           # (the files that were checked for the kit: kit.py checks them again, and fetches only what is not there)
           cp "$WORK/runtime/"* "$UPD/app/" || true
           python tools/kit.py runtime --out "$UPD/app"
-          rm -rf "$UPD/install/tests" "$UPD/server/tests"
+          rm -rf "$UPD/install/tests" "$UPD/install/native" "$UPD/server/tests"
           find "$UPD" -type d -name "__pycache__" -exec rm -rf {} +
           printf '%s\n' "kit-${VERSION} ($(git rev-parse --short HEAD))" > "$UPD/kit-version.txt"
           (cd "$WORK/upd" && zip -q -r "$WORK/release/KafkaTTS_update.zip" KafkaTTS_update)
           (cd "$WORK/release" && sha256sum KafkaTTS_update.zip > KafkaTTS_update.zip.sha256)
           rm -rf "$WORK/upd"
+      - name: Check the files for this run and show the sizes
+        run: |
+          cd "$WORK/release"
+          test "$(head -n 1 release-notes.md)" = "# $TITLE"
+          test -s "KafkaTTS_${VERSION}.zip.001"
+          test -s kit.json
+          for file in KafkaTTS_update.zip KafkaTTS_update.zip.sha256; do
+            if [[ "$SMALL_UPDATE" == true ]]; then test -s "$file"; else test ! -e "$file"; fi
+          done
           ls -lh "$WORK/release"
           cat "$WORK/release/SHA256SUMS.txt"
           cat "$WORK/release/SHA256SUMS.txt" >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish the release
-        if: ${{ !inputs.dry_run }}
+      - name: Stage a fresh reviewed Alpha draft (owner publishes separately)
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' && needs.plan.outputs.beta == 'false' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          CHANNEL: ${{ inputs.channel }}
         run: |
+          # Check the exact head again after the long build, before creating a tag or release.
+          [[ "$EXPECTED_COMMIT" == "$GITHUB_SHA" && "$CHANNEL" == alpha && "$SMALL_UPDATE" == false && "$VERSION" =~ ^v0\.([1-9]|[1-9][0-9])\.[0-9]+$ ]] || exit 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api 'repos/{owner}/{repo}/commits/main' --jq .sha)" = "$GITHUB_SHA"
+          python tools/kit_release.py --version "$VERSION" --channel "$CHANNEL" --dry-run false --small-update "$SMALL_UPDATE"
           tag="kit-${VERSION}"
+          existing=$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' --jq ".[] | select(.tag_name == \"$tag\") | .id")
+          if [[ -n "$existing" ]]; then
+            echo "A draft or release for $tag already exists. Check it before retrying." >&2
+            exit 1
+          fi
+          ref=$(gh api "repos/{owner}/{repo}/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")
+          if [[ -z "$ref" ]]; then
+            gh api --method POST 'repos/{owner}/{repo}/git/refs' -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
+          elif [[ "$ref" != "$GITHUB_SHA" ]]; then
+            echo "Tag $tag already points at another commit. It will stay there." >&2
+            exit 1
+          fi
+          test "$(gh api "repos/{owner}/{repo}/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
           cd "$WORK/release"
-          if [ "$CHANNEL" = "alpha" ]; then
-            title="Koaxia TTS Alpha ${VERSION#v}"
-            pre_flag="--prerelease"
-          else
-            title="Koaxia TTS ${VERSION#v}"
-            pre_flag="--prerelease=false"
-          fi
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "$title" $pre_flag --notes-file release-notes.md
-          else
-            # Start as a draft while uploading the multi-GB parts so nobody can pick a half-uploaded release.
-            if [ "$CHANNEL" = "alpha" ]; then
-              gh release create "$tag" --verify-tag --title "$title" --draft --prerelease --notes-file release-notes.md
-            else
-              gh release create "$tag" --verify-tag --title "$title" --draft --notes-file release-notes.md
-            fi
-          fi
-          # Parts of an earlier run of this version that this one does not have would confuse the joiner's user.
-          for old in $(gh release view "$tag" --json assets --jq '.assets[].name'); do
-            [ -e "$old" ] || [ "$old" = "Join-Kafka-kit.cmd" ] || gh release delete-asset "$tag" "$old" --yes
-          done
+          # A fresh draft has no stale parts: leave it unpublished for the owner.
+          gh release create "$tag" --verify-tag --title "$TITLE" --draft --prerelease --notes-file release-notes.md
           for part in "KafkaTTS_${VERSION}.zip".[0-9][0-9][0-9]; do
             for attempt in 1 2 3; do
-              gh release upload "$tag" "$part" --clobber && break
+              gh release upload "$tag" "$part" && break
               [ "$attempt" = 3 ] && exit 1
               sleep 30
             done
           done
-          gh release upload "$tag" "Join-Kafka-kit.cmd#Join Kafka kit.cmd" SHA256SUMS.txt KafkaTTS_update.zip KafkaTTS_update.zip.sha256 kit.json --clobber
-          gh release edit "$tag" --draft=false $pre_flag
+          files=("Join-Kafka-kit.cmd#Join Kafka kit.cmd" SHA256SUMS.txt)
+          gh release upload "$tag" "${files[@]}"
+          gh release upload "$tag" kit.json
+          test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease] | all')" = true
           url=$(gh release view "$tag" --json url --jq .url)
-          echo "Release: $url"
-          echo "Release: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "Draft only: $url. Owner must verify advisory closure, exact-commit CI and installer qualification before publishing." | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the checked dry-run kit for three days
+        id: trial
+        if: inputs.dry_run
+        uses: actions/upload-artifact@v7
+        with:
+          name: KafkaTTS_${{ needs.plan.outputs.version }}-dry-run
+          path: ${{ env.WORK }}/release/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Keep the native small archive apart from the full release for the Windows check
+        if: inputs.dry_run && needs.plan.outputs.beta == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: KafkaTTS_${{ needs.plan.outputs.version }}-check-small
+          path: |
+            ${{ env.WORK }}/small.zip
+            ${{ env.WORK }}/small.zip.sha256
+            ${{ env.WORK }}/inputs/koaxia-phonemes-source.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
       - name: Dry run summary
         if: ${{ inputs.dry_run }}
+        env:
+          TRIAL_URL: ${{ steps.trial.outputs.artifact-url }}
         run: |
-          echo "Dry run: the kit was built and checked; nothing was published." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Dry run of $TITLE. [Download the checked files]($TRIAL_URL) within three days." | tee -a "$GITHUB_STEP_SUMMARY"
+          cat "$WORK/release/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+  alpha-inference-smoke:
+    needs: [plan, kit]
+    if: inputs.dry_run && inputs.alpha_inference_smoke && needs.plan.outputs.beta == 'false'
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Check available space before downloading the 2.9 GiB checked input artifact
+        shell: powershell
+        run: |
+          $free = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:RUNNER_TEMP)).AvailableFreeSpace
+          if ($free -lt 10GB) { throw "Not enough standard runner disk for Alpha import smoke ($free bytes free). No larger runner will be used." }
+      - uses: actions/download-artifact@v7
+        with:
+          name: alpha-inference-smoke-inputs
+          path: ${{ runner.temp }}/alpha-inference-smoke-inputs
+      - name: Check the exact artifact then create a disposable offline inference venv and verify imports
+        shell: powershell
+        run: python tools/alpha_inference_smoke.py smoke "$env:RUNNER_TEMP/alpha-inference-smoke-inputs"
+
+  native-lifecycle:
+    needs: [plan, kit]
+    if: inputs.dry_run && needs.plan.outputs.beta == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-lifecycle.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}

@@ -10,6 +10,40 @@ your agent's personal skills folder at the start of every session, for example
 work, and again when a skill changes on `main`: a session can start with old copies, and with some skills
 missing. The `SKILL.md` in the checkout always wins; if you cannot copy, read it and follow it.
 
+### Starting or resuming Beta work
+
+Read [the work rules](AGENTS.md), [current tasks](docs/TASKS.md) and
+[Beta gates](docs/BETA_TASKS.md) from the chosen checkout. Check `git worktree list`,
+`git status --short --branch` and the actual remote heads for `main`, the candidate
+and any overlapping reviews. Record the signed base commit, its tree and the
+intended branch. Base independent changes on verified `main` in a separate
+branch. A trial uses the named candidate commit and the
+[trial checklist](docs/BETA_TRIAL.md). A matching tree
+can explain shared source bytes across two commits. CI still belongs to its exact head.
+
+Assign one person or agent to integrate each worktree. Split export provenance,
+Rust timing and installer discovery by file. Give a separate reviewer the diff and
+acceptance checks. Recheck the heads before [handing off](docs/skills/kafka-cluster-finish/SKILL.md).
+Keep independent work moving while a signed change is under review.
+
+Check the session's actual skills, tools and authorized connections. Record
+`rustc -Vv`, `cargo -V`, installed targets, `rust-analyzer --version` when available,
+Python and the loaded runtime. A GitHub connector can read heads, changed files
+and job results. A local clone alone cannot establish current CI. If a connection
+is missing, name the missing check and run the portable tests. Linux PowerShell
+can exercise discovery fixtures. Windows PowerShell 5.1 and a clean Windows
+installation are separate checks.
+
+For native CPU export use [the public inventory check](docs/skills/kafka-onnx-voice/SKILL.md#native-beta-public-export).
+For isolated Rust experiments check the layout supported by
+[the research workspace](research/low-latency/README.md) on that commit.
+Use `prepare.py` only for archived format 2 exports. Keep measurement tools,
+experimental derivatives and generated speech out of the player build.
+
+The jobs in hand name their skills in [docs/TASKS.md](docs/TASKS.md), "Work in hand".
+
+### Project skill index
+
 | Skill | Use it |
 | :-- | :-- |
 | `kafka-rust-app` | Before writing code in `app/`: where things go, adding a command or a crate, UI rules, the checks to run. |
@@ -22,7 +56,7 @@ missing. The `SKILL.md` in the checkout always wins; if you cannot copy, read it
 | `kafka-voice-worker` | Before changing how the server starts, asks, stops or replaces a process that speaks. |
 | `kafka-voice-listen` | When a voice sounds wrong, and before calling a change to its sound done: the clips first, then one change at a time, the checks that need no ear, and what only the owner's ear decides. |
 | `kafka-hot-path` | Before a change that is meant to make something faster, and when reporting a speed: what to measure, how, on which machine, and what counts as proof. |
-| `kafka-shm-ring` | Before writing or reviewing memory shared between two processes, and for the `unsafe` around it: the measured reason first, layout, atomics, waiting, a dead peer. The app has none: the `KafkaShm` ring was measured and taken out. |
+| `kafka-shm-ring` | Before finishing or reviewing memory shared between two processes (the `KafkaShm` ring), and for the `unsafe` around it: the measured reason first, layout, atomics, waiting, a dead peer. |
 | `kafka-installer-ux` | Before changing what a player sees while installing or updating: which installer runs, console windows, which window is in front, when setup closes. |
 
 ## Platform skills (use them when your session has them)
@@ -43,8 +77,8 @@ language server from **rust-analyzer-lsp**, both in the plugin directory; they l
 them. Until a plugin skill is loaded in a session, follow the project skills and run that skill's review as an agent
 with the same focus, and say so in the PR body.
 
-Until the owner enables them (not yet on 2026-12-24), no session can read the plugin skills' text. So the focus of
-a skill that is not loaded is its row's kind of work, and each row says first where this codebase's own rule is.
+Check availability each session. For an unavailable skill, use the focus and
+project rule in its row and report which reviews ran.
 
 | When | Skills |
 | :-- | :-- |

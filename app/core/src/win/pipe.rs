@@ -293,17 +293,17 @@ pub fn sddl_for(sid: &str) -> String {
     format!("O:{sid}D:P(D;;GA;;;NU)(D;;GA;;;AN)(A;;GA;;;{sid})")
 }
 
-/// The security attributes every instance of the pipe is created with.
-struct Security {
+/// The security attributes every instance of the pipe (and worker shared memory) is created with.
+pub(crate) struct Security {
     descriptor: PSECURITY_DESCRIPTOR,
-    attributes: SECURITY_ATTRIBUTES,
+    pub(crate) attributes: SECURITY_ATTRIBUTES,
 }
 
 // SAFETY: the descriptor is a LocalAlloc'd block only this value reads and frees.
 unsafe impl Send for Security {}
 
 impl Security {
-    fn for_me() -> io::Result<Security> {
+    pub(crate) fn for_me() -> io::Result<Security> {
         let sddl = wide(&sddl_for(&owner::my_sid()?));
         let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
         // SAFETY: `descriptor` receives a LocalAlloc'd block, freed on drop.
@@ -588,8 +588,9 @@ fn check_server_is_mine(pipe: &OwnedHandle) -> Result<(), String> {
     }
 }
 
-/// Whether the owner of the pipe `handle` is an end of is this process's user.
-fn owner_is_mine(handle: &OwnedHandle) -> Result<(), String> {
+/// The owner check for an open kernel object. The comparison test uses
+/// the same check for its mapping and events as the bridge uses for a pipe.
+pub(super) fn owner_is_mine(handle: &OwnedHandle) -> Result<(), String> {
     let mut owner: PSID = null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: `owner` points into `descriptor`, a LocalAlloc'd block freed below.

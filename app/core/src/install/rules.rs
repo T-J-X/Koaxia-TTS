@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::names::{DEFAULT_VOICE_NAME, VENV_PINS};
+use super::names::{DEFAULT_VOICE_NAME, VENV_PINS, VENV_RETIRED};
 use super::ours;
 
 /// `Get-TokenKeyName`: the voicepack's own key for "Spoken Players Kafka", else one made from the name.
@@ -244,7 +244,12 @@ impl TaskSpec {
     /// The server's task: the server as the playing user, never stopped for running long, no trigger.
     pub fn server(user: &str, pythonw: &str, args: &[String], dir: &str) -> TaskSpec {
         TaskSpec {
-            description: "Koaxia TTS: the TTS server (Qwen3-TTS and the Piper backup), started on demand.".into(),
+            description: if args.first().is_some_and(|arg| arg == crate::launch::SERVER_ARG) {
+                "Koaxia TTS: the native TTS server (SoVITS and the Piper backup), started on demand."
+            } else {
+                "Koaxia TTS: the TTS server (Qwen3-TTS and the Piper backup), started on demand."
+            }
+            .into(),
             user: user.into(),
             command: pythonw.into(),
             arguments: args.join(" "),
@@ -451,18 +456,30 @@ pub fn pin_mismatch<'a>(
     })
 }
 
+/// The first retired package still installed in a kept environment.
+pub fn retired_package(have: &HashMap<String, String>) -> Option<&'static str> {
+    VENV_RETIRED.iter().copied().find(|name| have.contains_key(*name))
+}
+
 /// The kit's pins.
 pub fn kit_pins() -> &'static [(&'static str, &'static str)] {
     &VENV_PINS
 }
 
 /// What the kit in a folder says of itself (`kit-version.txt`, its version first), or what the folder lacks to be a whole kit: each
-/// says which one it is and has the server, and the one that brings Python, the full kit, lists its files.
+/// says which one it is. A native kit has both inventories instead of the Python server.
 pub fn kit_version_text(folder: &Path) -> Result<String, &'static str> {
     let text = std::fs::read(folder.join("kit-version.txt")).unwrap_or_default();
     let text = String::from_utf8_lossy(&text).into_owned();
     if kit_version_label(&text).is_empty() {
         return Err("kit-version.txt");
+    }
+    if folder.join(super::native::PARTS).try_exists().unwrap_or(true) {
+        return folder
+            .join(super::native::SIZES)
+            .is_file()
+            .then_some(text)
+            .ok_or(super::native::SIZES);
     }
     let lists = folder.join("python").exists().then_some("kit-manifest.txt");
     let lacks = [Some("server/kafka_server.py"), lists]
@@ -656,6 +673,35 @@ pub fn role(command_line: &str) -> Role {
         SERVER_ARG | VOICE_WORKER_ARG | BACKUP_VOICE_ARG => Role::Server,
         _ => Role::App,
     }
+}
+
+/// The setup process and its options, using the same argument rules as the window. A quoted kit folder can itself
+/// contain spaces and words such as --watch.
+pub fn setup_window(command_line: &str) -> Option<(String, crate::setup::choices::SetupOptions)> {
+    let args = crate::server::cli::split_command_line(command_line);
+    let (exe, args) = args.split_first()?;
+    Some((exe.clone(), crate::setup::choices::parse(args)?.ok()?))
+}
+
+fn setup_prefix(pid: u32) -> String {
+    format!("w{pid:08x}")
+}
+
+/// A window starting the installer itself includes its process id in the run name, before the 16 random digits.
+/// Even a retry from an updater's window has a new run, while its --watch argument still names the first one.
+pub fn window_run(pid: u32, nonce: &str) -> String {
+    format!("{}{nonce}", setup_prefix(pid))
+}
+
+/// Whether this setup window follows the install called `run` and will open the app again at the end.
+pub fn window_follows(command_line: &str, pid: u32, run: &str) -> bool {
+    let Some((_, setup)) = setup_window(command_line) else {
+        return false;
+    };
+    setup.watch.as_deref() == Some(run)
+        || run
+            .strip_prefix(&setup_prefix(pid))
+            .is_some_and(|nonce| nonce.len() == 16 && nonce.bytes().all(|c| c.is_ascii_hexdigit()))
 }
 
 /// The graphics cards when `nvidia-smi` named none (it is missing, or fails because the driver is broken or the card is
@@ -1138,6 +1184,16 @@ mod tests {
             r"C:\K\server",
         );
         let x = server.xml();
+        assert!(x.contains("Qwen3-TTS"));
+        let native = TaskSpec::server(
+            "Player",
+            "Koaxia TTS.exe",
+            &["--server".into(), "--port".into(), "1127".into()],
+            "K",
+        )
+        .xml();
+        assert!(native.contains("SoVITS") && !native.contains("Qwen"));
+        assert!(native.contains("<Arguments>--server --port 1127</Arguments>"));
         assert!(x.contains("<Triggers />"));
         assert!(x.contains("<UserId>PC\\Player</UserId><LogonType>InteractiveToken</LogonType>"));
         assert!(x.contains("<RunLevel>LeastPrivilege</RunLevel>"));
@@ -1184,13 +1240,20 @@ mod tests {
     #[test]
     fn pins_are_read_and_compared() {
         let have = parse_pins(
-            "torch=2.9.1+cu128;torchaudio=2.9.1+cu128;faster-qwen3-tts=0.5.4;transformers=5.15.1;piper-tts=1.9.0\r\n",
+            "torch=2.10.0+cu128;torchaudio=2.10.0+cu128;faster-qwen3-tts=0.5.4;transformers=5.15.1+koaxia.1;piper-tts=1.9.0;qwen-tts-hf=0.1.1.post1+koaxia.1;accelerate=1.12.0+koaxia.1\r\n",
         );
         assert_eq!(pin_mismatch(&have, kit_pins()), None);
+        assert_eq!(retired_package(&have), None);
+        for retired in VENV_RETIRED {
+            let mut stale = have.clone();
+            stale.insert(retired.into(), "1.0".into());
+            assert_eq!(pin_mismatch(&stale, kit_pins()), None);
+            assert_eq!(retired_package(&stale), Some(retired));
+        }
         let old = parse_pins("torch=2.8.0;torchaudio=;faster-qwen3-tts=0.5.4");
         assert_eq!(
             pin_mismatch(&old, kit_pins()),
-            Some(("torch", "2.8.0".into(), "2.9.1+cu128"))
+            Some(("torch", "2.8.0".into(), "2.10.0+cu128"))
         );
         assert_eq!(
             pin_mismatch(&HashMap::new(), &[("pip", "1")]),
@@ -1300,6 +1363,43 @@ mod tests {
         assert_eq!(role(r"C:\k\true_kafka_tts.exe --server"), Role::Server);
         assert_eq!(role(r"C:\k\true_kafka_tts.exe"), Role::App);
         assert_eq!(role(""), Role::App);
+    }
+
+    #[test]
+    fn a_window_follows_its_own_install_and_no_other() {
+        let exe = r#""D:\Kafka Kit\kit\Koaxia TTS.exe""#;
+        // Two independent 16-digit suffixes, drawn from the same OS source as setup's new_run.
+        let names = crate::server::worker::fresh_key().unwrap();
+        let (run, other) = names.split_at(16);
+        let pid = 42;
+        let own = window_run(pid, run);
+        assert!(crate::setup::progress::is_run(&own));
+        // The window that started the installer itself (get-kafka.ps1 opened it)
+        let direct = format!(r#"{exe} --setup --kit "D:\雪 & co --watch kit" --fast-update"#);
+        assert!(window_follows(&direct, pid, &own));
+        assert!(!window_follows(&direct, pid + 1, &own));
+        assert!(!window_follows(&direct, pid, run));
+        assert!(!window_follows(&direct, pid, &own[..own.len() - 1]));
+        let bad_digit = format!("{}z", &own[..own.len() - 1]);
+        assert!(!window_follows(&direct, pid, &bad_digit));
+        // The one the updater had opened, for this install and for no other
+        let watching = format!(r#"{exe} --setup --kit "D:\雪 & co --watch kit" --watch "{run}""#);
+        assert!(window_follows(&watching, pid, run));
+        assert!(!window_follows(&watching, pid, other));
+        assert!(window_follows(&watching, pid, &own), "Try again in that same window");
+        assert!(!window_follows(&watching, pid + 1, &own));
+        // Not the installer, the app, or a kit in a folder with a telling name
+        for other in [
+            format!(r"{exe} --install --kit D:\kit --window {run}"),
+            exe.to_string(),
+            format!("{exe} --minimized"),
+            format!(r"{exe} --install --kit D:\--setup"),
+            format!(r#"{exe} --install --kit "D:\kit --setup other""#),
+            format!(r"{exe} --setup --kit D:\kit --watch"),
+            String::new(),
+        ] {
+            assert!(!window_follows(&other, pid, &own), "{other}");
+        }
     }
 
     #[test]
@@ -1729,8 +1829,8 @@ mod dist_info_tests {
     #[test]
     fn package_folders_read_as_the_probe_reads_them() {
         assert_eq!(
-            dist_info_name("torch-2.9.1+cu128.dist-info"),
-            Some(("torch".into(), "2.9.1+cu128".into()))
+            dist_info_name("torch-2.10.0+cu128.dist-info"),
+            Some(("torch".into(), "2.10.0+cu128".into()))
         );
         assert_eq!(
             dist_info_name("faster_qwen3_tts-0.5.4.dist-info"),
@@ -1743,15 +1843,30 @@ mod dist_info_tests {
         assert_eq!(dist_info_name("torch"), None);
         assert_eq!(dist_info_name("x.dist-info"), None);
         let have: HashMap<String, String> = [
-            "torch-2.9.1+cu128.dist-info",
-            "torchaudio-2.9.1+cu128.dist-info",
+            "torch-2.10.0+cu128.dist-info",
+            "torchaudio-2.10.0+cu128.dist-info",
             "faster_qwen3_tts-0.5.4.dist-info",
-            "transformers-5.15.1.dist-info",
+            "transformers-5.15.1+koaxia.1.dist-info",
             "piper_tts-1.9.0.dist-info",
+            "qwen_tts_hf-0.1.1.post1+koaxia.1.dist-info",
+            "accelerate-1.12.0+koaxia.1.dist-info",
         ]
         .iter()
         .filter_map(|f| dist_info_name(f))
         .collect();
+        assert_eq!(have.len(), kit_pins().len());
         assert_eq!(pin_mismatch(&have, kit_pins()), None);
+
+        let mut stale = have.clone();
+        stale.remove("accelerate");
+        assert_eq!(
+            pin_mismatch(&stale, kit_pins()),
+            Some(("accelerate", "".into(), "1.12.0+koaxia.1"))
+        );
+        stale.insert("accelerate".into(), "1.12.0".into());
+        assert_eq!(
+            pin_mismatch(&stale, kit_pins()),
+            Some(("accelerate", "1.12.0".into(), "1.12.0+koaxia.1"))
+        );
     }
 }

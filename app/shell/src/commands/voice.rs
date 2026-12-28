@@ -262,11 +262,16 @@ fn outcome(code: Option<i32>) -> &'static str {
 /// [`SpeakExit`] code. Returns without doing anything when the exe was not started in this mode.
 /// `main` calls it first, before the single instance check and the window.
 pub fn speak_mode() {
-    let Some(parsed) = speech::parse_speak_args(std::env::args_os().skip(1)) else {
+    let mut args = std::env::args_os().skip(1).peekable();
+    let memory = args.peek().is_some_and(|flag| flag == speech::CHECK_VOICE_FLAG);
+    if memory {
+        *args.peek_mut().unwrap() = speech::SPEAK_FLAG.into();
+    }
+    let Some(parsed) = speech::parse_speak_args(args) else {
         return;
     };
     let exit = match parsed {
-        Ok(request) => speak_now(&request),
+        Ok(request) => speak_now(&request, memory),
         Err(why) => {
             eprintln!("{why}");
             SpeakExit::Usage
@@ -276,12 +281,15 @@ pub fn speak_mode() {
 }
 
 #[cfg(windows)]
-fn speak_now(request: &SpeakRequest) -> SpeakExit {
+fn speak_now(request: &SpeakRequest, memory: bool) -> SpeakExit {
+    if memory {
+        return kafka_app_core::win::speech::render_check(request);
+    }
     kafka_app_core::win::speech::speak(request)
 }
 
 #[cfg(not(windows))]
-fn speak_now(_request: &SpeakRequest) -> SpeakExit {
+fn speak_now(_request: &SpeakRequest, _memory: bool) -> SpeakExit {
     SpeakExit::Failed
 }
 
