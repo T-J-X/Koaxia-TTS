@@ -715,6 +715,30 @@ function tune(change = null) {
   });
 }
 
+/** The worker reads these two settings before each line. Let each press finish before the next reads the file.
+ *  Keep the last saved numbers on a failure, and the keyboard on the button even when it reaches a limit. */
+function tune(change = null) {
+  tuningCalls = tuningCalls.then(async () => {
+    try {
+      const v = await call('voice_tuning', { change });
+      if (!sovits) return;
+      for (const key of ['speed', 'pause']) {
+        const [min, max] = v[`${key}_range`];
+        setText(el[key].value, key === 'speed' ? `${v.speed.toFixed(2)}×` : `${v.pause.toFixed(1)} s`);
+        setBusy(el[key].down, v[key] <= min);
+        setBusy(el[key].up, v[key] >= max);
+      }
+      setBusy(el.recipe, v.recipe);
+      if (change) {
+        const prefix = change === 'recipe' ? 'Recipe restored. ' : '';
+        sayStatus({ text: `${prefix}Next SoVITS line at ${el.speed.value.textContent} speed with a ${el.pause.value.textContent} pause.`, tone: 'ok' });
+      }
+    } catch (err) {
+      if (sovits) sayStatus({ text: errorText(err), tone: 'bad' });
+    }
+  });
+}
+
 function onSettingsClick(e) {
   const tuneButton = e.target.closest('button[data-tune]');
   if (tuneButton && sovits && tuneButton.getAttribute('aria-disabled') !== 'true') {
