@@ -187,7 +187,10 @@ fn expected_for_profile(qualification: bool) -> Expected {
     );
     if qualification {
         // The selected inventory and canonical version stamp are inseparable.
-        files.insert(STAMP.into(), Some((QUALIFICATION_STAMP_SHA.into(), Some(QUALIFICATION_STAMP.len() as u64))));
+        files.insert(
+            STAMP.into(),
+            Some((QUALIFICATION_STAMP_SHA.into(), Some(QUALIFICATION_STAMP.len() as u64))),
+        );
     }
     files
 }
@@ -316,7 +319,9 @@ fn check(root: &Path, install: &Path, small: bool, files: &Expected, qualificati
     let parts = parse(&manifest, files)?;
     let version = text(root, STAMP)?;
     if !beta_stamp(&version) || qualification_stamp(&version) != qualification {
-        return Err("The native kit version changed or needs a Beta version number.".to_string().into());
+        return Err("The native kit version changed or needs a Beta version number."
+            .to_string()
+            .into());
     }
     if small {
         // The previous inventory, its own completed Beta stamp and the
@@ -357,7 +362,13 @@ pub fn preflight(root: &Path, install: &Path, small: bool) -> Result<Kit, Proble
         return Err("The native kit needs a Beta version number.".to_string().into());
     }
     let qualification = qualification_stamp(&version);
-    check(root, install, small, &expected_for_profile(qualification), qualification)
+    check(
+        root,
+        install,
+        small,
+        &expected_for_profile(qualification),
+        qualification,
+    )
 }
 
 /// Quick estimate for the setup window. It does not authorize any changes.
@@ -403,8 +414,7 @@ pub fn unchanged(root: &Path) -> Result<Vec<String>, String> {
     // marker, can select qualification pins. A missing/unknown stamp retains
     // legacy behaviour and cannot authorize removal of the candidate voice.
     let qualification = text(root, STAMP).is_ok_and(|version| {
-        qualification_stamp(&version)
-            || version == format!("{}\r\nv0.100.1\r\n", crate::version::UNFINISHED)
+        qualification_stamp(&version) || version == format!("{}\r\nv0.100.1\r\n", crate::version::UNFINISHED)
     });
     unchanged_with(root, &expected_for_profile(qualification))
 }
@@ -563,23 +573,46 @@ mod tests {
         let legacy = expected();
         let candidate = expected_for_profile(true);
         assert_eq!(legacy.keys().collect::<Vec<_>>(), candidate.keys().collect::<Vec<_>>());
-        let changed = legacy.iter().filter(|(name, pin)| candidate.get(*name) != Some(*pin))
-            .map(|(name, _)| name.as_str()).collect::<Vec<_>>();
+        let changed = legacy
+            .iter()
+            .filter(|(name, pin)| candidate.get(*name) != Some(*pin))
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>();
         assert_eq!(changed, [STAMP, "voices/sovits-v2pro/voice.json"]);
-        assert_eq!(legacy["voices/sovits-v2pro/voice.json"], Some((
-            "CA1780866A093927F5E9B21A38F6C99AECD290A375F0EBAA133AC91AE69B2905".to_ascii_uppercase(), Some(21848))));
-        assert_eq!(candidate["voices/sovits-v2pro/voice.json"], Some((
-            "82EC26E0E75C7D7E48F532C8572CEE5F9B861DEACB81D4915103C2EAADC05D5A".into(), Some(21840))));
+        assert_eq!(
+            legacy["voices/sovits-v2pro/voice.json"],
+            Some((
+                "CA1780866A093927F5E9B21A38F6C99AECD290A375F0EBAA133AC91AE69B2905".to_ascii_uppercase(),
+                Some(21848)
+            ))
+        );
+        assert_eq!(
+            candidate["voices/sovits-v2pro/voice.json"],
+            Some((
+                "82EC26E0E75C7D7E48F532C8572CEE5F9B861DEACB81D4915103C2EAADC05D5A".into(),
+                Some(21840)
+            ))
+        );
         assert_eq!(candidate[STAMP], Some((QUALIFICATION_STAMP_SHA.into(), Some(9))));
-        for version in ["v0.100.0\n", "v0.100.2\n", "v0.200.1\n", "v0.100.1", "v0.100.1\r\n", "beta-v0.1.1\n"] {
+        for version in [
+            "v0.100.0\n",
+            "v0.100.2\n",
+            "v0.200.1\n",
+            "v0.100.1",
+            "v0.100.1\r\n",
+            "beta-v0.1.1\n",
+        ] {
             assert!(!qualification_stamp(version), "{version:?}");
         }
         assert!(qualification_stamp(QUALIFICATION_STAMP));
         let manifest = |files: &Expected| -> String {
-            files.iter().map(|(name, pin)| {
-                let (hash, size) = pin.clone().unwrap_or_else(|| ("A".repeat(64), Some(1)));
-                format!("{} {} {name}\n", hash.to_ascii_lowercase(), size.unwrap_or(1))
-            }).collect()
+            files
+                .iter()
+                .map(|(name, pin)| {
+                    let (hash, size) = pin.clone().unwrap_or_else(|| ("A".repeat(64), Some(1)));
+                    format!("{} {} {name}\n", hash.to_ascii_lowercase(), size.unwrap_or(1))
+                })
+                .collect()
         };
         let prior = manifest(&legacy);
         let trial = manifest(&candidate);
@@ -589,7 +622,10 @@ mod tests {
         assert!(parse(&prior, &candidate).is_err());
         let wrong_stamp = trial.replace(QUALIFICATION_STAMP_SHA.to_ascii_lowercase().as_str(), &"b".repeat(64));
         assert!(parse(&wrong_stamp, &candidate).is_err());
-        let wrong_size = trial.replace("21840 voices/sovits-v2pro/voice.json", "21841 voices/sovits-v2pro/voice.json");
+        let wrong_size = trial.replace(
+            "21840 voices/sovits-v2pro/voice.json",
+            "21841 voices/sovits-v2pro/voice.json",
+        );
         assert!(parse(&wrong_size, &candidate).is_err());
         let t = Trial::new("qualification-stamp", false);
         fs::write(t.kit.join(STAMP), QUALIFICATION_STAMP).unwrap();
@@ -603,10 +639,16 @@ mod tests {
         fs::write(&old, QUALIFICATION_STAMP).unwrap();
         let sha = file_sha256(&old).unwrap().to_lowercase();
         let prior = fs::read_to_string(t.kit.join(PARTS)).unwrap();
-        let prior = prior.lines().map(|line| {
-            if line.ends_with(STAMP) { format!("{sha}{}\n", &line[64..]) }
-            else { format!("{line}\n") }
-        }).collect::<String>();
+        let prior = prior
+            .lines()
+            .map(|line| {
+                if line.ends_with(STAMP) {
+                    format!("{sha}{}\n", &line[64..])
+                } else {
+                    format!("{line}\n")
+                }
+            })
+            .collect::<String>();
         fs::write(t.install.join(PARTS), prior).unwrap();
         assert!(matches!(t.read(true), Err(Problem::Full(_))));
     }
