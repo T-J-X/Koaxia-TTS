@@ -94,22 +94,22 @@ Still quiet? Open the **Health** tab and press **Kafka Doctor**. It runs the che
 
 **Fallback deadlines, not a speed ranking.** If the selected voice worker has not returned audio within the supervisor's default 4.8-second watchdog, the supervisor can hand the line to Piper. If the SAPI bridge has still received no audio by its default 6-second deadline, it can use the Windows or Voicepack backup. These are time limits, not measured synthesis speeds. Piper may start much sooner; warm models, cold loading, cached speech, sentence length and available hardware all affect first-audio time.
 
-The illustration below is the earlier Qwen3-TTS example, not a GPT-SoVITS benchmark:
+The voice choices and fallback policy at a glance:
 
 <picture>
   <source media="(max-width: 820px)" srcset="docs/design/readme/voices-narrow.svg" />
-  <img src="docs/design/readme/voices.svg" width="100%" alt="Historical Qwen3-TTS first-audio example and fallback deadlines: 0.2 seconds was one earlier observation, 4.8 seconds is the supervisor watchdog, and 6 seconds is the bridge default deadline. These are not comparative voice-engine speeds." />
+  <img src="docs/design/readme/voices.svg" width="100%" alt="Voice choices: GPT-SoVITS v2 Pro local compatible voice, native Rust and ONNX on GPU or CPU; Qwen3-TTS Alpha Python worker alternative on GPU; Piper CPU fallback at the 4.8-second watchdog and Windows or Voicepack backup at the 6-second bridge deadline. Loading, cache and hardware affect first audio; these are not engine speeds." />
 </picture>
 
-<sub>Historical Qwen3-TTS example only. The 0.2 s marker was an earlier reported first-audio observation on an otherwise free RTX 3070 Ti; it is not a current SoVITS, Piper or Qwen performance guarantee. The 4.8 s and 6 s markers are default fallback deadlines.</sub>
+<sub>Select a compatible personal SoVITS voice or another supported model in <strong>Models</strong>. The 4.8 s and 6 s markers are default fallback deadlines, not comparative benchmarks.</sub>
 
 ## Under the hood
 
-World of Warcraft → Spoken Players → 64-bit SAPI 5 → Rust voice bridge → Rust TTS server → the selected voice worker. For a compatible GPT-SoVITS v2 Pro voice, the worker is `Koaxia TTS.exe` itself (Rust and ONNX Runtime); Alpha can also launch the Python worker for Qwen3-TTS and LuxTTS. The older Qwen/Piper diagram below illustrates the bridge and fallback path, not the complete current engine catalogue.
+World of Warcraft → Spoken Players → 64-bit SAPI 5 → Rust voice bridge → Rust TTS server → the selected voice worker. For a compatible GPT-SoVITS v2 Pro voice, the worker is `Koaxia TTS.exe` itself (Rust and ONNX Runtime); Alpha can also launch the Python worker for Qwen3-TTS and LuxTTS. The diagram below shows the selected SoVITS or Qwen voice and the two fallback paths; it is not the complete current engine catalogue.
 
 <picture>
   <source media="(max-width: 820px)" srcset="docs/design/readme/path-narrow.svg" />
-  <img src="docs/design/readme/path.svg" width="100%" alt="Earlier Qwen3-TTS and Piper path: Spoken Players sends chat through 64-bit SAPI 5 and the Rust voice bridge over a named pipe to the Rust TTS server, with a bridge backup voice. The current SoVITS worker path is explained above." />
+  <img src="docs/design/readme/path.svg" width="100%" alt="Spoken Players sends chat through 64-bit SAPI 5 and the Rust voice bridge over a named pipe to the Rust TTS server. The selected voice can use GPT-SoVITS v2 Pro native Rust ONNX on GPU or CPU, or the Alpha Qwen3-TTS worker on GPU. Piper CPU fallback and Windows or Voicepack bridge backup have default 4.8-second and 6-second deadlines, respectively." />
 </picture>
 
 <picture>

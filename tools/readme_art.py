@@ -602,129 +602,119 @@ def tour(shots: Path, narrow: bool = False) -> str:
     return svg(width, height, label, defs, css, body, t)
 
 
-LANES = [("blue", 0.2, "Her voice", "Qwen3-TTS on your graphics card", "about 0.2 s after the line, with a free card"),
-         ("amber", 4.8, "Piper", "her voice, on the processor", "takes the line if she has made no sound by 4.8 s"),
-         ("red", 6.0, "Backup voice", "Windows or Voicepack, in the bridge", "speaks if the server has brought no sound by 6 s")]
+VOICE_CHOICES = [
+    ("lilac", "GPT-SoVITS v2 Pro", "Native Rust / ONNX", "Your compatible local voice", "GPU or CPU"),
+    ("blue", "Qwen3-TTS", "Alpha Python worker", "Alternative selected voice", "GPU"),
+    ("amber", "Piper", "CPU fallback", "If the worker has no audio", "4.8 s watchdog"),
+    ("red", "Backup voice", "Windows / Voicepack", "If the bridge still has no audio", "6 s default deadline"),
+]
+
+
+def fit(t: Type, key: str, text: str, size: float, available: float) -> None:
+    """Fail generation rather than clip a caption in a fixed-width diagram."""
+    if t.width(key, text, size) > available:
+        raise ValueError(f"{text!r} does not fit {available:g}px")
 
 
 def voices(narrow: bool = False) -> str:
-    """Three voices deep: who says a line, and when the next one takes over."""
+    """Selectable voices and fallback policy, deliberately not a speed chart."""
     c, t = DARK, Type()
-    if narrow:
-        width, height, x0, x1, first, top, pitch = NARROW, 880, 40, 760, 96, 96, 256
-        name_size, text_size, mark_size, bar_h = 38, 28, 28, 48
-    else:
-        width, height, x0, x1, first, top, pitch = WIDE, 500, 480, 1570, 126, 84, 130
-        name_size, text_size, mark_size, bar_h = 34, 24, 25, 44
-    tail = 60 if narrow else 70
-
-    def at(sec: float) -> float:   # room for the first fifth of a second, then even
-        return x0 + (first * sec / 0.2 if sec <= 0.2 else first + (sec - 0.2) / 5.8 * (x1 - x0 - first - tail))
-
-    on_bar = "#080A1A"
+    width, height = (NARROW, 1100) if narrow else (WIDE, 590)
+    margin, gap = (36, 20) if narrow else (28, 24)
+    w = width - 2 * margin if narrow else (width - 2 * margin - gap) / 2
+    h = 210 if narrow else 188
+    title_size, text_size, note_size = (36, 29, 25) if narrow else (34, 26, 24)
     body = ""
-    for sec, text in ((0.0, "0 s"), (0.2, "0.2 s"), (4.8, "4.8 s"), (6.0, "6 s")):
-        x = at(sec)
-        body += f'<path d="M{n(x)} {top - 14} V{height - 28}" stroke="{c["line"]}" stroke-opacity="{c["line_a"]}" stroke-width="1.5" stroke-dasharray="3 7"/>'
-        start = narrow and sec <= 0.2
-        body += t.draw("monom", text, mark_size, x + (10 if sec == 0.2 and narrow else 0) - (4 if sec == 0 and narrow else 0), top - 34, c["text"], anchor="start" if start else "middle")
-    if not narrow:
-        body += t.draw("text", "a line arrives", 24, at(0) - 40, top - 34, c["faint"], anchor="end")
-    for i, (ink, start, name, what, when) in enumerate(LANES):
-        solid = i == 0
-        xs = at(start)
-        if narrow:
-            y0 = top + i * pitch
-            y = y0 + 142
-            body += t.draw("display", name, name_size, x0, y0 + 52, c["text"]) + t.draw("text", what, text_size, x0, y0 + 90, c["muted"])
-            body += t.draw("text", when, text_size, x0, y + 62, c["faint"])
-        else:
-            y = top + 62 + i * pitch
-            body += t.draw("display", name, name_size, 28, y + 2, c["text"]) + t.draw("text", what, text_size, 28, y + 38, c["muted"])
-            if solid:
-                body_when = t.draw("medium", when, text_size, xs + 380, y + 8, on_bar)
-            else:
-                body_when = t.draw("text", when, text_size, xs - 24, y + 42, c["muted"], anchor="end")
-        body += f'<path d="M{n(at(0))} {y} H{n(xs)}" stroke="{c[ink]}" stroke-opacity=".5" stroke-width="2.5" stroke-dasharray="2 9" stroke-linecap="round"/>'
-        dash = "" if solid else ' stroke-dasharray="10 8"'
-        body += (f'<rect x="{n(xs)}" y="{n(y - bar_h / 2)}" width="{n(x1 - xs)}" height="{bar_h}" rx="{n(bar_h / 2)}" fill="{c[ink]}" '
-                 f'fill-opacity="{0.92 if solid else 0.14}" stroke="{c[ink]}" stroke-width="{0 if solid else 2}"{dash}/>')
-        body += (f'<circle cx="{n(xs)}" cy="{y}" r="11" fill="{c[ink]}"/>'
-                 f'<circle class="ping g{i}" cx="{n(xs)}" cy="{y}" r="11" fill="none" stroke="{c[ink]}" stroke-width="3"/>')
-        if solid:
-            body += wave(xs + 46, y, 300, 26, on_bar)
-        if not narrow:
-            body += body_when
-    # the playhead: time passing, once every 9 s
-    body += (f'<g class="head"><path d="M{n(at(0))} {top - 14} V{height - 28}" stroke="{c["white"]}" stroke-width="2" stroke-opacity=".8"/>'
-             f'<circle cx="{n(at(0))}" cy="{top - 14}" r="6" fill="{c["white"]}"/></g>')
-    span = at(6) + 30 - at(0)
-
-    def pct(sec: float) -> float:          # the playhead runs from 5% to 82% of the loop
-        return 5 + (at(sec) - at(0)) / span * 77
-
-    ping = "".join(f"@keyframes g{i}{{0%,{n(pct(s))}%{{transform:scale(1);opacity:0}}{n(pct(s) + .5)}%{{opacity:.9}}{n(pct(s) + 9)}%,100%{{transform:scale(3.2);opacity:0}}}}"
-                   f".g{i}{{animation:g{i} 9s linear infinite}}" for i, (_, s, *_rest) in enumerate(LANES))
-    css = (f"@keyframes head{{0%,4%{{transform:translateX(0);opacity:0}}5%{{transform:translateX(0);opacity:1}}82%{{transform:translateX({n(span)}px);opacity:1}}"
-           f"86%,100%{{transform:translateX({n(span)}px);opacity:0}}}}"
-           ".head{opacity:0;animation:head 9s linear infinite}.ping{transform-box:fill-box;transform-origin:center;opacity:0}" + ping +
-           "@keyframes ba{0%,100%{transform:scaleY(.5)}50%{transform:scaleY(1)}}@keyframes bb{0%,100%{transform:scaleY(1)}50%{transform:scaleY(.45)}}"
-           ".bar{transform-box:fill-box;transform-origin:center}.ba{animation:ba 1.3s ease-in-out infinite}.bb{animation:bb 1.1s ease-in-out infinite}")
-    label = ("Who says a line. Her voice, Qwen3-TTS on your graphics card, starts about 0.2 seconds after the line arrives when the card is free. "
-             "If she has made no sound by 4.8 seconds, Piper, her voice on the processor, takes the line. If the server has brought no sound by "
-             "6 seconds, the Windows or Voicepack backup voice inside the bridge speaks.")
-    return card(width, height, label, "", css, body, t)
+    for i, (ink, name, runtime, detail, status) in enumerate(VOICE_CHOICES):
+        col, row = (0, i) if narrow else (i % 2, i // 2)
+        x = margin + col * (w + gap)
+        y = 92 + row * (h + gap) + (18 if i >= 2 else 0)
+        body += panel(c, x, y, w, h)
+        body += f'<rect x="{n(x + 1)}" y="{n(y + 1)}" width="{n(w - 2)}" height="{h - 2}" rx="23" fill="{c[ink]}" fill-opacity=".055"/>'
+        body += f'<circle cx="{n(x + 28)}" cy="{n(y + 42)}" r="8" fill="{c[ink]}"/>'
+        left = x + 48
+        for key, text, size, baseline, colour in (
+            ("display", name, title_size, y + 54, c["text"]),
+            ("text", runtime, text_size, y + 94, c["muted"]),
+            ("text", detail, note_size, y + 132, c["muted"]),
+            ("monom", status, note_size, y + 171, c[ink]),
+        ):
+            fit(t, key, text, size, w - 76)
+            body += t.draw(key, text, size, left, baseline, colour)
+    heading = "Choose a voice · fallback if needed"
+    fit(t, "medium", heading, 30 if narrow else 28, width - 2 * margin)
+    body += t.draw("medium", heading, 30 if narrow else 28, margin, 52, c["muted"])
+    footer = ["Watchdog deadlines, not engine speeds.", "Loading, cache and hardware affect first audio."]
+    if narrow:
+        for j, text in enumerate(footer):
+            fit(t, "text", text, 25, width - 2 * margin)
+            body += t.draw("text", text, 25, margin, 1046 + j * 34, c["faint"])
+    else:
+        text = " ".join(footer)
+        fit(t, "text", text, 26, width - 2 * margin)
+        body += t.draw("text", text, 26, margin, 554, c["faint"])
+    label = ("Choose a voice: GPT-SoVITS v2 Pro is a compatible locally imported voice using native Rust and ONNX on GPU or CPU; "
+             "Qwen3-TTS is an Alpha Python worker alternative on GPU. Piper is the CPU fallback after the supervisor's default "
+             "4.8 second no-audio watchdog. Windows or Voicepack is the bridge backup at its default 6 second deadline. "
+             "These deadlines are not engine speeds; loading, cache and hardware affect first audio.")
+    return card(width, height, label, "", "", body, t)
 
 
 def path_picture(narrow: bool = False) -> str:
-    """Under the hood: the way a line takes from the game to her voice."""
+    """Under the hood: the Rust bridge, server, selected engine and fallback."""
     c, t = DARK, Type()
     nodes = [("World of Warcraft", ["Spoken Players addon", "64-bit SAPI 5"]),
              ("kafka_sapi.dll", ["the voice bridge, in Rust", "signed on your PC"]),
              ("Koaxia TTS.exe", ["the TTS server, in Rust", "word list and cache"])]
-    outs = [("blue", "Her voice", ["Qwen3-TTS,", "graphics card"]), ("amber", "Piper", ["her voice,", "on the processor"])]
+    outs = [("lilac", "GPT-SoVITS v2 Pro", ["Local voice · Rust / ONNX", "GPU or CPU"]),
+            ("blue", "Qwen3-TTS", ["Alpha worker · GPU"]),
+            ("amber", "Piper", ["CPU fallback · no audio by 4.8 s"])]
     body, wires = "", []
 
     def node(x, y, w, h, title, lines, title_size, text_size, lead):
+        fit(t, "display", title, title_size, w - 24)
         out = panel(c, x, y, w, h) + t.draw("display", title, title_size, x + w / 2, y + h * 0.34, c["text"], anchor="middle")
         for j, line in enumerate(lines):
+            fit(t, "text", line, text_size, w - 24)
             out += t.draw("text", line, text_size, x + w / 2, y + h * 0.34 + lead * (j + 1.15), c["muted"], anchor="middle")
         return out
 
     def out_box(x, y, w, h, ink, name, lines, name_size, text_size, lead):
-        out = panel(c, x, y, w, h, 20) + f'<circle cx="{n(x + 34)}" cy="{n(y + name_size * 1.2)}" r="9" fill="{c[ink]}"/>'
-        out += t.draw("semi", name, name_size, x + 58, y + name_size * 1.55, c["text"])
+        out = panel(c, x, y, w, h, 20) + f'<circle cx="{n(x + 28)}" cy="{n(y + name_size * 1.2)}" r="8" fill="{c[ink]}"/>'
+        fit(t, "semi", name, name_size, w - 68)
+        out += t.draw("semi", name, name_size, x + 48, y + name_size * 1.55, c["text"])
         for j, line in enumerate(lines):
-            out += t.draw("text", line, text_size, x + 58, y + name_size * 1.55 + lead * (j + 1), c["muted"])
+            fit(t, "text", line, text_size, w - 68)
+            out += t.draw("text", line, text_size, x + 48, y + name_size * 1.55 + lead * (j + 1), c["muted"])
         return out
 
     if narrow:
-        width, height = NARROW, 1262
-        body += t.draw("medium", "A line of chat, from the game to her voice", 30, 40, 58, c["muted"])
+        width, height = NARROW, 1650
+        body += t.draw("medium", "A line of chat, from the game to a voice", 30, 40, 58, c["muted"])
         ys = [92, 332, 640]
         for (title, lines), y in zip(nodes, ys):
             body += node(40, y, 620, 186, title, lines, 36, 28, 40)
-        wires = ["M350 278 V332", "M350 518 V640", "M192 826 V880", "M508 826 V880"]
-        body += t.draw("semi", "named pipe", 28, 378, 572, c["text"]) + t.draw("mono", "0.03 ms a line in CI", 28, 378, 610, c["faint"])
-        for (ink, name, lines), x in zip(outs, (40, 356)):
-            body += out_box(x, 880, 304, 168, ink, name, lines, 30, 28, 36)
-        back = "M660 425 H748 V1162 H660"
-        body += out_box(40, 1078, 620, 168, "red", "Backup voice", ["Windows or Voicepack,", "if the server is off or silent for 6 s"], 30, 28, 36)
+        wires = ["M350 278 V332", "M350 518 V640", "M350 826 V880", "M40 733 H18 V1110 H40", "M40 733 H8 V1280 H40"]
+        body += t.draw("semi", "named pipe", 28, 378, 572, c["text"])
+        for (ink, name, lines), y in zip(outs, (880, 1040, 1200)):
+            body += out_box(40, y, 620, 144, ink, name, lines, 30, 27, 34)
+        back = "M660 425 H748 V1460 H660"
+        body += out_box(40, 1380, 620, 152, "red", "Backup voice", ["Windows or Voicepack", "Bridge default deadline · 6 s"], 30, 27, 34)
+        body += t.draw("text", "Fallback deadlines, not speed measurements.", 26, 40, 1600, c["faint"])
         gradient = voice_gradient(c, 278, 880, vertical=True)
     else:
-        width, height = WIDE, 420
-        body += t.draw("medium", "A line of chat, from the game to her voice", 26, 24, 50, c["muted"])
+        width, height = WIDE, 600
+        body += t.draw("medium", "A line of chat, from the game to a voice", 26, 24, 50, c["muted"])
         xs = [24, 344, 850]
         for (title, lines), x in zip(nodes, xs):
-            body += node(x, 92, 292, 196, title, lines, 28, 24, 34)
-        wires = ["M316 190 H344", "M636 190 H850", "M1142 142 H1180", "M1142 250 H1180"]
-        body += t.draw("semi", "named pipe", 24, 743, 168, c["text"], anchor="middle")
-        body += t.draw("mono", "0.03 ms", 24, 743, 226, c["faint"], anchor="middle") + t.draw("mono", "a line in CI", 24, 743, 256, c["faint"], anchor="middle")
-        body += out_box(1180, 92, 396, 100, "blue", "Her voice", ["Qwen3-TTS, graphics card"], 25, 24, 30)
-        body += out_box(1180, 200, 396, 100, "amber", "Piper", ["her voice, on the processor"], 25, 24, 30)
-        back = "M490 288 V358 H1180"
-        body += out_box(1180, 308, 396, 100, "red", "Backup voice", ["Windows or Voicepack"], 25, 24, 30)
-        body += t.draw("text", "if the server is off or silent for 6 s", 24, 830, 346, c["faint"], anchor="middle")
+            body += node(x, 162, 292, 196, title, lines, 28, 24, 34)
+        wires = ["M316 260 H344", "M636 260 H850", "M1142 215 H1160 V136 H1180", "M1142 260 H1180", "M1142 305 H1160 V380 H1180"]
+        body += t.draw("semi", "named pipe", 24, 743, 238, c["text"], anchor="middle")
+        for (ink, name, lines), y in zip(outs, (80, 204, 328)):
+            body += out_box(1180, y, 396, 116, ink, name, lines, 25, 21, 28)
+        back = "M490 358 V504 H1180"
+        body += out_box(1180, 452, 396, 116, "red", "Backup voice", ["Windows or Voicepack", "Bridge default deadline · 6 s"], 25, 21, 28)
+        body += t.draw("text", "Fallback deadlines, not speed measurements.", 24, 830, 542, c["faint"], anchor="middle")
         gradient = voice_gradient(c, 316, 1180)
     lines = ""
     for i, d in enumerate(wires):
@@ -734,10 +724,11 @@ def path_picture(narrow: bool = False) -> str:
     lines += f'<path d="{back}" fill="none" stroke="{c["red"]}" stroke-opacity=".75" stroke-width="2.5" stroke-dasharray="3 8" stroke-linecap="round"/>'
     css = ("@keyframes pk{0%{stroke-dashoffset:30;opacity:0}3%{opacity:1}17%{stroke-dashoffset:-100;opacity:1}19%,100%{stroke-dashoffset:-100;opacity:0}}"
            ".pk{opacity:0;animation:pk 3.6s linear infinite}")
-    label = ("The way a line of chat takes. World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, "
-             "the voice bridge written in Rust and signed on your PC. The bridge sends the line over a named pipe, 0.03 milliseconds a line in CI, "
-             "to Koaxia TTS.exe, the TTS server in Rust. The server speaks with her voice, Qwen3-TTS on the graphics card, or with Piper on the "
-             "processor. If the server is off or silent for 6 seconds, the bridge speaks with the Windows or Voicepack backup voice.")
+    label = ("World of Warcraft sends chat through Spoken Players and 64-bit SAPI 5 to the signed Rust voice bridge kafka_sapi.dll. "
+             "It sends a line over a named pipe to the Rust server in Koaxia TTS.exe. Select a compatible personal GPT-SoVITS v2 Pro "
+             "voice using native Rust ONNX on GPU or CPU, or an Alpha Qwen3-TTS worker on GPU. The supervisor can use Piper on the CPU "
+             "if there is no worker audio by its default 4.8 second watchdog; the bridge can use Windows or Voicepack at its default "
+             "6 second deadline. Fallback deadlines are not speed measurements.")
     return card(width, height, label, gradient, css, lines + body, t)
 
 
