@@ -43,8 +43,8 @@ otherwise.
 6. `docs/RUST_PLAN.md`: why the Rust app and server look the way they do.
 7. `docs/BETA_PLAN.md` and `docs/BETA_TASKS.md`: what Beta 0.1.0 is (SoVITS in Rust, no Python), its order, gates and
    tasks.
-8. `docs/TASKS.md`: what came out of the handover from the owner's PC (24 December), and the owner's
-   signed merge instructions.
+8. `docs/TASKS.md`: the work in hand, what came out of the handover from the owner's PC (24 December), and how a
+   pull request gets into `main`.
 9. `docs/CONTEXT.md`: the whole picture for a session that starts from a clone. It decides nothing.
 
 What a feature must do comes from `install/helper-ui.ps1`, which the app was ported from. How everything looks, the
@@ -65,11 +65,13 @@ code now, not the look to copy.
   `git -c user.name=TJX -c user.email=TJX@Ngage.com commit ...`. No `Co-Authored-By` or any other trailer.
   On the owner's own PC commits are GPG-signed as `TJX` with the account's GitHub noreply address. `tools/hygiene.py`
   passes these two identities and no other. Never re-author one into the other, and never rewrite a signed commit.
-- Never push to `main`. Work goes into your own branch and a pull request against `main`. When every check is green
-  on its head, the owner squashes it into `main` on their PC, signed with their key (owner, 2026-12-24), so that every
-  commit on `main` is verified: `docs/TASKS.md` has the lines to paste. A session has no key of the owner's and asks
-  for none. Never GitHub's merge button or merge API from a session: GitHub authors those commits with the account's
-  personal email. Close the pull request with the squash's id once it is on `main`.
+- Never push to `main`, and never merge a pull request in any way: not with GitHub's button, not through the merge
+  API, not by hand. Work goes into your own branch and a draft pull request against `main`. When every check is green
+  on its head, say so, and the owner merges it (owner, 2026-12-25). In practice they press GitHub's button: GitHub
+  signs that commit, with `TJX` as its author and GitHub as its committer, the one exception `tools/hygiene.py` makes
+  to the two identities above. Or they squash it on their PC, signed with their key: `docs/TASKS.md` has the lines to
+  paste. Both are fine. A session has no key of the owner's and asks for none. GitHub's button closes the pull
+  request; after a squash made on the PC, close it with the squash's id.
 - Committed files contain no real names, no `C:\Users\<name>` paths and no AI tool names. That includes branch
   names that start with one: write "the work branch".
 - `.ps1` files are pure ASCII with LF endings. `KIT:BEGIN..KIT:END` and `HERO:BEGIN..HERO:END` stay identical
@@ -96,8 +98,12 @@ code now, not the look to copy.
   heard", names the takes to compare and what differs between them, and leaves the verdict open
   (`kafka-voice-listen`). Trained weights, clips and takes stay on the owner's PC or in scratch outside the checkout.
 - No reward-driven, self-scoring or evaluator-loop prompt optimisation.
-- Push your branch at least hourly (WIP commits as TJX are fine): a usage-limit stop or a reclaimed container
-  must not lose work.
+- Push after every commit, as a step of its own: `git push -u origin <your branch>` (owner, 2026-12-28: "Work should be
+  sent to GitHub often"). Open the draft pull request with the first commit. A usage-limit stop or a reclaimed container
+  loses whatever is not pushed. Leave a pushed commit as it is and add a new one, so that no push has to be forced.
+- One session leads: it hands out the jobs in `docs/TASKS.md`, "Work in hand", and tells the owner which pull request is
+  ready. Each job has its own session, branch and pull request. The releases belong to the work on the owner's PC, and a
+  session stays out of them unless its job says otherwise.
 - Scratch files go outside the repo. The model worker needs `NUMBA_CACHE_DIR` set or it hangs importing
   `librosa`.
 

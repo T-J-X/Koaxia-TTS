@@ -475,13 +475,45 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   - **What ends it.** The owner listens to the pairs in `docs/R6_SOVITS_ONNX.md`, "Speed work behind a switch". What is
     right becomes the default and its word goes; what is not is taken out of the code. `SpeedTrial` is not meant to
     stay.
-
-- **2026-12-24. Product and voice direction** (recovered from 764459f). Koaxia TTS can support more than
-  one voice. Keep existing registry and DLL names for compatibility. Bring the README and Setup Guide into
-  the Stage design. Compare V5 with v2 Pro for likeness. V2 Pro stays the Beta voice.
+- **2026-12-24. Koaxia TTS is not just for Kafka; the guide, the README and V5.** Later the same evening the owner said:
+  - "No error we build protocols and pipelines never even imagined this is Koaxia tts not just for Kafka". So Koaxia TTS is
+    the product and Kafka is the first voice in it: what is new takes the voice as something that can change. The names
+    that players' PCs already know stay (`SOFTWARE\KafkaTTS`, the DLL). For the shared-memory ring the session took it
+    as: finish it behind a switch that is off, and let the numbers decide the default (`docs/TASKS.md`, T3). That
+    reading is the session's own. (The numbers said no since: only tests build the ring, `docs/RUST_PLAN.md`,
+    section 3.)
+  - The Setup Guide should look "unreal", and the README on GitHub is "alright" but not yet "insane": T8.
+  - "Don't forget we did plan to test I believe Sovits V5 tts that released recently would be nice to see". So the
+    "later matter" above is tested now, beside v2 Pro and without anything for players: T7.
+  - Which voice they like: Qwen3-TTS "sounds great but it's bright", it is "one ref clip" and "doesn't sound exactly
+    like her"; of SoVITS, "it's my king". Likeness comes first. SoVITS v2 Pro stays the voice of Beta 0.1.0.
+- **2026-12-25. The owner merges with GitHub's button; a session still never merges.** On 24 and 25 December the owner
+  merged #170, #171, #173 and #175 to #178 that way. GitHub now writes the account's noreply address as the author. On
+  11 December it wrote the personal one, and that was the reason to keep away from the button. So:
+  - **Two ways, both fine:** GitHub's button, or the squash on the owner's PC, signed with their key. This replaces "the
+    owner squashes it into `main` on the PC, signed" (24 December) as the only way. GitHub signs what its button makes,
+    with `TJX` as the author and GitHub as the committer.
+  - **What the check accepts.** `tools/hygiene.py` passes the committer `GitHub <noreply@github.com>`, spelled exactly
+    so, when the author is one of the two `TJX` identities. Any other committer or author fails as before. Until now it
+    also failed a pull request when the owner had merged `main` into its branch on GitHub's page: #175, #177 and #178.
+  - **Trailers still fail, GitHub's own too.** The squashes of #175 and #178 end with a `Co-authored-by` line, and a
+    range of commits that holds one of them fails. A pull request against `main` never does: they are on `main` already.
+  - **A session never pushes to `main` and never merges,** in any way. It opens a draft pull request, gets every check
+    green and says so. The check cannot see who pressed the button, so this rule is the session's own to keep.
 - **2026-12-26. Pipeline research.** The owner prioritises likeness to Kafka, natural delivery, low latency
   and low graphics memory use alongside the game. Explore custom pipelines, protocols and alternative models.
   Compare them to v2 Pro with the same lines and a listening test before choosing what ships.
+- **2026-12-28. Three jobs, the Rust installer for everyone, and work that reaches GitHub.** The owner, after the work on
+  Alpha 0.14.1 and the Beta 0.1.1 trial on their PC:
+  - "the app is okay but it's lacking Sovits v5 turbo to test , full rust installer, it's sounding alright thought with v2
+    pro and the little custom speed and pauses section". So V5 turbo comes into the app as a test beside v2 Pro. V2 Pro
+    stays the default, and the two controls stay (`docs/TASKS.md`, T9).
+  - **The Rust installer becomes the default for the Alpha too.** This is the approval that `docs/ALPHA_TODO.md`,
+    section 2, asks for. The line that players paste stays PowerShell (14 December), `get-kafka.ps1` changes last, and
+    every kit still needs its own OK (T10).
+  - "what I need is a much better read me for every single repo" (T11).
+  - "Work should be sent to GitHub often I don't understand why it never is". Finished work had waited three days on a
+    session's machine. A session now pushes after every commit and opens its draft pull request with the first one.
 
 ## Rulings between clusters
 

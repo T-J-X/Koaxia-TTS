@@ -34,6 +34,49 @@ next step. It records evidence, not permission to ship or relax any release gate
   explicitly approves a future migration. Do not change tags, visibility, updater policy or release
   channels on the strength of historical notes.
 
+## Work in hand, 28 December 2026
+
+The owner asked for V5 turbo in the app, the full Rust installer, and better READMEs (`docs/PHASE2_DECISIONS.md`, the entry
+of 28 December). Each job is one session with its own branch and draft pull request. The releases named above stay with the
+work on the owner's PC.
+
+### T9. GPT-SoVITS V5 turbo in the app, to test (`voice/v5-turbo`)
+
+- [ ] Done
+- **What:** a card "V5 turbo (test)" on the Models tab that speaks through the Rust engine on a graphics card. V2 Pro stays
+  the default. Speed and pause work for both.
+- **First:** a small pack that the owner pastes on their PC and that says how long V5's networks take on that card. No part
+  of V5 has run on a graphics card yet (`docs/R6_SOVITS_ONNX.md`, "GPT-SoVITS V5 beside v2 Pro").
+- **Then:** the export, the engine, the voice folder made on the owner's PC, and the licence text for the part that comes
+  from F5-TTS.
+- **Skills:** `kafka-onnx-voice`, `kafka-hot-path`, `kafka-voice-worker`, `kafka-voice-listen`, `kafka-rust-review`,
+  `kafka-windows-ci`.
+- **Done when:** the export matches the makers' code, the engine matches the export (`app/sovits/tests/parity.rs`), v2 Pro's
+  takes are the same byte for byte, the card's time is known, and the owner has heard it.
+
+### T10. The Rust installer for everyone (`installer/rust-for-everyone`)
+
+- [ ] Done
+- **What:** one pasted line, and from then on `Koaxia TTS.exe` downloads, installs, updates and uninstalls in its own window.
+  No PowerShell window appears.
+- **Order:** `InstallerEngine` becomes `rust` by default. The first download moves into the exe's window. The standard voice
+  that came back after an update from inside the app is reproduced and fixed. `get-kafka.ps1` changes last, in a pull
+  request of its own, together with the kit that needs it.
+- **Skills:** `kafka-installer-ux`, `kafka-rust-app`, `kafka-windows-ci`, `kafka-rust-review`, `kafka-ui-review`, and the
+  platform's security review.
+- **Done when:** `install/tests/reinstall_checks.ps1` and `install/tests/migration_checks.ps1` pass with `-Engine rust` and
+  with none named, updates from 0.13.8 and 0.14.1 are tried, and the owner has made one real update without seeing a
+  PowerShell window.
+
+### T11. A README of this kind for every repository (`docs/readme` in each)
+
+- [ ] Done
+- **Here:** the install line first, one story in place of Alpha and Beta side by side, v2 Pro with the speed and pause
+  controls, and new pictures for the three that show the older setup. T8 keeps the Setup Guide.
+- **Skills:** `kafka-ui-review`, and the platform's design and accessibility reviews.
+- **Done when:** each page was seen as GitHub shows it, light, dark and at phone width, every command in it was run on a clean
+  clone, and a reader who had not seen the work got through it from the top.
+
 ## Historical handover — 24 December 2026
 
 The following is retained for provenance, with explicit historical labels. It is not a new queue and
@@ -46,13 +89,17 @@ The tasks that came out of the handover from the owner's PC (`docs/CONTEXT.md`, 
 A task is done when its "Done when" is true on the exact commit. Each task is one thread, with its own branch and
 pull request. Tick it in the pull request that finishes it.
 
-## The owner's paste
+## The owner's part
 
 **T0. Bring the work from the PC to GitHub.**
 
 - [x] Done, 24 December. It came as one branch, `wip/speed-pipelines` (68d2837, one commit on `main` 0e51302): the
   SoVITS speed work in four files of `app/sovits` and `app/shell`, and the ring in `app/core/src/server/shm.rs`. The
   branch is not merged as it is. T1 and T3 take from it what holds.
+
+**How a pull request gets into `main`.** When its session says that every check is green, the owner merges it with
+GitHub's button; no session does. "Squash and merge" makes one commit, which GitHub signs. "Create a merge commit" brings
+the branch's own commits along, and GitHub does not show those as verified.
 
 **Historical merge paste (do not execute as current instructions).** When a thread says its pull request is green, this puts it into `main` as one commit, signed with
 your key. It is for Windows PowerShell 5.1, in the repository's folder on the PC. Paste one line at a time, with the

@@ -1,6 +1,7 @@
 """tools/hygiene.py: the commit identity, trailer and added-line rules."""
 
 import importlib.util
+import os
 import subprocess
 from pathlib import Path
 
@@ -13,6 +14,8 @@ spec.loader.exec_module(hygiene)
 
 TJX = ("TJX", "TJX@Ngage.com")
 TJX_NOREPLY = ("TJX", "255649804+T-J-X@users.noreply.github.com")
+GITHUB = ("GitHub", "noreply@github.com")
+SOMEONE = ("someone", "someone@example.com")
 
 
 def test_a_tjx_commit_passes():
@@ -20,9 +23,38 @@ def test_a_tjx_commit_passes():
     assert hygiene.commit_problems("a" * 40, TJX_NOREPLY, TJX_NOREPLY, "Models tab: fit badges\n") == []
 
 
-def test_a_merge_made_through_github_fails_on_both_identities():
-    problems = hygiene.commit_problems("b" * 40, ("TJX", "someone@example.com"), ("GitHub", "noreply@github.com"), "Merge")
-    assert len(problems) == 2
+def test_a_commit_github_makes_for_the_owner_passes():
+    # A pull request merged with GitHub's button, or main merged into its branch there: TJX is the author.
+    for author in (TJX_NOREPLY, TJX):
+        assert hygiene.commit_problems("a" * 40, author, GITHUB, "Models tab: fit badges (#14)\n") == [], author
+
+
+def test_a_commit_github_makes_for_anybody_else_fails_on_both_identities():
+    # The account's personal address, which GitHub wrote on 11 December; its login for a name; a stranger; GitHub.
+    for author in (("TJX", "someone@example.com"), ("T-J-X", TJX_NOREPLY[1]), SOMEONE, GITHUB):
+        assert len(hygiene.commit_problems("b" * 40, author, GITHUB, "Merge")) == 2, author
+
+
+def test_a_tjx_commit_with_any_other_committer_fails():
+    bot = ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com")
+    for committer in (SOMEONE, ("TJX", "someone@example.com"), bot):
+        problems = hygiene.commit_problems("b" * 40, TJX_NOREPLY, committer, "Subject\n")
+        assert len(problems) == 1 and "committer" in problems[0], committer
+
+
+def test_a_committer_that_only_looks_like_github_fails():
+    for committer in (("GitHub", "noreply@github.example"), ("GitHub", "noreply@users.noreply.github.com"),
+                      ("GitHub", "NoReply@GitHub.com"), ("github", "noreply@github.com"),
+                      ("GitHub Actions", "noreply@github.com"), ("TJX", "noreply@github.com")):
+        problems = hygiene.commit_problems("b" * 40, TJX_NOREPLY, committer, "Subject\n")
+        assert len(problems) == 1 and "committer" in problems[0], committer
+
+
+def test_the_line_github_adds_for_a_co_author_is_a_trailer_too():
+    # The end of #175 and #178 on main: the branch's commits have the other of the two addresses.
+    squash = "Setup Guide (#175)\n\n* One\n\n* Two\n\n---------\n\nCo-authored-by: TJX <TJX@Ngage.com>\n"
+    problems = hygiene.commit_problems("c" * 40, TJX_NOREPLY, GITHUB, squash)
+    assert len(problems) == 1 and "trailer" in problems[0]
 
 
 def test_trailers_fail():
@@ -140,3 +172,47 @@ def test_a_model_added_by_a_merge_itself_fails(tmp_path, monkeypatch):
     git("commit", "-qm", "merge")
     monkeypatch.setattr(hygiene, "ROOT", tmp_path)
     assert hygiene.main(["hygiene.py", "base", "HEAD"]) == 1
+
+
+def branch_with_githubs_merges(folder):
+    """A repository as GitHub's buttons leave it. Since "work" left "main", main got the squash of another pull request,
+    and "Update branch" merged main into "work", which is checked out. "stack" is from before the squash: with that as
+    the base, the range holds the squash too. Returns the function that commits to "work"."""
+    def git(*args, author=TJX, committer=TJX):
+        who = {"GIT_AUTHOR_NAME": author[0], "GIT_AUTHOR_EMAIL": author[1],
+               "GIT_COMMITTER_NAME": committer[0], "GIT_COMMITTER_EMAIL": committer[1]}
+        subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=folder, env={**os.environ, **who}, check=True,
+                       capture_output=True, text=True)
+
+    def commit(name, **who):
+        (folder / name).write_text(name)
+        git("add", "-A")
+        git("commit", "-qm", name, **who)
+
+    button = {"author": TJX_NOREPLY, "committer": GITHUB}
+    git("init", "-q", "-b", "main")
+    commit("a.txt")
+    git("branch", "stack")
+    git("checkout", "-q", "-b", "work")
+    commit("b.txt")
+    git("checkout", "-q", "main")
+    commit("c.txt", **button)
+    git("checkout", "-q", "work")
+    git("merge", "-q", "--no-ff", "-m", "Merge branch 'main' into work", "main", **button)
+    return commit
+
+
+def test_a_branch_with_the_merges_github_made_for_the_owner_passes(tmp_path, monkeypatch, capsys):
+    branch_with_githubs_merges(tmp_path)
+    monkeypatch.setattr(hygiene, "ROOT", tmp_path)
+    for base in ("main", "stack"):
+        assert hygiene.main(["hygiene.py", base, "work"]) == 0, capsys.readouterr().out
+
+
+@pytest.mark.parametrize("committer", [SOMEONE, GITHUB], ids=["by-hand", "through-github"])
+def test_somebody_elses_commit_on_such_a_branch_fails(tmp_path, monkeypatch, committer):
+    commit = branch_with_githubs_merges(tmp_path)
+    commit("d.txt", author=SOMEONE, committer=committer)
+    monkeypatch.setattr(hygiene, "ROOT", tmp_path)
+    for base in ("main", "stack"):
+        assert hygiene.main(["hygiene.py", base, "work"]) == 1, base

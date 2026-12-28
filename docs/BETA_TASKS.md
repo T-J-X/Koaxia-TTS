@@ -252,8 +252,8 @@ their PC, and she speaks in WoW. Other players see nothing new.
 - [ ] **B6.5 The owner's checklist and the release notes.** *After: B6.1 to B6.4.* The checklist runs on the dry run's
   kit. The notes say what is gone, what the update card calls it, and how to go back.
 - [ ] **B6.6 Release.** *After: gate D; D1.* One frozen commit, every check green on it, and the owner's OK for this
-  release, which includes moving `main` to it: from then on its `get-kafka.ps1` serves everyone. Then the Manager
-  runs `kit.yml` from `main` for 0.100.0 as a pre-release, with the small update file switched off.
+  release. The owner merges it into `main`: from then on its `get-kafka.ps1` serves everyone. Then the Manager runs
+  `kit.yml` from `main` for 0.100.0 as a pre-release, with the small update file switched off.
 
 ## Later
 

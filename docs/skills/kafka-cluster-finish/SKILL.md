@@ -1,6 +1,6 @@
 ---
 name: kafka-cluster-finish
-description: The checklist a Koaxia TTS session runs before its PR leaves draft and is handed to the owner for the signed merge into main, and how to report. Use when you think your work is done, before asking for a merge.
+description: The checklist a Koaxia TTS session runs before its PR leaves draft and is handed to the owner, who merges it into main, and how to report. Use when you think your work is done, before asking for a merge.
 ---
 
 # Finishing a cluster
@@ -59,8 +59,9 @@ git log --format='%an <%ae>%n%b' origin/main..HEAD | grep -v -E '^TJX <(TJX@Ngag
 git diff origin/main...HEAD | grep -n -i -E '^\+.*(co-authored|C:\\Users\\)'
 ```
 
-- [ ] Every commit is `TJX <TJX@Ngage.com>`, or the owner's own signed one with the GitHub noreply address, with no
-      trailer (the first command prints nothing but merge message bodies).
+- [ ] Every commit is `TJX <TJX@Ngage.com>`, or the owner's own signed one with the GitHub noreply address (its
+      committer is GitHub when they made it there), with no trailer (the first command prints nothing but merge
+      message bodies).
 - [ ] No AI tool names (including branch names that start with one), real names or personal paths in the diff.
 - [ ] `python tools/hygiene.py origin/main HEAD` prints `hygiene: ok` (CI runs it too: the job `commits`
       of `hygiene.yml`).
@@ -82,15 +83,16 @@ Reconcile any new base and repeat the affected checks before
 handing off. After signing, verify the signature, parent, tree and remote
 head independently. Author hygiene alone cannot verify a signature.
 
-## Report and merge
+## Report, and the owner's merge
 
 1. PR body: what it does, what is tested where, which reviews ran and what they changed (and which ran as an agent
    because the skill was not loaded), shared files touched, what is left, what was not measured or not heard, and
    the shots artifact link for UI work.
-2. When everything above holds, take the PR out of draft and tell the owner it is ready, with the merge paste of
-   `docs/TASKS.md` filled in: the branch and the title. The owner squashes it into `main` on their PC, signed with
-   their key (owner, 2026-12-24). A session never merges into `main`, by a push, GitHub's merge button or the merge
-   API.
-3. When the squash is on `main`, close the PR with a line that names the commit: GitHub does not mark a PR as merged
-   after a squash made by hand. Then one short report: PR number, the commit on `main`, done and tested, left.
+2. When everything above holds, take the PR out of draft and tell the owner it is ready. The owner merges it (owner,
+   2026-12-25): with GitHub's button, or by a squash on their PC, signed with their key. For the second, give them the
+   merge paste of `docs/TASKS.md` filled in: the branch and the title. A session never merges a PR in any way: not
+   with GitHub's button, not through the merge API, not by a push to `main`.
+3. The button closes the PR. After a squash made on the PC, close it with a line that names the commit: GitHub does not
+   mark a PR as merged after a squash made by hand. Then one short report: PR number, the commit on `main`, done and
+   tested, left.
 4. Never start `kit.yml`: a release needs the owner's OK.
