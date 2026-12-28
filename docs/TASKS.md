@@ -1,4 +1,44 @@
-# What is next, from the handover of 24 December
+# Current work and historical handover
+
+## Current status — 28 December 2026
+
+This dated checkpoint takes precedence over the historical handover below wherever it describes a different
+next step. It records evidence, not permission to ship or relax any release gate.
+
+- **Source integration:** main at 37bcf6763fd6a2ffcac2be1f7ea13422ab1be91f contains the Alpha and Beta
+  integrations. Its app check exposed a duplicate Rust import; [PR #205](https://github.com/T-J-X/Koaxia-TTS/pull/205)
+  is the one-file correction. Require the fresh checks before advancing the source baseline.
+- **Alpha 0.14.1:** [the release](https://github.com/T-J-X/Koaxia-TTS/releases/tag/kit-v0.14.1) is a
+  prerelease on the exact 36dd5998bcdf4a5b8377170fb690153dad8c59ea tag, with seven release assets
+  (four kit parts, join script, kit manifest and checksums). The tag is independent of later main
+  changes. Leave its identity and Alpha updater/security rules unchanged. For subsequent Alpha work use
+  [ALPHA_TODO.md](ALPHA_TODO.md), including its exact-commit validation and owner-only live checks.
+- **Beta 0.1.1 candidate:** continue the separate qualification described by
+  [PR #201](https://github.com/T-J-X/Koaxia-TTS/pull/201), [BETA_TASKS.md](BETA_TASKS.md) and
+  [BETA_PLAN.md](BETA_PLAN.md). The isolated deterministic export experiment in
+  [PR #199](https://github.com/T-J-X/Koaxia-TTS/pull/199) established matching candidate output across
+  AMD and Intel, not a finished Beta release. Require the exact current candidate's strict public voice
+  inventory, full kit and Windows native lifecycle receipts, and remaining voice-quality/owner gates.
+  kit-v0.100.1 is the internal qualification version, not permission to publish or expose it to Alpha
+  updaters. Keep the approved legacy voice inventory separate from the deterministic candidate.
+- **GitHub handoff:** continue from the current verified source in the existing project lanes, not old
+  worktree diffs. Deliver small, validated source checkpoints with exact parent/tree, test evidence and
+  owner-signing handoff; keep moving on independent work when GPG is unavailable. Preserve signed
+  history and archived research; do not repeat already integrated work or push generated outputs.
+  Read [AGENTS.md](../AGENTS.md) and the relevant skills before work. Never treat the old merge paste
+  below as a current command sequence.
+- **Historical decisions:** T3 records an old shared-memory experiment; the current worker transport
+  direction is the checked socket in [RUST_PLAN.md](RUST_PLAN.md), section 3. Do not revive the removed
+  experiment as part of routine release work. T5 is an old repository migration proposal, not an
+  approved operation: keep the current repository and separate Alpha/Beta lanes unless the owner
+  explicitly approves a future migration. Do not change tags, visibility, updater policy or release
+  channels on the strength of historical notes.
+
+## Historical handover — 24 December 2026
+
+The following is retained for provenance, with explicit historical labels. It is not a new queue and
+its older progress boxes are not current release sign-offs.
+
 
 The tasks that came out of the handover from the owner's PC (`docs/CONTEXT.md`, section 5), made ready to do. Beta
 0.1.0's own tasks are in `docs/BETA_TASKS.md` and are not repeated here: a task below says which of them it feeds.
@@ -14,7 +54,7 @@ pull request. Tick it in the pull request that finishes it.
   SoVITS speed work in four files of `app/sovits` and `app/shell`, and the ring in `app/core/src/server/shm.rs`. The
   branch is not merged as it is. T1 and T3 take from it what holds.
 
-**The merge paste.** When a thread says its pull request is green, this puts it into `main` as one commit, signed with
+**Historical merge paste (do not execute as current instructions).** When a thread says its pull request is green, this puts it into `main` as one commit, signed with
 your key. It is for Windows PowerShell 5.1, in the repository's folder on the PC. Paste one line at a time, with the
 branch and the title put in. If a line prints an error, stop and send what it printed.
 
@@ -82,7 +122,7 @@ the commit's id.
 - **Who can finish it:** the clips, the numbers and the pictures: a cloud session, if the owner gives it the files.
   The verdict: the owner's ear.
 
-## T3. `KafkaShm`: decide by a number, then finish or drop
+## T3. `KafkaShm`: decide by a number, then finish or drop (historical)
 
 - [ ] Done
 - **Progress:** #171 defines the gate in `docs/RUST_PLAN.md` section 3. #176 (d8cb4c5) brought in the
@@ -118,7 +158,7 @@ the commit's id.
   can try are on the list in `docs/ALPHA_TODO.md`, section 10.
 - **Who can finish it:** a cloud session with Windows CI. A real consent prompt and WoW: the owner's PC.
 
-## T5. A fresh repository for Beta 0.1.0
+## T5. A fresh repository for Beta 0.1.0 (historical proposal)
 
 - [ ] Done
 - **After:** B6.6 is ready (`docs/BETA_TASKS.md`), and D5, the licence.
