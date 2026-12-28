@@ -185,15 +185,11 @@ impl Supervisor {
     }
 
     /// Starts Piper's load and the worker's watch, each on a thread of its own.
-    pub fn start(self: &Arc<Self>) {
-        let piper = self.piper.clone();
-        let _ = std::thread::Builder::new()
-            .name("kafkatts-piper".into())
-            .spawn(move || piper.load());
+    pub fn start(self: &Arc<Self>) -> io::Result<()> {
+        self.piper.load_in_background();
         let w = self.worker.clone();
-        let _ = std::thread::Builder::new()
-            .name("kafkatts-worker".into())
-            .spawn(move || w.run());
+        super::proc::start_thread("kafkatts-worker", move || w.run())?;
+        Ok(())
     }
 
     pub fn voice(&self) -> &'static str {
@@ -214,10 +210,7 @@ impl Supervisor {
     /// at a time.
     pub(super) fn restart_piper_if_needed(&self) {
         if self.piper.needs_restart() {
-            let piper = self.piper.clone();
-            let _ = std::thread::Builder::new()
-                .name("kafkatts-piper".into())
-                .spawn(move || piper.load());
+            self.piper.load_in_background();
         }
     }
 
@@ -716,15 +709,20 @@ impl Supervisor {
                     .filter(|p| p.truthy())
                     .and_then(Json::py_int)
                     .unwrap_or(0);
-                match models::search_hf_models(
-                    &q,
-                    &hw,
-                    limit,
-                    &installed,
-                    active_repo.as_deref(),
-                    dl_repo.as_deref(),
-                    dl_pct,
-                ) {
+                let results = if mm.is_some_and(|m| m.is_native()) {
+                    Ok(Vec::new())
+                } else {
+                    models::search_hf_models(
+                        &q,
+                        &hw,
+                        limit,
+                        &installed,
+                        active_repo.as_deref(),
+                        dl_repo.as_deref(),
+                        dl_pct,
+                    )
+                };
+                match results {
                     Ok(results) => conn.send_json(
                         200,
                         &Json::obj()
@@ -985,7 +983,7 @@ impl Supervisor {
     ) -> (String, bool) {
         let started = Instant::now();
         let mut by = came.unwrap_or(started) + self.t.first_audio;
-        let mut line = match self.worker.request_line(body) {
+        let mut line = match self.worker.request_line(body, by) {
             Ok(line) => line,
             Err(e) => return (format!("no answer: {e}"), false),
         };
@@ -1098,12 +1096,20 @@ mod tests {
         let t = Timings::default();
         let spawner = Arc::new(super::super::proc::Spawner::new().0);
         let worker = Worker::new(Vec::new(), None, None, None, t.clone(), log.clone(), spawner.clone());
-        let piper = Piper::new(None, String::new(), dir.clone(), None, log.clone(), spawner, &t);
+        let piper = Piper::new(
+            None,
+            crate::server::piper::Program::Python(String::new()),
+            dir.clone(),
+            None,
+            log.clone(),
+            spawner,
+            &t,
+        );
         let lexicon = LexiconFile::new(None, Box::new(|_| {}));
         let (consistency, seed) = (settings::DEFAULT_CONSISTENCY, settings::DEFAULT_SEED);
         Arc::new(Supervisor::new(
             Arc::new(worker),
-            cli::Programs {
+            cli::Programs::Alpha {
                 python: String::new(),
                 script: String::new(),
                 own: String::new(),
@@ -1118,6 +1124,15 @@ mod tests {
             log,
             t,
         ))
+    }
+
+    #[test]
+    fn a_missing_worker_watch_is_a_startup_error() {
+        let sup = supervisor("watch-failed");
+        super::super::proc::REFUSE_THREAD.set(true);
+        let why = sup.start().unwrap_err();
+        assert!(why.to_string().contains("kafkatts-worker"));
+        assert_eq!(sup.worker.starts(), 0);
     }
 
     /// A TCP connection that says it is the pipe, which itself is Windows only.
@@ -1179,6 +1194,42 @@ mod tests {
         client.read_to_string(&mut answer).unwrap();
         let _ = served.join().unwrap();
         answer
+    }
+
+    #[test]
+    fn native_routes_keep_the_response_shape_and_cannot_restore_an_old_model() {
+        let mut sup = supervisor("native");
+        let dir = std::env::temp_dir().join(format!("kafka-sup-native-{}", std::process::id()));
+        let mm = Arc::new(ModelManager::native(
+            &dir.join("state"),
+            &dir.join("voices").join(cli::SOVITS),
+            crate::server::voices::OwnVoices::none(),
+        ));
+        Arc::get_mut(&mut sup).unwrap().models = Some(mm.clone());
+        let request = |request: &str, status: u16| {
+            let answer = ask(&sup, false, request);
+            assert!(answer.starts_with(&format!("HTTP/1.1 {status}")), "{answer}");
+            Json::parse(answer.split_once("\r\n\r\n").unwrap().1).unwrap()
+        };
+        let search = request("GET /hf/search?q=voice HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", 200);
+        assert_eq!(search.get("ok"), Some(&Json::Bool(true)));
+        assert_eq!(search.get("query").and_then(Json::as_str), Some("voice"));
+        assert!(search.get("hardware").and_then(Json::as_object).is_some());
+        assert_eq!(search.get("results"), Some(&Json::Array(vec![])));
+        for (route, body) in [
+            ("/model", r#"{"id":"qwen-1.7b"}"#),
+            ("/model", r#"{"id":"hf:YatharthS/LuxTTS"}"#),
+            ("/model/delete", r#"{"id":"luxtts"}"#),
+            ("/hf/download", r#"{"repo":"YatharthS/LuxTTS"}"#),
+        ] {
+            let line = format!(
+                "POST {route} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            assert_eq!(request(&line, 400).get("ok"), Some(&Json::Bool(false)));
+        }
+        assert_eq!(mm.active_id(), cli::SOVITS);
+        assert_eq!(mm.downloading_summary(), None);
     }
 
     #[test]

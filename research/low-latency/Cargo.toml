@@ -1,0 +1,12 @@
+# Isolated research builds. None of these packages is a member of app/ or bridge/.
+[workspace]
+resolver = "2"
+members = ["hybrid", "stream", "student"]
+
+# Match the product build for the comparison.
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

@@ -6,7 +6,8 @@ description: Sound between two Koaxia TTS processes through shared memory (the u
 # A ring of sound in shared memory (KafkaShm)
 
 The original `wip/speed-pipelines` prototype reached `main` with changes for a benchmark in #176.
-Read `app/core/src/server/shm.rs` and `voice_worker/tests/link.rs`. Production still uses the existing link.
+Read `app/core/src/win/shm.rs` and `app/core/src/server/voice_worker/tests/link.rs`. Only Windows unit
+tests compile the mapping and its events. Production uses the checked worker socket.
 The requirements below apply before enabling the prototype.
 
 ## Before you finish it: the measured reason
@@ -19,8 +20,9 @@ says otherwise." So the first work is a number, not code.
   with the game running, as `kafka-onnx-voice` says ("Measuring"). A number from CI is not that number.
 - Bridge to server is measured: `pipe::tests::overhead` in `bridge/src/pipe.rs`, a TCP connection for each run
   against the kept pipe. `bridge-windows` in `bridge.yml` runs it, and it fails when the pipe takes 2 ms a run.
-- Server to voice worker has no test of its cost. Write one like `overhead` first: a stub that answers a short
-  line, today's way and through the ring. The plan's "3 to 6 ms" was both hops over TCP, before the pipe.
+- Server to voice worker is measured by `link_overhead` in `voice_worker/tests/link.rs`. It times a scripted
+  voice over a checked socket, a plain ring and, on Windows, a named mapping between two test threads.
+  Run it as shown in `docs/RUST_PLAN.md`, section 3. The plan's "3 to 6 ms" was both hops over TCP, before the pipe.
 - In use, a link's cost is the difference between two logs of one line: `bridge.log` (`first audio after ...`),
   `server.log` (`line ...: qwen, N ms`) and `qwen.log` (`... in N ms, the first after M ms`).
 - `app/core/src/server/timings.rs` measures nothing: it holds the limits a line lives by (`first_audio`, `stall`,
@@ -55,8 +57,8 @@ The prototype targets the native voice worker to server link (`docs/RUST_PLAN.md
   `take_key` in `voice_worker.rs`. Never on the command line, which others can read (`win::process::command_line`).
   The pipe's name is no model: it is the user's SID (`launch::pipe_name`), safe only by descriptor and owner check.
 - The descriptor: `Security::for_me()` in `win/pipe.rs`, from `sddl_for`: owned by this user, inheritance cut off,
-  network and anonymous logons denied, everything allowed to this user's SID alone, the handle not inherited. Private
-  to `pipe.rs` today: share it inside `win`, no second SDDL. Never null attributes, never a null DACL.
+  network and anonymous logons denied, everything allowed to this user's SID alone, the handle not inherited.
+  The benchmark shares it inside `win`. Never null attributes, never a null DACL.
 - Creating: when the name exists, Windows opens that object as it is and still returns a handle, with
   `ERROR_ALREADY_EXISTS`. That is a failure: read it as `only_server` (`win/pipe.rs`) and `claim_as` do. Opening:
   the least access that works, and the owner checked first, as `owner_is_mine` does for the pipe (check this).
@@ -114,7 +116,7 @@ The prototype targets the native voice worker to server link (`docs/RUST_PLAN.md
 ## Lifetimes and failure
 
 - `OwnedHandle` in `win/mod.rs` closes the mapping's and the events' handles on drop, and `Security` frees its
-  descriptor. A view has no owner type yet: write one that calls `UnmapViewOfFile` on drop and lends no pointer.
+  descriptor. `Mapping` calls `UnmapViewOfFile` on drop and keeps the view pointer private.
 - The other end dies in a write: `head` did not move, so the reader sees silence, and the limits decide as today.
   The backup voice takes a line with no sound yet (`Supervisor::speak`), a line with sound stops.
 - A new worker gets a new mapping under a new name. The worker is in the server's Job Object (`proc::Spawner`,
@@ -132,8 +134,8 @@ The prototype targets the native voice worker to server link (`docs/RUST_PLAN.md
 - Ask of each block: where was each length and offset checked? Can the other process change one between the check
   and the use? Does a reference leave the block? Is the pointer aligned? Is the view still mapped? What if the
   call fails? An `unsafe impl Send` or `Sync` for the view says who may touch which counter.
-- The memory calls need a `windows-sys` feature that `app/core/Cargo.toml` does not list (`Win32_System_Memory`:
-  check this). No new crate: nothing like `loom` is in either lock file, and one needs a reason in the PR body.
+- The benchmark uses the existing `windows-sys` feature `Win32_System_Memory`. Any new crate needs a reason
+  in the PR body.
 
 ## Tests
 
@@ -151,7 +153,7 @@ The prototype targets the native voice worker to server link (`docs/RUST_PLAN.md
 
 ## Not known yet
 
-- Whether a measurement justifies the ring at all, and which link it is for.
-- What is in `shm.rs`: the header's fields, what the counters mean, how many events, who creates the mapping.
-- How a line's three endings and its line number are written in the ring, and whether two lines share a ring.
+- Whether measurements on the owner's PC justify a ring for the native voice worker.
+- How simultaneous cache hits and synthesis would share the link across processes. The benchmark accepts
+  one request at a time. The host creates the mapping and two events, and only one writer attaches.
 - Whether an unnamed mapping, its handle given to the child, fits how `proc::Spawner` starts it: no name to take.

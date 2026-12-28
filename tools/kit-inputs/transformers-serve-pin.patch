@@ -1,0 +1,82 @@
+--- a/src/transformers/cli/serving/model_manager.py
++++ b/src/transformers/cli/serving/model_manager.py
+@@ -209,6 +209,24 @@
+         if "@" in model_id:
+             return model_id
+         return f"{model_id}@main"
++
++    def resolve_requested_model(self, model: str) -> str:
++        """Apply the raw request pin before resolving or loading a served model.
++
++        Koaxia local backport of the model-selection guard from upstream #50927
++        (f6b7cbef762d0b5997a2dcab0a6ea33f28f68753; GHSA-p9cj-vqc4-6qf6).
++        Keep the 5.15.1 model manager/inference architecture unchanged.
++        """
++        if self.force_model is not None:
++            if model is not None and model != self.force_model:
++                from fastapi import HTTPException
++
++                raise HTTPException(
++                    status_code=400,
++                    detail=f"Server is pinned to '{self.force_model}'; requested '{model}'.",
++                )
++            model = self.force_model
++        return self.process_model_name(model)
+ 
+     def get_quantization_config(self) -> BitsAndBytesConfig | None:
+         """Return a BitsAndBytesConfig based on the `quantization` setting, or None."""
+--- a/src/transformers/cli/serving/server.py
++++ b/src/transformers/cli/serving/server.py
+@@ -123,7 +123,7 @@
+         model = body.get("model")
+         if model is None:
+             raise HTTPException(status_code=422, detail="Missing `model` field in the request body.")
+-        model_id_and_revision = model_manager.process_model_name(model)
++        model_id_and_revision = model_manager.resolve_requested_model(model)
+         return StreamingResponse(
+             model_manager.load_model_streaming(model_id_and_revision), media_type="text/event-stream"
+         )
+--- a/src/transformers/cli/serving/transcription.py
++++ b/src/transformers/cli/serving/transcription.py
+@@ -112,7 +112,7 @@
+                 raise HTTPException(status_code=422, detail="Expected model name as string")
+             stream = str(form.get("stream", "false")).lower() == "true"
+ 
+-        model_id_and_revision = self.model_manager.process_model_name(model)
++        model_id_and_revision = self.model_manager.resolve_requested_model(model)
+         audio_model, audio_processor = self.model_manager.load_model_and_processor(model_id_and_revision)
+         base_manager = self.generation_state.get_manager(model_id_and_revision)
+         if not isinstance(base_manager, GenerateManager):
+--- a/src/transformers/cli/serving/utils.py
++++ b/src/transformers/cli/serving/utils.py
+@@ -1117,7 +1117,7 @@
+                 )
+             body["model"] = self.model_manager.force_model
+ 
+-        model_id = self.model_manager.process_model_name(body["model"])
++        model_id = self.model_manager.resolve_requested_model(body["model"])
+         model, processor = self.model_manager.load_model_and_processor(model_id)
+ 
+         return model_id, model, processor
+--- a/setup.py
++++ b/setup.py
+@@ -324,7 +324,7 @@
+ 
+     setup(
+         name="transformers",
+-        version="5.15.1",  # expected format is one of x.y.z.dev0, or x.y.z.rc1 or x.y.z (no to dashes, yes to dots)
++        version="5.15.1+koaxia.1",  # expected format is one of x.y.z.dev0, or x.y.z.rc1 or x.y.z (no to dashes, yes to dots)
+         author="The Hugging Face team (past and future) with the help of all our contributors (https://github.com/huggingface/transformers/graphs/contributors)",
+         author_email="transformers@huggingface.co",
+         description="Transformers: the model-definition framework for state-of-the-art machine learning models in text, vision, audio, and multimodal models, for both inference and training.",
+--- a/src/transformers/__init__.py
++++ b/src/transformers/__init__.py
+@@ -18,7 +18,7 @@
+ # to defer the actual importing for when the objects are requested. This way `import transformers` provides the names
+ # in the namespace without actually importing anything (and especially none of the backends).
+ 
+-__version__ = "5.15.1"
++__version__ = "5.15.1+koaxia.1"
+ 
+ import importlib
+ import sys

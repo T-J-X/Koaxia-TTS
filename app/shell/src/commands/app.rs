@@ -40,6 +40,8 @@ pub struct AppInfo {
     /// The installed kit's tag (`kit-version.txt`), and how it reads ("Alpha 0.12.2").
     kit_tag: String,
     kit_version: String,
+    /// Known before the server answers, including on first launch.
+    native: bool,
     port: u16,
     data_dir: PathBuf,
 }
@@ -57,6 +59,10 @@ fn app_info(host: State<'_, HostState>) -> AppInfo {
         app_version: kafka_app_core::APP_VERSION,
         kit_version,
         kit_tag,
+        #[cfg(windows)]
+        native: kafka_app_core::win::settings::native_server(),
+        #[cfg(not(windows))]
+        native: false,
         port: host.client().port(),
         data_dir: paths::data_dir(),
     }

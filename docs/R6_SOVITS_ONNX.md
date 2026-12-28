@@ -144,7 +144,12 @@ is timed, because DirectML builds its programs the first time and the decoder's 
 it cannot load, gives values that are not numbers, does not end the line or gives silence, has not said a line in 20 s,
 or needs more than a second of work for a second of speech. One that is lost or too slow is not tried again in full
 precision. When a card needs more than 0.4 s for a second of speech, the processor says the line too, and the faster one
-speaks. The processor comes last and is only refused when it fails. Every refusal keeps its reason (`sovits-say --pick`
+speaks. A slow processor can still serve as the last resort.
+
+Every processor candidate has to finish the warm-up with real sound. When comparing speed with a card,
+the timed processor line must also finish with real sound. A silent or cut line on int8 gives full
+precision a turn. If neither succeeds, keep the working card and both refusal reasons. The card's time
+limit does not apply to the processor. Every refusal keeps its reason (`sovits-say --pick`
 prints them). A driver that never answers cannot be left from inside: whoever calls `pick` ends the process then.
 
 If a DirectML padding trial fails on a model or shape, the picker records the error and tries the
@@ -226,6 +231,26 @@ The owner's listening line ("Imagine getting accepted like L G D, ..."), beside 
 | The owner's take | 14.3 s | -19.5 dBFS | -3.3 dBFS | one, at 3.2 s |
 | Rust, base weights | 14.7 s | -19.3 dBFS | -0.9 dBFS | two, at 2.7 s and 7.8 s |
 | Rust, base weights, int8 GPT | 16.1 s | -19.2 dBFS | -1.6 dBFS | three |
+
+## Listening for short stops
+
+A short reply can join the next sentence in the same fragment. In `cut4`, “Wait. The gate is opening.”
+then loses its first full stop. The optional `keep-stops` trial gives the model that stop and a space,
+without asking it to synthesise “Wait” separately. It leaves decimals alone. If the added marks would
+take a group past 510 characters including its last stop, that group keeps the ordinary `cut4` text.
+The app and the command line still default to `cut4`.
+
+In a scratch folder outside the checkout, try the same voice and seed three ways.
+
+```text
+sovits-say --model voice --seed 1234 --split cut4       --out normal "Wait. The gate is opening."
+sovits-say --model voice --seed 1234 --split keep-stops --out stops  "Wait. The gate is opening."
+sovits-say --model voice --seed 1234 --split cut0       --out whole  "Wait. The gate is opening."
+```
+
+Compare the end of “Wait”, the first word after it, the pause and the time to first sound. Try a longer
+opening sentence too. With `cut0`, the model may need to make the whole line before the first
+word can play. A mark in the input does not guarantee a particular pause. The listening verdict is open.
 
 ## Speed and memory
 

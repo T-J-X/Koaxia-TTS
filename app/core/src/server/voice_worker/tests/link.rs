@@ -16,6 +16,8 @@ use super::super::super::frames::MAX_FRAME_SAMPLES;
 use super::super::super::relay::{Line as Request, Socket};
 use super::super::super::supervisor::speak_body;
 use super::*;
+#[cfg(windows)]
+use crate::win::shm::{ShmClient, ShmEnd, ShmHost, ShmRead};
 
 /// The samples of one token of the voice: 40 ms.
 const TOKEN: usize = SAMPLE_RATE as usize / 25;
@@ -158,7 +160,16 @@ fn today(port: u16, text: &str, shape: &Shape, script: &Script, socket: &mut Opt
     let body = speak_body(text, 0);
     let ends = shape.ends_in_frames();
     let asked = Instant::now();
-    let mut line = Request::request(port, Some(KEY), 1, true, socket.take(), body.as_bytes()).unwrap();
+    let mut line = Request::request(
+        port,
+        Some(KEY),
+        1,
+        true,
+        socket.take(),
+        body.as_bytes(),
+        asked + Timings::default().first_audio,
+    )
+    .unwrap();
     let (mut first, mut got, mut frames) = (None, Vec::new(), 0);
     while !line.done() {
         assert!(asked.elapsed() < Duration::from_secs(30), "the worker stalled");
@@ -255,56 +266,45 @@ fn through_ring(ring: &Ring, writer: &Thread, shape: &Shape, script: &Script) ->
     Take::new(asked, first.expect("sound"), &lock(&script.made), &got)
 }
 
-/// The ring as it came from the owner's PC (`shm.rs`, with the two changes that make it compile): its writer.
+/// The writer of the test-only shared memory comparison.
 #[cfg(windows)]
-fn write_shm(client: &crate::server::shm::ShmClient, script: &Script, samples: &[f32], stop: &AtomicBool) {
-    let mut said = 0;
+fn write_shm(mut client: ShmClient, script: &Script, samples: &[f32], stop: &AtomicBool) {
     while !stop.load(Ordering::SeqCst) {
-        let Some(asked) = client.wait_request(said, LOOK) else {
+        let Some(mut asked) = client.wait_request(LOOK) else {
             continue;
         };
-        said = asked.gen_;
         script.say(samples, |piece| {
-            client.write_samples(said, &pcm16(piece));
+            assert!(asked.write_samples(&pcm16(piece)));
         });
-        client.finish(crate::server::shm::STATE_DONE, None);
+        asked.finish(ShmEnd::Done);
     }
 }
 
-/// Lines that the ring called done before the reader had all of their sound.
+/// Never retry a truncated line or discard a slow observation.
 #[cfg(windows)]
-static LOST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// One line through that ring; one that loses its end is counted and said again.
-#[cfg(windows)]
-fn through_shm(host: &crate::server::shm::ShmHost, text: &str, shape: &Shape, script: &Script) -> Take {
-    use crate::server::shm::ShmRead;
+fn through_shm(host: &mut ShmHost, text: &str, shape: &Shape, script: &Script) -> Take {
     let ends = shape.ends();
+    lock(&script.made).clear();
+    let asked = Instant::now();
+    let mut call = host.begin(text, 0).expect("the ring takes the line");
+    let (mut held, mut first, mut got) = (0, None, Vec::new());
     loop {
-        lock(&script.made).clear();
-        let asked = Instant::now();
-        let mut call = host.begin(text, 0).expect("the ring takes the line");
-        let (mut held, mut first, mut got) = (0, None, Vec::new());
-        loop {
-            match call.next(LOOK) {
-                ShmRead::Samples(new) => {
-                    let at = Instant::now();
-                    first.get_or_insert(at);
-                    held += new.len();
-                    while got.len() < ends.len() && held >= ends[got.len()] {
-                        got.push(at);
-                    }
+        match call.next(LOOK) {
+            ShmRead::Samples(new) => {
+                let at = Instant::now();
+                first.get_or_insert(at);
+                held += new.len();
+                while got.len() < ends.len() && held >= ends[got.len()] {
+                    got.push(at);
                 }
-                ShmRead::Done => break,
-                ShmRead::Timeout => continue,
-                other => panic!("the ring: {other:?}"),
             }
+            ShmRead::Done => break,
+            ShmRead::Timeout => assert!(asked.elapsed() < Duration::from_secs(30), "ring writer stopped"),
+            other => panic!("the ring: {other:?}"),
         }
-        if got.len() == ends.len() {
-            return Take::new(asked, first.expect("sound"), &lock(&script.made), &got);
-        }
-        LOST.fetch_add(1, Ordering::SeqCst);
     }
+    assert_eq!(held, ends.last().copied().unwrap(), "the ring lost or added samples");
+    Take::new(asked, first.expect("sound"), &lock(&script.made), &got)
 }
 
 /// The processor time of this process so far: both ends, and every thread that has ended. `None` where neither
@@ -503,13 +503,12 @@ fn link_overhead() {
     let writer = std::thread::spawn(move || write_ring(&r, &voice, &sound, &reader));
 
     #[cfg(windows)]
-    let (host, shm_stop, shm_writer) = {
-        use crate::server::shm::{ShmClient, ShmHost};
+    let (mut host, shm_stop, shm_writer) = {
         let began = Instant::now();
-        let host = ShmHost::create().unwrap();
+        let mut host = ShmHost::create().unwrap();
         let created = began.elapsed();
         let began = Instant::now();
-        let client = ShmClient::open(host.name()).unwrap();
+        let client = host.attach().unwrap();
         println!(
             "KafkaShm: the mapping and its events made in {} ms, opened in {} ms",
             ms(created),
@@ -518,7 +517,7 @@ fn link_overhead() {
         client.mark_ready();
         let stop = Arc::new(AtomicBool::new(false));
         let (voice, sound, over) = (script.clone(), samples.clone(), stop.clone());
-        let writer = std::thread::spawn(move || write_shm(&client, &voice, &sound, &over));
+        let writer = std::thread::spawn(move || write_shm(client, &voice, &sound, &over));
         (host, stop, writer)
     };
 
@@ -536,7 +535,7 @@ fn link_overhead() {
     #[cfg(windows)]
     ways.push((
         "KafkaShm",
-        Box::new(|shape, text| through_shm(&host, text, shape, &script)),
+        Box::new(|shape, text| through_shm(&mut host, text, shape, &script)),
     ));
 
     // Once each, unmeasured: the first line of a process pays for what the next ones find ready.
@@ -579,10 +578,6 @@ fn link_overhead() {
     {
         shm_stop.store(true, Ordering::SeqCst);
         shm_writer.join().unwrap();
-        println!(
-            "KafkaShm called {} lines done before the reader had all of their sound",
-            LOST.load(Ordering::SeqCst)
-        );
     }
 
     println!("all rounds");
@@ -657,6 +652,10 @@ fn link_overhead() {
     );
 }
 
+fn deadline() -> Instant {
+    Instant::now() + Timings::default().first_audio
+}
+
 /// The same exchange as the stopwatch with a real frame check and a limit on the whole exchange.
 fn receive(line: &mut Request) -> Result<Vec<u8>, String> {
     let began = Instant::now();
@@ -696,7 +695,16 @@ fn a_kept_link_still_checks_the_key_and_each_line_has_its_own_sound() {
         ("two", 2, -32767, false), // even a worker on the same port gets a fresh socket
     ] {
         let body = speak_body(text, 0);
-        let mut line = Request::request(w.port, Some(KEY), starts, true, socket.take(), body.as_bytes()).unwrap();
+        let mut line = Request::request(
+            w.port,
+            Some(KEY),
+            starts,
+            true,
+            socket.take(),
+            body.as_bytes(),
+            deadline(),
+        )
+        .unwrap();
         assert_eq!(line.reused, reused);
         // Compare lengths and frame boundaries too, including the very first frame of a long sentence.
         let mut expected = crate::server::frames::frames(&vec![sample; if text.is_empty() { 0 } else { 100_001 }]);
@@ -705,7 +713,7 @@ fn a_kept_link_still_checks_the_key_and_each_line_has_its_own_sound() {
         socket = line.keep();
         assert!(socket.is_some());
     }
-    let mut refused = Request::request(w.port, Some("wrong"), 2, true, socket, b"{}").unwrap();
+    let mut refused = Request::request(w.port, Some("wrong"), 2, true, socket, b"{}", deadline()).unwrap();
     assert!(refused.reused);
     assert_eq!(receive(&mut refused), Err("it answered 403".into()));
     assert!(refused.keep().is_none());
@@ -724,7 +732,7 @@ fn only_the_private_rust_link_is_kept() {
         } else {
             serve("", load, None).ready()
         };
-        let mut line = Request::request(worker.port, key, 1, native, None, body.as_bytes()).unwrap();
+        let mut line = Request::request(worker.port, key, 1, native, None, body.as_bytes(), deadline()).unwrap();
         let (samples, ended) = unframe(&receive(&mut line).unwrap());
         assert!(ended && samples.len() == 20);
         assert!(line.keep().is_none());
@@ -745,8 +753,18 @@ fn dropping_a_kept_link_cancels_only_that_line_and_a_cache_hit_does_not_wait() {
         sound(&[0.5; 20]);
         Ok(())
     }));
-    let ask =
-        |text, socket| Request::request(w.port, Some(KEY), 1, true, socket, speak_body(text, 0).as_bytes()).unwrap();
+    let ask = |text, socket| {
+        Request::request(
+            w.port,
+            Some(KEY),
+            1,
+            true,
+            socket,
+            speak_body(text, 0).as_bytes(),
+            deadline(),
+        )
+        .unwrap()
+    };
     let mut first = ask("cached", None);
     let sound = receive(&mut first).unwrap();
     let long = ask("long", first.keep());
@@ -774,7 +792,16 @@ fn a_worker_error_before_or_after_sound_closes_the_kept_link() {
     }));
     for (text, heard) in [("early", false), ("late", true)] {
         let ask = |text, socket| {
-            Request::request(w.port, Some(KEY), 1, true, socket, speak_body(text, 0).as_bytes()).unwrap()
+            Request::request(
+                w.port,
+                Some(KEY),
+                1,
+                true,
+                socket,
+                speak_body(text, 0).as_bytes(),
+                deadline(),
+            )
+            .unwrap()
         };
         let mut first = ask("start", None);
         receive(&mut first).unwrap();

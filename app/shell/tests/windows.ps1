@@ -1,35 +1,48 @@
-# [KafkaWindows], for the scripts that check the exe's windows. Whether one is on screen (what the player sees, not what the
-# app thinks): a visible top-level window of the process with the window's title. (Not MainWindowHandle: the event loop's
-# own helper window is a zero-size window Windows counts as visible.)
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class KafkaWindows {
-    delegate bool EnumProc(IntPtr hwnd, IntPtr lparam);
-    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr lparam);
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
-    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
-    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wparam, IntPtr lparam);
-    static IntPtr Find(uint pid, string title) {
-        IntPtr found = IntPtr.Zero;
-        EnumWindows((hwnd, lparam) => {
-            uint owner;
-            GetWindowThreadProcessId(hwnd, out owner);
-            if (owner != pid || !IsWindowVisible(hwnd)) { return true; }
-            var text = new StringBuilder(256);
-            GetWindowText(hwnd, text, text.Capacity);
-            if (text.ToString() == title) { found = hwnd; return false; }
-            return true;
-        }, IntPtr.Zero);
-        return found;
+# The test probe reports real desktop windows, including ones that have no title and consoles
+# hosted by another process. Run it without a console of its own. Never ship it in a kit.
+class KafkaWindows {
+    hidden static [string]$Probe
+
+    hidden static [uint32] Query([string]$Check, [uint32]$OwnerId, [string]$Title) {
+        if ($Title -match '[\x00-\x1f"]|\\$') { throw 'Unexpected window title in a test' }
+        $info = [Diagnostics.ProcessStartInfo]::new()
+        $info.FileName = [KafkaWindows]::Probe
+        $info.Arguments = "$Check $OwnerId `"$Title`""
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $child = [Diagnostics.Process]::Start($info)
+        try {
+            if (-not $child.WaitForExit(5000)) {
+                $child.Kill()
+                throw "The $Check window check timed out"
+            }
+            $line = $child.StandardOutput.ReadToEnd().Trim()
+            if ($child.ExitCode -ne 0 -or $line -notmatch '^\d+$') { throw "The $Check window check failed" }
+            return [uint32]$line
+        } finally { $child.Dispose() }
     }
-    public static bool Shown(uint pid, string title) { return Find(pid, title) != IntPtr.Zero; }
-    // What the X button and Alt+F4 send: WM_CLOSE.
-    public static bool Close(uint pid, string title) {
-        IntPtr hwnd = Find(pid, title);
-        return hwnd != IntPtr.Zero && PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero);
-    }
+
+    static [bool] Shown([uint32]$OwnerId, [string]$Title) { return [KafkaWindows]::Query('shown', $OwnerId, $Title) -eq 1 }
+    static [bool] Open([uint32]$OwnerId, [string]$Title) { return [KafkaWindows]::Query('open', $OwnerId, $Title) -eq 1 }
+    static [bool] Close([uint32]$OwnerId, [string]$Title) { return [KafkaWindows]::Query('close', $OwnerId, $Title) -eq 1 }
+    static [bool] ToFront([uint32]$OwnerId, [string]$Title) { return [KafkaWindows]::Query('activate', $OwnerId, $Title) -eq 1 }
+    static [uint32] FrontPid() { return [KafkaWindows]::Query('front', 0, '') }
+    static [int] Visible([uint32]$OwnerId) { return [KafkaWindows]::Query('visible', $OwnerId, '') }
+    static [int] Consoles() { return [KafkaWindows]::Query('consoles', 0, '') }
 }
-'@
+
+function Remove-WindowProbe {
+    Remove-Item -LiteralPath $script:windowProbeDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+$script:windowProbeDir = Join-Path ([IO.Path]::GetTempPath()) ("koaxia-windows-" + [guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($script:windowProbeDir)
+try {
+    [KafkaWindows]::Probe = Join-Path $script:windowProbeDir 'windows.exe'
+    & rustc --edition=2021 -D warnings (Join-Path $PSScriptRoot 'fixtures\window_probe.rs') -o ([KafkaWindows]::Probe)
+    if ($LASTEXITCODE -ne 0) { throw 'Could not compile the Windows test probe.' }
+} catch {
+    Remove-WindowProbe
+    throw
+}

@@ -509,7 +509,11 @@ def test_an_environment_with_a_python_of_its_own_is_not_told():
 
 def test_get_kafka_asks_who_can_change_a_python_before_it_runs():
     get = text("get-kafka.ps1")
-    assert get.index("-not (Test-AdminsOnly $_ -InstallFolder:") < get.index("-c $probe @($pins.Keys)")
+    trust = get.index("-not (Test-AdminsOnly $_ -InstallFolder:")
+    refused = get.index("$hasVenvOk = $false", trust)
+    probe = get.index("-c $probe @(@($pins.Keys) + $retired)")
+    retired = get.index("foreach ($name in $retired) { if ($have[$name]) { $hasVenvOk = $false } }", probe)
+    assert trust < refused < get.index("if ($hasVenvOk)", refused) < probe < retired
 
 
 def test_an_install_that_stopped_is_not_the_installed_one():

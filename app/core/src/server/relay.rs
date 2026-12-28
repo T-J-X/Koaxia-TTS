@@ -35,7 +35,6 @@ impl Socket {
 
     fn open(stream: TcpStream, starts: u64) -> io::Result<Self> {
         let _ = stream.set_nodelay(true);
-        stream.set_write_timeout(Some(Duration::from_secs(2)))?;
         let mut reader = stream.try_clone()?;
         // Blocking reads: on Windows a timed-out receive leaves the socket undefined. The supervisor waits
         // on the channel, at most Timings::look at a time. Keep at most four chunks ahead of the relay.
@@ -90,6 +89,19 @@ pub(super) struct Chunk {
     pub used: usize,
 }
 
+/// Waking the worker may have used nearly the whole first-sound allowance. Give
+/// each socket operation its usual upper bound or the time left, whichever is shorter.
+fn io_budget(by: Instant, now: Instant) -> io::Result<Duration> {
+    let left = by.saturating_duration_since(now);
+    if left.is_zero() {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "no time left to ask the voice worker",
+        ));
+    }
+    Ok(left.min(Duration::from_secs(2)))
+}
+
 impl Line {
     pub fn request(
         port: u16,
@@ -98,6 +110,7 @@ impl Line {
         native: bool,
         socket: Option<Socket>,
         body: &[u8],
+        by: Instant,
     ) -> io::Result<Self> {
         let reusable = native && key.is_some();
         let socket = socket.filter(|s| reusable && s.available(starts));
@@ -114,7 +127,7 @@ impl Line {
             }
             socket
         } else {
-            let stream = worker::connect(port, key, Duration::from_secs(2), || {
+            let stream = worker::connect(port, key, io_budget(by, Instant::now())?, || {
                 #[cfg(test)]
                 {
                     connected = Instant::now();
@@ -124,6 +137,7 @@ impl Line {
             {
                 known = Instant::now();
             }
+            io_budget(by, Instant::now())?;
             Socket::open(stream, starts)?
         };
         let connection = if reusable {
@@ -137,7 +151,18 @@ impl Line {
             worker::key_line(key),
         ).into_bytes();
         request.extend_from_slice(body);
-        socket.stream.write_all(&request)?;
+        // Include the Windows peer check, a reused socket and every partial write
+        // in that same deadline. An incomplete request always retires its socket.
+        let mut pending = request.as_slice();
+        while !pending.is_empty() {
+            socket.stream.set_write_timeout(Some(io_budget(by, Instant::now())?))?;
+            match socket.stream.write(pending) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => pending = &pending[n..],
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
         Ok(Line {
             socket,
             head: Some(Vec::new()),
@@ -337,6 +362,42 @@ mod tests {
     }
 
     #[test]
+    fn the_first_sound_deadline_also_covers_connect_and_write() {
+        let now = Instant::now();
+        assert_eq!(io_budget(now, now).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(
+            io_budget(now + Duration::from_millis(12), now).unwrap(),
+            Duration::from_millis(12)
+        );
+        assert_eq!(
+            io_budget(now + Duration::from_secs(30), now).unwrap(),
+            Duration::from_secs(2)
+        );
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let expired = |socket| Line::request(address.port(), Some("test"), 1, true, socket, b"{}", now);
+        assert!(matches!(expired(None), Err(e) if e.kind() == io::ErrorKind::TimedOut));
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(listener.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        listener.set_nonblocking(false).unwrap();
+
+        let old = Socket::open(TcpStream::connect(address).unwrap(), 1).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        assert!(matches!(expired(Some(old)), Err(e) if e.kind() == io::ErrorKind::TimedOut));
+        peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        match peer.read(&mut [0; 1]) {
+            Ok(0) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset
+                ) => {}
+            result => panic!("expired request did not close without writing: {result:?}"),
+        }
+    }
+
+    #[test]
     fn a_worker_that_closed_an_idle_socket_gets_a_fresh_request() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = listener.local_addr().unwrap();
@@ -349,7 +410,16 @@ mod tests {
         ));
 
         let accept = std::thread::spawn(move || listener.accept().unwrap().0);
-        let request = Line::request(address.port(), Some("test"), 1, true, Some(old), b"{}").unwrap();
+        let request = Line::request(
+            address.port(),
+            Some("test"),
+            1,
+            true,
+            Some(old),
+            b"{}",
+            Instant::now() + Duration::from_secs(5),
+        )
+        .unwrap();
         assert!(!request.reused);
         let mut peer = accept.join().unwrap();
         peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();

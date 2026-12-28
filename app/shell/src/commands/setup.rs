@@ -39,7 +39,7 @@ struct Choice {
 
 impl Choice {
     fn of(path: &str, setup: &Setup) -> Choice {
-        let (folder, drives) = win::folder_choice(path, setup.options.fast);
+        let (folder, drives) = win::folder_choice(path, setup.layout());
         Choice { folder, drives }
     }
 }
@@ -47,7 +47,7 @@ impl Choice {
 /// What the Setup screen opens with.
 #[tauri::command(async)]
 fn setup_info(setup: State<'_, Setup>) -> Info {
-    win::info(&setup.options)
+    win::info(&setup.options, setup.layout())
 }
 
 /// Change: Windows' own folder picker. Nothing when the player closed it.
@@ -112,12 +112,13 @@ fn setup_log() -> Vec<String> {
     win::log_end()
 }
 
-/// Opens one of three things this window knows by itself; the page only says which.
+/// Opens one of three things this window knows by itself; the page only says which. The app opens in front and this
+/// window goes (`setup::open_app`).
 #[tauri::command(async)]
-fn setup_open(what: String) -> Result<(), String> {
+fn setup_open<R: Runtime>(app: AppHandle<R>, what: String) -> Result<(), String> {
     match what.as_str() {
         "log" => win::open_log(),
-        "app" => win::open_app(),
+        "app" => return setup::open_app(&app),
         "project" => super::app::open_in_browser(GITHUB_URL),
         _ => return Err(format!("nothing to open: {what:.40}")),
     }

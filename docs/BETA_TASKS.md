@@ -4,6 +4,9 @@ What Beta 0.1.0 is, and why each task is there: `docs/BETA_PLAN.md`. A task is d
 exact commit, not before. Tick it in the PR that finishes it. **After** names what must have landed first; D1 to D6 are
 the owner's answers (plan, section 4).
 
+[Beta trial checklist](BETA_TRIAL.md) covers the current candidate, the evidence needed from each
+workflow and the separate live sound and upgrade tests.
+
 ## The owner's tasks
 
 - [x] **O1. Say go**, and answer D2 to D6. Done on 23 December, except D5 (the licence). D1 was settled
@@ -146,7 +149,8 @@ CUDA as a download and the processor. B2 goes on either way.
 - [x] **B4.3 The tabs.** *After: B4.1.* Health, Models and Voice words, the resting stability row, the counters.
   - Done when: no page names the graphics card while the processor speaks, and every page still fits without scrolling.
 - [ ] **B4.4 Speed and pause.** *After: B4.2, B2.7, B2.8.* Two controls with "back to the recipe", kept in a file of
-  their own. #159 added the worker side. The controls and listening check remain.
+  their own. #159 added the worker side. The Alpha 0.14.0 candidate adds the controls on Models.
+  The next-line listening check and a return to the recipe still need a live voice.
   - Done when: a change is heard on the next line without a restart, and no HTTP route changed.
 - [x] **B4.5 Previews.** *After: B4.3.* The four states on SoVITS, plus: processor with a reason, resting, an own voice.
   - Done when: `node tools/shot_app.js --state all --tab all` ends without an error and every new state is in the PR.
@@ -184,6 +188,8 @@ their PC, and she speaks in WoW. Other players see nothing new.
   newest kit is refused. A switch leaves the small update file out. A dry run keeps its kit for a few days, so that
   the owner can try it.
   - Done when: a dry run with 0.100.0 is right, and 0.1.0 is refused with the reason.
+  - Offline tests cover both numbers, the full-only files and the notes. The Actions trial needs the
+    Windows phoneme helper and B5.6 native kit checks. See `docs/VERSIONING.md` for the trial.
 - [ ] **B5.4 The public voice in the kit.** *After: B1.8.* Fetched, exported and checked by the kit's build; its folder
   among those whose hashes are compared; licence texts with it. If two exports differ in a byte, export once and pin
   that file. D1 keeps the trained voice private.
