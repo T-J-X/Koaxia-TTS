@@ -15,10 +15,10 @@ $voicesFolder = Join-Path $env:USERPROFILE 'Koaxia voices'
 $choicesFile = Join-Path $voicesFolder 'choices.json'
 $listen = Join-Path $voicesFolder 'Listen'
 # What an export writes, in this order: how far it is.
-$steps = 'voice.json', 't2s.onnx', 't2s_start.onnx', 't2s_step.onnx', 'vits.onnx', 't2s_start_fp16.onnx', 't2s_step_fp16.onnx', 'vits_fp16.onnx', 't2s_int8.onnx'
-$stepNames = 'reading your files', 'the model, 1 of 8', 'the model, 2 of 8', 'the model, 3 of 8', 'the model, 4 of 8', 'the model, 5 of 8', 'the model, 6 of 8', 'the model, 7 of 8', 'the model, 8 of 8', 'checking it against the original'
+$steps = 'voice.json', 't2s.onnx', 't2s_start.onnx', 't2s_step.onnx', 'vits_latent.onnx', 'vits_sound.onnx', 't2s_start_fp16.onnx', 't2s_step_fp16.onnx', 'vits_latent_fp16.onnx', 'vits_sound_fp16.onnx', 't2s_int8.onnx'
+$stepNames = 'reading your files', 'the model, 1 of 10', 'the model, 2 of 10', 'the model, 3 of 10', 'the model, 4 of 10', 'the model, 5 of 10', 'the model, 6 of 10', 'the model, 7 of 10', 'the model, 8 of 10', 'the model, 9 of 10', 'the model, 10 of 10', 'checking it against the original'
 # How much of the whole time has gone when each step begins: from there comes how long is left.
-$stepShare = 0, 0.12, 0.14, 0.16, 0.19, 0.21, 0.23, 0.26, 0.47, 0.51
+$stepShare = 0, 0.12, 0.14, 0.16, 0.19, 0.2, 0.21, 0.23, 0.26, 0.4, 0.47, 0.51
 $answers = New-Object System.Collections.Queue
 if (-not $attended) { foreach ($a in (Get-Content -LiteralPath $env:KOAXIA_ANSWERS -Raw -Encoding UTF8 | ConvertFrom-Json)) { $answers.Enqueue($a) } }
 
@@ -140,8 +140,8 @@ function Ask-Voice {
     if (-not $clip) { return $null }
     $words = ''
     while (-not $words) { $words = Ask-Line 'Type exactly what she says in it, then Enter' }
-    Say '  Two or three more clips of her, each under a minute: the sound of the voice is taken from these alone, as in GPT-SoVITS''s own window (hold Ctrl to pick several; close the window for none, and it is taken from the main clip).' 'Cyan'
-    return @{ Clip = $clip; Words = $words; Extra = @(Ask-Files 'Two or three more clips' $sound -Many) }
+    Say '  Ten to fifteen more clips of her, each under a minute, as she normally sounds, lively ones too: the sound of the voice, and how lively it is, is taken from these alone, as in GPT-SoVITS''s own window (hold Ctrl to pick several; close the window for none, and it is taken from the main clip).' 'Cyan'
+    return @{ Clip = $clip; Words = $words; Extra = @(Ask-Files 'Ten to fifteen more clips' $sound -Many) }
 }
 
 function Read-Choices {

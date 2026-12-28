@@ -179,7 +179,7 @@ jobs:
           $folder = Ask-Folder 'Your GPT-SoVITS folder' ''
           "the folder's window is closed: '$folder'"
           $one = @(Ask-Files 'The main clip, 3 to 10 seconds' 'Sound (*.wav)|*.wav')
-          $clips = @(Ask-Files 'Two or three more clips' 'Sound (*.wav)|*.wav' -Many)
+          $clips = @(Ask-Files 'Ten to fifteen more clips' 'Sound (*.wav)|*.wav' -Many)
           if ($folder -ne '' -or $one.Count -or $clips.Count -or [Closer]::Closed -lt 1) { throw "'$folder', $($one.Count) and $($clips.Count) clips, $([Closer]::Closed) windows closed" }
 
   windows:
@@ -273,10 +273,8 @@ jobs:
         timeout-minutes: 15
         run: |
           $exe = (Resolve-Path app/target/release/sovits-say.exe).Path
-          # The last way has the speed work that is off for players (SpeedTrial): the padded decoder and a sentence in
-          # pieces run on DirectML here, and the GPT makes the same tokens beside them.
-          $ways = @('cpu', 'growing'), @('directml-software', 'growing'), @('directml-software', 'fixed'), @('directml-software', 'fixed', '--fp16'),
-            @('directml-software', 'fixed', '--pad-decoder', '--stream-chunks')
+          # With caches of a fixed length the decoder gets its fixed lengths too, as on a player's card.
+          $ways = @('cpu', 'growing'), @('directml-software', 'growing'), @('directml-software', 'fixed'), @('directml-software', 'fixed', '--fp16')
           $tokens = foreach ($way in $ways) {
             $provider, $cache = $way
             $more = @($way | Select-Object -Skip 2)
@@ -300,7 +298,7 @@ jobs:
             throw "picked: $($report.picked | ConvertTo-Json -Compress -Depth 5)"
           }
           # Half precision may pick another token now and then; the export's check has its limits.
-          if ($tokens[0] -ne $tokens[1] -or $tokens[0] -ne $tokens[2] -or $tokens[0] -ne $tokens[4]) { throw "other tokens on DirectML:`n$($tokens -join "`n")" }
+          if ($tokens[0] -ne $tokens[1] -or $tokens[0] -ne $tokens[2]) { throw "other tokens on DirectML:`n$($tokens -join "`n")" }
       - name: The owner's starter pack
         run: |
           pip download --no-deps --only-binary=:all: -d "$env:RUNNER_TEMP/wheels" onnxruntime-directml==1.24.4 onnxruntime-gpu==1.26.0

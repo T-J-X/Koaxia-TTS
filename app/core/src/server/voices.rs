@@ -122,7 +122,7 @@ mod tests {
         let voices = OwnVoices::in_folder(&dir.join(FOLDER), |_| true);
         assert!(voices.specs().is_empty(), "no folder at all");
         voice(&dir.join(FOLDER), "Listen", &["Hers.wav"]);
-        voice(&dir.join(FOLDER), "Half made", &["voice.json", "vits.onnx"]);
+        voice(&dir.join(FOLDER), "Half made", &["voice.json", "vits_sound.onnx"]);
         std::fs::write(dir.join(FOLDER).join("choices.json"), "{}").unwrap();
         assert!(voices.specs().is_empty(), "the starter pack's own folders");
         voice(&dir.join(FOLDER), "hers", &[CONFIG, VOICE]);
