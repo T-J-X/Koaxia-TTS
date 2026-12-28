@@ -139,8 +139,8 @@ function Ask-Voice {
     if (-not $clip) { return $null }
     $words = ''
     while (-not $words) { $words = Ask-Line 'Type exactly what she says in it, then Enter' }
-    Say '  Two or three more clips of her, each under a minute: the sound of the voice is taken from these alone, as in GPT-SoVITS''s own window (hold Ctrl to pick several; close the window for none, and it is taken from the main clip).' 'Cyan'
-    return @{ Clip = $clip; Words = $words; Extra = @(Ask-Files 'Two or three more clips' $sound -Many) }
+    Say '  Ten to fifteen more clips of her, each under a minute, as she normally sounds, lively ones too: the sound of the voice, and how lively it is, is taken from these alone, as in GPT-SoVITS''s own window (hold Ctrl to pick several; close the window for none, and it is taken from the main clip).' 'Cyan'
+    return @{ Clip = $clip; Words = $words; Extra = @(Ask-Files 'Ten to fifteen more clips' $sound -Many) }
 }
 
 function Read-Choices {

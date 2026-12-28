@@ -181,7 +181,7 @@ jobs:
           $folder = Ask-Folder 'Your GPT-SoVITS folder' ''
           "the folder's window is closed: '$folder'"
           $one = @(Ask-Files 'The main clip, 3 to 10 seconds' 'Sound (*.wav)|*.wav')
-          $clips = @(Ask-Files 'Two or three more clips' 'Sound (*.wav)|*.wav' -Many)
+          $clips = @(Ask-Files 'Ten to fifteen more clips' 'Sound (*.wav)|*.wav' -Many)
           if ($folder -ne '' -or $one.Count -or $clips.Count -or [Closer]::Closed -lt 1) { throw "'$folder', $($one.Count) and $($clips.Count) clips, $([Closer]::Closed) windows closed" }
 
   windows:
