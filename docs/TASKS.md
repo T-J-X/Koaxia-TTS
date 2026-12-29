@@ -66,6 +66,21 @@ V2 Pro stays the control at speed 0.90 and a 0.3 s pause. Beta remains manual op
   deadline in 18/18 warm requests.
 - [x] Compare whole and windowed Turbo waveform graphs in Rust. Both stayed below
   0.000049 peak error on the measured take. This covers only the final stage.
+- [x] [Compare growing waveform windows](../research/low-latency/v5/README.md#growing-waveform-windows-on-cpu)
+  with the masked control on one public clip. CPU cost fell in six of six
+  process pairs. One warm take needed 390 ms of extra startup buffer to
+  avoid three pauses.
+- [x] [Trace the Turbo deadline](../research/low-latency/v5/README.md#waiting-for-the-next-turbo-window)
+  on six public lines at seed 1234. The earliest first flow result took
+  13.206 s. Each of the three next calls took longer than 5.25 s.
+- [x] [Check the fixed opset 20 estimator](../research/low-latency/v5/README.md#a-fixed-shape-for-a-future-device-check)
+  on CPU. All 48 velocity comparisons passed. Neither layout met the deadline.
+- [x] [Separate padding from scheduling](../research/low-latency/v5/README.md#how-much-of-the-saving-comes-from-padding)
+  on the other eight fragments. Keep the trim control to compare the
+  largest extra startup buffer as well as first audio.
+- [ ] Compare first and uninterrupted start on other seeds. Keep 443 of
+  the 475 reference frames and append the last 32 predicted frames on
+  rollover. Require four-step parity through the final block.
 - [ ] Recheck the paced worker outliers and the longest V2 line. Keep each run's
   tail, continuous start, CPU and peak memory. Do not replace the checked socket.
 - [ ] Before any app trial, qualify every flow step, confirm provider placement

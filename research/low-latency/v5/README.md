@@ -110,6 +110,131 @@ one block received exactly one callback. Fixed shapes passed the static check.
 No GPU ran. See [the Rust example](../hybrid/examples/v5_vocoder.rs)
 and [the export procedure](#check-a-fixed-waveform-graph-in-rust).
 
+### Waiting for the next Turbo window
+
+**[measured]** The first acoustic window alone missed 4.8 s on every
+line. This replay used the same CPU and six public lines, seed 1234,
+after discarding one run of line 0. The upstream decoder reproduced all
+six reference float and PCM16 hashes. Its first flow result arrived
+13.206 to 25.601 s after the start of each line, before waveform work.
+Of 248.279 s for 38.66 s of audio including pauses, the 12 flow calls
+took 216.308 s. The 48 estimator evaluations inside those calls took
+215.029 s. Encoding took 2.811 s and waveform synthesis 29.121 s.
+
+The first 475 positions condition the model. This leaves 525 positions
+for new speech. The next call keeps the first 443 reference frames and
+uses 32 predicted frames from the previous window. Even a small tail
+needs four more evaluations. Using zero-based line numbers, line 3's
+27 new frames cost 10.460 s in flow alone. On line 5 the two tails of
+303 and 133 frames took 18.819 and 12.679 s. An instantaneous vocoder
+could supply at most 5.25 s from the first window within each fragment.
+Keeping 12 right-context frames for the next call reduces that upper
+bound to 5.13 s. The actual queue also drains during synthesis.
+
+To repeat the attribution, time `decode_encp`, `cfm.inference`,
+`cfm.estimator.forward` and the vocoder in the offline Turbo replay.
+Use monotonic clocks on the same thread and record offsets from the
+start of each take. Nest estimator time under flow. Save tensors and
+hash the unscaled outputs after the timer stops. Compare every block
+against the same tokens, reference, noise and four-step upstream run.
+Keep the flow and waveform clocks separate from the worker link.
+
+#### A fixed shape for a future device check
+
+**[measured]** A separate Rust and ONNX probe replayed the same seed on
+CPU. The opset 20 estimator used explicit attention. The first fixed
+export still had 1,109 shape warnings. Replacing symbolic channel splits
+in adaptive normalization with constant widths of 1,024 cleared them.
+The fixed graph masks unused inputs, both positional convolutions,
+attention keys and residuals. At 476, 502, 649 and 999 valid positions,
+changing the unused inputs from zero to +11 or −11 left valid output
+bytes unchanged. Excluded rows were zero. The two extreme lengths were
+synthetic crops. A full 1,000-position input needed no padding.
+
+Each layout passed all 48 velocity comparisons and 27 waveform joins.
+Peak sample error stayed below 0.00271. Across the six warm lines the
+dynamic decoder took 280.560 s and the fixed decoder took 378.043 s
+for 38.66 s including pauses. Both missed all six first-audio deadlines.
+Each layout had only one sweep. Keep the fixed shape for a separate
+placement test. The static check cannot establish DirectML support,
+memory use or speed. The diagnostic driver and graphs stay outside the
+app. The runnable example below checks only the waveform stage.
+
+### Growing waveform windows on CPU
+
+**[measured]** The unpadded graph can emit earlier and use less CPU than
+the fixed 128-frame calls. With the complete mel ready, the growing
+schedule finished sooner than the masked control in 24/24 warm pairs.
+It also used less CPU in all six process pairs. One whole call still
+cost the least CPU. **Uninterrupted playback remains unproven.**
+
+Same AMD host, ONNX Runtime 1.32.0 and 552-frame input as the first
+waveform test. The trial covered all six orders of the three schedules.
+Each process loaded one graph, checked one cold take and measured four
+warm takes. The 24 observations per schedule cover one clip in six
+processes. Times below are nearest ranks in milliseconds.
+
+| Schedule | Warm first p50 / p95 | Earliest continuous p50 / p95 | Finish p50 / p95 | RTF | CPU s / audio s | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Whole | 3,724 / 3,898 | 3,724 / 3,898 | 3,724 / 3,898 | 0.675 | 1.388 | 292 |
+| Masked | 890 / 992 | 890 / 1,025 | 5,422 / 5,769 | 0.978 | 1.975 | 164 |
+| Growing | 782 / 930 | 782 / 1,032 | 4,417 / 4,820 | 0.808 | 1.626 | 163 |
+
+CPU and peak memory include initialization, checks and the cold take.
+Runtime and graph load p50 / p95 were 276 / 548, 251 / 406 and 221 / 357 ms
+respectively. First PCM after load was 3,925 / 4,555, 902 / 1,202 and
+791 / 888 ms. Each cold p95 here is the slowest of six observations.
+
+Starting immediately would have interrupted one take in each streaming arm.
+The masked path needed 53 ms of extra buffer. The growing path needed
+390 ms to avoid three pauses, with the largest cumulative deficit at
+the fourth delivery. An earlier screen without individual arrival logging
+saw no interruption in either arm.
+Keep both results. A first-block gain alone cannot establish a safe start.
+
+Start with two 104-frame cores. Add 16 frames per subsequent core up to
+152 and use 12 real frames of context per side when available. At the
+actual end, include the remaining right context. The five delivered blocks
+here contained 104, 104, 120, 136 and 88 frames. The graph processed
+648 frames including overlap, versus 768 for the masked control.
+Every full take stayed within 0.000049 of upstream. Across 16 short
+prefixes the largest difference from the matching whole call was below
+0.000017. Both streaming paths stopped after one cancelled callback.
+
+#### How much of the saving comes from padding?
+
+**[measured]** A separate probe added `trim`. It keeps the masked delivery
+boundaries but calls the unpadded graph on real frames. The last call on
+the 552-frame example reads 32 frames instead of 128. The probe and
+the example use the same window selection and waveform functions.
+
+Test the other eight fragments of seed 1234, from 156 to 828 frames.
+Each process warmed on the original 552 frames, then ran all eight mels
+in a rotating order. All six orders of the three schedules give 48 warm
+observations per schedule. All stayed below 0.000085 peak sample error.
+The CPU and memory columns include graph load, warm-up and checks.
+
+| Schedule | CPU s / audio s | Warm RTF | First p95 ms | Continuous p95 ms | Interrupted / 48 | Max extra buffer ms | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Masked | 2.038 | 1.010 | 1,268 | 1,268 | 3 | 245 | 163 |
+| Trim | 1.741 | 0.859 | 1,054 | 1,054 | 1 | 11 | 162 |
+| Growing | 1.676 | 0.825 | 883 | 926 | 2 | 324 | 184 |
+
+Trim used 14.55% less CPU than the masked schedule. Growing used 17.74%
+less. Both saved CPU in six of six process pairs against masked. Growing
+beat trim on CPU in only four pairs. Growing had two interrupted takes
+on the 494-frame fragment. The worst needed 324 ms of extra startup
+buffer to avoid two pauses, the larger one 303 ms. Keep trim as a
+control for both time to first audio and buffering. These repeated
+stage timings on one seed cannot qualify either schedule for playback.
+
+[Repeat this comparison](#repeat-the-waveform-schedule-comparison) on
+CPU only. Varying lengths can force a DirectML rebuild. For an optional,
+manually enabled Beta test, first qualify the encoder and four flow
+steps through the rolling boundary, then measure continuous start under
+load with the actual device. Keep V2 Pro available and verify the rights
+to the model, speaker and reference separately. **Not heard.**
+
 ## CPU measurements, December 26, 2026
 
 **[measured]** Neither official V5 decoder met 4.8 seconds on any of the six
@@ -477,6 +602,78 @@ upstream waveform, with a maximum absolute sample tolerance of 0.005.
 Shorter prefixes get their own dynamic oracle. The graph shape check
 `rebuilds` is static analysis. DirectML compilation and timing require a card.
 
+### Repeat the waveform schedule comparison
+
+Continue with the trusted fixture above. The optional final argument picks
+one graph and schedule per process. `check` verifies all four against the
+complete upstream float waveform, then tests shortened inputs against the
+dynamic graph and stops all three streaming consumers after one callback.
+The two-argument command still compares whole and fixed calls.
+
+```bash
+manifest="$V/../Cargo.toml"
+cargo build --offline --locked --release -p speech-hybrid --example v5_vocoder --manifest-path "$manifest"
+target=$(cargo metadata --no-deps --offline --locked --format-version 1 --manifest-path "$manifest" | jq -er .target_directory)
+demo="$target/release/examples/v5_vocoder"
+R="$S/wave-batches"
+mkdir "$R" "$R/trials"
+ORT_DYLIB_PATH=$(realpath -e "$ORT_DYLIB_PATH")
+export ORT_DYLIB_PATH
+sha256sum "$demo" "$ORT_DYLIB_PATH" > "$R/build.sha256"
+"${cpu[@]}" "$demo" "$D/vocoder" "$digest" check > "$R/check.json"
+"${cpu[@]}" "$demo" "$D/vocoder" "$digest" trim > "$R/trim.json"
+"${cpu[@]}" python -IBS - "$R/trials" "$demo" "$D/vocoder" "$digest" <<'PY'
+from itertools import permutations
+from pathlib import Path
+import hashlib, json, os, subprocess, sys, tempfile, time
+
+out, program, fixture, digest = sys.argv[1:]
+def sha(path):
+    with open(path, "rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+with (Path(out) / "build.json").open("x") as f:
+    json.dump(dict(binary=sha(program), runtime=sha(os.environ["ORT_DYLIB_PATH"]),
+                   receipt_sha256=digest, affinity=sorted(os.sched_getaffinity(0))), f)
+for block, order in enumerate(permutations(("whole", "window", "growing"))):
+    for pos, arm in enumerate(order):
+        with tempfile.TemporaryFile() as dst:
+            start = time.monotonic()
+            with subprocess.Popen([program, fixture, digest, arm], stdout=dst) as child:
+                _, status, usage = os.wait4(child.pid, 0)
+                child.returncode = os.waitstatus_to_exitcode(status)
+                if child.returncode:
+                    raise SystemExit("waveform check failed")
+            elapsed = time.monotonic() - start
+            dst.seek(0)
+            trial = json.load(dst)
+        with (Path(out) / f"{block}-{pos}.json").open("x") as report:
+            json.dump(dict(trial=trial, block=block, position=pos, peak_kib=usage.ru_maxrss,
+                           cpu_seconds=usage.ru_utime + usage.ru_stime,
+                           process_wall_seconds=elapsed), report, allow_nan=False)
+PY
+sha256sum --check "$R/build.sha256"
+```
+
+The collector above repeats the single-clip comparison. To isolate the
+schedule on that clip, use a separate fresh output folder and change the
+three names in `permutations` to `("window", "trim", "growing")`. The
+standalone `trim.json` only checks the selected mode. The other eight
+fragments require the separate upstream mel inputs and a measurement
+driver outside this example. Do not pool the two studies.
+
+Keep the six process blocks distinct. Pair by block and warm take index.
+For each take, `arrivals_ms_samples` records elapsed milliseconds and the
+number of samples already delivered. The ideal continuous start in ms is
+`max_i(arrival_ms[i] - prior_samples[i] / 48)`. Take the maximum after
+subtracting each block's own offset. It can occur before the last block.
+Compare it to the first arrival before ranking. Verify the graph receipt,
+sample rate, device, runtime, threads and output length across all arms.
+Reject a changed receipt, malformed take, missing slot or error over 0.005.
+For 24 observations the nearest ranks are the 12th and 23rd sorted values.
+Each process's CPU cost includes loading and all five checked takes.
+Divide by five times the clip duration. Use Linux peak RSS in KiB.
+
 ### A future hybrid comparison
 
 Use an isolated manual Beta build and the approved V2 control. Verify the
@@ -486,8 +683,9 @@ flow and vocoder on a card, then move the GPT separately. Lock the model
 digests, text, seed, sampling and playback settings for each pair. Verify
 the encoder and all four flow steps against upstream before changing precision
 or cache policy. Start with exact lengths. Test a masked 1,000-frame flow
-bucket separately at both sides of the 525-target-frame boundary, with
-the same 475 reference frames and the 32-frame rolling tail. Confirm
+bucket separately at both sides of the 525-target-frame boundary. Start
+with 475 reference frames. For the following window keep the first 443
+and append the last 32 predicted frames from the preceding window. Confirm
 padding cannot enter attention, residual paths or the valid output.
 
 On a qualified host alternate orders, discard a warm sweep and measure at
