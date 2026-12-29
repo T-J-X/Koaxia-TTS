@@ -48,6 +48,22 @@ digest and follow B5.4. If comparable stage evidence exists, identify the
 first recorded difference. Otherwise leave the cause open. Never add a second
 accepted hash to accommodate drift.
 
+## Public decoder replay
+
+For T9 follow [the format 3 recipe](../../../research/low-latency/v5/README.md#replay-the-current-split-decoder).
+Use the exact legacy public inventory and put the speaker graph and fixture in
+separate scratch. Keep the receipt from the trusted export. Reject overlap with
+inputs, a changed hash, mixed profiles, or a different reference. Never use a
+personal voice here. The archived format 2 path has its own controls.
+
+Check Pro against the Rust WAVs before timing Turbo. Record speed, interval,
+seed, affinity, graph and runtime digests, cold loads and warm distributions.
+Separate full requests, saved-token replay, waveform-only timing and scripted
+worker transport. A first block can still starve the player. Check the start
+that would sustain playback, deadline misses and CPU cost too. Validate both
+sides of a masked edge before a device trial. These checks leave the native
+release gates and the owner's listening decision open.
+
 ## Where things are
 
 | | |

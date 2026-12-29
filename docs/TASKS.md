@@ -54,6 +54,23 @@ work on the owner's PC.
 - **Done when:** the export matches the makers' code, the engine matches the export (`app/sovits/tests/parity.rs`), v2 Pro's
   takes are the same byte for byte, the card's time is known, and the owner has heard it.
 
+#### T9 research checkpoint, 29 December 2026
+
+Keep this experiment in a separate review from the app and release branches.
+The [CPU screen and commands](../research/low-latency/v5/README.md#velvet-cpu-screen-29-december-2026)
+used signed main `0b9eb9eee0e604c44aba82bfa87cbd2e24c9cf4f` as the base.
+V2 Pro stays the control at speed 0.90 and a 0.3 s pause. Beta remains manual opt-in.
+
+- [x] All 20 public files matched. Pro replay differed from Rust by at most two
+  PCM16 counts. On six lines and three seeds, Turbo's decoder missed the 4.8 s
+  deadline in 18/18 warm requests.
+- [x] Compare whole and windowed Turbo waveform graphs in Rust. Both stayed below
+  0.000049 peak error on the measured take. This covers only the final stage.
+- [ ] Recheck the paced worker outliers and the longest V2 line. Keep each run's
+  tail, continuous start, CPU and peak memory. Do not replace the checked socket.
+- [ ] Before any app trial, qualify every flow step, confirm provider placement
+  and contention on permitted hardware, review licenses and record blinded listening.
+
 ### T10. The Rust installer for everyone (`installer/rust-for-everyone`)
 
 - [ ] Done

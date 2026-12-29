@@ -8,6 +8,108 @@ dependencies are for offline measurements only. None ships, starts with the work
 or serves requests. The player runtime and model inference stay in Rust. This
 experiment changes no kit, installer, runtime default or release.
 
+## Velvet CPU screen, 29 December 2026
+
+**[measured] Keep V2 Pro for CPU use.** Turbo missed 4.8 seconds on every
+line even with all semantic tokens ready. The complete V2 Pro request
+still missed five times. Measure the full request before changing a worker.
+
+Linux cloud AMD EPYC 9V74, 16 GiB memory limit, quota of four CPUs, two
+threads pinned to logical CPUs 0 and 2. FP32, growing GPT cache, speed 0.90,
+0.3 s pause, periods, unchanged sampling. The public format 3 voice reproduced
+byte for byte. All 20 input hashes matched. Each seed (1234–1236) used the
+same six public lines in order, first the Rust control, then the V2 Pro
+decoder, then the unmodified Turbo decoder. Each row covers 114.82 s of audio
+including pauses. This screen has only six distinct texts. The order was
+fixed and the host was shared. No release or hardware speed guarantee follows.
+
+| Warm path | First PCM p50 / p95 (s) | Under 4.8 s | Earliest continuous p50 / p95 (s) | Finish p50 / p95 (s) | Wall s / audio s | Peak process MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust V2 Pro, text through PCM | 3.530 / 9.472 | 13/18 | 3.530 / 9.472 | 4.606 / 16.399 | 0.962 | 1,002 |
+| V2 Pro decoder, ORT 1.32.0 | 1.495 / 4.293 | 18/18 | 1.495 / 4.293 | 2.213 / 8.195 | 0.461 | 644 |
+| Turbo decoder, PyTorch 2.16.0+cpu | 23.166 / 56.575 | 0/18 | 31.473 / 92.379 | 31.603 / 101.262 | 6.557 | 3,044 |
+
+Nearest ranks over 18 warm line observations give the maximum at p95.
+There were no deadline ties. Aggregate RTF is total elapsed divided by
+total audio. The Rust binary takes a warm-up sweep, replay takes a warm-up
+of line 0. Rust includes token generation. The two decoders replay saved
+tokens in separate processes. Their CPU seconds per second of audio were
+0.920 and 12.958, respectively. Handoff to the player and playback are
+excluded. These windows differ, so subtracting two rows cannot measure
+transport cost.
+
+The Rust timing fields sum across complete requests. Of 110.422 s elapsed,
+GPT prefill used 11.87%, token steps 41.99%, the latent and waveform graphs
+together 46.08%, and phoneme conversion 0.02%. Other work accounts for
+0.04%. These are shares of elapsed time, including every sentence in the
+request. They do not isolate the delay up to the first block.
+
+For every block subtract the duration already delivered from its elapsed
+arrival time. The largest difference is a hindsight lower bound on a start
+without interruption. Starting immediately instead needed over 10 ms of
+extra buffer in 4 Rust requests (maximum 1.528 s), zero V2 decoder replays
+and 9 Turbo replays (maximum 39.723 s).
+
+| Seed | Rust load / first after load (s) | V2 decoder load / first (s) | Turbo load / first (s) | V2 vs Rust peak PCM16 counts |
+| --- | ---: | ---: | ---: | ---: |
+| 1234 | 2.309 / 1.905 | 0.840 / 0.878 | 7.952 / 15.158 | 1 |
+| 1235 | 2.026 / 2.525 | 0.698 / 1.335 | 9.432 / 18.762 | 2 |
+| 1236 | 2.517 / 2.145 | 0.837 / 0.972 | 8.487 / 15.732 | 1 |
+
+Load and first-after-load are separate intervals. The first line is always
+line 0. Replay load excludes common imports and input verification. Three
+processes do not establish a cold-start tail.
+
+**Quality is open.** The reference speaker cosine rose from a median 0.805
+to 0.873 with Turbo, higher in 17/18 pairs. On 261 repeated normalized words,
+Whisper small.en found 8 vs 10 word edits and Wav2Vec2 found 23 vs 21.
+Neither arm had samples at or above 0.999 absolute amplitude. The two
+recognizers disagree. There is no demonstrated intelligibility winner.
+The 18 randomized, level-matched pairs were reconstructed and checked.
+**Not heard.** With the key hidden, rate missing words, voice likeness,
+expression, cadence and distracting artifacts before choosing a preference.
+Include the last listening line, then unblind by seed. The public reference
+cannot establish the sound of a personal voice.
+
+### Cost of the worker link [measured]
+
+Two independent runs of the existing worker test used the same CPU pair,
+1,110 checked loopback requests per run and a scripted voice. First sound
+p50 / p95 was 0.401 / 2.008 ms, then 0.426 / 2.654 ms. Each run reused the
+socket for 1,109 requests. The **first run failed** the existing limits.
+For five seconds of audio paced in groups of 24 tokens, first sound p95
+reached 19.899 ms and block p99 reached 30.519 ms. The unchanged rerun
+passed at 7.244 and 17.736 ms for that case. Keep both results. The
+in-process ring measures an optimistic alternative without the real process
+boundary. No model, player, Windows peer check or GPU ran in these tests.
+Investigate the outliers before changing the transport.
+
+### Turbo waveform stage on the same CPU [measured]
+
+With the **entire mel already available**, the fixed Rust and ONNX path
+handed off a first block sooner. It took longer to finish. This tests the
+last stage only. Turbo still needs the preceding flow calculation.
+
+| Rust, ORT 1.32.0 | Blocks | First and continuous p50 / p95 (ms) | Finish p50 / p95 (ms) | Aggregate RTF |
+| --- | ---: | ---: | ---: | ---: |
+| One dynamic call | 1 | 3,776 / 4,304 | 3,776 / 4,304 | 0.698 |
+| Masked 128-frame calls | 6 | 930 / 1,033 | 5,433 / 6,049 | 0.980 |
+
+One warm-up pair preceded 20 measured pairs with alternating order. Each
+used the same 552-frame mel from public line 3, seed 1234, giving 5.52 s
+of speech without a pause. These nearest ranks reflect runtime variation
+on one input. Timers include preparing input windows, running the graph,
+checking the output and copying samples into the consumer's buffer. They
+exclude loading, scoring, text, GPT, flow, transport and playback.
+Neither arm would have stalled on the observed arrivals under ideal playback.
+
+Both outputs were within 0.000049 peak absolute error of upstream PyTorch.
+At 1, 12, 116, 127, 128, 129, 232 and 233 frames, the largest error between
+the two ONNX paths was below 0.000001. A consumer that stopped after
+one block received exactly one callback. Fixed shapes passed the static check.
+No GPU ran. See [the Rust example](../hybrid/examples/v5_vocoder.rs)
+and [the export procedure](#check-a-fixed-waveform-graph-in-rust).
+
 ## CPU measurements, December 26, 2026
 
 **[measured]** Neither official V5 decoder met 4.8 seconds on any of the six
@@ -149,7 +251,7 @@ Its ordinary window has at most 1,000 frames and at most 640 target frames at 10
 With the kit's short reference, 475 frames precede every pass.
 
 [The source license](https://github.com/RVC-Boss/GPT-SoVITS/blob/6d51ffceafbf240145619af4c92408a6e54b7924/LICENSE)
-and [model card](https://huggingface.co/lj1995/GPT-SoVITS) say MIT.
+and [model card](https://huggingface.co/lj1995/GPT-SoVITS/blob/8f8857563c040d542de108a2c18b0425abd6c9c5/README.md) say MIT.
 The [F5-TTS code license](https://github.com/SWivid/F5-TTS/blob/229a5b709a5f296382b339785a6b0b1b7362ee91/LICENSE)
 mentioned in [R6](../../../docs/R6_SOVITS_ONNX.md#licences-of-v5) is also MIT.
 [F5-TTS's own pretrained models](https://github.com/SWivid/F5-TTS#license) carry separate terms.
@@ -238,11 +340,176 @@ the second block for every line with more than one.
   [DiT residual cache](https://github.com/RVC-Boss/GPT-SoVITS/blob/6d51ffceafbf240145619af4c92408a6e54b7924/GPT_SoVITS/module/cache_dit.py)
   skips changing computations. It is off throughout this comparison.
 
-## Reproduce on a Linux CPU
+## A smaller local engine under Koaxia's control
 
-Use the [public v2 Pro export and parity checks](../../../.github/workflows/sovits.yml)
-with `--voice-graphs --verify --fixtures` and the kit's default clip. Run from the
-repository root with a trusted, local export. Set `S` to a fresh scratch directory
+Start with the Rust worker. It can keep a verified voice warm, limit the
+number of simultaneous requests and cancel stale work. The ONNX Runtime
+builder accepts a thread count per session and the CPU, CUDA or DirectML
+provider. Today V2 loads GPT and both decoder stages on one device.
+A separate placement for each stage needs new routing, explicit transfer
+timers and proof of where each operation ran. No NPU path was tested.
+On a shared-memory SoC, measure memory bandwidth, sustained clocks and
+energy alongside response time. An execution provider alone sets no
+power or frame-time guarantee.
+
+**[Calculated from the pinned public graphs]** A growing FP32 GPT plus
+both FP32 decoder files occupies 469.3 MiB on disk. Substituting the
+int8 GPT gives 251.9 MiB. The fixed start, step and two decoder files
+occupy 769.8 MiB in FP32 and 387.2 MiB in FP16. These sizes exclude the
+front end and say nothing about actual residency. Each fixed key/value
+set has 24 layers, 2 arrays per layer and 512 values per slot per array.
+At 1,024 slots that is 96 MiB in FP32 or 48 MiB in FP16. Double those
+figures at 2,048 slots. The fixed CPU path binds one set. A card alternates
+two sets and can keep more than one room. Never relax the attention mask
+or replace the approved voice to save space.
+
+For an independent acoustic model, start with the existing [Rust student](../student/README.md)
+and [bounded handoff](../stream/README.md) in an offline test. The student
+predicts duration, pitch, voicing and a spectral envelope with 59,853
+parameters. Its source-filter vocoder can release 20 ms frames. It has no
+cloning path. A future design could instead predict short acoustic blocks
+from phones, stress and a consented speaker code, then feed a stateful
+causal vocoder. Test the first phone, joins, pauses and cancellation before
+increasing model size. Keep a voice pack's model, speaker data, consent
+scope and license independently versioned. [Koaxia's source terms](../../../LICENSE.md)
+cover its own code and documentation. They confer no rights in upstream
+weights, the teacher, its data, or a person's voice.
+
+## Replay the current split decoder
+
+This route uses only the approved, 20-file legacy format 3 inventory and the
+public reference. Keep the Beta qualification profile separate. A different
+voice hash is a hard stop. Make no changes to the model folder. Use a fresh,
+private scratch directory outside the checkout for each campaign.
+
+Use the pinned public inputs described below. Set `SOURCE` to the verified
+upstream input tree, `MODEL` to the strict public format 3 export and `ASSETS` to
+the folder matching [upstream.tsv](upstream.tsv). Set `SAY` to the release
+`sovits-say` binary, `ORT_DYLIB_PATH` to the checked CPU library and `S` to
+scratch. Use the matching native export interpreter as `EXPORT_PY` for fixture
+creation. The measured export used Python 3.12 and PyTorch 2.8.0+cpu. The
+separate replay environment used PyTorch 2.16.0+cpu and ONNX Runtime 1.32.0.
+Set `ASR` and `CTC` to the local, pinned [small.en](../README.md) and
+[Wav2Vec2](../CTC.md) folders. Keep the public and any personal model trees apart.
+
+Run from the repo root. Replace `0,2` with a pair of distinct physical cores
+available to the process. Use the same pair throughout. The fixture builder
+checks all upstream V2 inputs, reproduces the public voice bytes and emits
+a separate speaker graph. Keep its receipt independently from the fixture.
+Only the recorded 0.90 and 0.95 recipes with a 0.3 s pause are accepted.
+The older one-graph export supports just 0.95 here.
+
+```bash
+set -eo pipefail
+umask 077
+V=research/low-latency/v5
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2
+export NUMBA_CACHE_DIR="$S/numba"
+cpu=(taskset -c 0,2)
+python -B -m pytest -q -p no:cacheprovider "$V/test_v5.py"
+"${cpu[@]}" "$EXPORT_PY" -IB "$V/format3.py" --source "$SOURCE" --onnx "$MODEL" \
+  --out "$S/fixture" > "$S/receipt.json"
+pin=$(jq -er .fixture_sha256 "$S/receipt.json")
+common=(--assets "$ASSETS" --onnx "$MODEL" --fixtures "$S/fixture" --fixture-sha256 "$pin" --threads 2)
+for seed in 1234 1235 1236
+do
+  R="$S/seed-$seed"
+  mkdir "$R"
+  "${cpu[@]}" "$SAY" --model "$MODEL" --provider cpu --threads 2 --cache growing --seed "$seed" \
+    --speed 0.90 --interval 0.3 --bench 1 --lines app/sovits/tests/data/lines.txt --json "$R/base.json" --out "$R/base"
+  for arm in pro turbo
+  do
+    "${cpu[@]}" python -IB "$V/replay.py" "$arm" "${common[@]}" --report "$R/base.json" --out "$R/$arm"
+    if [[ $arm == pro ]]
+    then
+      "${cpu[@]}" python -IB "$V/compare.py" "$MODEL" "$S/fixture" "$R/pro" --rust "$R/base" --receipt "$S/receipt.json"
+    fi
+  done
+  "${cpu[@]}" python -IB "$V/compare.py" "$MODEL" "$S/fixture" "$R/pro" "$R/turbo" \
+    --rust "$R/base" --receipt "$S/receipt.json" > "$R/compare.jsonl"
+  "${cpu[@]}" python -B "$V/../score.py" "$ASR" "$R/pro" "$R/turbo" --suite parity --threads 2 > "$R/asr.jsonl"
+  "${cpu[@]}" python -B "$V/../ctc_score.py" "$CTC" "$R/pro" "$R/turbo" --suite parity --threads 2 > "$R/ctc.jsonl"
+done
+python -B "$V/../blind.py" "$S/listen-turbo" --replay \
+  --pair "$S/seed-1234/pro" "$S/seed-1234/turbo" --pair "$S/seed-1235/pro" "$S/seed-1235/turbo" \
+  --pair "$S/seed-1236/pro" "$S/seed-1236/turbo"
+```
+
+Each replay uses the same per-sentence IDs, tokens and seed as the Rust baseline.
+Turbo must reproduce the public prompt's 133 semantic tokens and receives the
+40 transcript phones. It computes its own reference features and mel. V2's
+speaker conditioning and decoder weights cannot substitute for those inputs.
+Version 3 checks the split latent and sound graphs without a padded grid or
+peak normalization. A whole-sentence run with a cut, early handoff or altered
+settings is invalid. `compare.py` validates the saved WAVs, compares the same
+measured line order and CPU assignment and recomputes the earliest possible
+continuous start from every arrival. It preserves the historical interpolated
+statistics and gives nearest ranks for a warmed initial pass. Use only those
+six initial slots per seed for the screen.
+
+### Check a fixed waveform graph in Rust
+
+Use seed 1234, zero-based line 3. The extra export runs **after** timing and
+checks the complete PyTorch take again before writing the two test graphs.
+The graphs, mel and float oracle are private test inputs. Keep their directory
+outside every checkout and kit. A failed export has no valid receipt in its
+parent report. Trust only receipts from a verified local run.
+
+```bash
+D="$S/vocoder-check"
+"${cpu[@]}" python -IB "$V/replay.py" turbo "${common[@]}" --report "$S/seed-1234/base.json" \
+  --out "$D" --lines 3 --no-warm-up --export-vocoder
+cmp "$D/line3.wav" "$S/seed-1234/turbo/line3.wav"
+digest=$(jq -er .vocoder_receipt_sha256 "$D/timings.json")
+cargo test --locked --release --manifest-path "$V/../Cargo.toml" -p speech-hybrid --example v5_vocoder
+"${cpu[@]}" cargo run --locked --release --manifest-path "$V/../Cargo.toml" -p speech-hybrid \
+  --example v5_vocoder -- "$D/vocoder" "$digest"
+```
+
+The fixed graph masks unused mel frames, upsampling outputs, residual blocks
+and final samples. Its 128 input frames each map to 480 samples at 48 kHz.
+Tracing the five strides and residual convolutions with
+`export_sovits_onnx.sound_context` gives 12 frames of necessary context per
+side. The Rust example keeps the first 116 frames, then 104 per interior
+call. Only the real sentence end can release the remaining right context.
+There is no crossfade. Both graphs are checked against the same unquantized
+upstream waveform, with a maximum absolute sample tolerance of 0.005.
+Shorter prefixes get their own dynamic oracle. The graph shape check
+`rebuilds` is static analysis. DirectML compilation and timing require a card.
+
+### A future hybrid comparison
+
+Use an isolated manual Beta build and the approved V2 control. Verify the
+provider actually selected for each graph. A software renderer can check
+correctness only. Compare CPU throughout, then the same CPU GPT with encoder,
+flow and vocoder on a card, then move the GPT separately. Lock the model
+digests, text, seed, sampling and playback settings for each pair. Verify
+the encoder and all four flow steps against upstream before changing precision
+or cache policy. Start with exact lengths. Test a masked 1,000-frame flow
+bucket separately at both sides of the 525-target-frame boundary, with
+the same 475 reference frames and the 32-frame rolling tail. Confirm
+padding cannot enter attention, residual paths or the valid output.
+
+On a qualified host alternate orders, discard a warm sweep and measure at
+least 20 takes per line. Measure process-cold and first-after-load separately.
+Log GPU model, driver, provider, precision, power mode and actual process
+memory. Separate graph compile, conditioning, token generation, transfers,
+synchronized graph execution, first playable block, stalls and completion.
+Run idle, frame-capped and uncapped game cases with the same scene and a game-only
+control. Record frame-time p95/p99, peak VRAM, CPU seconds per audio second,
+drops, cancellation latency, 4.8 s watchdog misses and 6 s bridge misses.
+Keep worker transport separate with the existing scripted-voice
+[`link_overhead` check](../../../docs/RUST_PLAN.md#keeping-the-checked-worker-socket-2026-12-26).
+No fallback, installer, profile or opt-in change follows from a benchmark.
+
+## Reproduce the historical format 2 comparison
+
+These commands require an already verified public format 2 export with
+`vits.onnx`, `sv.onnx` and the matching historical fixtures. The
+[current workflow](../../../.github/workflows/sovits.yml) exports a split
+decoder. For that model use the format 3 instructions above. Never rename
+graphs, move voices between profiles or combine their scores.
+Run from the repository root. Set `S` to a fresh scratch directory
 outside every checkout, `SAY` to the release build of `sovits-say`, and
 `KAFKA_SOVITS_MODEL`, `KAFKA_SOVITS_FIXTURES` and `ORT_DYLIB_PATH` to the verified
 inputs. Keep the reports, model files and takes there. The additional public download

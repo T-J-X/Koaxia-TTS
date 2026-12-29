@@ -11,7 +11,6 @@ from torch import nn
 
 from assets import REPO
 
-SPEED = 0.95
 FIRST_TOKENS = 24
 CORE, FUTURE, HISTORY, FADE = 64, 12, 32, 4  # 10 ms frames
 HOP = 480
@@ -95,29 +94,55 @@ def tabulate(estimator, weights, steps):
 class Pro:
     rate = 32000
 
-    def __init__(self, onnx, ref, threads):
+    def __init__(self, onnx, ref, threads, *, version, speed):
         import onnxruntime as ort
 
         settings = ort.SessionOptions()
         settings.intra_op_num_threads = threads
-        self.session = ort.InferenceSession(str(onnx / "vits.onnx"), settings, providers=["CPUExecutionProvider"])
+
+        def session(name):
+            return ort.InferenceSession(str(onnx / name), settings, providers=["CPUExecutionProvider"])
+
+        self.speed = speed
+        self.split = version == 3
+        if self.split:
+            # Reuse the exporter oracle for the exact, unpadded sentence grid.
+            # Import once before the decoder clock starts.
+            import export_sovits_onnx
+            self.decoded = export_sovits_onnx.decoded
+            self.latent = session("vits_latent.onnx")
+            self.sound = session("vits_sound.onnx")
+        elif version == 2 and speed == 0.95:
+            self.session = session("vits.onnx")
+        else:
+            raise ValueError("Unsupported public decoder format")
         self.ge = ref["ge"]
         self.info = {"runtime": ort.__version__}
 
     def decode(self, tokens, phones, seed):
-        frames = int(2 * len(tokens) / SPEED) + 1
+        frames = int(2 * len(tokens) / self.speed) + 1
         noise = torch.randn(1, 192, frames, generator=torch.Generator().manual_seed(seed))
-        audio, = self.session.run(None, {
+        line = {
             "codes": np.array([tokens], np.int64), "phones": np.array([phones], np.int64),
             "ge": self.ge, "noise": noise.numpy(), "noise_scale": np.array(0.5, np.float32),
-        })
-        yield audio[0, 0] / max(1.0, float(np.abs(audio).max()))
+        }
+        if self.split:
+            audio = self.decoded(self.latent, self.sound, line, self.speed, False)
+        else:
+            audio, = self.session.run(None, line)
+        if audio.shape != (1, 1, frames * 640):
+            raise ValueError("Invalid v2 Pro waveform")
+        peak = float(np.abs(audio).max())
+        if self.split and not peak <= 1.0:
+            raise ValueError("The public split sound graph returned an invalid sample")
+        # Only the legacy single-graph Rust decoder normalizes a peak above one.
+        yield audio[0, 0] if self.split else audio[0, 0] / max(1.0, peak)
 
 
 class V5:
     rate = 48000
 
-    def __init__(self, directory, variant, ref, transcript_ids):
+    def __init__(self, directory, variant, ref, transcript_ids, *, speed):
         # PyTorch 2.16 moved the decorator still used by the pinned upstream modules.
         if not hasattr(torch.jit, "script"):
             from torch.jit._script import script
@@ -126,6 +151,7 @@ class V5:
         from module.models import SynthesizerTrnV3, Generator
         from module.models_v5 import synthesize_v5_mel
 
+        self.speed = speed
         self.whole = synthesize_v5_mel
         self.variant = variant
         version = "v5dev" if variant.startswith("dev") else "v5turbo"
@@ -184,7 +210,7 @@ class V5:
         ids = torch.tensor([phones])
 
         def encode(prefix):
-            return self.model.decode_encp(prefix, ids, self.spec, self.ge, SPEED)[0]
+            return self.model.decode_encp(prefix, ids, self.spec, self.ge, self.speed)[0]
 
         if self.variant in FIRST_REFERENCE and len(tokens) > FIRST_TOKENS:
             first = torch.tensor([[tokens[:FIRST_TOKENS]]])
