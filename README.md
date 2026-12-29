@@ -103,6 +103,24 @@ The voice choices and fallback policy at a glance:
 
 <sub>Select a compatible personal SoVITS voice or another supported model in <strong>Models</strong>. The 4.8 s and 6 s markers are default fallback deadlines, not comparative benchmarks.</sub>
 
+<details>
+<summary>How soon did GPT-SoVITS v2 Pro start speaking in the CPU test?</summary>
+
+The [R6 comparison](docs/R6_SOVITS_ONNX.md#speed-and-memory) used the same
+six lines and public base weights after warm-up on a Windows CI runner
+with four AMD EPYC 7763 virtual CPUs.
+
+| First audio | 8-bit GPT | Full precision |
+| :--- | ---: | ---: |
+| Five ordinary lines | 1.0–2.8 s | 1.3–4.1 s |
+| Long opening | 5.0 s | 6.2 s |
+
+Both long-line times exceeded the default 4.8 s fallback deadline.
+The test ran without the game. It measured neither GPU performance
+nor voice quality, and timings for a personal voice may differ.
+
+</details>
+
 ## Under the hood
 
 World of Warcraft → Spoken Players → 64-bit SAPI 5 → Rust voice bridge → Rust TTS server → the selected voice worker. For a compatible GPT-SoVITS v2 Pro voice, the worker is `Koaxia TTS.exe` itself (Rust and ONNX Runtime); Alpha can also launch the Python worker for Qwen3-TTS and LuxTTS. The diagram below shows the selected SoVITS or Qwen voice and the two fallback paths; it is not the complete current engine catalogue.
