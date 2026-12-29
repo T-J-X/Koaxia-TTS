@@ -40,6 +40,12 @@ For isolated Rust experiments check the layout supported by
 Use `prepare.py` only for archived format 2 exports. Keep measurement tools,
 experimental derivatives and generated speech out of the player build.
 
+For T9 use the [public decoder replay](docs/skills/kafka-onnx-voice/SKILL.md#public-decoder-replay)
+with the timing and listening skills below. An authorized Hugging Face connector can
+check a public model card. Verify its pinned revision, file sizes, digests, source
+license and voice rights independently. The replay uses verified local inputs.
+It requires no hosted inference, account change or remote job.
+
 The jobs in hand name their skills in [docs/TASKS.md](docs/TASKS.md), "Work in hand".
 
 ### Project skill index
