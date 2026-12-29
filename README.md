@@ -28,11 +28,11 @@ irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
 <p align="center">
   Paste it into <strong>Windows PowerShell</strong>.
   <br />
-  <a href="#in-the-game">In the game</a> &middot;
-  <a href="#the-app">The app</a> &middot;
-  <a href="#set-it-up">Set it up</a> &middot;
-  <a href="#when-she-does-not-speak">When she does not speak</a> &middot;
-  <a href="#under-the-hood">Under the hood</a>
+  <a href="#in-the-game">Game</a> &middot;
+  <a href="#the-app">App</a> &middot;
+  <a href="#set-it-up">Setup</a> &middot;
+  <a href="#when-she-does-not-speak">Help</a> &middot;
+  <a href="#under-the-hood">Engine</a>
 </p>
 
 <img src="docs/design/readme/thread.svg" width="100%" alt="" />
